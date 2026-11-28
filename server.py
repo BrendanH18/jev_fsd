@@ -108,7 +108,13 @@ _STARTED_AT = time.monotonic()
 
 
 class BadRequest(Exception):
-    pass
+    status = 400
+
+
+class NotFound(BadRequest):
+    """A named artifact that does not exist: HTTP 404, so a client can tell it from a malformed request."""
+
+    status = 404
 
 
 def log(msg: str) -> None:
@@ -337,24 +343,30 @@ def _cached_map(key: str, refresh: bool):
     return entry
 
 
+# Every layer beside a pack, in the order the map assembles them (AGENTS.md: load every layer). Each
+# is built by this module's build_<name>, looked up when the map is built.
+MAP_LAYERS = (
+    "transit",
+    "crossings",
+    "zones",
+    "rail",
+    "buslanes",
+    "calming",
+    "scrambles",
+    "restrictions",
+    "contraflow",
+    "driveways",
+    "parks",
+    "bridges",
+)
+
+
 def _build_map(bbox: tuple) -> dict:
     error = None
     try:
         pack = dict(build_pack(bbox, MAPS_DIR, log=log))
-        for name, build_layer in (
-            ("transit", build_transit),
-            ("crossings", build_crossings),
-            ("zones", build_zones),
-            ("rail", build_rail),
-            ("buslanes", build_buslanes),
-            ("calming", build_calming),
-            ("scrambles", build_scrambles),
-            ("restrictions", build_restrictions),
-            ("contraflow", build_contraflow),
-            ("driveways", build_driveways),
-            ("parks", build_parks),
-            ("bridges", build_bridges),
-        ):
+        for name in MAP_LAYERS:
+            build_layer = globals()["build_" + name]
             layer = build_layer(bbox, MAPS_DIR, pack, log=log)
             if layer:
                 pack[name] = layer
@@ -399,14 +411,28 @@ def api_health(_body, _query):
 
 def api_diagnostics(_body, _query):
     """Read-only server health and runtime snapshot without exposing secrets or triggering cold map loads."""
+    now = time.monotonic()
     with _maps_lock:
         cached_maps = sorted(_maps.keys())
+        # Maps served by the synthetic grid because their streets could not be loaded.
+        fallbacks = [
+            {
+                "bbox": key,
+                "error": entry["error"],
+                "retry_in_s": round(max(0.0, entry.get("retry_at", now) - now), 1),
+            }
+            for key, entry in sorted(_maps.items())
+            if entry.get("error") is not None
+        ]
     return {
         "ok": True,
         "version": VERSION,
-        "uptime_s": round(max(0.0, time.monotonic() - _STARTED_AT), 1),
+        "uptime_s": round(max(0.0, now - _STARTED_AT), 1),
         "cached_maps": cached_maps,
         "map_count": len(cached_maps),
+        "map_fallbacks": fallbacks,
+        # (setting names, ranges and defaults only, never a value from .env)
+        "settings_problems": settings.problems(),
         "endpoints": {
             "jev": {
                 "configured": client.configured,
@@ -442,6 +468,7 @@ def api_status(_body, query):
             "synthetic": bool(pack.get("synthetic")),
             "error": entry["error"],
             "stats": pack.get("stats", {}),
+            "layers": [name for name in MAP_LAYERS if pack.get(name)],
         },
     }
 
@@ -452,7 +479,8 @@ def api_map(_body, query):
 
 
 def api_maps(_body, _query):
-    return {"maps": catalog(MAPS_DIR)}
+    # (`default`: the preset this server opens, from JEV_FSD_BBOX; "custom" for a box of its own)
+    return {"maps": catalog(MAPS_DIR), "default": map_identity(settings.bbox)["id"]}
 
 
 @lru_cache(maxsize=1)
@@ -462,8 +490,11 @@ def _synthetic_router():
 
 def _routing_router(body):
     selector = _map_selector(body.get("bbox"))
+    synthetic = body.get("synthetic", False)
+    if not isinstance(synthetic, bool):
+        raise BadRequest("synthetic must be a boolean")
     # The same synthetic grid serves every fallback bbox, even after its streets become available.
-    if body.get("synthetic") is True:
+    if synthetic:
         return _synthetic_router()
     return load_map(selector)["router"]
 
@@ -479,7 +510,17 @@ def api_drives(body, _query):
     except (KeyError, TypeError, ValueError, OverflowError):
         raise BadRequest("from {x, y, heading} with finite coordinates is required")
     start["heading"] = _heading(start["heading"])
-    return {"drives": suggested_drives(_routing_router(body), start)}
+    router = _routing_router(body)
+    drives = suggested_drives(router, start)
+    if drives:
+        return {"drives": drives}
+    on_road = router.snap(start["x"], start["y"], start["heading"]) is not None
+    return {
+        "drives": drives,
+        "reason": "no destination 250 m to 1.9 km away can be reached from here"
+        if on_road
+        else "the car is not within 60 m of a drivable lane",
+    }
 
 
 def api_route(body, _query):
@@ -558,7 +599,13 @@ def api_route(body, _query):
         weekday=weekday,
         avoid=avoid,
     )
-    return {"routes": routes, "compute_ms": round((time.perf_counter() - started) * 1000, 1)}
+    reply = {"routes": routes, "compute_ms": round((time.perf_counter() - started) * 1000, 1)}
+    if not routes:
+        # (only for an empty reply, so a found route's reply is exactly as before)
+        reply["reason"] = router.no_route_reason(
+            start, goal, restrictions=restrictions, hour=hour, weekday=weekday, avoid=avoid
+        )
+    return reply
 
 
 # Decisions
@@ -677,9 +724,11 @@ def api_snapshot_save(body, _query):
         req = decide.validate_request(body)
     except decide.InvalidRequest as err:
         raise BadRequest(str(err))
-    expect = body.get("expect")
-    if expect is not None and not isinstance(expect, dict):
-        raise BadRequest("expect must be an object")
+    try:
+        # (the fields scripts/verify_jev.py checks; a misspelt one would never be checked)
+        expect = decide.validate_expect(body.get("expect"))
+    except decide.InvalidRequest as err:
+        raise BadRequest(str(err))
     path = SNAPSHOTS_DIR / ("%s.json" % safe)
     payload = {
         "name": safe,
@@ -689,7 +738,7 @@ def api_snapshot_save(body, _query):
         "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
     path = _save_artifact(path, lambda dest: json.dumps({**payload, "name": dest.stem}, indent=2, allow_nan=False))
-    return {"saved": str(path.relative_to(PROJECT_ROOT))}
+    return {"saved": str(path.relative_to(PROJECT_ROOT)), "name": path.stem}
 
 
 # Benchmark runs
@@ -793,12 +842,14 @@ def _artifact_filters(query, name_is_valid):
 def api_bench_runs(_body, query):
     """Recent runs, newest first: name, config, and summary (?name=<run> returns one in full)."""
     name = _artifact_query_name(query)
+    if name.endswith(".json") and len(name) > len(".json"):
+        name = name[: -len(".json")]  # (the file name, as data/runs lists it)
     if name:
         if not _run_name(name):
             raise BadRequest("Invalid run name")
         path = RUNS_DIR / ("%s.json" % name)
         if _artifact_stat(path) is None:
-            raise BadRequest("No run named %s" % name)
+            raise NotFound("No run named %s" % name)
         data = _load_saved_object(path, MAX_RUN_BYTES)
         if not _usable_run(data):
             raise BadRequest("Run %s could not be read" % name)
@@ -943,7 +994,7 @@ def api_recordings(_body, query):
             return fallback
         if found:
             raise BadRequest("Recording %s could not be read" % name)
-        raise BadRequest("No recording named %s" % name)
+        raise NotFound("No recording named %s" % name)
     recordings = []
     limit = _list_limit(query, 50)
     before, suite, driver = _artifact_filters(query, _recording_basename)
@@ -977,7 +1028,7 @@ def api_recordings(_body, query):
 def api_results(_body, _query):
     """The committed results (data/results.json), as the leaderboard page and the demo show them."""
     if _artifact_stat(RESULTS_FILE) is None:
-        raise BadRequest("No results file: run uv run scripts/build_results.py")
+        raise NotFound("No results file: run uv run scripts/build_results.py")
     data = _load_saved_object(RESULTS_FILE, MAX_RUN_BYTES)
     if data is None:
         raise BadRequest("The results file is unreadable: run uv run scripts/build_results.py")
@@ -1127,7 +1178,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._dispatch(method)
             except (BadRequest, JevError) as err:
                 if isinstance(err, BadRequest):
-                    return self._send(400, {"error": str(err)})
+                    return self._send(err.status, {"error": str(err)})
                 status = err.status if err.status in (401, 402, 403, 422, 429, 504) else 502
                 return self._send(status, {"error": str(err), "jev_status": err.status})
             except (ConnectionError, TimeoutError):
@@ -1397,8 +1448,9 @@ def _serve(httpd):
     for problem in decision_registry.problems:
         print("  decision config: %s" % problem)
     print(
-        "  map: %d edges, %d signals, %d stops, %d buildings%s\n"
+        "  map %s: %d edges, %d signals, %d stops, %d buildings%s\n"
         % (
+            map_identity(entry.get("bbox", settings.bbox))["label"],
             len(entry["pack"]["edges"]),
             len(entry["pack"]["intersections"]),
             len(entry["pack"]["stops"]),

@@ -47,6 +47,10 @@ DEFAULT_BUDGET_USD = 1.00
 DEFAULT_RPM = 240
 DEFAULT_NPCS = 40
 MAX_SAFE_INTEGER = 2**53 - 1
+# The OpenStreetMap main API's hard limit on one download (jev/osm/fetch.py MAX_AREA_DEG2).
+MAX_DOWNLOAD_AREA_DEG2 = 0.25
+QUIET_ON = ("1", "true", "on", "yes")
+QUIET_OFF = ("", "0", "false", "off", "no")
 
 # Kitsilano, Vancouver BC: W 4th Ave / Broadway between Macdonald and Arbutus. Flat, mostly two-way
 # residential grid with signalled arterials. Order is W,S,E,N (what the OSM map API expects).
@@ -159,7 +163,7 @@ class Settings:
 
     @property
     def quiet(self) -> bool:
-        return (self.get("JEV_FSD_QUIET", "") or "").strip().lower() not in ("", "0", "false", "off", "no")
+        return (self.get("JEV_FSD_QUIET", "") or "").strip().lower() not in QUIET_OFF
 
     def problems(self) -> list[str]:
         """Configuration diagnostics containing setting names and defaults only."""
@@ -178,6 +182,16 @@ class Settings:
         raw_bbox = self.get("JEV_FSD_BBOX")
         if raw_bbox is not None and parse_bbox(raw_bbox) is None:
             problems.append("JEV_FSD_BBOX must be a map preset or W,S,E,N in degrees. Using Kitsilano.")
+        elif raw_bbox is not None:
+            w, s, e, n = self.bbox
+            if (e - w) * (n - s) > MAX_DOWNLOAD_AREA_DEG2:
+                problems.append(
+                    "JEV_FSD_BBOX covers more than %g square degrees, more than one OpenStreetMap download "
+                    "allows; it works only if its map is already prepared." % MAX_DOWNLOAD_AREA_DEG2
+                )
+        raw_quiet = self.get("JEV_FSD_QUIET")
+        if raw_quiet is not None and raw_quiet.strip().lower() not in QUIET_ON + QUIET_OFF:
+            problems.append("JEV_FSD_QUIET must be 1, true, on or yes (or 0, false, off or no). Treating it as on.")
         if not _base_url_valid(self.base_url):
             problems.append(f"{BASE_URL_ENV} must be an HTTP(S) API root. Jev is disabled.")
         elif self.get(KEY_ENV) and self.api_key is None:
@@ -240,11 +254,17 @@ def _budget(value: str | None, default: float | None):
     return default
 
 
+def preset_key(name: str) -> str:
+    """A preset id from how people write it: "Mount Pleasant", "mount-pleasant" and "QUEBEC_CITY" all
+    name their preset. Accents are left alone (no preset id has one)."""
+    return "_".join(name.strip().lower().replace("-", " ").replace("_", " ").split())
+
+
 def parse_bbox(value: Optional[str]) -> Optional[Tuple[float, float, float, float]]:
     """'W,S,E,N' or a preset name -> tuple, or None when missing/invalid."""
     if not isinstance(value, str) or not value.strip():
         return None
-    preset = PRESET_BBOXES.get(value.strip().lower())
+    preset = PRESET_BBOXES.get(preset_key(value))
     if preset is not None:
         return preset
     try:

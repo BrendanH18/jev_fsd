@@ -98,21 +98,22 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(server._save_artifact(path, lambda _: text, limit), path)
 
     def test_invalid_numeric_payloads_are_never_saved_by_direct_calls(self):
-        for save, template, key, value in (
-            (server.api_bench_save, RUN, "summary", {"time": float("nan")}),
-            (server.api_snapshot_save, SNAPSHOT, "expect", {"score": float("inf")}),
-            (server.api_recording_save, TAPE, "results", {"s1-1": {"cost": float("-inf")}}),
+        for save, template, key, value, message in (
+            (server.api_bench_save, RUN, "summary", {"time": float("nan")}, "valid UTF-8 JSON"),
+            # (a snapshot's expectations are checked field by field first: scripts/verify_jev.py reads them)
+            (server.api_snapshot_save, SNAPSHOT, "expect", {"motion": "drive", "motion_min_p": float("inf")}, "0 to 1"),
+            (server.api_recording_save, TAPE, "results", {"s1-1": {"cost": float("-inf")}}, "valid UTF-8 JSON"),
         ):
             with self.subTest(save=save.__name__):
-                with self.assertRaisesRegex(server.BadRequest, "valid UTF-8 JSON"):
+                with self.assertRaisesRegex(server.BadRequest, message):
                     save(dict(template, **{key: value}), {})
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_snapshot_preserves_valid_unicode_and_actual_sanitized_name(self):
-        saved = server.api_snapshot_save(dict(SNAPSHOT, name="Arrêt / tour", expect={"note": "vélo"}), {})
+        saved = server.api_snapshot_save(dict(SNAPSHOT, name="Arrêt / tour", expect={"motion": "vélo"}), {})
         path = self.root / saved["saved"]
         data = json.loads(path.read_bytes())
-        self.assertEqual((data["name"], data["expect"]), ("Arrêttour", {"note": "vélo"}))
+        self.assertEqual((data["name"], data["expect"]), ("Arrêttour", {"motion": "vélo"}))
 
     def test_snapshot_uses_default_name_after_all_punctuation_is_removed(self):
         saved = server.api_snapshot_save(dict(SNAPSHOT, name=" /!? "), {})

@@ -44,6 +44,10 @@ criterion and a system prompt line.
 Routing: `jev/routing.py` `Router.routes(..., avoid=)` and `astar(..., avoid=)` never enter an
 avoided edge (the start edge is where the car is) and drop avoided goal lanes; `/api/route` takes
 `avoid`, a list of up to 200 edge ids. An empty or missing list gives exactly the routes as before.
+When no route is found the reply adds a `reason` (`Router.no_route_reason`): the start or the
+destination is off the street network, the destination is only on closed streets, closed streets
+cut it off, turn restrictions forbid every way, or no drivable path exists. A reply with routes has
+no `reason`.
 `demo/routing.js` `browserRoute` takes `avoid` the same way. Mind both copies of the lane-join logic
 and the sharp-turn rule: the detour's polyline is joined like any route.
 
