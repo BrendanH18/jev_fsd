@@ -123,15 +123,25 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   const original = renderer.renderBufferDirect;
   const paused = world.paused;
   world.paused = true;
+  const info = renderer.info.render;
+  let skipped = 0;
   renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
     const pass = passOf(camera);
+    // Count what reaches the GPU: a batch whose every instance is culled submits nothing.
+    const calls = info.calls;
+    const result = original.call(this, camera, scene, geometry, material, object, group);
+    if (info.calls === calls) {
+      skipped++;
+      return result;
+    }
     const instances = object.isInstancedMesh ? object.count : 1;
     const entry = (passes[pass] ??= { draws: 0, instances: 0 });
     entry.draws++;
     entry.instances += instances;
     const names = [];
     for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
-    const label = names.length ? names.join(" < ") : `${object.type} ${material?.type ?? "?"}`;
+    // Unnamed meshes are told apart by the top-level object they hang from.
+    const label = names.length ? names.join(" < ") : `${object.type} ${material?.type ?? "?"} in ${rootOf(object)}`;
     const row = labels.get(label) ?? { label, draws: 0, instances: 0, passes: {} };
     row.draws++;
     row.instances += instances;
@@ -139,7 +149,7 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
     labels.set(label, row);
     const root = rootOf(object);
     roots.set(root, (roots.get(root) ?? 0) + 1);
-    return original.call(this, camera, scene, geometry, material, object, group);
+    return result;
   };
   try {
     view.render(0);
@@ -152,6 +162,7 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
     quality: view.quality,
     weather: world.weather,
     draw_calls: total,
+    empty_draws: skipped,
     passes,
     roots: [...roots].map(([root, draws]) => ({ root, draws })).sort((a, b) => b.draws - a.draws),
     top: [...labels.values()].sort((a, b) => b.draws - a.draws).slice(0, top),
@@ -184,4 +195,44 @@ export function setProfilePose(app = window.__jev, pose = "spawn") {
   view.snapCamera = true;
   app.advance(1 / 30);
   return { pose, t: world.t, ego: { x: ego.x, y: ego.y, psi: ego.psi } };
+}
+
+// What the scene holds: objects by kind, how many instances the batches carry, materials and
+// shader programs, and GPU memory the renderer reports. Counts only what is reachable from the
+// scene (visible or not), so a leak shows as a number that grows between two identical frames.
+export function profileScene(app = window.__jev) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  const { view } = app;
+  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0 };
+  let instances = 0,
+    batchedInstances = 0;
+  const materials = new Set(),
+    geometries = new Set();
+  view.scene.traverse((o) => {
+    counts.objects++;
+    if (o.isLight) counts.lights++;
+    if (o.isLOD) counts.lods++;
+    if (!o.isMesh) return;
+    counts.meshes++;
+    geometries.add(o.geometry);
+    for (const m of [o.material].flat()) if (m) materials.add(m);
+    if (o.isInstancedMesh) {
+      counts.instanced++;
+      instances += o.count;
+    } else if (o.isBatchedMesh) {
+      counts.batched++;
+      batchedInstances += o.instanceCount;
+    } else if (o.isSkinnedMesh) counts.skinned++;
+  });
+  const info = view.renderer.info;
+  return {
+    ...counts,
+    instances,
+    batched_instances: batchedInstances,
+    materials: materials.size,
+    geometries: geometries.size,
+    programs: info.programs?.length ?? null,
+    gpu: { geometries: info.memory.geometries, textures: info.memory.textures },
+    multi_draw: !!view.multiDraw,
+  };
 }

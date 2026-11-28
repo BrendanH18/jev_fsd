@@ -122,7 +122,7 @@ export class SignalBatch {
   // touched before the next upload (Three clears the ranges once it has uploaded them).
   setStrength(index, strength) {
     const strengths = this.strengths;
-    if (!strengths || !(index >= 0 && index < strengths.count) || strengths.getX(index) === strength) return false;
+    if (!strengths || !(index >= 0 && index < strengths.count) || strengths.getX(index) === Math.fround(strength)) return false;
     strengths.setX(index, strength);
     const [range] = strengths.updateRanges;
     if (!range) strengths.addUpdateRange(index, 1);

@@ -100,21 +100,25 @@ export class TrafficCarBatches {
 // the body style or where the car is: one BatchedMesh per material (and shadow setting) holds each
 // part's shape, and each frame places one instance per visible part at that part's animated pose.
 // BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
-// Wheels split into tire and rim shapes. Rear lamps keep their own draws (each car's brake light
-// sets its own glow), as do transparent parts.
+// Wheels split into tire and rim shapes. Rear lamps share one batch too: each car's glow (its
+// lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
+// alpha. Transparent parts keep their own draws.
 class MultiDrawTraffic {
   constructor(scene) {
     this.scene = scene;
     this.entries = new Map();
     this.pieces = new WeakMap();
+    this.glow = new THREE.Vector4();
   }
 
   add(car) {
     const { body, wheels, tail } = car.userData;
     car.updateMatrixWorld();
-    for (const part of body.children)
-      if (part.isMesh && part.material !== tail && !part.material.transparent)
-        this.addPart(part, part.material, part.geometry);
+    for (const part of body.children) {
+      if (!part.isMesh || part.material.transparent) continue;
+      if (part.material === tail) this.addTail(part, tail);
+      else this.addPart(part, part.material, part.geometry);
+    }
     for (const { wheel } of wheels) {
       const materials = [wheel.material].flat();
       if (materials.length === 1) {
@@ -130,18 +134,43 @@ class MultiDrawTraffic {
     }
   }
 
-  addPart(part, material, geometry) {
-    // Keep the source mesh as the animation target. Its visibility still belongs to the animator.
-    part.layers.enable(0);
-    for (let object = part; object; object = object.parent) if (!object.visible) return;
-    const key = `${material.id}:${part.castShadow}`;
+  // Rear lamps batch by colour and glow colour; the glow strength is per instance.
+  addTail(part, tail) {
+    const key = `tail:${tail.color.getHex()}:${tail.emissive.getHex()}:${part.castShadow}`;
+    if (!this.entries.has(key)) {
+      const entry = this.entry(key, lampGlowMaterial(tail), part);
+      entry.owned = true;
+      entry.glows = [];
+    }
+    if (this.addPart(part, null, part.geometry, key)) this.entries.get(key).glows.push(tail.emissiveIntensity);
+  }
+
+  entry(key, material, part) {
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = { material, castShadow: part.castShadow, receiveShadow: part.receiveShadow, parts: [], shapes: [], batch: null, idle: 0 };
+      entry = {
+        material,
+        castShadow: part.castShadow,
+        receiveShadow: part.receiveShadow,
+        parts: [],
+        shapes: [],
+        batch: null,
+        idle: 0,
+        owned: false,
+      };
       this.entries.set(key, entry);
     }
+    return entry;
+  }
+
+  addPart(part, material, geometry, key = `${material.id}:${part.castShadow}`) {
+    // Keep the source mesh as the animation target. Its visibility still belongs to the animator.
+    part.layers.enable(0);
+    for (let object = part; object; object = object.parent) if (!object.visible) return false;
+    const entry = this.entry(key, material, part);
     entry.parts.push(part);
     entry.shapes.push(geometry);
+    return true;
   }
 
   // Room for every shape this material has drawn and `count` instances; rebuilt when outgrown.
@@ -185,6 +214,7 @@ class MultiDrawTraffic {
         }
         if (++entry.idle > IDLE_FLUSHES) {
           this.retire(entry.batch);
+          if (entry.owned) entry.material.dispose();
           this.entries.delete(key);
         }
         continue;
@@ -196,6 +226,7 @@ class MultiDrawTraffic {
         const geometry = ids.get(shapes[i]);
         if (batch.getGeometryIdAt(i) !== geometry) batch.setGeometryIdAt(i, geometry);
         batch.setMatrixAt(i, parts[i].matrixWorld);
+        if (entry.glows) batch.setColorAt(i, this.glow.set(1, 1, 1, entry.glows[i]));
         if (!batch.getVisibleAt(i)) batch.setVisibleAt(i, true);
         parts[i].layers.disable(0);
       }
@@ -203,6 +234,7 @@ class MultiDrawTraffic {
       batch.userData.shown = count;
       parts.length = 0;
       shapes.length = 0;
+      if (entry.glows) entry.glows.length = 0;
     }
   }
 
@@ -212,4 +244,29 @@ class MultiDrawTraffic {
     // The source car factory owns the materials; the batch owns its copied geometry.
     batch.dispose();
   }
+}
+
+// A rear-lamp material whose glow strength comes from each batched instance: the instance colour's
+// alpha scales the emissive light (the colour itself stays white, so the lamp's own colour holds).
+export function lampGlowMaterial(tail) {
+  const material = tail.clone();
+  material.emissiveIntensity = 1;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vLampGlow;")
+      .replace(
+        "#include <color_vertex>",
+        `#include <color_vertex>
+        #ifdef USE_BATCHING_COLOR
+          vLampGlow = getBatchingColor( getIndirectIndex( gl_DrawID ) ).a;
+        #else
+          vLampGlow = 1.0;
+        #endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vLampGlow;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLampGlow;");
+  };
+  material.customProgramCacheKey = () => "batched-lamp-glow";
+  return material;
 }

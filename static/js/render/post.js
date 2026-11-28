@@ -1,6 +1,6 @@
 // Post-processing. The scene renders into a 4x multisampled HDR target, bloom picks out whatever
-// is brighter than white (lamps, signals, headlights), and one pass tone-maps, grades and dithers
-// the image before SMAA smooths the edges.
+// is brighter than white (lamps, signals, headlights), and one pass adds the glow, tone-maps,
+// grades and dithers the image before SMAA smooths the edges.
 // Ambient occlusion (Ultra) needs a depth texture, and a multisampled depth buffer does not
 // reliably resolve into one on every browser. So Ultra first draws a depth-only prepass at the
 // occlusion's half resolution and reads its depth, and the colour pass keeps multisampling and
@@ -32,13 +32,14 @@ const displayShader = {
     precision highp float;
     #include <tonemapping_pars_fragment>
     #include <colorspace_pars_fragment>
-    uniform sampler2D tDiffuse;
+    uniform sampler2D tDiffuse, tBloom;
     uniform float contrast, saturation, vignette, aspect, seed;
     uniform vec3 tint;
     varying vec2 vUv;
     float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
     void main() {
       vec4 texel = texture2D(tDiffuse, vUv);
+      texel.rgb += texture2D(tBloom, vUv).rgb; // the glow, added here rather than copied onto the scene
       texel.rgb = ACESFilmicToneMapping(texel.rgb);
       vec3 c = sRGBTransferOETF(texel).rgb;
       c = (c - 0.5) * contrast + 0.5;
@@ -93,12 +94,16 @@ export class PostFX {
     this.setAO(ao);
 
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.45, 1.0);
+    this.bloomClear = new THREE.Color();
+    this.noBloom = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    this.noBloom.needsUpdate = true;
     // SMAA detects edges in display space. Keep one RGBA8 input for all three SMAA passes.
     this.displayRT = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false });
     this.display = new THREE.RawShaderMaterial({
       ...displayShader,
       uniforms: {
         tDiffuse: { value: null },
+        tBloom: { value: null },
         toneMappingExposure: { value: 1 },
         contrast: { value: 1 },
         saturation: { value: 1 },
@@ -255,14 +260,67 @@ export class PostFX {
       this.ao.render(r, this.blendRT, this.sceneRT);
       source = this.blendRT;
     }
-    this.bloom.render(r, null, source); // adds the glow in place
     const u = this.display.uniforms;
+    u.tBloom.value = this.renderBloom(r, source) ?? this.noBloom;
     u.tDiffuse.value = source.texture;
     u.toneMappingExposure.value = r.toneMappingExposure;
     u.seed.value = (u.seed.value + 1) % 64;
     r.setRenderTarget(this.displayRT);
     this.displayQuad.render(r);
     this.smaa.render(r, null, this.displayRT);
+  }
+
+  // UnrealBloomPass's own render ends by copying the glow additively onto the full-size scene
+  // target: one more full-resolution read and write of half-float colour every frame. The display
+  // pass adds the glow as it tone-maps instead, so this runs the pass's other steps (bright-pass,
+  // blurred mips, composite) and returns the composited glow at half resolution.
+  renderBloom(r, source) {
+    const b = this.bloom;
+    const autoClear = r.autoClear,
+      alpha = r.getClearAlpha();
+    r.getClearColor(this.bloomClear);
+    r.autoClear = false;
+    r.setClearColor(b.clearColor, 0);
+    try {
+      const quad = b._fsQuad;
+      b.highPassUniforms.tDiffuse.value = source.texture;
+      b.highPassUniforms.luminosityThreshold.value = b.threshold;
+      quad.material = b.materialHighPassFilter;
+      r.setRenderTarget(b.renderTargetBright);
+      r.clear();
+      quad.render(r);
+      let input = b.renderTargetBright;
+      for (let i = 0; i < b.nMips; i++) {
+        const blur = b.separableBlurMaterials[i],
+          horizontal = b.renderTargetsHorizontal[i];
+        quad.material = blur;
+        blur.uniforms.colorTexture.value = input.texture;
+        blur.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
+        if (blur.uniforms.pairTaps) blur.uniforms.pairTaps.value = input.width === horizontal.width;
+        r.setRenderTarget(horizontal);
+        r.clear();
+        quad.render(r);
+        blur.uniforms.colorTexture.value = horizontal.texture;
+        blur.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
+        if (blur.uniforms.pairTaps) blur.uniforms.pairTaps.value = true;
+        r.setRenderTarget(b.renderTargetsVertical[i]);
+        r.clear();
+        quad.render(r);
+        input = b.renderTargetsVertical[i];
+      }
+      const composite = b.compositeMaterial;
+      quad.material = composite;
+      composite.uniforms.bloomStrength.value = b.strength;
+      composite.uniforms.bloomRadius.value = b.radius;
+      composite.uniforms.bloomTintColors.value = b.bloomTintColors;
+      r.setRenderTarget(b.renderTargetsHorizontal[0]);
+      r.clear();
+      quad.render(r);
+      return b.renderTargetsHorizontal[0].texture;
+    } finally {
+      r.setClearColor(this.bloomClear, alpha);
+      r.autoClear = autoClear;
+    }
   }
 
   disposeAO() {
@@ -289,5 +347,6 @@ export class PostFX {
     this.smaa.dispose();
     this.disposeAO();
     this.bloom.dispose();
+    this.noBloom.dispose();
   }
 }

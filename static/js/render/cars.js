@@ -16,6 +16,7 @@ import { createPersonMesh, poseRider } from "./people.js";
 import { chunkLOD } from "./lod.js";
 import { multiDrawAvailable } from "./batching.js";
 import { buildBatchedParkedCars } from "./parked-batch.js";
+import { skipInMirror } from "./reflection.js";
 
 const XR = -CAR.rearOverhang,
   XF = CAR.length - CAR.rearOverhang,
@@ -599,12 +600,12 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(spec.length + 0.5, w + 0.5).rotateX(-Math.PI / 2), shared.blob);
   blob.position.set((xr + xf) / 2, 0.02, 0);
   blob.renderOrder = 1;
-  g.add(blob);
+  g.add(skipInMirror(blob)); // (it faces up, away from the wet-road mirror: one draw less per car)
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(16, 7).rotateX(-Math.PI / 2), shared.pool.clone());
   pool.position.set(xf + 8, 0.03, 0);
   pool.renderOrder = 2;
   pool.visible = false;
-  g.add(pool);
+  g.add(skipInMirror(pool));
 
   const wg = wheelGeometry(st.tire, style);
   const wheels = [];

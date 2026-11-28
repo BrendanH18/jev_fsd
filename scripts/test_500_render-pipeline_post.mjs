@@ -1,4 +1,5 @@
-// Ultra's depth prepass: which objects it draws, how it swaps cut-outs and that it restores the scene.
+// Ultra's depth prepass (which objects it draws, how it swaps cut-outs, that it restores the scene)
+// and the bloom folded into the display pass.
 import "./render_actor_test_support.mjs";
 import assert from "node:assert/strict";
 
@@ -99,4 +100,55 @@ assert.deepEqual(
     ["ultra", true, true],
   ],
 );
-console.log("Depth prepass checks passed.");
+// The glow is composited at half size and added by the display pass: the bloom never writes
+// into the scene target, and the renderer's clear state comes back.
+globalThis.Image ??= class {};
+let active = null;
+const writes = [];
+const gl = {
+  capabilities: { maxSamples: 4 },
+  clearColor: new THREE.Color(0x123456),
+  clearAlpha: 0.75,
+  autoClear: true,
+  getDrawingBufferSize: (v) => v.set(160, 90),
+  getRenderTarget: () => active,
+  getActiveCubeFace: () => 0,
+  getActiveMipmapLevel: () => 0,
+  getClearColor(out) {
+    return out.copy(this.clearColor);
+  },
+  getClearAlpha() {
+    return this.clearAlpha;
+  },
+  setClearColor(color, alpha) {
+    this.clearColor.copy(color);
+    this.clearAlpha = alpha;
+  },
+  setRenderTarget(target) {
+    active = target;
+  },
+  clear() {},
+  render() {
+    writes.push(active);
+  },
+};
+const real = new PostFX(gl, new THREE.Scene(), camera);
+const glow = real.renderBloom(gl, real.sceneRT);
+const b = real.bloom;
+assert.equal(glow === b.renderTargetsHorizontal[0].texture, true);
+assert.equal(writes.length, 2 + 2 * b.nMips, "bright pass, two blurs per mip and the composite");
+assert.equal(writes.includes(real.sceneRT), false, "nothing is copied back onto the scene");
+assert.equal(writes[0] === b.renderTargetBright && writes.at(-1) === b.renderTargetsHorizontal[0], true);
+assert.equal(gl.clearColor.getHex() === 0x123456 && gl.clearAlpha === 0.75 && gl.autoClear === true, true);
+assert.ok(real.display.fragmentShader.includes("texel.rgb += texture2D(tBloom, vUv).rgb;"));
+assert.equal(real.display.uniforms.tBloom.value, null);
+// A throwing step still restores the clear state.
+const quadRender = b._fsQuad.render;
+b._fsQuad.render = () => {
+  throw new Error("lost");
+};
+assert.throws(() => real.renderBloom(gl, real.sceneRT), /lost/);
+assert.equal(gl.clearAlpha === 0.75 && gl.autoClear === true, true);
+b._fsQuad.render = quadRender;
+real.dispose();
+console.log("Depth prepass and bloom checks passed.");

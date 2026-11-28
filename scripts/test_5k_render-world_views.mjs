@@ -631,7 +631,10 @@ high.render = PostFX.prototype.render;
 const order = [];
 gl.render = () => order.push("scene");
 gl.toneMappingExposure = 0.84;
-high.bloom.render = () => order.push("bloom");
+high.renderBloom = () => {
+  order.push("bloom");
+  return null;
+};
 high.displayQuad.render = () => {
   assert.equal(gl.getRenderTarget(), high.displayRT);
   order.push("display");
@@ -645,6 +648,7 @@ high.render();
 assert.equal(high.display.uniforms.seed.value, 0);
 assert.equal(order.join(","), "scene,bloom,display,smaa");
 assert.equal(high.display.uniforms.tDiffuse.value, high.sceneRT.texture);
+assert.equal(high.display.uniforms.tBloom.value, high.noBloom, "no glow texture reads as black");
 assert.equal(high.display.uniforms.toneMappingExposure.value, 0.84);
 high.setAO(true);
 high.ao.render = () => order.push("ao");

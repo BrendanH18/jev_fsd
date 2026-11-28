@@ -169,7 +169,7 @@ assert.deepEqual(
   worldPositions(chunked),
   "every trunk, core, crown and conifer is placed alike",
 );
-// The 1,100 m by 640 m fixture spans a few 720 m cells: one batch per part and cell.
+// The 1,100 m by 640 m fixture spans a few 1 km cells: one batch per part and cell.
 assert.equal(batches.length <= 4 * 4 && batches.length >= 4, true);
 assert.equal(new Set(batches.map((o) => o.name)).size, 4);
 const crownBatch = batches.find((o) => o.name === "Street trees crown");

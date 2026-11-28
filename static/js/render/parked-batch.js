@@ -1,5 +1,5 @@
 // Parked cars through BatchedMesh (see batching.js): one multi-draw per material for every parked
-// car in a 720 m cell, whatever its body style. Each car keeps the detail levels the instanced
+// car in a 1 km cell, whatever its body style. Each car keeps the detail levels the instanced
 // chunks had, now chosen per car (BatchLOD):
 //   level 0, within 12 m (out again past 16 m): full body, trim, lamps and plates, spoked wheels
 //   level 1, out to PARKED_DETAIL_M: the same body with plain wheels

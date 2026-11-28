@@ -99,8 +99,8 @@ export class BatchBuilder {
   }
 
   build() {
-    if (this.empty) return null;
     if (this.batch) return this.batch;
+    if (this.empty) return null;
     const sources = [...this.shapes.keys()];
     const views = harmonize(sources);
     let vertices = 0,
@@ -137,7 +137,7 @@ export class BatchBuilder {
 // to the batches the camera can see (the renderer culls a whole batch by its bounds first), while
 // one cell still covers several of the old instanced chunks.
 export class BatchCells {
-  constructor(cell = 720) {
+  constructor(cell = 1000) {
     this.cell = cell;
     this.builders = new Map();
   }

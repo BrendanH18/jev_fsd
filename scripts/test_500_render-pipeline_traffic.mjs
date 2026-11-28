@@ -26,8 +26,8 @@ const visible = (batch) => {
   for (let i = 0; i < batch.maxInstanceCount; i++) if (batch.getVisibleAt(i)) n++;
   return n;
 };
-// Two paints, glass, trim, chrome, plates, head lenses, running lights, tires and rims.
-assert.equal(drawn.length, 10);
+// Two paints, glass, trim, chrome, plates, head lenses, running lights, rear lamps, tires and rims.
+assert.equal(drawn.length, 11);
 assert.equal(
   drawn.every((b) => b.name === "moving-traffic-batch" && !b.frustumCulled && !b.sortObjects),
   true,
@@ -52,13 +52,27 @@ for (let i = 0; i < visible(trimBatch); i++) {
   if (m.elements.every((v, k) => Math.abs(v - trim.matrixWorld.elements[k]) < 1e-4)) match = true;
 }
 assert.equal(match, true);
-assert.equal(body.getObjectByName("rear-lamps").layers.mask, 1, "rear lamps keep their own draws");
+// Rear lamps share one batch; each car's glow rides in its instance colour's alpha.
+const lamps = body.getObjectByName("rear-lamps");
+assert.equal(lamps.layers.mask, 0);
+const lampBatch = drawn.find((b) => b.material.customProgramCacheKey?.() === "batched-lamp-glow");
+assert.equal(visible(lampBatch), 3);
+assert.equal(lampBatch.material.emissiveIntensity, 1);
+const glow = lampBatch.getColorAt(2, new THREE.Vector4());
+assert.equal(Math.abs(glow.w - cars[2].userData.tail.emissiveIntensity) < 1e-6 && glow.x === 1, true);
+const lampShader = {
+  uniforms: {},
+  vertexShader: THREE.ShaderLib.standard.vertexShader,
+  fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+};
+lampBatch.material.onBeforeCompile(lampShader);
+assert.ok(lampShader.fragmentShader.includes("totalEmissiveRadiance *= vLampGlow;"));
 assert.equal(trimBatch.castShadow, false);
 assert.equal(paintOf(0x335577).castShadow, true);
 // Parts follow the animation each frame.
 syncCar(cars[2], { x: 650, y: 14, psi: 0.8, v: 8, ax: 0, latAccel: 0 }, 0.1, 1.1);
 frame(cars);
-assert.equal(batched().length, 10, "a moved car reuses its batches");
+assert.equal(batched().length, 11, "a moved car reuses its batches");
 trimBatch.getMatrixAt(2, m);
 cars[2].updateMatrixWorld();
 assert.equal(Math.abs(m.elements[12] - trim.matrixWorld.elements[12]) < 1e-4, true);
@@ -69,7 +83,7 @@ let released = 0;
 paintOf(0xaa2211).addEventListener("dispose", () => released++);
 for (let i = 0; i < 121; i++) frame(cars.slice(0, 2));
 assert.equal(released, 1);
-assert.equal(batched().length, 9);
+assert.equal(batched().length, 10);
 // More cars than the batch holds: it grows and keeps every shape.
 const fleet = Array.from({ length: 20 }, (_, i) => {
   const mesh = createCarMesh(0x335577, `car_${i}`, i); // several body styles

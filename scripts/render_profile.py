@@ -37,11 +37,12 @@ RUN_PROFILE = """async ([source, pose, frames, warmup]) => {
   const where = m.setProfilePose(app, pose);
   const profile = m.profileRendering(app, { frames, warmup });
   const breakdown = m.profileDrawCalls(app, { top: 60 });
+  const census = m.profileScene ? m.profileScene(app) : null;
   const info = app.view.renderer.info;
   const gl = app.view.renderer.getContext();
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-  return { where, profile, breakdown, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
+  return { where, profile, breakdown, census, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
     gl_error: gl.getError() };
 }"""
 
@@ -136,6 +137,9 @@ def main():
     parser.add_argument("--shots", help="directory for PNG screenshots")
     parser.add_argument("--shot-size", type=parse_size, default=(640, 400))
     parser.add_argument("--show", type=int, default=12, help="print this many of the busiest draw labels per case")
+    parser.add_argument(
+        "--fail-above", type=int, metavar="DRAWS", help="fail when a case submits more draw calls than this"
+    )
     parser.add_argument("--chromium")
     parser.add_argument(
         "--gpu", action="store_true", help="use the machine's GPU through ANGLE instead of software SwiftShader"
@@ -173,7 +177,34 @@ def main():
                     ok = False
                     print(f"  errors: {record['gl_messages'] + record['page_errors']} gl {record['gl_error']}")
         browser.close()
+    print_deltas(records)
+    if args.fail_above is not None:
+        for record in records:
+            if record["profile"]["draw_calls"] > args.fail_above:
+                ok = False
+                print(
+                    f"{record['server']} {record['quality']}:{record['weather']} submits "
+                    f"{record['profile']['draw_calls']} draw calls, over the budget of {args.fail_above}"
+                )
     return 0 if ok else 1
+
+
+def print_deltas(records):
+    """Each later server's draw calls and triangles against the first server's, case by case."""
+    first = {}
+    for record in records:
+        case = (record["quality"], record["weather"])
+        first.setdefault(case, record)
+        base = first[case]
+        if base is record:
+            continue
+        for key in ("draw_calls", "triangles"):
+            before, after = base["profile"][key], record["profile"][key]
+            change = (after - before) / before * 100 if before else 0.0
+            print(
+                f"{case[0]}:{case[1]} {key.replace('_', ' ')} {base['server']} {before:,} -> "
+                f"{record['server']} {after:,} ({change:+.1f}%)"
+            )
 
 
 if __name__ == "__main__":

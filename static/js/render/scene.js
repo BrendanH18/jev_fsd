@@ -326,7 +326,7 @@ export class SceneView {
     tintBackdrop(this.backdrop, a);
     lighting.night.value = a.night;
     lighting.wet.value = a.wet;
-    this.reflection.setRain(a.weather === "rain" ? 1 : 0);
+    this.reflection?.setRain(a.weather === "rain" ? 1 : 0);
     lighting.sunDir.value.copy(a.sun.dir);
     updateNightMaterials();
     if (
