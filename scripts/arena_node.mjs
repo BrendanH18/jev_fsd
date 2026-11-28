@@ -55,6 +55,8 @@ const OPTIONS = [
   "skip",
   "limit",
   "expect-drives",
+  "start-at",
+  "summary",
 ];
 
 const USAGE = [
@@ -78,12 +80,14 @@ const USAGE = [
   "  --hazard <id,id>             restrict drives by authored hazard",
   "  --difficulty <name,name>     restrict drives by difficulty",
   "  --skip <id,id>               exclude drive IDs",
+  "  --start-at <id>              start from this drive in set order, inclusive (resume a run)",
   "  --parking-only              select drives with destination parking",
   "  --limit <N>                 run at most N drives after filtering",
   "  --list                      list matching drives as JSON without a server",
   "  --quiet                     emit only the final JSON to stdout",
   "  --progress                  report drive starts to stderr",
   "  --expect-drives <N>         require exactly N selected drives",
+  "  --summary <path>             append a Markdown summary of the run (for example, GITHUB_STEP_SUMMARY)",
   "  --details                   include authored conditions in --list output",
   "  --tape-info                 inspect answer counts for a recording without replaying",
   "  --help, -h                   show this help",
@@ -150,12 +154,15 @@ try {
       json: args.json,
       "browser-replay": args["browser-replay"],
       "comparison-json": args["comparison-json"],
+      summary: args.summary,
     },
   );
+  if (args["start-at"] !== undefined && !args["start-at"].trim()) throw new Error("--start-at needs a drive ID.");
 } catch (error) {
   fail(error.message);
 }
-const partial = Boolean(only || skip || filters.length || args.limit || args["parking-only"]);
+const startAt = args["start-at"]?.trim();
+const partial = Boolean(only || skip || filters.length || args.limit || args["parking-only"] || startAt);
 if (
   args.list &&
   (args.agent ||
@@ -164,6 +171,7 @@ if (
     args.json ||
     args["browser-replay"] ||
     args["comparison-json"] ||
+    args.summary ||
     args.reserve ||
     (args.check && args.check !== "0"))
 )
@@ -263,7 +271,7 @@ if (replayJson) {
 const localTape = replayJson?.format === LOCAL_RECORDING_FORMAT || Boolean(args.agent && args.record);
 if (localTape && (browserOutput || comparisonOutput)) fail("Replay exports currently require a model recording.");
 const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor } = await import("./canonical_suite.mjs");
-const { driverScores } = await import("../static/js/bench/scores.js");
+const { driverScores, driveScores } = await import("../static/js/bench/scores.js");
 const capture = args["browser-replay"] ? (await import("./browser_replay.mjs")).captureBrowserReplay() : null;
 
 let brain = String(args.brain || "rules");
@@ -285,7 +293,9 @@ if (replayJson) {
   if (gone.length) fail(`The recording has drives no longer in ${set}: ${gone.join(", ")}.`);
   drives = drives.filter((c) => c.id in replayJson.results);
 }
-const unknown = [...(only || []), ...(skip || [])].filter((id) => !drives.some((c) => c.id === id));
+const unknown = [...(only || []), ...(skip || []), ...(startAt ? [startAt] : [])].filter(
+  (id) => !drives.some((c) => c.id === id),
+);
 if (unknown.length) fail(`No drive ${unknown.join(", ")} in ${set}.`);
 const excluded = only?.filter((id) => skip?.includes(id)) ?? [];
 if (excluded.length) fail(`Drive IDs cannot be both selected and skipped: ${excluded.join(", ")}.`);
@@ -295,6 +305,7 @@ for (const [name, values] of filters) {
   if (unknown.length)
     fail(`Unknown --${name} value ${unknown.join(", ")} in ${set}. Available: ${available.join(", ")}.`);
 }
+if (startAt) drives = drives.slice(drives.findIndex((drive) => drive.id === startAt));
 drives = drives
   .filter(
     (drive) =>
@@ -555,7 +566,7 @@ for (const [index, challenge] of drives.entries()) {
   say(
     `${challenge.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} decisions=${r.decisions}${shares}${r.flagged_choices ? ` flagged=${r.flagged_choices}` : ""} cost=${r.cost_usd ?? 0}` +
       `${r.pass ? "" : ` failures=${(r.failures || []).join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}` +
-      `${r.model_recording ? ` rec=${JSON.stringify(r.model_recording)}` : ""}`,
+      `${r.model_recording ? ` rec=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`,
   );
 }
 // (progress, pace, comfort, margin and time lost, computed for display only: bench/scores.js)
@@ -636,6 +647,27 @@ if (failed.length)
     `${failed.length} of ${results.length} drives failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
   );
 const failedReplay = checkReplay && drifted.length > 0;
+if (args.summary) {
+  const { appendSummary, runSummaryMarkdown } = await import("./run_summary.mjs");
+  try {
+    appendSummary(
+      args.summary,
+      runSummaryMarkdown({
+        title: `${replayJson ? "Arena replay" : "Arena"}: ${brain}`,
+        conditions: [set, `${track} track`, ...(partial ? ["partial selection"] : [])],
+        results,
+        kind: "drive",
+        idOf: (result) => result.challenge,
+        drifted,
+        stopped: budgetStop,
+        suiteVersion: suite_version,
+      }),
+    );
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
 process.stdout.write(`${JSON.stringify({ ...summary, suite_version })}\n`, () =>
-  process.exit(failed.length || failedReplay || budgetStop ? 1 : 0),
+  process.exit(failed.length || failedReplay || budgetStop || process.exitCode ? 1 : 0),
 );

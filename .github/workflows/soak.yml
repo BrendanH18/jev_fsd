@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# One soak at a time: a manual run started during the scheduled one waits for it instead of sharing
+# runners with it (two runs at once slow each other, as the schedule note above records).
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   soak:
     name: City maps/seeds and feature pairs, shard ${{ matrix.shard }}

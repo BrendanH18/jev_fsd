@@ -7,8 +7,15 @@ on:
 permissions:
   contents: read
 
+# One drift report at a time: a manual run started during the scheduled one waits for it, so the two
+# never replay the same tapes side by side and halve each other's runner time.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   tapes:
+    name: List the published tapes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

@@ -22,6 +22,7 @@
 // driver, map and suite from the recording, and reports whether each drive played out as recorded
 // (--check 1 also checks verdicts; --check replay checks replay fidelity alone).
 import { routeCoverage, routeRanges, selectBenchRoutes, SELECTION_OPTIONS } from "./bench_selection.mjs";
+import { WEATHER } from "../static/js/sim/weather.js";
 import { CUSTOM_SUITE, replaySuiteVersion, setRecordingSuiteVersion } from "../static/js/bench/suite-version.js";
 import {
   benchPage,
@@ -64,6 +65,7 @@ const OPTIONS = [
   "start-at",
   "limit",
   "checkpoint",
+  "summary",
   ...SELECTION_OPTIONS,
 ];
 
@@ -102,6 +104,7 @@ const USAGE = [
   "  --min-lefts / --max-lefts <N>      select routes by left turns",
   "  --min-rights / --max-rights <N>    select routes by right turns",
   "  --checkpoint <path[.gz]>   save an explicitly partial report after each completed drive",
+  "  --summary <path>          append a Markdown summary of the run (for example, GITHUB_STEP_SUMMARY)",
   "  --coverage                include generated, selected, completed and failed route coverage",
   "  --require-count           fail if suite generation returns fewer routes than requested",
   "  --progress-finish         emit route verdicts and suite planning progress to stderr",
@@ -182,14 +185,23 @@ try {
       "prompt-audit": args["prompt-audit"],
       trace: args.trace,
       checkpoint: args.checkpoint,
+      summary: args.summary,
     },
   );
+  // (checked again once the modules load; an unknown name fails here without needing a server)
+  if (args.weather !== undefined && !Object.hasOwn(WEATHER, args.weather))
+    fail(`Unknown weather "${args.weather}": use one of ${Object.keys(WEATHER).join(", ")}.`);
+  if (args.features !== undefined && !["bare", "city"].includes(args.features))
+    fail(`Unknown features "${args.features}": use one of bare, city.`);
+  if (args.track !== undefined && !["guarded", "open"].includes(args.track))
+    fail(`Unknown track "${args.track}": use guarded or open.`);
 } catch (error) {
   fail(error.message);
 }
 if (
   args.list &&
   (args.record ||
+    args.summary ||
     args.trace ||
     args.json ||
     args.checkpoint ||
@@ -282,7 +294,6 @@ const { runScenario, suiteOptions, FEATURE_PRESETS, benchmarkConfig } = await im
 const { aggregate } = await import("../static/js/bench/metrics.js");
 const { driveScores, driverScores } = await import("../static/js/bench/scores.js");
 const { HELDOUT_SEEDS, heldoutPlan, buildHeldoutSuite } = await import("../static/js/bench/heldout.js");
-const { WEATHER } = await import("../static/js/sim/weather.js");
 const { agentDefinitions } = await import("../static/js/brain/registry.js");
 const recordingModule = await import("../static/js/brain/recording.js");
 const { activeSuite, benchSuiteVersion } = await import("./canonical_suite.mjs");
@@ -325,8 +336,6 @@ if (!FEATURE_PRESETS.includes(String(args.features || "bare")))
   fail(`Unknown features "${args.features}": use one of ${FEATURE_PRESETS.join(", ")}.`);
 if (!Object.hasOwn(WEATHER, String(args.weather || "dry")))
   fail(`Unknown weather "${args.weather}": use one of ${Object.keys(WEATHER).join(", ")}.`);
-if (args.hour !== undefined && !/^\d+(?:\.\d+)?$/.test(args.hour))
-  fail("--hour must be a number from 0 inclusive to 24 exclusive.");
 let options;
 try {
   options = benchmarkConfig({
@@ -621,6 +630,25 @@ if (failed.length)
     `${failed.length} of ${results.length} routes failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
   );
 const failedReplay = args.check === "replay" && drifted.length > 0;
+if (args.summary) {
+  const { appendSummary, benchConditions, runSummaryMarkdown } = await import("./run_summary.mjs");
+  try {
+    appendSummary(
+      args.summary,
+      runSummaryMarkdown({
+        title: `${heldout ? "Held-out benchmark" : replaying ? "Benchmark replay" : "Benchmark"}: ${driver}`,
+        conditions: benchConditions(config),
+        results,
+        drifted,
+        stopped: budgetStop,
+        suiteVersion: suite_version,
+      }),
+    );
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
 process.stdout.write(`${JSON.stringify({ suite_version, config, summary, ...coverage })}\n`, () =>
-  process.exit(failed.length || failedReplay || budgetStop ? 1 : 0),
+  process.exit(failed.length || failedReplay || budgetStop || process.exitCode ? 1 : 0),
 );

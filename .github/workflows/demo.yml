@@ -126,6 +126,7 @@ jobs:
         run: tail -n 200 server.log
 
   build:
+    name: Build the browser demo
     needs: [python, node, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -164,6 +165,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
 
   deploy:
+    name: Deploy the demo to GitHub Pages
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: demo-passed
     runs-on: ubuntu-24.04

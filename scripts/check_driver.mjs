@@ -1,6 +1,6 @@
 // Compare a trusted local driver with the built-in drivers and published model results.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,13 +18,15 @@ const usage = [
   "       check_driver.mjs --scaffold FILE.mjs [--id ID] [--label LABEL]",
   "       check_driver.mjs --agent FILE.mjs --validate",
   "  --agent <path>             local driver module path (required)",
-  "  --set <name>               challenges (default), road-tests, or all",
+  "  --set <name>               challenges (default), road-tests, all, or compound",
   "  --only <id,id>             run only these drive ids",
+  "  --skip <id,id>             leave out these drive ids",
   "  --track <guarded|open|all> track(s) to evaluate (default: all)",
   "  --no-baselines             skip running Rules and Cautious baselines",
   "  --no-published             skip published model comparisons",
   "  --json                     print machine-readable JSON output",
   "  --check                    exit with status 1 if any drive of your driver fails",
+  "  --check-regressions        exit with status 1 if your driver fails a drive Rules passes",
   "  --port <port>              local server port (default: 8331)",
   "  --out <file[.gz]>          write the comparison JSON to a new file",
   "  --timeout <ms>             maximum time for each Arena invocation",
@@ -49,12 +51,14 @@ try {
       "expect-drives": { type: "string" },
       set: { type: "string", default: "challenges" },
       only: { type: "string" },
+      skip: { type: "string" },
       port: { type: "string" },
       track: { type: "string", default: "all" },
       "no-baselines": { type: "boolean", default: false },
       "no-published": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       check: { type: "boolean", default: false },
+      "check-regressions": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -116,8 +120,12 @@ if (!["guarded", "open", "all"].includes(values.track)) {
   console.error(`Unknown --track "${values.track}": use guarded, open, or all.`);
   process.exit(1);
 }
-if (!["challenges", "road-tests", "all"].includes(values.set)) {
-  console.error(`Unknown --set "${values.set}": use challenges, road-tests, or all.`);
+if (!["challenges", "road-tests", "all", "compound"].includes(values.set)) {
+  console.error(`Unknown --set "${values.set}": use challenges, road-tests, all, or compound.`);
+  process.exit(1);
+}
+if (values["check-regressions"] && values["no-baselines"]) {
+  console.error("--check-regressions compares with Rules: drop --no-baselines.");
   process.exit(1);
 }
 
@@ -125,7 +133,10 @@ const tracks = values.track === "all" ? ["guarded", "open"] : [values.track];
 let port, timeout;
 try {
   port = loopbackPort(values.port ?? process.env.PORT ?? "8331");
-  commaList("only", values.only);
+  const only = commaList("only", values.only);
+  const skip = commaList("skip", values.skip);
+  const both = only?.filter((id) => skip?.includes(id)) ?? [];
+  if (both.length) throw new Error(`Drive IDs cannot be both selected and skipped: ${both.join(", ")}.`);
   if (values["expect-drives"] !== undefined)
     wholeNumber("expect-drives", values["expect-drives"], undefined, { min: 1 });
   if (values.timeout !== undefined)
@@ -134,6 +145,8 @@ try {
     throw new Error("--out must end in .json or .json.gz.");
   if (values.published !== undefined && values["no-published"])
     throw new Error("--published cannot be used with --no-published.");
+  if (!statSync(values.agent, { throwIfNoEntry: false })?.isFile())
+    throw new Error(`--agent must name a readable module file: ${values.agent}`);
   await benchPage(port);
 } catch (error) {
   console.error(error.message);
@@ -144,6 +157,7 @@ const outputDir = mkdtempSync(join(tmpdir(), "jev-driver-"));
 const output = join(outputDir, "result.json");
 const arenaArgs = ["--experimental-default-type=module", arena, "--set", values.set, "--json", output, "--port", port];
 if (values.only) arenaArgs.push("--only", values.only);
+if (values.skip) arenaArgs.push("--skip", values.skip);
 if (values["expect-drives"]) arenaArgs.push("--expect-drives", values["expect-drives"]);
 const machine = values.json || values.out;
 
@@ -200,6 +214,7 @@ try {
         ),
       ).drives;
   let anyFailed = false;
+  let anyRegression = false;
   const jsonTracks = {};
   for (const track of tracks) {
     const custom = evaluate(track, "your driver", "--agent", values.agent);
@@ -209,11 +224,17 @@ try {
     const customList = [...custom.drives.values()];
     const customScores = driverScores(customList);
     if (customList.some((drive) => !drive.pass)) anyFailed = true;
+    // (drives Rules passes and your driver fails, on this track)
+    const regressions = rules
+      ? [...custom.drives].filter(([key, drive]) => !drive.pass && rules.drives.get(key)?.pass).map(([key]) => key)
+      : [];
+    if (regressions.length) anyRegression = true;
 
     if (machine) {
       jsonTracks[track] = {
         summary: custom.summary,
         scores: customScores,
+        ...(rules ? { regressions } : {}),
         baselines: values["no-baselines"]
           ? null
           : {
@@ -287,13 +308,14 @@ try {
       const details = failureDetails(drive);
       console.log(`  FAIL ${drive.challenge} (${drive.map})${details ? ` — ${details}` : ""}`);
     }
+    if (regressions.length) console.log(`  Rules passes, your driver fails: ${regressions.join(", ")}`);
   }
   if (machine) {
     const result = { agent: values.agent, set: values.set, tracks: jsonTracks };
     if (values.out) writeNewJson(values.out, result, 2);
     if (values.json) console.log(JSON.stringify(result, null, 2));
   }
-  if (values.check && anyFailed) process.exitCode = 1;
+  if ((values.check && anyFailed) || (values["check-regressions"] && anyRegression)) process.exitCode = 1;
 } catch (error) {
   console.error(`Driver check could not finish: ${error.message}`);
   process.exitCode = 1;

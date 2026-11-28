@@ -71,6 +71,7 @@ jobs:
         run: >
           node --experimental-default-type=module scripts/bench_node.mjs --port 8331 --map kitsilano
           --features "$FEATURES" --weather "$WEATHER" --require-count --check 1 --json benchmark.json
+          --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && !matrix.hard && hashFiles('benchmark.json') != '' }}
         with:
@@ -82,11 +83,18 @@ jobs:
         run: >
           node --experimental-default-type=module scripts/soak.mjs --port 8331
           --mode hard --json hard-city.json
+      # (the slice's legs, conditions and route verdicts in the run summary: scripts/hard_city_report.mjs)
+      - name: Hard city slice summary
+        if: ${{ !cancelled() && matrix.hard && hashFiles('hard-city.json') != '' }}
+        run: >
+          node --experimental-default-type=module scripts/hard_city_report.mjs --format markdown
+          --output hard-city.md hard-city.json && cat hard-city.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && matrix.hard && hashFiles('hard-city.json') != '' }}
         with:
           name: hard-city
           path: hard-city.json
+          retention-days: 7
       - name: Server log
         if: failure() && hashFiles('server.log') != ''
         run: tail -n 200 server.log
