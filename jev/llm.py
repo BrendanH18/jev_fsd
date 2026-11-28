@@ -58,6 +58,7 @@ from .client import token_count, usage_tokens
 from .config import Settings
 from .decide import request_sequence, utf8_text
 from .endpoints import (
+    COMMON_FIELDS,
     MAX_SCRUB_DEPTH,  # noqa: F401  (tests read it as llm.MAX_SCRUB_DEPTH)
     MAX_TRACE_DEPTH,
     Endpoint,
@@ -67,6 +68,7 @@ from .endpoints import (
     billed_cost,
     bounded_integer,
     check_common,
+    config_notes,
     deeper_than,
     encode_request,
     endpoint_limits,
@@ -104,6 +106,20 @@ MAX_CHOICES = 32
 MAX_CONTENT_CHARS = 20_000
 MAX_OUTPUT_TOKENS = 256 * 1024
 MAX_EXTRA_BODY_BYTES = 16 * 1024
+# Every field an LLM entry may set; anything else is reported when the registry loads.
+LLM_FIELDS = COMMON_FIELDS | {
+    "api",
+    "response_format",
+    "fallback_response_format",
+    "check_path",
+    "extra_body",
+    "token_field",
+    "system_role",
+    "cache_ttl",
+    "max_tokens",
+    "temperature",
+    "price_per_mtok_cached_input",
+}
 
 
 class LlmError(EndpointError):
@@ -299,7 +315,12 @@ def load_configs(settings: Settings) -> Tuple[List[EndpointConfig], List[str]]:
         # An unset setting is left out; an explicit null for a field that takes one means "send none".
         kept = {k: v for k, v in env_entry.items() if v is not None or k in NULLABLE_ENV_FIELDS}
         entries.append((kept, "JEV_FSD_LLM_* settings"))
-    configs = [c for c in (EndpointConfig(raw, where, problems) for raw, where in entries) if c.ok]
+    configs = []
+    for raw, where in entries:
+        config = EndpointConfig(raw, where, problems)
+        if config.ok:
+            config_notes(raw, LLM_FIELDS, where, problems)
+            configs.append(config)
     return unique(configs, problems), problems
 
 
@@ -376,7 +397,9 @@ class LlmResult:
         try:
             if unparsed:
                 raise ValueError("nested too deeply to parse")
-            self.content, self.refusal = (_anthropic_text if self.anthropic else _message_text)(response)
+            read = _anthropic_text if self.anthropic else _message_text
+            # (an error body's message is quoted, so the key goes before it is shortened)
+            self.content, self.refusal = read(scrub(response, endpoint.api_key) if "error" in response else response)
         except Exception as err:  # ValueError for a missing choice or message; RecursionError for absurd nesting
             self.content, self.refusal = "", ""
             self.malformed = str(err) if isinstance(err, ValueError) else type(err).__name__
@@ -402,7 +425,20 @@ class LlmResult:
         }
 
 
+def _provider_error(response: dict) -> None:
+    """A reply that came with HTTP 200 but carries an error instead of a completion (OpenRouter does
+    this when the upstream provider fails after the request was accepted). Say what the provider said."""
+    error = response.get("error")
+    if error is None or response.get("choices") or isinstance(response.get("content"), list):
+        return
+    message = error.get("message") if isinstance(error, dict) else error
+    text = message.strip() if isinstance(message, str) else ""
+    text = "".join(ch for ch in text if ch.isprintable())[:160]
+    raise ValueError("the provider returned an error instead of a completion" + (": " + text if text else ""))
+
+
 def _message_text(response: dict) -> Tuple[str, str]:
+    _provider_error(response)
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ValueError("no choices")
@@ -449,6 +485,7 @@ def _bounded_text(content: str) -> str:
 def _anthropic_text(response: dict) -> Tuple[str, str]:
     """A Messages API reply: its text blocks (thinking blocks are left out), or a refusal. A refused
     reply's text may not match the schema, so it counts as no answer."""
+    _provider_error(response)
     stop = response.get("stop_reason")
     if stop == "refusal":
         details = response.get("stop_details") if isinstance(response.get("stop_details"), dict) else {}
@@ -463,6 +500,8 @@ def _anthropic_text(response: dict) -> Tuple[str, str]:
         return "", detail
     if stop == "max_tokens":  # (cut off, so whatever text came may be incomplete JSON)
         raise ValueError("stopped at max_tokens before it finished answering; raise max_tokens")
+    if stop == "model_context_window_exceeded":  # (cut off too, by the context window this time)
+        raise ValueError("stopped at the model's context window before it finished answering")
     if stop in ("tool_use", "pause_turn"):
         raise ValueError("completion stopped before returning a driving decision (%s)" % stop)
     blocks = response.get("content")
@@ -471,7 +510,9 @@ def _anthropic_text(response: dict) -> Tuple[str, str]:
     return _bounded_text(_text_parts(blocks, require_type=True)), ""
 
 
-_THINK_BLOCK = re.compile(r"^\s*<think>.*?(</think>|$)", re.S | re.I)
+# Reasoning a model writes before its answer: <think> (DeepSeek, Qwen), <thinking> or <reasoning>.
+_THINK_BLOCK = re.compile(r"^\s*<(think|thinking|reasoning)>.*?(</\1>|$)", re.S | re.I)
+_THINK_OPEN = re.compile(r"<(?:think|thinking|reasoning)>", re.I)
 _JSON_FENCE = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)```", re.S | re.I)
 _CANDIDATE_KEYS = ("candidate", "candidate_id", "manoeuvre", "maneuver", "choice", "id", "vector")
 _ROUTE_KEYS = ("route", "route_id")
@@ -494,7 +535,7 @@ def extract_json(text: str) -> Optional[dict]:
     if not isinstance(text, str) or len(text) > MAX_CONTENT_CHARS:
         return None
     text = text.strip()
-    while text.lower().startswith("<think>"):
+    while _THINK_OPEN.match(text):
         text = _THINK_BLOCK.sub("", text, count=1).strip()
     fence = _JSON_FENCE.search(text)
     if fence:
@@ -895,6 +936,9 @@ def validate_request(body: dict) -> dict:
         clean.append({"role": m["role"], "content": m["content"]})
     if not any(m["role"] == "user" and m["content"].strip() for m in clean):
         raise InvalidLlmRequest("messages must include a non-empty user message")
+    if next(m["role"] for m in clean if m["role"] != "system") != "user":
+        # (Anthropic's Messages API refuses a conversation that opens with the model's own turn)
+        raise InvalidLlmRequest("the conversation must start with a user message")
     if wire_bytes > MAX_PROMPT_BYTES:
         raise InvalidLlmRequest("prompt uses more than %d UTF-8 bytes" % MAX_PROMPT_BYTES)
     expect_in = body.get("expect")

@@ -79,6 +79,14 @@ CLAUDE_PRICES = {
 # The Claude models that take output_config.effort: every listed one but Claude Haiku 4.5, which
 # rejects it. Other models (older ones, or ones newer than this list) get no effort default.
 CLAUDE_EFFORT_MODELS = tuple(m for m in CLAUDE_PRICES if m != "claude-haiku-4-5")
+_SNAPSHOT_DATE = re.compile(r"-20\d{6}$")
+
+
+def claude_alias(model_id: str) -> str:
+    """The alias of a dated Claude snapshot ("claude-haiku-4-5-20251001" -> "claude-haiku-4-5"), which
+    Anthropic's model list returns: its price and settings are the alias's. Other ids are unchanged."""
+    return _SNAPSHOT_DATE.sub("", model_id) if model_id.startswith("claude-") else model_id
+
 
 PROVIDERS = (
     {
@@ -471,6 +479,11 @@ def fetch_json(url: str, key: Optional[str], label: str, timeout_s: float, api: 
             raise SetupError(
                 "%s does not offer model listing here (HTTP %d). Enter the model id manually." % (where, err.code)
             )
+        if err.code in (500, 502, 503, 504, 529):
+            raise SetupError(
+                "%s could not list its models just now (HTTP %d); the provider is having trouble. "
+                "Try again shortly, or enter the model id manually." % (label, err.code)
+            )
         # (Google and xAI answer a wrong key with 400, so their own words say what went wrong)
         # (scrubbed before it is shortened, so a key cut in two cannot leave its first half behind)
         said = scrub(_error_message(body), key)[:200] or err.reason
@@ -536,7 +549,7 @@ def parse_models(
                     model["price_per_mtok_input"], model["price_per_mtok_output"] = (round(v, 6) for v in prices)
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
-        listed = CLAUDE_PRICES.get(item["id"]) if prices_by_id else None
+        listed = CLAUDE_PRICES.get(claude_alias(item["id"])) if prices_by_id else None
         if listed:
             model["price_per_mtok_input"], model["price_per_mtok_output"] = listed
         for field in ("context_length", "max_input_tokens"):
@@ -639,7 +652,11 @@ def save_endpoint(pillar: Pillar, settings: Settings, registry, body: dict) -> d
             if field not in p:
                 continue
             supported = p.get(field + "_models", (model,))
-            fits = bool(supported.match(model)) if isinstance(supported, re.Pattern) else model in supported
+            fits = (
+                bool(supported.match(model))
+                if isinstance(supported, re.Pattern)
+                else model in supported or claude_alias(model) in supported
+            )
             if fits:
                 raw.setdefault(field, p[field])
             elif field in raw and raw[field] == p[field]:

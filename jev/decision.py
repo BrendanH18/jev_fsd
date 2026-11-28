@@ -46,6 +46,7 @@ from . import decide
 from .client import _probability, usage_tokens
 from .config import Settings
 from .endpoints import (
+    COMMON_FIELDS,
     MAX_TRACE_DEPTH,
     Endpoint,
     EndpointError,
@@ -54,6 +55,7 @@ from .endpoints import (
     billed_cost,
     bounded_integer,
     check_common,
+    config_notes,
     deeper_than,
     endpoint_limits,
     error_body,
@@ -68,6 +70,7 @@ from .endpoints import (
 
 DEFAULT_PATH = "/v1/systemone"
 DEFAULT_CHECK_PATH = "/v1/models"
+DECISION_FIELDS = COMMON_FIELDS | {"path", "check_path"}
 
 
 class DecisionError(EndpointError):
@@ -126,7 +129,12 @@ class DecisionConfig:
 def load_configs(settings: Settings) -> Tuple[List[DecisionConfig], List[str]]:
     problems: List[str] = []
     entries = load_entries(settings.decision_endpoints_path, problems)
-    configs = [c for c in (DecisionConfig(raw, where, problems) for raw, where in entries) if c.ok]
+    configs = []
+    for raw, where in entries:
+        config = DecisionConfig(raw, where, problems)
+        if config.ok:
+            config_notes(raw, DECISION_FIELDS, where, problems)
+            configs.append(config)
     return unique(configs, problems), problems
 
 
@@ -164,6 +172,12 @@ def check_answers(response: Optional[dict], questions: Dict[str, dict]) -> Tuple
     or unusable route or headlights answer is dropped rather than failing the decision: the browser
     falls back to the default route or beam, as for LLM drivers."""
     raw = response.get("answers") if isinstance(response, dict) else None
+    error = response.get("error") if isinstance(response, dict) else None
+    if not isinstance(raw, dict) and error is not None:
+        # (a 200 reply that carries the provider's error, as OpenRouter's can, instead of answers)
+        message = error.get("message") if isinstance(error, dict) else error
+        text = "".join(ch for ch in message.strip() if ch.isprintable())[:160] if isinstance(message, str) else ""
+        return {}, "the provider returned an error instead of answers" + (": " + text if text else "")
     raw = raw if isinstance(raw, dict) else {}  # judged per question, so a route-only request can still pass
     answers: Dict[str, dict] = {}
     for qid, question in questions.items():
@@ -317,7 +331,10 @@ def decision_decide(registry: DecisionRegistry, body: dict) -> dict:
         answers, invalid = {}, "reply nested too deeply to parse"
     else:
         try:
-            answers, invalid = check_answers(scrub({"answers": result.answers}, endpoint.api_key), req["questions"])
+            reply = {"answers": result.answers}
+            if not isinstance(result.answers, dict) and isinstance(result.response, dict):
+                reply["error"] = result.response.get("error")
+            answers, invalid = check_answers(scrub(reply, endpoint.api_key), req["questions"])
         except Exception as err:  # e.g. RecursionError from an absurd reply
             answers, invalid = {}, "could not read the reply (%s)" % type(err).__name__
     meta = dict(result.meta(), source="decision:" + endpoint.config.name)
