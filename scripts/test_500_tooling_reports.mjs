@@ -160,6 +160,10 @@ try {
   const overlap = node("check_driver.mjs", "--agent", agent, "--only", "a,b", "--skip", "b");
   assert.equal(overlap.status, 1);
   assert.match(overlap.stderr, /both selected and skipped: b/);
+  const summaryDir = node("check_driver.mjs", "--agent", agent, "--summary", join(temp, "absent", "s.md"));
+  assert.equal(summaryDir.status, 1);
+  assert.match(summaryDir.stderr, /no such file or directory/);
+  assert.match(node("check_driver.mjs", "--help").stdout, /--summary <file>/);
   const set = node("check_driver.mjs", "--agent", agent, "--set", "nope");
   assert.equal(set.status, 1);
   assert.match(set.stderr, /use challenges, road-tests, all, or compound/);

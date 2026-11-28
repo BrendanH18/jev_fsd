@@ -1,0 +1,54 @@
+# Benchmark, results and CI tooling
+
+The Node runners gained the reports a CI run and a before-and-after comparison need: Markdown run summaries, a field-by-field comparison with the newest committed run (report-only on every benchmark leg), arena checkpoints, resumable selections and baselines, and a replay-readiness check that names the commit and Node release a report or tape replays on. The CI summaries now show each benchmark leg, the hard city slice, the published tapes, the soak's failure reasons and the Node checks missing from the timing table; workflows got bounded artifact retention, serialized scheduled runs, named jobs, lint annotations and full server logs on failure. Offline tools learned to explain several suite reports at once, print repeat spreads as tables and list or filter the published rows, and the docs were corrected where they had drifted from the code. No file under `static/js/` changed, so seeded results, the stub tape and the Jev fixtures are untouched.
+
+1. `bench_node.mjs --summary FILE` appends a Markdown summary of the run (conditions, passes, mean score, suite, failure reasons and a bounded table of failed, errored or drifted routes) through the new shared `scripts/run_summary.mjs`. Validated by: `scripts/test_500_tooling_reports.mjs` and a Boat run against a live server.
+2. `arena_node.mjs --summary FILE` appends the same summary for arena drives, keyed by challenge. Validated by: `scripts/test_500_tooling_reports.mjs` and a Boat run of two challenges.
+3. `arena_node.mjs --start-at ID` resumes a selection at a drive in set order, checked like `--only` and labelled `custom`. Validated by: `scripts/test_500_tooling_reports.mjs` (`--list` selections) and a Boat run.
+4. Each arena drive's progress line now ends with its score, as the benchmark's does. Validated by: Boat run output (`right-on-red PASS … score=49.6`).
+5. `bench_node.mjs` rejects an unknown `--weather`, `--features` or `--track` before it needs a server, and its duplicate `--hour` check is gone. Validated by: `scripts/test_500_tooling_reports.mjs`.
+6. Every seeded benchmark leg writes its route verdicts into the CI run summary (`--summary "$GITHUB_STEP_SUMMARY"` in `bench.yml`). Validated by: `scripts/test_500_tooling_ci.mjs`.
+7. The hard city slice's leg table goes into the run summary through `hard_city_report.mjs --format markdown`. Validated by: `scripts/test_500_tooling_ci.mjs` and `scripts/test_5k_bench_hard_city.mjs`.
+8. The `hard-city` artifact now expires after seven days like the other benchmark artifacts, and every uploaded artifact in every workflow is checked for a bounded retention. Validated by: `scripts/test_500_tooling_ci.mjs`.
+9. The weekly soak and replay-drift workflows run one at a time (a manual run waits for the scheduled one instead of sharing runners) without cancelling a run under way. Validated by: `scripts/test_500_tooling_ci.mjs`.
+10. Every workflow job has a display name (`Build the browser demo`, `Deploy the demo to GitHub Pages`, `List the published tapes`), checked across all workflows. Validated by: `scripts/test_500_tooling_ci.mjs`.
+11. `check_driver.mjs --set compound` checks a local driver on the compound drive. Validated by: `scripts/test_500_tooling_reports.mjs`.
+12. `check_driver.mjs --skip` leaves drives out and refuses an ID that is both selected and skipped. Validated by: `scripts/test_500_tooling_reports.mjs`.
+13. `check_driver.mjs --check-regressions` exits 1 when the driver fails a drive Rules passes, listing those drives in the text report and as `regressions` in the JSON. Validated by: `scripts/test_500_tooling_reports.mjs` (option checks) and `node --check`-clean lint on Boat.
+14. `check_driver.mjs` reports a missing `--agent` module before it contacts the server, after the port check. Validated by: `scripts/test_500_tooling_reports.mjs` and `scripts/test_cli_tooling.mjs`.
+15. `compare_repeats.mjs` takes its audit fields from the feature registry's metrics, so a new feature's counter is compared without editing a list, and it can be imported without running its CLI. Validated by: `scripts/test_500_tooling_reports.mjs` and `scripts/test_5k_submissions_repeats.mjs`.
+16. `build_results.py --list` prints one tab-separated line per generated row (or JSON with `--json`) without writing anything. Validated by: `tests/test_500_tooling_results.py` (results and README bytes unchanged).
+17. `soak_summary.py --json FILE` writes the legs' verdicts, coverage and categories as `jev-soak-summary/1`. Validated by: `tests/test_500_tooling_reports.py`.
+18. The soak workflow keeps that JSON as a `soak-summary` artifact for 90 days, so weekly soaks can be compared. Validated by: `tests/test_500_tooling_reports.py` and `tests/test_soak_summary.py`.
+19. `report_replay_drift.py matrix --markdown` prints the replay jobs as a table of tapes, runners, drive counts, Node versions and published revisions. Validated by: `tests/test_500_tooling_reports.py`.
+20. The replay-drift job opens its summary with that table, or the empty notice when there are no tapes. Validated by: `scripts/test_5k_tooling_ci.mjs`.
+21. `drive_lab_maps.mjs` exports the bundled pack version, checked against `jev/osm/pack.py`, so a pack bump cannot leave the offline loaders reading old packs. Validated by: `tests/test_500_tooling_maps.py`.
+22. `audit_transit_layers.mjs` reads the shared map table and pack version instead of a duplicated Quebec City key and a hard-coded `v6`. Validated by: `tests/test_500_tooling_maps.py` and `scripts/test_5k_transit_layers.mjs`.
+23. The Node check summary lists the slowest checks (`--slowest`, 0 hides them). Validated by: `scripts/test_500_tooling_tools.mjs`.
+24. The Node check summary lists passing checks missing from `scripts/ci_test_times.json` with the measured time to add. Validated by: `scripts/test_500_tooling_tools.mjs`.
+25. The hard city Markdown opens with the failure reasons over its routes and the legs that gave no verdict. Validated by: `scripts/test_500_tooling_tools.mjs` and `scripts/test_5k_bench_hard_city.mjs`.
+26. `canonical_suite.mjs` explains several reports at once, keyed by path, lists an unreadable one with its error and fails `--check` unless all qualify. Validated by: `scripts/test_500_tooling_tools.mjs`.
+27. `parity_js.mjs --help` documents `--match` and every other option. Validated by: `scripts/test_500_tooling_tools.mjs`.
+28. `parity_js.mjs` refuses a `--match` that selects no case instead of comparing nothing. Validated by: `scripts/test_500_tooling_tools.mjs`.
+29. `run_manifest.mjs [--check] REPORT|TAPE` prints a run's provenance and what this checkout must change before it replays exactly (commit, Node release, V8 build, uncommitted changes). Validated by: `scripts/test_500_tooling_tools.mjs` and a Boat run on a fresh report.
+30. `compare_repeats.mjs --markdown` prints each driver's repeat spread, the drives whose verdict changed between repeats and the drives that failed every repeat. Validated by: `scripts/test_500_tooling_tools.mjs`.
+31. `arena_node.mjs --checkpoint FILE` rewrites an explicitly partial report after every drive, naming the next drive to resume from. Validated by: `scripts/test_500_tooling_tools.mjs` and a Boat run (`stopped: "intermediate checkpoint"`).
+32. Ruff and Biome findings annotate the lines they are on in pull requests (`--output-format=github`, `--reporter=github`). Validated by: `scripts/test_500_tooling_ci.mjs` and both commands passing on Boat.
+33. A failed benchmark leg or browser group uploads its whole server log as a seven-day artifact. Validated by: `scripts/test_500_tooling_ci.mjs`.
+34. `bench_node.mjs --baseline newest|FILE` compares every route field by field with the newest committed run under the same conditions, found before driving, and `--check baseline` fails on any difference. Validated by: `scripts/test_500_tooling_tools.mjs` and a Boat run (2 of 2 Kitsilano fog routes identical to the committed v2 run).
+35. Every benchmark CI leg reports, without failing, which routes differ from the newest committed run, and a run with no matching baseline goes on without a comparison unless `--check baseline` asks for one. Validated by: `scripts/test_500_tooling_ci.mjs` and a Boat run on Calgary.
+36. `arena_node.mjs --baseline FILE` compares each drive with a saved report by the same driver and track, and `--check baseline` fails on any difference. Validated by: `scripts/test_500_tooling_tools.mjs` and a Boat run of two open-track challenges.
+37. Run summaries add the open track's flagged choices, the held-out policy and the baseline result. Validated by: `scripts/test_500_tooling_reports.mjs`.
+38. The soak summary counts failure reasons over all legs and per leg, from one shared failing-route function. Validated by: `tests/test_500_tooling_reports.py` and `tests/test_soak_summary.py`.
+39. Each published-tape replay reports its wall time in the summary line and as `seconds` in its JSON verdict. Validated by: `tests/test_500_tooling_reports.py` and `tests/test_replay_drift.py`.
+40. `build_results.py --list` filters by `--driver` and `--suite-version`. Validated by: `tests/test_500_tooling_results.py`.
+41. Dependabot waits seven days after a release before proposing it, in all three ecosystems. Validated by: `scripts/test_500_tooling_ci.mjs`.
+42. The soak's parking and night legs write their own route verdicts into their job summaries. Validated by: `scripts/test_500_tooling_ci.mjs`.
+43. The driving-problem issue template asks for the run's suite version and the replay-readiness output. Validated by: `tests/test_doc_links.py` and review of the template.
+44. The trace-comparison tolerances paragraph moved from the soak section to the trace section of the benchmark reference, where those `bench_trace.mjs` options belong. Validated by: `tests/test_doc_links.py`.
+45. The reference index names `v2` as the active suite instead of only `v1`. Validated by: `tests/test_500_tooling_docs.py`.
+46. A regression check pins the offline loaders' map table to the catalog, each map's cache key and its bundled pack file. Validated by: `tests/test_500_tooling_maps.py`.
+47. A regression check pins the documented hard city table to the slice definition. Validated by: `tests/test_500_tooling_docs.py`.
+48. A regression check requires both runners' `--help` to list every option they accept. Validated by: `scripts/test_500_tooling_reports.mjs`.
+49. The benchmark, agents, development and model-results docs describe the new summaries, baselines, checkpoints, readiness check, listings and filters. Validated by: `tests/test_doc_links.py`.
+50. A regression check pins the bench and arena runners' option errors that need no server (`--list` with an output, `--check baseline` without a baseline, `--baseline` with `--trace`). Validated by: `scripts/test_500_tooling_tools.mjs`.

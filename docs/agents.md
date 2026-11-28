@@ -93,7 +93,9 @@ results, the check shows the latest one.
 Use `--track guarded` or `--track open` to run one track, and `--expect-drives N` to detect a changed
 selection. `--check` exits with status 1 when your driver fails a drive, and `--check-regressions`
 when it fails a drive that Rules passes on the same track; the text report lists those drives and
-the JSON gives them as `regressions` (`map/id` keys). `--json` prints the
+the JSON gives them as `regressions` (`map/id` keys). `--summary FILE` appends a Markdown summary
+per track (your verdicts, failure reasons, Rules' pass count and the regressions), for example to
+`$GITHUB_STEP_SUMMARY` in your own CI. `--json` prints the
 comparison as JSON and `--out comparison.json.gz` saves it to a new gzip file. The open-track
 comparison includes flagged choices, emergency brake interventions and fallbacks where measured.
 

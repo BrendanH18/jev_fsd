@@ -7,7 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { driverScores, driveScores } from "../static/js/bench/scores.js";
 import { driverDisplayName } from "../static/js/lab/results.js";
-import { benchPage, commaList, loopbackPort, wholeNumber } from "./cli_tools.mjs";
+import { benchPage, checkFiles, commaList, loopbackPort, wholeNumber } from "./cli_tools.mjs";
+import { appendSummary, runSummaryMarkdown } from "./run_summary.mjs";
 import { checkedLocalDefinition } from "./local_recording.mjs";
 import { scaffoldDriver } from "./driver_scaffold.mjs";
 import { readArtifactJson, writeNewJson } from "./recording_artifacts.mjs";
@@ -29,6 +30,7 @@ const usage = [
   "  --check-regressions        exit with status 1 if your driver fails a drive Rules passes",
   "  --port <port>              local server port (default: 8331)",
   "  --out <file[.gz]>          write the comparison JSON to a new file",
+  "  --summary <file>           append a Markdown summary per track (for example, GITHUB_STEP_SUMMARY)",
   "  --timeout <ms>             maximum time for each Arena invocation",
   "  --published <file[.gz]>    read a different saved leaderboard",
   "  --expect-drives <N>        require exactly N matches per track or baseline",
@@ -46,6 +48,7 @@ try {
       label: { type: "string" },
       validate: { type: "boolean" },
       out: { type: "string" },
+      summary: { type: "string" },
       published: { type: "string" },
       timeout: { type: "string" },
       "expect-drives": { type: "string" },
@@ -143,6 +146,7 @@ try {
     timeout = wholeNumber("timeout", values.timeout, undefined, { min: 1, max: 2 ** 31 - 1 });
   if (values.out !== undefined && !/\.json(?:\.gz)?$/.test(values.out))
     throw new Error("--out must end in .json or .json.gz.");
+  if (values.summary !== undefined) checkFiles({ agent: values.agent }, { summary: values.summary, out: values.out });
   if (values.published !== undefined && values["no-published"])
     throw new Error("--published cannot be used with --no-published.");
   if (!statSync(values.agent, { throwIfNoEntry: false })?.isFile())
@@ -229,6 +233,21 @@ try {
       ? [...custom.drives].filter(([key, drive]) => !drive.pass && rules.drives.get(key)?.pass).map(([key]) => key)
       : [];
     if (regressions.length) anyRegression = true;
+    if (values.summary)
+      appendSummary(
+        values.summary,
+        runSummaryMarkdown({
+          title: `Driver check: ${custom.summary.brain}`,
+          conditions: [values.set, `${track} track`],
+          results: customList,
+          kind: "drive",
+          idOf: (drive) => drive.challenge,
+          notes: [
+            ...(rules ? [`Rules passed ${rules.summary.passed} of ${rules.summary.drives}`] : []),
+            ...(regressions.length ? [`Rules passes and this driver fails: ${regressions.join(", ")}`] : []),
+          ],
+        }),
+      );
 
     if (machine) {
       jsonTracks[track] = {
