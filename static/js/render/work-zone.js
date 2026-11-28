@@ -35,6 +35,11 @@ const merge = (parts) =>
   );
 export const coneMaterial = snowable(new THREE.MeshStandardMaterial({ color: ORANGE, roughness: 0.6 }), "car");
 export const bandMaterial = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, emissive: 0x30302a, roughness: 0.4 });
+// Retroreflective bands on cones and barrels (work zones, lane and road closures share them) shine
+// back at the headlights after dark, and stay plain white sleeves by day.
+export function syncReflectiveBands(lightsOn) {
+  bandMaterial.emissiveIntensity = 1 + 7 * Math.max(0, Math.min(1, Number(lightsOn) || 0));
+}
 export const postMaterial = new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.6, roughness: 0.4 });
 shareActorResources([coneMaterial, bandMaterial, postMaterial]);
 
@@ -397,7 +402,8 @@ export const view = {
       syncWorkZone(mesh, zone);
       return mesh;
     },
-    sync(world, meshOf, { dt, t, camera }) {
+    sync(world, meshOf, { dt, t, camera, lightsOn }) {
+      syncReflectiveBands(lightsOn);
       for (const z of world.workZones.zones) syncWorkZone(meshOf(z.closure), z, t, camera, dt);
     },
   },

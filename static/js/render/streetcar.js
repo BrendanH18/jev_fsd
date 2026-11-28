@@ -7,7 +7,7 @@ import {
   REFLECT_RED,
   REFLECT_AMBER,
 } from "./actor-details.js";
-import { followAnimation, syncBrakeMaterial, syncHeadMaterial } from "./actor-motion.js";
+import { CABIN_LIGHT, followAnimation, syncBrakeMaterial, syncCabinLights, syncHeadMaterial } from "./actor-motion.js";
 // Streetcars (sim/streetcar.js), their tracks and the trolley wire above them. A Flexity Outlook built
 // from boxes at its simulated size: five sections in TTC red joined by dark bellows, a band of
 // windows over a white stripe, a black-glass cab at the front with the route and destination lit
@@ -45,8 +45,11 @@ const shared = {
   roof: snowable(new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.6, metalness: 0.3 }), "car"),
   black: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.6 }),
   bellows: new THREE.MeshStandardMaterial({ color: 0x232527, roughness: 0.95 }),
+  // (the windows glow warm from the cabin lights after dark: syncCabinLights)
   glass: new THREE.MeshPhysicalMaterial({
     color: 0x111820,
+    emissive: CABIN_LIGHT,
+    emissiveIntensity: 0,
     metalness: 0.2,
     roughness: 0.08,
     clearcoat: 1,
@@ -284,6 +287,7 @@ export function syncStreetcar(mesh, vehicle, dt = 0, _t = 0, lightsOn = 0) {
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
   syncHeadMaterial(u.head, lightsOn);
+  syncCabinLights(shared.glass, lightsOn);
   // the leaves slide out and apart, over about a second
   u.open = followAnimation(u.open, Number(!!vehicle.doors), dt, 3);
   for (const d of u.doors) {

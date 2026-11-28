@@ -79,6 +79,13 @@ export function syncHeadMaterial(material, lightsOn) {
   material.emissiveIntensity = 0.6 + lightsOn * 6;
 }
 
+// Cabin lights: a bus or streetcar in service is lit inside after dark, so its window glass (a
+// material shared by the fleet, `CABIN_LIGHT` emissive) glows warm with the night.
+export const CABIN_LIGHT = 0xffe3b5;
+export function syncCabinLights(glass, lightsOn) {
+  glass.emissiveIntensity = 0.45 * Math.max(0, Math.min(1, Number(lightsOn) || 0));
+}
+
 export function syncAmberLenses(lenses, vehicle, lit) {
   for (const lens of lenses) {
     lens.mesh.material.emissiveIntensity = lit && (vehicle.hazards || vehicle.signal === lens.side) ? 6 : 0;

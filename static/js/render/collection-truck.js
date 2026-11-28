@@ -1,4 +1,7 @@
 import {
+  addBeaconSpill,
+  litLensColor,
+  syncBeaconSpill,
   addActorDetails,
   boxDetail as detail,
   mirroredDetails as sides,
@@ -207,6 +210,12 @@ export function createTruckMesh(vehicle) {
     beacons,
     hazards,
     phase: hash01(vehicle.id, 13) * BEACON_S,
+    spill: addBeaconSpill(
+      g,
+      COLLECTION_TRUCK.length + 4,
+      COLLECTION_TRUCK.width + 5,
+      COLLECTION_TRUCK.length / 2 - COLLECTION_TRUCK.rearOverhang,
+    ),
   };
   g.position.set(vehicle.x, 0, -vehicle.y);
   g.rotation.y = vehicle.psi;
@@ -227,6 +236,7 @@ export function syncTruck(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
     m.material.emissiveIntensity = vehicle.beacons && phase < 0.5 === (i % 2 === 0) ? 7 : 0;
   });
   syncAmberLenses(u.hazards, vehicle, flashPhase(t, HAZARD_S) < 0.5);
+  if (u.spill) syncBeaconSpill(u.spill, litLensColor(t, u.beacons), lightsOn);
 }
 
 export const view = {
