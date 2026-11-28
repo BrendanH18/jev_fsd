@@ -83,13 +83,17 @@ with no model calls from the runner. Use only trusted agent modules because Node
 node --experimental-default-type=module scripts/check_driver.mjs --port 8322 --agent static/js/agents/my-agent.js
 ```
 
-Use `--only right-on-red,flagger` for a subset, or `--set all` to include the two road tests. Each
+Use `--only right-on-red,flagger` for a subset, `--skip` to leave drives out, `--set all` to
+include the two road tests or `--set compound` for the [compound drive](drive-lab.md#compound-drives),
+which has no published model rows. Each
 published verdict matches the track, map pack version and authored drive. The check also matches
 seed, weather and time where the published row provides them. If a driver has multiple matching
 results, the check shows the latest one.
 
 Use `--track guarded` or `--track open` to run one track, and `--expect-drives N` to detect a changed
-selection. `--check` exits with status 1 when your driver fails a drive. `--json` prints the
+selection. `--check` exits with status 1 when your driver fails a drive, and `--check-regressions`
+when it fails a drive that Rules passes on the same track; the text report lists those drives and
+the JSON gives them as `regressions` (`map/id` keys). `--json` prints the
 comparison as JSON and `--out comparison.json.gz` saves it to a new gzip file. The open-track
 comparison includes flagged choices, emergency brake interventions and fallbacks where measured.
 
@@ -145,7 +149,10 @@ uv run scripts/build_results.py
 ```
 
 Review the contents before committing the generated `.json` and `.json.gz` source files and
-the updated leaderboard. Publish only recordings that the submitter has agreed to share. The
+the updated leaderboard. `uv run scripts/build_results.py --list` prints one tab-separated line
+per generated row (driver, suite version, track, suite, map, weather, passes, date and tape) without
+writing anything, and `--list --json` gives the same rows as JSON, so you can confirm the new row
+and where it sorts. Publish only recordings that the submitter has agreed to share. The
 leaderboard marks the submitting handle and links to the report and recording. A full canonical
 suite appears alongside other entries for that suite. Subsets and drives made outside the pinned
 suite appear under **Custom runs**.

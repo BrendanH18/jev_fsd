@@ -107,6 +107,23 @@ def replay_matrix(rows: list[dict], *, driver=None, track=None, suite=None, map_
     return {"include": [job for tape, job in jobs.items() if tape in selected]}
 
 
+def matrix_markdown(data: dict) -> str:
+    """The replay jobs as a Markdown table: tape, runner, drives, Node and published revision."""
+    jobs = data["include"]
+    if not jobs:
+        return "No published replay tapes were found.\n"
+    lines = [
+        f"{len(jobs)} published {'tape' if len(jobs) == 1 else 'tapes'} to replay on main and on the published revision.",
+        "",
+        "| Tape | Runner | Drives | Node | Published revision |",
+        "|---|---|---:|---|---|",
+    ]
+    for job in jobs:
+        tape = re.sub(r"([\\`*_{}\[\]<>#!|])", r"\\\1", job["tape"])
+        lines.append(f"| {tape} | {job['runner']} | {job['count']} | {job['node']} | `{job['tree'][:12]}` |")
+    return "\n".join(lines) + "\n"
+
+
 def replay_status(stdout: str, returncode: int, count: int) -> tuple[str, str]:
     if returncode:
         return "Error", f"Replay runner exited with status {returncode}"
@@ -221,6 +238,7 @@ def main(argv=None) -> int:
     matrix.add_argument("--track", choices=("guarded", "open"), help="select a replay track")
     matrix.add_argument("--suite-version", help="select a numbered, legacy or custom suite")
     matrix.add_argument("--map", dest="map_id", help="select benchmark replays for a map preset")
+    matrix.add_argument("--markdown", action="store_true", help="print the jobs as a Markdown table instead of JSON")
     run = modes.add_parser("run", help="report the result of a tape replay on a checkout")
     run.add_argument("checkout", type=Path)
     run.add_argument("tape", type=Path)
@@ -250,7 +268,10 @@ def main(argv=None) -> int:
             if missing:
                 parser.error(f"no matching replay jobs for: {', '.join(sorted(missing))}")
             data["include"] = [job for job in data["include"] if job["tape"] in requested]
-        print(json.dumps(data, separators=(",", ":")))
+        if args.markdown:
+            sys.stdout.write(matrix_markdown(data))
+        else:
+            print(json.dumps(data, separators=(",", ":")))
         return 0
 
     tape = ROOT / args.tape

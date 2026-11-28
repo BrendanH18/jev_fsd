@@ -34,9 +34,8 @@ jobs:
             echo "matrix=$matrix"
             echo "count=$count"
           } >> "$GITHUB_OUTPUT"
-          if [[ "$count" == 0 ]]; then
-            echo "No published replay tapes were found." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          # (the tapes, their drive counts, Node versions and published revisions, or the empty notice)
+          python3 scripts/report_replay_drift.py matrix --markdown >> "$GITHUB_STEP_SUMMARY"
 
   replay:
     name: ${{ matrix.tape }}

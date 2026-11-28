@@ -33,7 +33,7 @@ How the car, traffic, regional road rules and the decision pipeline work.
 
 ## Benchmarks and development
 
-Measuring drivers on versioned suites (`v1` and `hard-city-v1`), inspecting saved runs offline
+Measuring drivers on versioned suites (`v2`, the active one, `v1` and `hard-city-v1`), inspecting saved runs offline
 (`scripts/inspect_run.py`: 100 core reports, 1,073 cohort profiles, 100 rate profiles and 100
 matched paired-rate comparisons), running CLI tooling (`bench_node.mjs`, `arena_node.mjs`,
 `bench_trace.mjs`, `compare_repeats.mjs`, `check_driver.mjs`, `node_checks.mjs`, `soak.mjs`,

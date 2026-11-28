@@ -442,7 +442,7 @@ def _single_line(text: str) -> str:
     return text.replace("%", "%25").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
 
-def main(root: Path, *, workflow=None) -> int:
+def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
     try:
         found = leg_dirs(root)
     except OSError as err:
@@ -453,7 +453,7 @@ def main(root: Path, *, workflow=None) -> int:
     except (OSError, ValueError) as err:
         expected = []
         print(f"::warning title=City soak::{_single_line(f'could not read the expected legs: {err}')}")
-    rows, warnings = [], []
+    rows, warnings, records = [], [], []
     totals = {"throws": 0, "stuck": 0, "collisions": 0, "audits": 0}
     coverage = Counter()
     for name in expected + sorted(set(found) - set(expected)):
@@ -462,6 +462,7 @@ def main(root: Path, *, workflow=None) -> int:
             detail = f"multiple artifacts claim this leg ({', '.join(p.name for p in candidates)})"
             warnings.append(f"{name}: {detail}")
             rows.append((name, "-", escape(detail)))
+            records.append({"leg": name, "status": "unreadable", "detail": detail})
             coverage["unreadable"] += 1
             continue
         leg = candidates[0] if candidates else None
@@ -470,11 +471,13 @@ def main(root: Path, *, workflow=None) -> int:
             detail = f"multiple report files in one artifact ({', '.join(reports)})"
             warnings.append(f"{name}: {detail}")
             rows.append((name, "-", escape(detail)))
+            records.append({"leg": name, "status": "unreadable", "detail": detail})
             coverage["unreadable"] += 1
             continue
         if not reports:
             coverage["missing"] += 1
             rows.append((name, "-", NO_RESULT))
+            records.append({"leg": name, "status": "missing", "detail": NO_RESULT})
             warnings.append(f"{name}: {NO_RESULT}")
             continue
         result = reports[0]
@@ -487,6 +490,7 @@ def main(root: Path, *, workflow=None) -> int:
         except (OSError, ValueError, EOFError, DeflateError) as err:
             coverage["unreadable"] += 1
             rows.append((name, "-", escape(f"unreadable {result}: {err}")))
+            records.append({"leg": name, "status": "unreadable", "detail": f"unreadable {result}: {err}"})
             warnings.append(f"{name}: unreadable {result}: {err}")
             continue
         for key in totals:
@@ -494,6 +498,9 @@ def main(root: Path, *, workflow=None) -> int:
         coverage["readable"] += 1
         coverage["routes"] += total
         rows.append((name, str(total), "<br>".join(map(escape, failed)) if failed else "passed"))
+        records.append(
+            {"leg": name, "status": "failed" if failed else "passed", "routes": total, "failures": failed, **counts}
+        )
         warnings += [f"{name}: {line}" for line in failed]
 
     out = ["## City soak", ""]
@@ -525,6 +532,18 @@ def main(root: Path, *, workflow=None) -> int:
             warnings.append(f"could not write step summary: {err}")
     else:
         sys.stdout.write(text)
+    if json_path is not None:
+        # (the same verdicts as the table, unescaped, so weekly summaries can be compared over time)
+        report = {
+            "format": "jev-soak-summary/1",
+            "legs": records,
+            "coverage": {key: coverage[key] for key in ("readable", "missing", "unreadable", "routes")},
+            "categories": totals,
+        }
+        try:
+            json_path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        except OSError as err:
+            warnings.append(f"could not write {json_path}: {err}")
     for line in warnings:
         print(f"::warning title=City soak::{_single_line(line)}")
     return 0
@@ -534,8 +553,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path, help="directory of downloaded soak artifacts")
     parser.add_argument("--workflow", type=Path, help="derive expected legs from another workflow file")
+    parser.add_argument("--json", type=Path, help="also write the legs' verdicts as JSON to this file")
     args = parser.parse_args()
     try:
-        main(args.artifacts, workflow=args.workflow)
+        main(args.artifacts, workflow=args.workflow, json_path=args.json)
     except Exception as err:  # report-only: a broken summary must not turn the soak red
         print(f"::warning title=City soak::{_single_line(f'the summary failed: {err!r}')}")
