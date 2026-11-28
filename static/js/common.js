@@ -3,7 +3,31 @@
 // (no page in a Node check that only needs the pure helpers: bench/metrics.js loads the feature registry)
 const TOKEN = globalThis.document?.querySelector('meta[name="jev-csrf"]')?.content || "";
 
-export async function api(path, body, { signal } = {}) {
+// `timeoutMs` (optional) gives up on a request that has not answered in time, with an error that says so;
+// the caller's own `signal` still cancels it silently.
+export async function api(path, body, { signal, timeoutMs = 0 } = {}) {
+  if (!(timeoutMs > 0)) return request(path, body, signal);
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal.reason);
+  if (signal?.aborted) forward();
+  else signal?.addEventListener("abort", forward, { once: true });
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The request timed out.", "TimeoutError")),
+    timeoutMs,
+  );
+  try {
+    return await request(path, body, controller.signal);
+  } catch (error) {
+    if (!signal?.aborted && controller.signal.reason?.name === "TimeoutError")
+      throw new Error("The simulator took too long to answer. Try again.", { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", forward);
+  }
+}
+
+async function request(path, body, signal) {
   if (document.querySelector('meta[name="jev-demo"]')) {
     const { demoApi } = await import("./demo/api.js");
     return demoApi(path, body, { signal });

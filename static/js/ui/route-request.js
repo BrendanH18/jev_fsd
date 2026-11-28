@@ -1,4 +1,7 @@
 // The map, Explore and the Lab share one pending route selection, so only the latest can win.
+// A lookup that has not answered in ROUTE_TIMEOUT_MS fails with a message instead of staying busy.
+export const ROUTE_TIMEOUT_MS = 20000;
+
 export class RouteRequest {
   constructor({ request, payload, install, show, canInstall = () => true }) {
     Object.assign(this, { request, payload, install, show, canInstall });
@@ -39,7 +42,10 @@ export class RouteRequest {
     try {
       if (!route || check) {
         this.show("Finding route…", true);
-        const result = await this.request("/api/route", this.payload(point), { signal: current.signal });
+        const result = await this.request("/api/route", this.payload(point), {
+          signal: current.signal,
+          timeoutMs: ROUTE_TIMEOUT_MS,
+        });
         if (this.pending !== current) return false;
         if (!this.canInstall()) {
           this.cancel();
