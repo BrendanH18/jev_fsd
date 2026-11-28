@@ -66,6 +66,7 @@ const OPTIONS = [
   "limit",
   "checkpoint",
   "summary",
+  "baseline",
   ...SELECTION_OPTIONS,
 ];
 
@@ -88,7 +89,8 @@ const USAGE = [
   "  --only <id,id>            run only selected scenarios",
   "  --port <port>             local server port (default: PORT or 8331)",
   "  --json <path[.gz]>        write full JSON report, compressed with a .gz suffix",
-  "  --check <0|1|replay>      exit 1 on failure or replay drift",
+  "  --check <0|1|replay|baseline>  exit 1 on failure, replay drift, or a difference from --baseline",
+  "  --baseline <path|newest>  compare each route with a saved run under the same conditions",
   "  --record <path[.gz]>      record model answers",
   "  --replay <path[.gz]>      replay from a model recording",
   "  --reserve <usd>           stop recording when remaining budget falls below USD",
@@ -155,7 +157,7 @@ const say = args.quiet ? () => {} : console.log;
 const integer = (name, fallback, min) => wholeNumber(name, args[name], fallback, { min });
 let only, skip, limit, ranges;
 try {
-  checkMode(args.check, ["0", "1", "replay"]);
+  checkMode(args.check, ["0", "1", "replay", "baseline"]);
   only = commaList("only", args.only);
   skip = commaList("skip", args.skip);
   ranges = routeRanges(args);
@@ -188,6 +190,7 @@ try {
       summary: args.summary,
     },
   );
+  if (args.baseline !== undefined && args.baseline !== "newest") checkFiles({ baseline: args.baseline }, {});
   // (checked again once the modules load; an unknown name fails here without needing a server)
   if (args.weather !== undefined && !Object.hasOwn(WEATHER, args.weather))
     fail(`Unknown weather "${args.weather}": use one of ${Object.keys(WEATHER).join(", ")}.`);
@@ -202,6 +205,7 @@ if (
   args.list &&
   (args.record ||
     args.summary ||
+    args.baseline ||
     args.trace ||
     args.json ||
     args.checkpoint ||
@@ -230,6 +234,9 @@ if (audit) {
   audit.checkAuditPath(auditPath, [args.record, args.replay, args.json], fail);
 }
 if (args.check === "replay" && !args.replay) fail("--check replay requires --replay.");
+if (args.check === "baseline" && !args.baseline) fail("--check baseline requires --baseline.");
+if (args.baseline && (args.trace || args.replay))
+  fail("--baseline compares a fresh drive: drop --trace and --replay (a replay checks itself).");
 // A replay takes its driver, map and suite from the recording.
 const SUITE_OPTIONS = [
   "map",
@@ -373,6 +380,18 @@ const config = {
   engine: args.trace && process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`,
 };
 if (args.trace && HELDOUT_SEEDS.includes(config.seed)) fail("--trace cannot use a held-out seed.");
+// (found before driving, so a missing or mismatched baseline costs nothing)
+let baseline = null;
+if (args.baseline) {
+  const { findBaseline, readBaseline, RUNS } = await import("./bench_baseline.mjs");
+  try {
+    baseline = args.baseline === "newest" ? findBaseline(config) : readBaseline(args.baseline, config);
+  } catch (error) {
+    fail(error.message);
+  }
+  if (!baseline) fail(`No complete saved run in ${RUNS} matches these conditions.`);
+  console.error(`baseline: ${baseline.path} (${baseline.run.config.engine ?? "unknown engine"})`);
+}
 const features = config.features || "bare";
 const driver = config.brain;
 if (args.record && !recordingModule.driverKind(driver))
@@ -622,7 +641,7 @@ if (replaying)
       : `replay: all ${results.length} drives played out as recorded`,
   );
 const failed =
-  args.check && args.check !== "0" && args.check !== "replay"
+  args.check && !["0", "replay", "baseline"].includes(args.check)
     ? [...new Set([...results.filter((r) => !r.pass).map((r) => r.id), ...drifted])]
     : [];
 if (failed.length)
@@ -630,6 +649,25 @@ if (failed.length)
     `${failed.length} of ${results.length} routes failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
   );
 const failedReplay = args.check === "replay" && drifted.length > 0;
+let baselineDiffers = false;
+if (baseline) {
+  const { baselineComparison } = await import("./bench_baseline.mjs");
+  const comparison = baselineComparison(baseline, results, {
+    comparable: recordingModule.comparableResult,
+    canonicalJson: recordingModule.canonicalJson,
+  });
+  for (const route of comparison.routes.filter((route) => route.status !== "same")) {
+    console.error(`  baseline ${route.id} ${route.status}`);
+    for (const line of route.differences ?? []) console.error(`    ${line}`);
+  }
+  console.error(
+    `baseline ${comparison.baseline}: ${comparison.same} of ${results.length} routes identical` +
+      `${comparison.changed ? `, ${comparison.changed} changed` : ""}${comparison.new ? `, ${comparison.new} not in the baseline` : ""}` +
+      `${comparison.baseline_engine !== config.engine ? ` (baseline engine ${comparison.baseline_engine}, this run ${config.engine})` : ""}`,
+  );
+  baselineDiffers = comparison.changed + comparison.new > 0;
+}
+const failedBaseline = args.check === "baseline" && baselineDiffers;
 if (args.summary) {
   const { appendSummary, benchConditions, runSummaryMarkdown } = await import("./run_summary.mjs");
   try {
@@ -650,5 +688,5 @@ if (args.summary) {
   }
 }
 process.stdout.write(`${JSON.stringify({ suite_version, config, summary, ...coverage })}\n`, () =>
-  process.exit(failed.length || failedReplay || budgetStop || process.exitCode ? 1 : 0),
+  process.exit(failed.length || failedReplay || failedBaseline || budgetStop || process.exitCode ? 1 : 0),
 );

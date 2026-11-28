@@ -41,4 +41,15 @@ for (const name of ["bench.yml", "demo.yml", "lint.yml", "soak.yml", "codeql.yml
   for (const [, job, body] of jobs.matchAll(/\n {2}([\w-]+):\n((?: {4}.*\n|\n)*)/g))
     assert.match(body, /^ {4}name: /m, `${name}: job ${job} has no name`);
 }
+// The soak's parking and night legs put their own route verdicts in their job summaries.
+assert.match(read("soak.yml"), /--check 1 --json run\.json \\\n\s+--summary "\$GITHUB_STEP_SUMMARY"/);
+// Lint findings annotate the lines they are on.
+const lint = read("lint.yml");
+assert.match(lint, /run: uv run --locked ruff check --output-format=github\n/);
+assert.match(lint, /run: npm run lint -- --reporter=github\n/);
+// A failed benchmark leg or browser group keeps its whole server log.
+assert.match(bench, /name: server-log-\$\{\{ matrix\.hard && 'hard-city' \|\| format\('\{0\}-\{1\}', matrix\.features, matrix\.weather\) \}\}/);
+assert.match(demo, /name: server-log-browser-\$\{\{ strategy\.job-index \}\}/);
+for (const text of [bench, demo])
+  assert.match(text, /if: failure\(\) && hashFiles\('server\.log'\) != ''\n\s+with:\n\s+name: server-log-/);
 console.log("500 tooling CI: ok");

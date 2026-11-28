@@ -95,6 +95,18 @@ reproduce the previous record before running the change. WebKit can expose timin
 On the Mac, keep these trees out of `/tmp`: macOS clears it at restart and deletes files left
 unused for three days, and the server writes each run into the tree's own `data/runs/`.
 
+For the comparison with a committed run, `bench_node.mjs --baseline newest` finds the newest
+complete run in `data/runs/` under the same conditions (driver, map and box, pack version, count,
+seed, traffic, weather, preset and options, and the same JavaScript runtime) before it drives, and
+afterwards lists each route that differs from it field by field (timings, diagnostics and suite
+labels aside) or that it did not drive. `--baseline FILE` names the run instead and refuses one
+made under other conditions. `--check baseline` exits 1 on any difference, whatever the verdicts:
+
+```sh
+node --experimental-default-type=module scripts/bench_node.mjs --features city --weather fog \
+  --baseline newest --check baseline
+```
+
 ## Trace a tuned Rules drive across engines
 
 Run these commands in the same Boat checkout with its loopback server on port 8331. Capture
@@ -327,6 +339,11 @@ emergency brake interventions, fallbacks, model share and recorded cost. The `ru
 has each repeat's decision and flag counts, violation totals and failed drives. The `by_drive`
 section gives the score range and failure reasons for each matched drive.
 
+`--markdown` prints the comparison as tables for a validation record instead: each driver's
+repeats, passes, score, flags per decision, fallbacks and cost as min / mean / max, the drives whose
+verdict changed between repeats, and the drives that failed every repeat. With `--json` the full
+report still goes to the file.
+
 For the first repeated comparison, use `--plan FILE` with the pinned
 [open-track arena plan](../validation/arena-repeat-plan.md). The option checks the named
 suite, track, drivers, repeat counts and declared model settings.
@@ -375,6 +392,9 @@ node --experimental-default-type=module scripts/bench_node.mjs \
 `arena_node.mjs` takes `--start-at ID` the same way: the named drive and every later one in set
 order, before `--only`, `--skip`, the filters and `--limit`, so a stopped run resumes where it
 left off. An unknown ID fails like one in `--only`, and the run is labelled `custom`.
+`--checkpoint FILE` rewrites an explicitly partial per-drive report (`stopped: "intermediate
+checkpoint"`, its `summary.next` naming the drive to resume from) after every finished drive, so
+an interrupted run keeps what it drove even without `--record`.
 
 With `--quiet`, the final JSON summary is the only standard-output line.
 `--progress` sends each drive start to standard error. The full artifact is

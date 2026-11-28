@@ -57,6 +57,7 @@ const OPTIONS = [
   "expect-drives",
   "start-at",
   "summary",
+  "checkpoint",
 ];
 
 const USAGE = [
@@ -88,6 +89,7 @@ const USAGE = [
   "  --progress                  report drive starts to stderr",
   "  --expect-drives <N>         require exactly N selected drives",
   "  --summary <path>             append a Markdown summary of the run (for example, GITHUB_STEP_SUMMARY)",
+  "  --checkpoint <path[.gz]>     save a partial per-drive report after each finished drive",
   "  --details                   include authored conditions in --list output",
   "  --tape-info                 inspect answer counts for a recording without replaying",
   "  --help, -h                   show this help",
@@ -155,6 +157,7 @@ try {
       "browser-replay": args["browser-replay"],
       "comparison-json": args["comparison-json"],
       summary: args.summary,
+      checkpoint: args.checkpoint,
     },
   );
   if (args["start-at"] !== undefined && !args["start-at"].trim()) throw new Error("--start-at needs a drive ID.");
@@ -172,6 +175,7 @@ if (
     args["browser-replay"] ||
     args["comparison-json"] ||
     args.summary ||
+    args.checkpoint ||
     args.reserve ||
     (args.check && args.check !== "0"))
 )
@@ -560,6 +564,35 @@ for (const [index, challenge] of drives.entries()) {
       const text = `${JSON.stringify(capture.finish(challenge, args.replay, recording, r))}\n`;
       writeJsonArtifact(browserOutput, text);
     }
+  }
+  if (args.checkpoint) {
+    // (an explicitly partial report of the drives finished so far, so a stopped run keeps them;
+    // resume with --start-at and the next drive's ID)
+    const done = results.filter((result) => !result.stopped);
+    writeJsonArtifact(
+      args.checkpoint,
+      JSON.stringify(
+        {
+          suite_version: CUSTOM_SUITE,
+          stopped: "intermediate checkpoint",
+          summary: {
+            brain,
+            set,
+            ...(track === "open" ? { track } : {}),
+            drives: results.length,
+            passed: done.filter((result) => result.pass).length,
+            planned: drives.length,
+            next: drives[index + 1]?.id ?? null,
+            engine: `node ${process.version}`,
+          },
+          results: results.map((result) =>
+            Object.fromEntries(SUMMARY.filter((k) => result[k] !== undefined).map((k) => [k, result[k]])),
+          ),
+        },
+        null,
+        1,
+      ),
+    );
   }
   const shares =
     r.model_share !== undefined ? ` model=${r.model_share} local=${r.local_share} fallback=${r.fallback_share}` : "";

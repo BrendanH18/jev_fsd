@@ -2,10 +2,13 @@
 // parity side's case filter, the hard city slice's failure line and the Node check summary.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { baselineComparison, conditionDifferences, findBaseline, readBaseline } from "./bench_baseline.mjs";
+import { repeatMarkdown } from "./compare_repeats.mjs";
+import { canonicalJson, comparableResult } from "../static/js/brain/recording.js";
 import { hardCityMarkdown } from "./hard_city_report.mjs";
 import { replayReadiness } from "./run_manifest.mjs";
 
@@ -155,6 +158,115 @@ try {
   const quietText = readFileSync(quiet, "utf8");
   assert.ok(!quietText.includes("Slowest:"));
   assert.ok(!quietText.includes("Not in the timing table"));
+
+  // The repeat comparison's Markdown names the drives a single run cannot be trusted on.
+  const spread = (min, mean, max) => ({ min, mean, max });
+  const repeats = repeatMarkdown({
+    suite_version: "v2",
+    track: "open",
+    source_commit: commit,
+    engine: "node v22.23.4",
+    drives_per_repeat: 3,
+    scores_version: 1,
+    drivers: [
+      {
+        driver: "jev",
+        repeats: 3,
+        passed: spread(1, 1.667, 2),
+        score: spread(50, 55.5, 61),
+        flags_per_decision: spread(0.01, 0.02, 0.03),
+        fallbacks: spread(0, 0, 0),
+        cost_usd: spread(1, 1.1, 1.2),
+        by_drive: {
+          flagger: { verdicts: { passed: 2, failed: 1 }, failure_reasons: { timeout: 1 } },
+          "on-your-bumper": { verdicts: { passed: 0, failed: 3 }, failure_reasons: { "red light": 3 } },
+          zipper: { verdicts: { passed: 3, failed: 0 }, failure_reasons: {} },
+        },
+      },
+    ],
+  });
+  assert.match(repeats, /^## Repeated runs: suite v2, open track\n/);
+  assert.match(repeats, /\| jev \| 3 \| 1 \/ 1\.7 \/ 2 \| 50\.0 \/ 55\.5 \/ 61\.0 \| 0\.010 \/ 0\.020 \/ 0\.030 \| 0 \| 1\.00 \/ 1\.10 \/ 1\.20 \|/);
+  assert.match(repeats, /### Verdicts that changed between repeats\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| flagger \| 2 of 3 \| timeout \(1\) \|/);
+  assert.match(repeats, /### Failed in every repeat\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| on-your-bumper \| red light \(3\) \|/);
+  assert.ok(!repeats.includes("zipper"));
+  const steady = repeatMarkdown({
+    suite_version: "v2",
+    track: "guarded",
+    source_commit: commit,
+    engine: "node v22.23.4",
+    drives_per_repeat: 1,
+    scores_version: 1,
+    drivers: [
+      {
+        driver: "rules",
+        repeats: 2,
+        passed: spread(1, 1, 1),
+        score: spread(70, 70, 70),
+        flags_per_decision: null,
+        fallbacks: spread(0, 0, 0),
+        cost_usd: spread(0, 0, 0),
+        by_drive: { zipper: { verdicts: { passed: 2, failed: 0 }, failure_reasons: {} } },
+      },
+    ],
+  });
+  assert.match(steady, /\| rules \| 2 \| 1 \| 70 \| — \| 0 \| 0 \|/);
+  assert.match(steady, /None: every drive had the same verdict in every repeat\./);
+  assert.match(steady, /### Failed in every repeat\n\nNone\./);
+  const showPlan = node("compare_repeats.mjs", "--plan", "x.json", "--show-plan", "--markdown");
+  assert.equal(showPlan.status, 1);
+  assert.match(showPlan.stderr, /--show-plan requires only --plan FILE/);
+
+  // An arena checkpoint is a drive output, not a listing.
+  const listCheckpoint = node("arena_node.mjs", "--list", "--checkpoint", join(temp, "partial.json"));
+  assert.equal(listCheckpoint.status, 1);
+  assert.match(listCheckpoint.stderr, /--list only lists drives/);
+
+  // A benchmark baseline is the newest complete saved run under the same conditions.
+  const config = { brain: "rules", count: 2, seed: 1, weather: "dry", map: "k", engine: "node v22.23.5" };
+  assert.deepEqual(conditionDifferences(config, { ...config, engine: "node v22.23.4" }), []);
+  assert.deepEqual(conditionDifferences(config, { ...config, engine: "bun 1.4.5" }), ["engine"]);
+  assert.deepEqual(conditionDifferences(config, { ...config, weather: "fog", park: true }), ["park", "weather"]);
+  const runs = join(temp, "runs");
+  const route = (id, extra = {}) => ({ id, pass: true, time_s: 30, wall_ms: 5, failures: [], ...extra });
+  const save = (name, run) => {
+    writeFileSync(join(runs, name), JSON.stringify(run));
+    return join(runs, name);
+  };
+  mkdirSync(runs);
+  assert.equal(findBaseline(config, { directory: runs }), null);
+  const older = save("20261101-000000-rules.json", { config, results: [route("s1-1"), route("s1-2")] });
+  save("20261102-000000-rules.json", { config: { ...config, weather: "fog" }, results: [route("s1-1")] });
+  save("20261103-000000-rules.json", { config, stopped: "budget", results: [route("s1-1")] });
+  save("20261104-000000-rules.json", { config, results: [] });
+  writeFileSync(join(runs, "20261105-000000-rules.json"), "{");
+  save("notes.json", { config, results: [route("s1-1")] });
+  assert.equal(findBaseline(config, { directory: runs }).path, older);
+  assert.equal(findBaseline(config, { directory: join(temp, "absent") }), null);
+  assert.throws(() => readBaseline(join(runs, "20261102-000000-rules.json"), config), /other conditions \(weather\)/);
+  assert.throws(() => readBaseline(join(runs, "20261103-000000-rules.json"), config), /not a complete saved/);
+  const found = readBaseline(older, config);
+  const comparison = baselineComparison(
+    found,
+    [route("s1-1", { wall_ms: 99, suite_version: "v2" }), route("s1-2", { time_s: 31 }), route("s1-3")],
+    { comparable: comparableResult, canonicalJson },
+  );
+  assert.equal(comparison.baseline, "20261101-000000-rules.json");
+  assert.deepEqual([comparison.same, comparison.changed, comparison.new], [1, 1, 1]);
+  assert.deepEqual(
+    comparison.routes.map((r) => r.status),
+    ["same", "changed", "new"],
+  );
+  assert.match(comparison.routes[1].differences[0], /time_s/);
+  for (const [args, message] of [
+    [["--check", "baseline"], /--check baseline requires --baseline/],
+    [["--baseline", "newest", "--trace", join(temp, "t.json")], /--baseline compares a fresh drive/],
+    [["--list", "--baseline", "newest"], /--list only plans the suite/],
+  ]) {
+    const run = node("bench_node.mjs", ...args);
+    assert.equal(run.status, 1, args.join(" "));
+    assert.match(run.stderr, message);
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
