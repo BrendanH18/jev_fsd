@@ -343,30 +343,30 @@ def _cached_map(key: str, refresh: bool):
     return entry
 
 
-# Every layer beside a pack, in the order the map assembles them (AGENTS.md: load every layer). Each
-# is built by this module's build_<name>, looked up when the map is built.
-MAP_LAYERS = (
-    "transit",
-    "crossings",
-    "zones",
-    "rail",
-    "buslanes",
-    "calming",
-    "scrambles",
-    "restrictions",
-    "contraflow",
-    "driveways",
-    "parks",
-    "bridges",
-)
+def map_layers() -> tuple:
+    """Every layer beside a pack, with its builder, in the order the map assembles them (AGENTS.md:
+    load every layer). Looked up on each call, so a patched builder is the one used."""
+    return (
+        ("transit", build_transit),
+        ("crossings", build_crossings),
+        ("zones", build_zones),
+        ("rail", build_rail),
+        ("buslanes", build_buslanes),
+        ("calming", build_calming),
+        ("scrambles", build_scrambles),
+        ("restrictions", build_restrictions),
+        ("contraflow", build_contraflow),
+        ("driveways", build_driveways),
+        ("parks", build_parks),
+        ("bridges", build_bridges),
+    )
 
 
 def _build_map(bbox: tuple) -> dict:
     error = None
     try:
         pack = dict(build_pack(bbox, MAPS_DIR, log=log))
-        for name in MAP_LAYERS:
-            build_layer = globals()["build_" + name]
+        for name, build_layer in map_layers():
             layer = build_layer(bbox, MAPS_DIR, pack, log=log)
             if layer:
                 pack[name] = layer
@@ -468,7 +468,7 @@ def api_status(_body, query):
             "synthetic": bool(pack.get("synthetic")),
             "error": entry["error"],
             "stats": pack.get("stats", {}),
-            "layers": [name for name in MAP_LAYERS if pack.get(name)],
+            "layers": [name for name, _ in map_layers() if pack.get(name)],
         },
     }
 
