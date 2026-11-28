@@ -12,7 +12,8 @@ import { rng } from "../common.js";
 const SLOT_M = 6.4; // curb length per parked car
 const CORNER_CLEAR_M = 5.0; // no parking this close to the crossing street's curb
 const LINE_CLEAR_M = 6.0; // nor this close before a stop line or yield line
-const CELL = 25;
+export const PARKED_CELL_M = 25; // the spatial grid's cell (inspected by sim/parking-inspection.js)
+const CELL = PARKED_CELL_M;
 const OPEN_DOOR_S = 6;
 const RESERVATION_GAP_M = 0.5;
 const PARKED_REAR_AXLE_OFFSET = CAR.length / 2 - CAR.rearOverhang;
@@ -120,7 +121,7 @@ function parkedCell(car) {
 // The newest arrivals and departures, for code that reads them (driveway reversers clear `removed`
 // when they set up). Nothing has to drain them, so keep only the newest: a long drive must not hold every
 // car that ever parked, nor copy them into each replay checkpoint.
-const CHANGE_LOG = 256;
+export const CHANGE_LOG = 256;
 function noteChange(list, car) {
   list.push(car);
   if (list.length > CHANGE_LOG) list.splice(0, list.length - CHANGE_LOG);
@@ -356,19 +357,21 @@ export class ParkedCars {
   }
 
   // Move parked car `car` (its rear axle) to (x, y), keeping the grid in step (snowbanks push the cars
-  // parked in a narrowing out from the kerb: sim/snowbanks.js).
+  // parked in a narrowing out from the kerb: sim/snowbanks.js). Whether it moved: a car the grid does
+  // not hold where it stands is left where it is.
   move(car, x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("Parked car requires a finite destination");
     const before = parkedCell(car);
-    if (!this.grid.get(before)?.includes(car)) return;
+    if (!this.grid.get(before)?.includes(car)) return false;
     car.x = x;
     car.y = y;
     if (car.door) this.poseDoor(car.door);
     const after = parkedCell(car);
-    if (after === before) return;
+    if (after === before) return true;
     this.removeFromCell(car, before);
     if (!this.grid.has(after)) this.grid.set(after, []);
     this.grid.get(after).push(car);
+    return true;
   }
 
   // Parked cars whose center lies within `r` meters of (x, y).
