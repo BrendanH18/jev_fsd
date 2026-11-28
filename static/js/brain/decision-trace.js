@@ -66,6 +66,46 @@ function scoreStanding(policy, selected) {
   };
 }
 
+const seconds = (ms) => (ms === null ? "an unknown time" : `${(ms / 1000).toFixed(2)} s`);
+const listed = (items) => (items.length ? items.join(", ") : "none");
+
+function explainEntry(entry) {
+  const lines = [
+    `Decision ${entry.sequence} at ${seconds(entry.simMs)}: ${entry.driver} on the ${entry.track} track, decided ${entry.decidedBy}${entry.reason ? ` (${entry.reason})` : ""}.`,
+    `Offered ${entry.offered.length} of ${entry.predictions.length} manoeuvres: ${listed(entry.offered)}. Asked: ${listed(entry.asked)}.`,
+  ];
+  if (entry.requestedId !== null && entry.requestedId !== entry.selectedId)
+    lines.push(`The driver asked for ${entry.requestedId}; ${entry.selectedId ?? "nothing"} was taken instead.`);
+  lines.push(
+    entry.selectedId !== null && entry.executedId !== entry.selectedId
+      ? `Executed ${entry.executedId} (${entry.motion}) in place of the chosen ${entry.selectedId}.`
+      : `Executed ${entry.executedId} (${entry.motion}).`,
+  );
+  const standing = entry.policy?.standing;
+  if (standing)
+    lines.push(
+      standing.runnerUp === null
+        ? `It scored ${standing.score.toFixed(2)}, the only manoeuvre scored.`
+        : standing.tied
+          ? `It scored ${standing.score.toFixed(2)}, tied with ${standing.runnerUp} and taken first in offer order.`
+          : `It scored ${standing.score.toFixed(2)}, ${standing.margin.toFixed(2)} better than ${standing.runnerUp}.`,
+    );
+  // (what the policy itself said about its pick, where it says: brain/rules.js, agents/cautious.js)
+  const said = ["selection", "targetReason", "motionReason"]
+    .map((key) => [key, entry.policy?.[key]])
+    .filter(([, value]) => typeof value === "string" && value);
+  if (said.length) lines.push(`Policy: ${said.map(([key, value]) => `${key} ${value}`).join(", ")}.`);
+  const rejected = new Map();
+  for (const prediction of entry.predictions)
+    if (prediction.rejectedBy) count(rejected, `${prediction.rejectedBy}${prediction.flagged ? " (flagged)" : ""}`);
+  if (rejected.size)
+    lines.push(`Ruled out: ${[...rejected].map(([why, n]) => (n > 1 ? `${why} x${n}` : why)).join(", ")}.`);
+  if (entry.hazards.length) lines.push(`Hazards: ${entry.hazards.join(", ")}.`);
+  if (entry.mustStop) lines.push("It had to stop.");
+  if (entry.partial) lines.push("The model left a question to its default (partial).");
+  return lines.join("\n");
+}
+
 export class DecisionTrace {
   #entries = [];
   #sequence = 0;
@@ -120,14 +160,43 @@ export class DecisionTrace {
     return this.#entries.length ? structuredClone(this.#entries.at(-1)) : null;
   }
 
+  // How many decisions the trace keeps, and how many it holds now.
+  get capacity() {
+    return this.#capacity;
+  }
+  get size() {
+    return this.#entries.length;
+  }
+
   clear() {
     this.#entries.length = 0;
   }
 
-  #matching({ driver, decidedBy, reason, candidate, hazard, rejectedBy, question, motion, sinceMs, untilMs } = {}) {
+  #matching({
+    driver,
+    decidedBy,
+    reason,
+    candidate,
+    hazard,
+    rejectedBy,
+    question,
+    motion,
+    sinceMs,
+    untilMs,
+    executed,
+    partial,
+    track,
+    epoch,
+  } = {}) {
+    if (partial !== undefined && typeof partial !== "boolean")
+      throw new TypeError("Decision trace filter partial must be true or false");
     return this.#entries.filter(
       (entry) =>
         (driver === undefined || entry.driver === driver) &&
+        (executed === undefined || entry.executedId === executed) &&
+        (partial === undefined || entry.partial === partial) &&
+        (track === undefined || entry.track === track) &&
+        (epoch === undefined || entry.epoch === epoch) &&
         (decidedBy === undefined || entry.decidedBy === decidedBy) &&
         (reason === undefined || entry.reason === reason) &&
         (candidate === undefined || entry.predictions.some((prediction) => prediction.id === candidate)) &&
@@ -144,6 +213,48 @@ export class DecisionTrace {
     return structuredClone(this.#matching(filters));
   }
 
+  // Where the executed manoeuvre changed from one matching decision to the next: the moments a drive
+  // switched what it was doing, with who decided and why.
+  switches(filters) {
+    const out = [];
+    let previous = null;
+    for (const entry of this.#matching(filters)) {
+      if (previous && previous.executedId !== entry.executedId)
+        out.push({
+          sequence: entry.sequence,
+          simMs: entry.simMs,
+          from: previous.executedId,
+          to: entry.executedId,
+          motion: entry.motion,
+          decidedBy: entry.decidedBy,
+          reason: entry.reason,
+        });
+      previous = entry;
+    }
+    return out;
+  }
+
+  // One decision in plain words (the latest without a sequence number), or null when the trace no
+  // longer holds it.
+  explain(sequence) {
+    if (sequence !== undefined && !Number.isSafeInteger(sequence))
+      throw new TypeError("Decision trace sequence must be a whole number");
+    const entry =
+      sequence === undefined ? this.#entries.at(-1) : this.#entries.find((item) => item.sequence === sequence);
+    return entry ? explainEntry(entry) : null;
+  }
+
+  // The whole trace as plain data to save or share: no live objects, versioned so a reader can refuse a
+  // format it does not know.
+  export(filters) {
+    return {
+      format: "jev-decision-trace",
+      version: 1,
+      capacity: this.#capacity,
+      entries: this.entries(filters),
+    };
+  }
+
   summarize(filters) {
     const entries = this.#matching(filters);
     const drivers = new Map();
@@ -154,6 +265,8 @@ export class DecisionTrace {
     const rejections = new Map();
     const questionCounts = new Map();
     let partial = 0;
+    let overridden = 0;
+    let substituted = 0;
     let calls = 0;
     let inputTokens = 0;
     let outputTokens = 0;
@@ -168,6 +281,9 @@ export class DecisionTrace {
       for (const prediction of entry.predictions) addCount(rejections, prediction.rejectedBy);
       for (const question of entry.asked) count(questionCounts, question);
       if (entry.partial) partial++;
+      // (the harness ran something other than the policy's pick, or replaced the manoeuvre a driver asked for)
+      if (entry.selectedId !== null && entry.executedId !== entry.selectedId) overridden++;
+      if (entry.requestedId !== null && entry.requestedId !== entry.selectedId) substituted++;
       if (entry.spend.callCounted) {
         calls++;
         if (!entry.spend.costKnown) unknownCosts++;
@@ -186,6 +302,8 @@ export class DecisionTrace {
       rejections: Object.fromEntries(rejections),
       questionCounts: Object.fromEntries(questionCounts),
       partial,
+      overridden,
+      substituted,
       spend: { calls, inputTokens, outputTokens, costUsd, unknownCosts },
     };
   }

@@ -120,14 +120,22 @@ export class Autopilot {
     this.#decisionTrace = null;
   }
 
+  // The capture running now (null when none), to read without starting a new one.
+  get decisionTrace() {
+    return this.#decisionTrace;
+  }
+
   get brain() {
     return this.brains[this.brainName];
   }
+  // Whether it switched: an unknown or unloaded driver leaves the current one driving.
   setBrain(name) {
     if (Object.hasOwn(this.brains, name) && this.brains[name]) {
       this.brainName = name;
       this.bumpEpoch();
+      return true;
     }
+    return false;
   }
   bumpEpoch() {
     this.epoch++;

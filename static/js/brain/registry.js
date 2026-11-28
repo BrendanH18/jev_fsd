@@ -16,8 +16,18 @@ export function registerAgent({
   llm = null,
   decision = null,
 }) {
-  if (typeof id !== "string" || !AGENT_ID.test(id) || typeof create !== "function" || !label || definitions.has(id))
-    throw new Error("Agent needs a unique id, a label and a create() factory.");
+  // (one message names what is wrong; each still starts as before, for code that matches on it)
+  const problem =
+    typeof id !== "string" || !AGENT_ID.test(id)
+      ? `its id ${JSON.stringify(String(id))} is not lowercase letters, digits, - and _ (or decision:/llm: and a name)`
+      : typeof create !== "function"
+        ? "create is not a function"
+        : !label
+          ? "it has no label"
+          : definitions.has(id)
+            ? `${id} is already registered`
+            : null;
+  if (problem) throw new Error(`Agent needs a unique id, a label and a create() factory: ${problem}.`);
   definitions.set(id, { id, label, create, description, builtin, available, note, llm, decision });
 }
 export const agentDefinitions = () => [...definitions.values()];
@@ -30,13 +40,17 @@ export function setAgentAvailability(id, available, note = "") {
     d.available = !!available;
     d.note = note;
   }
+  return !!d;
 }
 export const agentAvailable = (id) => definitions.get(id)?.available === true;
 // Server endpoints can be added, changed or removed while the app runs (the Connect a model dialog).
 // `field` is "llm" or "decision": where the endpoint's public settings live on the definition.
 export function updateAgent(id, { label, description, field = "llm", endpoint }) {
+  if (field !== "llm" && field !== "decision")
+    throw new RangeError(`Agent endpoint field must be "llm" or "decision", not ${JSON.stringify(String(field))}`);
   const d = definitions.get(id);
   if (d) Object.assign(d, { label, description, [field]: endpoint });
+  return !!d;
 }
 export function removeAgent(id) {
   return !definitions.get(id)?.builtin && definitions.delete(id);
