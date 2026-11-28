@@ -7,18 +7,29 @@ function csvCell(value) {
   return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
-function downloadFile(filename, content, type) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const a = h("a", { href: url, download: filename });
+// One download path for every lab export: the link is attached before it is clicked, which some
+// browsers require, and its object URL is released after the download starts.
+export function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: filename, hidden: true });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function downloadCsv(filename, headers, rows) {
+function downloadFile(filename, content, type) {
+  downloadBlob(filename, new Blob([content], { type }));
+}
+
+// The CSV text a download contains (a byte-order mark so spreadsheets read UTF-8, CRLF line ends).
+export function csvText(headers, rows) {
   const lines = [headers.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))];
-  downloadFile(filename, `\uFEFF${lines.join("\r\n")}\r\n`, "text/csv;charset=utf-8");
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+export function downloadCsv(filename, headers, rows) {
+  downloadFile(filename, csvText(headers, rows), "text/csv;charset=utf-8");
 }
 
 export function downloadJson(filename, payload) {
