@@ -38,7 +38,11 @@ def render(audits, references=None, *, machine=False):
         if machine:
             continue
 
-        lines.append(f"{audit.area} {'PASS' if ok else 'FAIL'}")
+        issues = sum(len(item.issues) for item in audit.artifacts) + len(differences)
+        lines.append(
+            f"{audit.area} {'PASS' if ok else 'FAIL'} ({len(audit.artifacts)} file"
+            f"{'' if len(audit.artifacts) == 1 else 's'}, {issues} issue{'' if issues == 1 else 's'})"
+        )
         for label, result in (("", audit), ("reference ", reference)):
             if result is None:
                 continue

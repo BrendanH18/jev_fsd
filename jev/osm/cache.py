@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,7 +68,12 @@ def read_layer(
 def write_bytes(path: Path, data: bytes, *, replace: bool = True) -> None:
     with TemporaryDirectory(prefix=".map-write-", dir=path.parent) as work:
         temporary = Path(work) / path.name
-        temporary.write_bytes(data)
+        with temporary.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            # On disk before it is published: a crash right after the rename must not leave a
+            # truncated pack or layer under its final name.
+            os.fsync(handle.fileno())
         if replace:
             temporary.replace(path)
         else:
