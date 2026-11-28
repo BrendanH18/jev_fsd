@@ -12,13 +12,46 @@ On High and Ultra, a grade pass after tone mapping sets contrast, saturation, a 
 (warm at golden hour, cool at night) and a soft vignette. It also adds a ±½-step dither that removes
 8-bit banding in smooth sky gradients.
 
-The **cinematic** camera cuts automatically between five shots: a roadside camera the car sweeps
-past, a low bumper chase, a slow helicopter orbit, a tracking shot from ahead and a wheel-height
-side profile. **Photo mode** (`O`) pauses the world and hides the HUD. You can frame the car with
+The **chase** camera trails the car along a heading that follows the car's with a short lag, so a
+turn swings the view round behind the car instead of dragging it sideways. It pulls back, rises and
+widens its lens slightly with speed, and aims a little way into the curve the car is driving
+(`static/js/render/chase-camera.js`). With camera motion off it keeps a fixed distance, height and
+lens. After a seek or restart it starts again straight behind the car. The 360° camera glides to
+the distance a wheel or pinch asks for.
+
+The **cinematic** camera cuts automatically between six shots: a roadside camera the car sweeps
+past, a low bumper chase, a slow helicopter orbit, a tracking shot from ahead, a wheel-height
+side profile and a low hero shot from ahead on a long lens. The chase shots follow a reversing car
+from its front, and the low shots keep their height to the vehicle's. **Photo mode** (`O`) pauses the world and hides the HUD. You can frame the car with
 the free, cinematic, chase or hood camera. Sliders set exposure (±2 EV), contrast, saturation,
 vignette and time of day. **Save photo** downloads the rendered frame as a PNG at the canvas
 resolution; the controls are never included. Leaving photo mode restores the previous camera,
 the default look and the previous pause state.
+
+Car bodies are lofted (`static/js/render/car-loft.js`): each of the six styles is a run of rounded
+cross-sections along its side profile, as tall as the profile and as wide as a plan view with rounded
+nose and tail corners, with a crowned hood and flanks that lean in toward the roof. The greenhouse is
+lofted the same way, so the windshield and rear glass curve across the car, and the painted roof is
+a skin a few millimetres over its top. Sedans and coupes have a trunk lid recessed between the rear
+fenders. Every body has door shut lines, dark wheel-arch liners, a rear diffuser (four strakes on the
+coupe), a lower front intake, a high-mounted stop lamp, side repeaters on the mirrors and exhaust
+tips. Trim, pillars and lamps are placed on the lofted surface. Merged car parts are indexed and keep
+named vertex ranges (`geometry.userData.parts`). Distant parked cars use the same loft with coarser
+sections. About a third of parked cars rest with their front wheels turned toward the kerb. The
+driven car's wipers sweep in rain and snow.
+
+Pedestrians wear seeded toques or caps, children have proportionally larger heads, people standing
+still shift their weight, runners lean in with bent elbows, and a person knocked down lies on the
+road surface. Bicycles have turning cranks with pedals, and some carry mudguards and a rack.
+Emergency vehicles, snow plows and collection trucks wash the road with the colour of their lit
+beacons, most visibly at night. Buses and streetcars light their cabins after dark, and the
+reflective bands on cones, barrels and police officers' vests shine at night.
+
+Candidate paths fade toward their ends, the chosen path carries direction chevrons, and the route
+behind the car dims. The destination pin grows with distance so it stays readable. In the
+perception view the visibility footprint follows the car every frame and eases between its
+quarter-second samples, has an outlined edge, and hidden road users are outlined with dashes as
+well as in red.
 
 Parked cars and trees use distance-based detail to reduce distant geometry. Nearby scenery
 retains detailed meshes and shadows, while hysteresis prevents repeated detail switches around
