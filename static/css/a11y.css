@@ -60,3 +60,69 @@
   .paint-option[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   #minimap-cursor { forced-color-adjust: none; }
 }
+
+/* Controls and sound settings (ui/controls-settings.js): driving keys and input options. */
+.controls-settings { display: grid; gap: 8px; }
+.controls-settings summary { cursor: pointer; }
+.controls-settings[open] summary { margin-bottom: 4px; }
+.binding-rows { display: grid; gap: 4px; }
+.binding-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px 76px; gap: 6px; align-items: center; }
+.binding-action { min-width: 0; font-size: 11.5px; }
+.binding-key { min-height: 28px; font-variant-numeric: tabular-nums; text-align: center; }
+.binding-key.empty { color: var(--muted); border-style: dashed; }
+.binding-key[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.binding-footer { display: flex; justify-content: flex-end; }
+.binding-status { min-height: 1.3em; margin: 0; font-size: 11px; }
+.controls-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.controls-grid > label:not(.check) { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.controls-grid > .wide { grid-column: 1 / -1; }
+.controls-grid .range-row { display: flex; gap: 8px; align-items: center; }
+.controls-grid input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+@media (max-width: 520px) { .controls-grid { grid-template-columns: 1fr; } }
+
+/* Photo mode: look presets and composition guides (only the canvas is captured, never these). */
+.photo-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.photo-presets [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.photo-keys { font-size: 10.5px; color: var(--muted); }
+.photo-grid.photo-guide-phi {
+  background:
+    linear-gradient(90deg, transparent calc(38.2% - 1px), #fff7 0 38.2%, transparent 0 calc(61.8% - 1px), #fff7 0 61.8%, transparent 0),
+    linear-gradient(transparent calc(38.2% - 1px), #fff7 0 38.2%, transparent 0 calc(61.8% - 1px), #fff7 0 61.8%, transparent 0);
+}
+.photo-grid.photo-guide-centre {
+  background:
+    linear-gradient(90deg, transparent calc(50% - 0.5px), #fff7 0 calc(50% + 0.5px), transparent 0) center / 48px 48px no-repeat,
+    linear-gradient(transparent calc(50% - 0.5px), #fff7 0 calc(50% + 0.5px), transparent 0) center / 48px 48px no-repeat;
+}
+/* A crop guide shades what the crop would cut: a centred box of the crop's aspect ratio. */
+.photo-grid:is(.photo-guide-square, .photo-guide-portrait) { background: none; display: grid; place-items: center; }
+.photo-grid:is(.photo-guide-square, .photo-guide-portrait)[hidden] { display: none; }
+.photo-grid:is(.photo-guide-square, .photo-guide-portrait)::before {
+  content: ""; block-size: 100%; max-inline-size: 100%; aspect-ratio: 1; outline: 1px solid #fff9; box-shadow: 0 0 0 100vmax #0007;
+}
+.photo-grid.photo-guide-portrait::before { aspect-ratio: 4 / 5; }
+
+/* Touch: every on-screen control at least 44 px square on a touch screen (WCAG 2.5.5). */
+@media (pointer: coarse) {
+  .touch-button { min-height: 44px; }
+  .city-card, .mission-card, .binding-key { min-height: 44px; }
+}
+
+/* Increased contrast: solid touch controls with a strong border, readable over any scene. */
+@media (prefers-contrast: more) {
+  .touch-steer, .touch-pedal, .touch-button { background: var(--panel-solid); border: 2px solid var(--text); }
+  .touch-caption, .touch-steer-knob { color: var(--text); }
+  .binding-key.empty { color: var(--text); }
+}
+
+/* Forced colours: selected cards, pressed presets and the key being rebound keep a system mark. */
+@media (forced-colors: active) {
+  .city-card.selected, .city-card[aria-current] { outline: 3px solid Highlight; outline-offset: -3px; }
+  .photo-presets [aria-pressed="true"], .photo-cameras [aria-pressed="true"], .binding-key[aria-pressed="true"] { border: 2px solid Highlight; }
+  .photo-grid { forced-color-adjust: none; }
+}
+
+/* Reduced motion: the collision flash becomes a brief, faint vignette instead of a red flash. */
+@media (prefers-reduced-motion: reduce) {
+  .flash { background: radial-gradient(circle, transparent 55%, rgba(255, 60, 60, 0.18)); }
+}

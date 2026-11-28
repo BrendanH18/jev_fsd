@@ -1,5 +1,7 @@
-// Keyboard and analog sources share the manual-drive path. The keyboard keeps the user's layout.
-const DRIVE_KEYS = new Set(["w", "a", "s", "d", " ", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
+// Keyboard and analog sources share the manual-drive path. The keyboard keeps the user's layout, and
+// the driving keys can be remapped (ui/key-bindings.js).
+import { DEFAULT_BINDINGS, DRIVE_ACTIONS, validateBindings } from "./key-bindings.js";
+
 const SHORTCUTS = Object.freeze({
   j: "autopilot",
   c: "camera",
@@ -18,10 +20,15 @@ const SHORTCUTS = Object.freeze({
   2: "brain2",
   3: "brain3",
   o: "photo",
+  k: "status",
   "?": "help",
   "/": "help",
   escape: "escape",
 });
+// The one-key shortcuts, which no driving key may take over.
+export const SHORTCUT_KEYS = Object.freeze(Object.keys(SHORTCUTS));
+// With letter and number shortcuts off, single-character keys (other than Space) go to the browser.
+const characterKey = (key) => [...key].length === 1 && key !== " ";
 const EDITOR = "input, textarea, select, [role='textbox'], [role='combobox'], [role='spinbutton']";
 const CONTROL =
   "button, a[href], [role='button'], [role='radio'], [role='switch'], [role='tab'], [role='slider'], summary, [role^='menuitem'], [role='listbox'], [role='tree'], [role='grid'], [data-local-keys], #minimap, #panel-body";
@@ -47,6 +54,7 @@ export class Input {
     this.blocked = false;
     this.windowFocused = true;
     this.samples = null;
+    this.setBindings(DEFAULT_BINDINGS);
     window.addEventListener("keydown", (event) => this.keyDown(event));
     window.addEventListener("keyup", (event) => this.keyUp(event));
     window.addEventListener("blur", () => {
@@ -66,6 +74,21 @@ export class Input {
     document.addEventListener("compositionstart", () => this.clearKeys());
   }
 
+  // Use a new driving-key table (validated: an invalid one leaves the current keys in place). Held
+  // keys are released, since a held key may no longer drive what it did.
+  setBindings(bindings) {
+    const { bindings: valid, errors } = validateBindings(bindings, SHORTCUT_KEYS);
+    if (errors.length && this.bindings) return false;
+    this.bindings = valid;
+    this.driveKeys = new Set(DRIVE_ACTIONS.flatMap((action) => valid[action]));
+    this.clearKeys();
+    return !errors.length;
+  }
+
+  held(action) {
+    return this.bindings[action].some((key) => this.keys.has(key));
+  }
+
   isBlocked() {
     return !this.windowFocused || document.hidden || !!document.querySelector("dialog[open]");
   }
@@ -79,14 +102,14 @@ export class Input {
     const key = event.key.toLowerCase();
     // Shift is part of the layout (for example "?"); browser and OS chords keep their keys.
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (/^[a-z0-9/?]$/.test(key) && this.actions.shortcutsEnabled?.() === false) return;
-    if (DRIVE_KEYS.has(key) && pathMatches(event, CONTROL)) return;
+    if (characterKey(key) && this.actions.shortcutsEnabled?.() === false) return;
+    if (this.driveKeys.has(key) && pathMatches(event, CONTROL)) return;
     if (!["escape", "?", "/"].includes(key) && pathMatches(event, "[data-local-keys]")) return;
     if (this.actions.interceptKey?.(key, event.repeat)) {
       event.preventDefault();
       return;
     }
-    if (DRIVE_KEYS.has(key)) {
+    if (this.driveKeys.has(key)) {
       event.preventDefault();
       const physical = event.code && event.code !== "Unidentified" ? event.code : key;
       // An auto-repeat that survived a blur or a modal is not a fresh request to drive.
@@ -131,6 +154,11 @@ export class Input {
   }
   // Analog sources supply a state and optionally poll once per frame.
   addSource(source) {
+    // (a malformed source would otherwise throw inside every frame's poll, or on release)
+    if (!source || typeof source !== "object") throw new TypeError("An input source must be an object");
+    for (const method of ["poll", "release", "stepped"])
+      if (source[method] != null && typeof source[method] !== "function")
+        throw new TypeError(`An input source's ${method} must be a function`);
     if (!this.sources.includes(source)) this.sources.push(source);
     return source;
   }
@@ -172,19 +200,19 @@ export class Input {
     if (changed && this.samples) this.analog = this.combine(this.samples);
   }
   get throttle() {
-    return Math.max(Number(this.keys.has("w") || this.keys.has("arrowup")), this.analog.throttle);
+    return Math.max(Number(this.held("throttle")), this.analog.throttle);
   }
   get brake() {
-    return Math.max(Number(this.keys.has("s") || this.keys.has("arrowdown")), this.analog.brake);
+    return Math.max(Number(this.held("brake")), this.analog.brake);
   }
   get left() {
-    return Math.max(Number(this.keys.has("a") || this.keys.has("arrowleft")), -this.analog.steer);
+    return Math.max(Number(this.held("left")), -this.analog.steer);
   }
   get right() {
-    return Math.max(Number(this.keys.has("d") || this.keys.has("arrowright")), this.analog.steer);
+    return Math.max(Number(this.held("right")), this.analog.steer);
   }
   get hardBrake() {
-    return this.keys.has(" ") || this.analog.hardBrake;
+    return this.held("hardBrake") || this.analog.hardBrake;
   }
   get anyDriving() {
     return !!(this.throttle || this.brake || this.left || this.right || this.hardBrake);

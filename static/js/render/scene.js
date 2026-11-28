@@ -478,6 +478,7 @@ export class SceneView {
     this.camera.position.copy(this.camPos);
     this.camera.up.copy(up);
     this.camera.lookAt(this.camLook);
+    if (this.photoFov > 0) fov = this.photoFov; // photo mode's field of view (ui/photo-mode.js)
     if (this.camera.fov !== fov) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();

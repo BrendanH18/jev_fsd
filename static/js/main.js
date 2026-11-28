@@ -29,7 +29,9 @@ import { Minimap } from "./render/minimap.js";
 import { Overlays } from "./render/overlays.js";
 import { Hud } from "./ui/hud.js";
 import { Input } from "./ui/input.js";
-import { GamepadInput } from "./ui/gamepad.js";
+import { GamepadInput, connectMessage } from "./ui/gamepad.js";
+import { DriveAssists } from "./ui/drive-assists.js";
+import { navigate as navigateFocus } from "./ui/focus-nav.js";
 import { TouchControls, touchWanted } from "./ui/touch.js";
 import { Panel } from "./ui/panel.js";
 import { Autopilot } from "./brain/brain.js";
@@ -611,6 +613,9 @@ export async function boot() {
       enableOrbit();
       view.orbit.setDistance(view.orbit.distance * scale, world.ego.spec);
     },
+    recenter: () => {
+      if (view.mode === "orbit") view.orbit.reset();
+    },
   });
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const motionPreference = preference("camera-motion", "", undefined, { valid: (v) => ["", "on", "off"].includes(v) });
@@ -663,6 +668,8 @@ export async function boot() {
       if (photo.active) applySky(photoHour, photoWeather, true);
     },
     getWeather: () => world.weather,
+    orbit: (dx, dy) => view.orbit.rotate(dx, dy),
+    zoom: (delta) => view.orbit.zoom(delta, world.ego.spec),
     setWeather: (value) => {
       photoWeather = value;
       if (!photo.active) return;
@@ -714,10 +721,11 @@ export async function boot() {
     shortcutsEnabled: () => shortcutSetting.checked,
     interceptKey: (key, repeat) => {
       if (photo.active) {
-        if ([" ", "h"].includes(key)) {
+        if ([" ", "h", "g"].includes(key)) {
           if (!repeat) photo.handleKey(key);
           return true;
         }
+        if (key.startsWith("arrow") || ["+", "=", "-", "_"].includes(key)) return photo.handleKey(key) || true;
         // Hold back driving and other shortcuts; Tab, Enter and other navigation keys reach the panel.
         const shortcut = /^[a-z0-9/?]$/.test(key) || key.startsWith("arrow");
         return shortcut && !["o", "m", "c"].includes(key);
@@ -730,7 +738,20 @@ export async function boot() {
     camera: switchCamera,
     signalLeft: () => signal("left"),
     signalRight: () => signal("right"),
-    horn: () => audio.horn(),
+    horn: () => {
+      if (audio.enabled) audio.horn();
+      else hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+    },
+    status: () =>
+      assists.speakStatus({
+        speedMps: world.ego.v,
+        limitMps: world._road?.limit,
+        driver: $("#drive-mode")?.textContent,
+        paused: world.paused,
+        navDistance: $("#nav-distance")?.textContent,
+        navText: $("#nav")?.textContent,
+        conditions: conditionsReadout.textContent,
+      }),
     inspector: () => panel.toggle(),
     perception: () => lab.toggleEyes(),
     telemetry: () => lab.toggleTelemetry(),
@@ -766,22 +787,42 @@ export async function boot() {
     input.refreshShortcutHints();
   });
   input.refreshShortcutHints();
+  const assists = new DriveAssists({ input, audio, getTouch: () => touch });
   // A gamepad and, on touch screens, the on-screen controls drive through the same input (ui/gamepad.js,
   // ui/touch.js); they change nothing in the simulation.
-  input.addSource(
+  // While a dialog or photo mode holds the drive, the pad moves through its controls (ui/focus-nav.js).
+  const navigationRoot = () =>
+    photo.active
+      ? photo.panel.hidden
+        ? photo.reveal
+        : photo.panel
+      : [...document.querySelectorAll("dialog[open]")].at(-1);
+  assists.gamepad = input.addSource(
     new GamepadInput({
       actions: input.actions,
       blocked: () => input.isBlocked() || photo.active,
-      onConnect: (pad) =>
-        hud.badge(
-          `GAMEPAD CONNECTED · ${String(pad.id || "pad")
-            .split("(")[0]
-            .trim()
-            .slice(0, 32)} · RT go, LT brake, Y autopilot`,
-          "",
-          3500,
-        ),
-      onDisconnect: () => hud.badge("GAMEPAD DISCONNECTED", "", 1500),
+      navigate: (action) => {
+        if (document.hidden || !input.windowFocused) return;
+        const root = navigationRoot();
+        if (!root) return;
+        if (photo.active && photo.panel.hidden && action !== "back") photo.collapse(false);
+        else navigateFocus(root, action, { onBack: photo.active ? () => photo.exit() : null });
+      },
+      canLook: () => !input.isBlocked() && !lab?.reviewing,
+      look: (dx, dy) => {
+        if (!photo.active) enableOrbit();
+        else if (view.mode !== "orbit") photo.setCamera("orbit");
+        view.orbit.rotate(dx, dy);
+      },
+      onConnect: (pad, { switched } = {}) =>
+        hud.badge(switched ? connectMessage(pad).replace("CONNECTED", "SWITCHED") : connectMessage(pad), "", 3500),
+      onDisconnect: (_id, { driving } = {}) => {
+        // A pad lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
+        if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
+          togglePause();
+          hud.badge("GAMEPAD DISCONNECTED · PAUSED", "alert", 3000);
+        } else hud.badge("GAMEPAD DISCONNECTED", "", 1500);
+      },
     }),
   );
   let touch = null;
@@ -808,7 +849,7 @@ export async function boot() {
   const showTouch = () => {
     const on = touchSetting.value === "auto" ? touchWanted("", coarsePointer?.matches) : touchSetting.value === "show";
     if (on && !touch) {
-      touch = input.addSource(new TouchControls({ actions: input.actions }));
+      touch = input.addSource(new TouchControls({ actions: input.actions, range: assists.touchRange() }));
       input.refreshShortcutHints(touch.el);
     }
     if (touch) {
@@ -1271,6 +1312,7 @@ export async function boot() {
     perception,
     photo,
     input,
+    assists,
     get touch() {
       return touch;
     },
@@ -1380,6 +1422,7 @@ export async function boot() {
           arrivalPending = false;
           finishDrive("arrived");
         }
+        assists.events(world.events);
         for (const ev of world.events) {
           recorder.mark(world.t, ev.type);
           if (ev.type === "collision") {
@@ -1535,6 +1578,12 @@ export async function boot() {
     if (!graphicsLost) view.render(dt, photo.active);
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
     audio.update(world.ego, world.weather, world.paused, view.mode === "hood");
+    assists.frame({
+      speed: world.ego.v,
+      limit: world._road?.limit,
+      manual: !autopilot.enabled && !lab.reviewing,
+      paused: world.paused || photo.active,
+    });
     const blink = world.ego.signal && world.t % 0.8 < 0.45;
     if (blink && !indicatorLit && !world.paused) audio.tick();
     indicatorLit = blink;
