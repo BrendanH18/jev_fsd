@@ -230,6 +230,15 @@ CHECKS = """async () => {
 }"""
 
 
+FORCED = """() => {
+  const photo = window.__jev.photo, preset = photo.panel.querySelector('[data-photo-preset="vivid"]');
+  preset.setAttribute('aria-pressed', 'true');
+  const width = getComputedStyle(preset).borderTopWidth;
+  photo.showPreset();
+  return [{ name: 'Forced colours keep a pressed photo preset marked', ok: width === '2px', detail: width }];
+}"""
+
+
 def report(label, results):
     failed = [r for r in results if not r.get("ok")]
     for r in failed:
@@ -304,6 +313,8 @@ def main():
             page.emulate_media(reduced_motion="reduce")
             page.evaluate("localStorage.clear()")
             ok &= report("input and accessibility (500/07)", page.evaluate(CHECKS))
+            page.emulate_media(forced_colors="active")
+            ok &= report("forced colours (500/07)", page.evaluate(FORCED))
             page.close()
         if args.shots:
             shots(browser, args.url, args.shots, errors)

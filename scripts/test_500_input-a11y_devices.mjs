@@ -22,7 +22,7 @@ const {
 } = await import("../static/js/ui/gamepad.js");
 const { followAnchor, keySteer, steerFromDrag, STEER_RANGES } = await import("../static/js/ui/touch.js");
 const { TapTracker } = await import("../static/js/ui/orbit-controls.js");
-const { stepIndex } = await import("../static/js/ui/focus-nav.js");
+const { activate, adjust, stepIndex } = await import("../static/js/ui/focus-nav.js");
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
 const button = (value = 0) => ({ value, pressed: value >= 0.5 });
@@ -284,5 +284,57 @@ assert.equal(stepIndex(-1, -1, 4), 3);
 assert.equal(stepIndex(3, 1, 4), 0);
 assert.equal(stepIndex(0, -1, 4), 3);
 assert.equal(stepIndex(0, 1, 0), -1);
+
+// Left and right change a focused list or slider by one step, firing input and change.
+{
+  const fired = [];
+  // (descriptors, not Object.assign, so a getter such as a slider's value stays live)
+  const control = (props) =>
+    Object.defineProperties(
+      {
+        dispatchEvent(ev) {
+          fired.push(ev.type);
+          return true;
+        },
+      },
+      Object.getOwnPropertyDescriptors(props),
+    );
+  const select = control({
+    tagName: "SELECT",
+    multiple: false,
+    options: [{}, { disabled: true }, {}],
+    selectedIndex: 0,
+  });
+  assert.equal(adjust(select, 1), true);
+  assert.equal(select.selectedIndex, 2, "a disabled option is skipped");
+  assert.equal(adjust(select, 1), true);
+  assert.equal(select.selectedIndex, 2, "the last option stays put");
+  assert.equal(fired.join(), "input,change");
+  let value = 5;
+  const range = control({
+    tagName: "INPUT",
+    type: "range",
+    get value() {
+      return String(value);
+    },
+    stepUp() {
+      value = Math.min(10, value + 1);
+    },
+    stepDown() {
+      value = Math.max(0, value - 1);
+    },
+  });
+  fired.length = 0;
+  assert.equal(adjust(range, -1), true);
+  assert.equal(value, 4);
+  value = 10;
+  adjust(range, 1);
+  assert.equal(fired.join(), "input,change", "no events when the value cannot move");
+  assert.equal(adjust(control({ tagName: "BUTTON" }), 1), false, "a button has no value: focus moves instead");
+  let clicks = 0;
+  assert.equal(activate(control({ tagName: "BUTTON", click: () => clicks++ })), true);
+  assert.equal(activate(control({ tagName: "INPUT", type: "range", click: () => clicks++ })), false);
+  assert.equal(clicks, 1, "A presses buttons, not sliders");
+}
 
 console.log("Gamepad response, handover, rumble, navigation and look, touch slide and keys, and double taps passed.");

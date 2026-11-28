@@ -102,10 +102,13 @@
 }
 .photo-grid.photo-guide-portrait::before { aspect-ratio: 4 / 5; }
 
-/* Touch: every on-screen control at least 44 px square on a touch screen (WCAG 2.5.5). */
+/* Touch: on-screen controls at least 44 px tall on a touch screen (WCAG 2.5.5). The touch buttons
+   grow only where they sit in one row: on phones their two rows would push the pedals off screen. */
 @media (pointer: coarse) {
-  .touch-button { min-height: 44px; }
   .city-card, .mission-card, .binding-key { min-height: 44px; }
+}
+@media (pointer: coarse) and (min-width: 761px) and (min-height: 461px) {
+  .touch-button { min-height: 44px; }
 }
 
 /* Increased contrast: solid touch controls with a strong border, readable over any scene. */
