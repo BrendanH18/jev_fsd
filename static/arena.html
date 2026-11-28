@@ -21,7 +21,7 @@
       <label title="Guarded: the safety filter removes every manoeuvre that fails a road-rule check. Open: it flags them instead, and the driver's own judgment decides">Track <select id="arena-track" aria-describedby="arena-track-help"><option value="guarded">Guarded · the filter removes rule breaks</option><option value="open">Open · the filter flags them, the driver decides</option></select></label>
       <label><input type="checkbox" id="arena-road-tests" aria-describedby="arena-road-tests-help"> Include road tests (longer drives)</label>
       <label>Challenge subset <select id="arena-subset" aria-controls="arena-custom-wrap"><option value="">All challenges</option><option value="road-tests">Road tests only</option><option value="custom">Choose individual drives</option></select></label>
-      <label id="arena-custom-wrap" hidden>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help"></select></label>
+      <div id="arena-custom-wrap" class="arena-custom" hidden><label>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help arena-custom-count"></select></label><button id="arena-custom-all" class="toggle" type="button">Select all</button><button id="arena-custom-none" class="toggle" type="button">Clear selection</button><span id="arena-custom-count" role="status"></span></div>
       <button id="arena-run" class="toggle on" aria-controls="arena-progress arena-results-section">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
       <p id="arena-status" role="status">Loading the arena…</p>
       <progress id="arena-progress" aria-label="Evaluation progress" hidden aria-describedby="arena-status"></progress>
@@ -73,5 +73,5 @@
   <span id="arena-delete-help" hidden>Deletes the selected saved evaluation from this browser.</span>
   <span id="arena-baseline-help" hidden>Compares drives with matching challenge conditions from a saved evaluation.</span>
   <span id="arena-baseline-agent-help" hidden>Choose a driver from the saved baseline above.</span>
-  <span id="arena-csv-help" hidden>Exports the matching rows from the table.</span>
+  <span id="arena-csv-help" hidden>Exports the matching rows from the table, with each attempt's agent, challenge, map, seed and conditions.</span>
 </body></html>
