@@ -27,13 +27,26 @@ See [the scoring formula, thresholds and report behaviour](../drive-experience.m
 
 ## Driving HUD
 
-The redesigned HUD groups route guidance, driving instruments and pilot feedback:
+The default HUD keeps the road in view: a compact trip card, the minimap and a bottom instrument
+cluster. At 1440 × 900 the visible panels cover less than a quarter of the viewport, which the
+browser pages check measures (`HUD_ROAD_SHARE` in `scripts/test_browser_pages.py`).
 
 | Area | What it shows |
 |---|---|
-| Left column | City and current street, next turn and distance, Rules / Decision ▾ / LLM ▾ buttons, autopilot switch, Settings and live drive coach |
-| Instrument cluster | Speed in km/h, mapped speed limit, indicators and manual, pilot or paused mode |
-| Right column | Minimap, latest pilot decision, candidate probabilities, latency, tokens, cost, fallbacks and incident counts |
+| Trip card (left) | City and current street, next turn and distance, Rules / Decision ▾ / LLM ▾ buttons, autopilot switch, a toolbar (**Settings**, **View**, **Sound**, **Insights**, **?**), 360° view, Photo mode and Pause. **More** unfolds the world conditions and the drive lab's shortcuts (Drive lab, Challenges, AI eyes, Telemetry) and is remembered |
+| Instrument cluster (bottom) | Speed in km/h, mapped speed limit, indicators, manual, pilot or paused mode, how far over the limit when speeding, and a hairline of route progress |
+| Minimap (right) | The heading-up street map; **Full map** opens the north-up destination picker |
+| Insights drawer (right, under the minimap) | Collapsed, one line of incidents and the drive score, with **Finish** while a drive runs. Open, four tabs: **Pilot** (the latest decision, candidate probabilities, latency, tokens, cost and fallbacks), **Incidents**, **Coach** (the live drive coach) and **AI eyes** |
+
+`T` and the drive lab's **Telemetry** open the drawer on the Pilot tab; turning AI eyes on (`V`)
+opens it on the AI eyes tab. The drawer and its tab are remembered for the next visit.
+
+The HUD's regions dock by state rather than by measuring each other: one small store
+(`static/js/ui/hud-layout.js`) records which regions are open and writes them on `#hud` as
+`data-settings`, `data-insights`, `data-replay`, `data-touch`, `data-map` and `data-trip`, which
+`app.css` lays out. The drive lab's replay deck docks under the instrument cluster in the bottom
+region. Colours, radii, shadows and stacking come from one token layer at the top of `app.css`,
+which `lab.css` uses too (`scripts/test_500_hud_tokens.mjs` checks it).
 
 The trip card gives turn-by-turn guidance during both manual and autopilot driving. Speed and
 limit highlights use the same 5 km/h speeding grace as the drive coach.
@@ -45,13 +58,17 @@ have an amber label and no model probabilities. Locally resolved choices may als
 probabilities. Turning autopilot off clears the latest latency and token fields; cost and p50
 remain session statistics.
 
-At widths of 900 px or less, the decision and incident cards are hidden and **Inspect JSON**
-is available under **Settings**. Short screens hide category bars and secondary telemetry;
-the HUD columns scroll to keep settings and drive actions reachable. At very narrow widths,
-the minimap and compact instruments sit below the left column. On coarse-pointer (touch) screens
-— or on a desktop with `?touch=1` (`?touch=0` hides them) — on-screen touch driving controls
-appear along the bottom strip with the replay deck and HUD above them, and hide in photo mode.
-HUD animations and transitions respect the system's reduced-motion preference.
+Below 1080 px the cluster stays at the bottom in a compact form and Settings opens as a centred
+sheet. Below 760 px an open insights drawer becomes a sheet along the bottom and notices join the
+bottom dock above the cluster. At very narrow widths the minimap sits at the bottom right beside
+the compact instruments, standing on the replay deck when one shows. On coarse-pointer (touch)
+screens — or on a desktop with `?touch=1` (`?touch=0` hides them) — on-screen touch driving
+controls appear along the bottom strip with the HUD above them, and hide in photo mode. HUD
+animations and transitions respect the system's reduced-motion preference.
+
+The minimap draws at the screen's pixel ratio. While it has focus, `+` and `−` (or the mouse
+wheel) step its heading-up view between about 90, 175 and 350 metres across; a scale bar shows
+the distance and the choice is remembered.
 
 ## Controls and driving feel
 
@@ -78,14 +95,14 @@ for full control tables and validation notes.
 | Shift + arrow keys (view focused) | Rotate the 360° view without steering |
 | **Recenter** | Return the 360° camera behind the car |
 | `R` / `P` | Reset to the lane / pause or resume replay |
-| `I` / `V` / `T` | Toggle the decision inspector, AI Eyes, or telemetry |
+| `I` / `V` / `T` | Toggle the decision inspector, AI Eyes, or the insights drawer |
 | `M` / `X` / `L` | Toggle sound, open Explorer, or open Drive Lab |
 | `?` or `/` | Toggle keyboard shortcuts |
-| `Escape` | Leave photo mode, or close keyboard shortcuts or the decision inspector |
+| `Escape` | Leave photo mode, or close keyboard shortcuts, the decision inspector, Settings or the insights drawer |
 | **Explore cities** / **Explore drives** | Pick a city or suggested route |
 | **Finish & review** / **History** | Review the current drive / saved drives |
-| **Inspect JSON** | Open the decision inspector; on narrow screens, find it under **Settings** |
-| **Settings** | Environment (weather, time, graphics, daylight clock, traffic cars, world seed), garage (6 vehicles, 6 paint colours), wipers, camera motion, **Start new world**, and Driving agents (**Active agent**, **Connect a model**, **Local agent module**) |
+| **Inspect JSON** | Open the decision inspector, from the Pilot tab or the Settings header |
+| **Settings** | A tabbed sheet beside the trip card: **World** (weather, time, graphics, daylight clock, traffic cars, world seed), **Garage** (6 vehicles, 6 paint colours), **Controls** (volume, dead zone, shortcuts, touch, wipers, camera motion, **Reset HUD layout**), **Agents** (**Active agent**, **Connect a model**, **Local agent module**) and **Features** (free-drive switches), with **Start new world** in its footer |
 | **Sound** | Toggle procedural driving audio |
 
 **Touch controls** (`?touch=1` to show on desktop, `?touch=0` to hide): a slide-to-steer pad on
@@ -106,10 +123,16 @@ autopilot, `LB` / `RB` toggle indicators, `View` resets to the lane, and `Menu` 
 - **Environment:** weather (`Dry`, `Rain`, `Fog`, `Snow`), time of day (`Dawn` through `Night`),
   graphics quality (`Low`, `High`, `Ultra`), daylight clock (`Fixed time`, `Real time`,
   `1 min / second`), traffic car density (`0`, `16`, `40`, `80`), world seed and a **Random** seed button.
-- **Your garage & view options:** six vehicles (City hatch, Touring sedan, Sport coupe, Estate
-  wagon, Trail SUV, Utility pickup) and six paint colours, **Wipers**, **Camera motion**, narrow-screen
-  **Inspect JSON**, and **Start new world** (applies vehicle, paint, traffic density and seed while
-  keeping cyclists and pedestrians active).
+- **Your garage:** six vehicles (City hatch, Touring sedan, Sport coupe, Estate wagon, Trail SUV,
+  Utility pickup) and six paint colours. Both apply to the car you are driving without a reload:
+  paint at once; a vehicle once the car stands still, in a free drive (a challenge or a watched
+  benchmark keeps its car). A drive in progress is saved as "vehicle changed" first, since its
+  score belongs to one car, and the replay recording restarts. The choice is kept in the URL.
+- **Start new world** applies traffic density and the world seed while keeping cyclists and
+  pedestrians active; it lights up and names the change once either differs from the running world.
+- **Controls:** **Wipers**, **Camera motion** and **Reset HUD layout**, which folds the trip card,
+  closes the insights drawer and returns the Settings tab, the inspector tab and the minimap zoom
+  to their first views.
 - **Driving agents:** **Active agent** picker, **Connect a model** (on the local server) and
   **Local agent module** loader for custom JavaScript drivers.
 - **Free-drive feature switches** let you choose features and apply them to a fresh world. Free drives

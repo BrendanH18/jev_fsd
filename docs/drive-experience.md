@@ -14,12 +14,14 @@ report, including the event timeline and scoring-model version.
 
 ## HUD and controls
 
-The left column contains the trip card, the Rules / Decision ▾ / LLM ▾ buttons, autopilot switch and drive coach.
+The trip card on the left holds the guidance, the Rules / Decision ▾ / LLM ▾ buttons and the autopilot switch;
+**More** unfolds the world conditions and the drive lab's shortcuts.
 The trip card gives distances and turn directions while driving manually as well as under
 an autopilot. The centre cluster shows speed in km/h, the mapped maximum and the driving mode.
 Speeding highlights the speed and limit using the same 5 km/h grace as scoring.
 
-The right column shows the minimap, latest autopilot decision and cumulative incident counts.
+The right column shows the minimap and, under it, the insights drawer: collapsed to one line of
+incidents and score, or open on its Pilot, Incidents, Coach and AI eyes tabs (`T` opens the Pilot tab).
 Decision labels convert candidate speeds from m/s to km/h. Up to five probability rows are
 shown, keeping the executed candidate visible when it has a probability. Rules probabilities
 are deterministic choices, not model confidence. A green label (`jev`, `decision:<name>` or
@@ -28,8 +30,10 @@ model vectors do not invent probabilities or claim that only one option passed s
 Turning autopilot off clears the current decision's latency and token fields; cost and p50
 remain cumulative/session statistics.
 
-**Settings** contains weather, time, quality, wipers and camera motion. **?** or `/` toggles
-keyboard help; `Escape` closes help and the JSON inspector. `1` selects the decision model, `2`
+**Settings** is a tabbed sheet: World (weather, time, quality, clock, traffic, seed), Garage, Controls
+(sound, gamepad, shortcuts, touch, wipers, camera motion), Agents and Features. The garage repaints or
+swaps the car in place without a reload. **?** or `/` toggles keyboard help; `Escape` closes help,
+the JSON inspector, Settings and then the insights drawer. `1` selects the decision model, `2`
 Rules and `3` the LLM.
 The brain buttons also support arrow keys, Home and End, with one tab stop in the radio group.
 **Letter and number shortcuts** can be switched off in Settings. Arrow-key driving and focused
@@ -43,10 +47,9 @@ when routing is in progress and explains when a destination is unreachable.
 Space and arrows retain their normal behaviour while a button is focused. Browser shortcuts
 with Ctrl, Cmd or Alt do not trigger driving actions.
 
-Below 900 px wide, the decision and incident cards are hidden and **Inspect JSON** moves into
-Settings. Short screens hide category bars and secondary telemetry. HUD columns scroll when
-necessary so settings and drive actions remain reachable. At very narrow widths the minimap
-and compact instruments sit below the scrollable left column. On touch screens the on-screen
+**Inspect JSON** is in the Settings header at every width. HUD columns scroll when necessary so
+settings and drive actions remain reachable. At very narrow widths the minimap and compact
+instruments sit below the scrollable trip card, and an open insights drawer becomes a bottom sheet. On touch screens the on-screen
 driving controls below take the bottom strip and the HUD stands above them. HUD transitions respect
 the system's reduced-motion preference.
 
