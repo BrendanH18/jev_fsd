@@ -49,6 +49,9 @@ server uses the extensionless paths `/bench`, `/arena` and `/results`.
 - **Watch a published model.** On `results.html#replay-heading`, select a drive in **Replay a published drive**
   and use its timeline. The four choices include two driver runs of Ottawa's Flagger scenario.
   The page downloads the selected replay's frames separately. Playing them uses zero model calls.
+  An open-track cell of a model with a gallery drive has **Watch the replay**, which loads it in
+  the player. **Loop** repeats a short manoeuvre, comma and full stop step between decisions, and
+  **Copy link to this moment** keeps a playback speed other than 1× in its `speed` parameter.
 - **Run Rules or the cautious starter.** In `arena.html`, choose a free driver and a set of
   authored drives. In `bench.html`, choose a neighbourhood, seed and preset to sample routes.
   Turn off **Save run** for an exploratory benchmark you do not need in the history.
