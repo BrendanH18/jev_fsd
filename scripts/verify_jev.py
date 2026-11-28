@@ -4,14 +4,17 @@
     uv run scripts/verify_jev.py                      # committed realism cases + saved snapshots
     uv run scripts/verify_jev.py --offline             # request/expectation validation, no model calls
     uv run scripts/verify_jev.py data/snapshots/red_light.json
+    uv run scripts/verify_jev.py --offline data/snapshots/        # every snapshot in a directory
 
 Each snapshot is {name, state, questions, expect?}. `expect` may contain:
     {"motion": "stop", "motion_min_p": 0.7, "vector_in": ["keep_lane_hold", "keep_lane_limit"], "vector_not_in": [...]}
 Needs TYPESAFE_API_KEY in .env or the environment. Prints choices, top probabilities, latency, tokens, cost.
+Every snapshot is checked offline first; a live run makes no paid call while any of them is invalid.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -20,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jev.client import JevClient, JevError, ranked  # noqa: E402
 from jev.config import SNAPSHOTS_DIR  # noqa: E402
-from jev.decide import validate_request, InvalidRequest  # noqa: E402
+from jev.decide import validate_expect, validate_request, InvalidRequest  # noqa: E402
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "static/tests/fixtures/jev"
 
@@ -51,34 +54,88 @@ def check(expect: dict, answers: dict) -> list:
     return problems
 
 
+def _unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate field %r" % key[:40])
+        obj[key] = value
+    return obj
+
+
+def load_snapshot(path: Path) -> dict:
+    """A snapshot file as UTF-8 JSON without repeated fields: a repeated field would silently keep one copy."""
+    snap = json.loads(path.read_bytes().decode("utf-8-sig"), object_pairs_hook=_unique_object)
+    if not isinstance(snap, dict):
+        raise ValueError("a snapshot must be a JSON object")
+    return snap
+
+
+def validate_snapshot(snap: dict) -> None:
+    """The offline checks: a valid decision request whose expectations name options it asks."""
+    validate_request(snap)
+    expect, questions = validate_expect(snap.get("expect")), snap["questions"]
+    if "motion" in expect and expect["motion"] not in questions.get("motion", {}).get("criteria", {}):
+        raise ValueError("expected motion is not an asked option")
+    if expect.get("motion_absent") and "motion" in questions:
+        raise ValueError("motion should have been resolved locally")
+    options = questions.get("vector", {}).get("criteria", {})
+    if "vector_in" in expect and not set(expect["vector_in"]) & set(options):
+        raise ValueError("no expected vector is an asked option")
+
+
+def snapshot_paths(arguments: list) -> list:
+    """The named files, with a directory standing for the JSON files directly inside it."""
+    if not arguments:
+        return sorted(FIXTURES_DIR.glob("*.json")) + sorted(SNAPSHOTS_DIR.glob("*.json"))
+    paths = []
+    for argument in arguments:
+        path = Path(argument)
+        paths.extend(sorted(path.glob("*.json")) if path.is_dir() else [path])
+    return paths
+
+
+def preflight(paths: list) -> tuple:
+    """({path: snapshot} for the valid ones, number invalid), printing a line for each invalid file."""
+    valid, failures = {}, 0
+    for path in paths:
+        try:
+            snap = load_snapshot(path)
+            validate_snapshot(snap)
+        except (InvalidRequest, ValueError, OSError, RecursionError) as err:
+            print("%-28s INVALID %s" % (path.name, err))
+            failures += 1
+        else:
+            valid[path] = snap
+    return valid, failures
+
+
 def main(argv: list) -> int:
-    offline = "--offline" in argv[1:]
-    paths = [Path(p) for p in argv[1:] if p != "--offline"] or sorted(FIXTURES_DIR.glob("*.json")) + sorted(
-        SNAPSHOTS_DIR.glob("*.json")
+    parser = argparse.ArgumentParser(
+        prog=Path(argv[0]).name if argv else "verify_jev.py",
+        description="Send saved decision snapshots to the live model and check their expectations.",
+        allow_abbrev=False,
     )
+    parser.add_argument("--offline", action="store_true", help="validate requests and expectations, no model calls")
+    parser.add_argument("snapshots", nargs="*", metavar="SNAPSHOT", help="snapshot files or directories")
+    args = parser.parse_args(argv[1:])
+    offline = args.offline
+    paths = snapshot_paths(args.snapshots)
     if not paths:
         print("No snapshots. Save some from the app's JSON panel first.")
         return 1
+    snapshots, invalid = preflight(paths)
     if offline:
-        failures = 0
-        for path in paths:
-            try:
-                snap = json.loads(path.read_text())
-                validate_request(snap)
-                expect, questions = snap.get("expect") or {}, snap["questions"]
-                if "motion" in expect and expect["motion"] not in questions.get("motion", {}).get("criteria", {}):
-                    raise ValueError("expected motion is not an asked option")
-                if expect.get("motion_absent") and "motion" in questions:
-                    raise ValueError("motion should have been resolved locally")
-                options = questions.get("vector", {}).get("criteria", {})
-                if "vector_in" in expect and not set(expect["vector_in"]) & set(options):
-                    raise ValueError("no expected vector is an asked option")
-                print("%-28s VALID (offline)" % path.name)
-            except (InvalidRequest, ValueError, OSError) as err:
-                print("%-28s INVALID %s" % (path.name, err))
-                failures += 1
-        print("\n%d snapshot(s), %d invalid; live model behavior was not tested." % (len(paths), failures))
-        return 1 if failures else 0
+        for path in snapshots:
+            print("%-28s VALID (offline)" % path.name)
+        print("\n%d snapshot(s), %d invalid; live model behavior was not tested." % (len(paths), invalid))
+        return 1 if invalid else 0
+    if invalid:
+        print(
+            "\n%d of %d snapshot(s) are invalid; fix them before a live run. No model was called."
+            % (invalid, len(paths))
+        )
+        return 1
     client = JevClient()
     if not client.configured:
         print("No TYPESAFE_API_KEY configured.")
@@ -86,8 +143,7 @@ def main(argv: list) -> int:
     failures = 0
     total_cost = 0.0
     model = "unknown"
-    for path in paths:
-        snap = json.loads(path.read_text())
+    for path, snap in snapshots.items():
         try:
             result = client.system_one(snap["state"], snap["questions"])
         except JevError as err:
