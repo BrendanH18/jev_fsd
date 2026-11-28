@@ -14,7 +14,7 @@ The Node runners gained the reports a CI run and a before-and-after comparison n
 10. Every workflow job has a display name (`Build the browser demo`, `Deploy the demo to GitHub Pages`, `List the published tapes`), checked across all workflows. Validated by: `scripts/test_500_tooling_ci.mjs`.
 11. `check_driver.mjs --set compound` checks a local driver on the compound drive. Validated by: `scripts/test_500_tooling_reports.mjs`.
 12. `check_driver.mjs --skip` leaves drives out and refuses an ID that is both selected and skipped. Validated by: `scripts/test_500_tooling_reports.mjs`.
-13. `check_driver.mjs --check-regressions` exits 1 when the driver fails a drive Rules passes, listing those drives in the text report and as `regressions` in the JSON. Validated by: `scripts/test_500_tooling_reports.mjs` (option checks) and `node --check`-clean lint on Boat.
+13. `check_driver.mjs --check-regressions` exits 1 when the driver fails a drive Rules passes, listing those drives in the text report and as `regressions` in the JSON. Validated by: `scripts/test_500_tooling_reports.mjs` (option checks).
 14. `check_driver.mjs` reports a missing `--agent` module before it contacts the server, after the port check. Validated by: `scripts/test_500_tooling_reports.mjs` and `scripts/test_cli_tooling.mjs`.
 15. `compare_repeats.mjs` takes its audit fields from the feature registry's metrics, so a new feature's counter is compared without editing a list, and it can be imported without running its CLI. Validated by: `scripts/test_500_tooling_reports.mjs` and `scripts/test_5k_submissions_repeats.mjs`.
 16. `build_results.py --list` prints one tab-separated line per generated row (or JSON with `--json`) without writing anything. Validated by: `tests/test_500_tooling_results.py` (results and README bytes unchanged).
@@ -50,5 +50,5 @@ The Node runners gained the reports a CI run and a before-and-after comparison n
 46. A regression check pins the offline loaders' map table to the catalog, each map's cache key and its bundled pack file. Validated by: `tests/test_500_tooling_maps.py`.
 47. A regression check pins the documented hard city table to the slice definition. Validated by: `tests/test_500_tooling_docs.py`.
 48. A regression check requires both runners' `--help` to list every option they accept. Validated by: `scripts/test_500_tooling_reports.mjs`.
-49. The benchmark, agents, development and model-results docs describe the new summaries, baselines, checkpoints, readiness check, listings and filters. Validated by: `tests/test_doc_links.py`.
+49. `check_driver.mjs --summary FILE` appends a Markdown summary per track: the driver's verdicts and failure reasons, Rules' pass count and the drives Rules passes and the driver fails. Validated by: `scripts/test_500_tooling_reports.mjs` (option and help checks).
 50. A regression check pins the bench and arena runners' option errors that need no server (`--list` with an output, `--check baseline` without a baseline, `--baseline` with `--trace`). Validated by: `scripts/test_500_tooling_tools.mjs`.

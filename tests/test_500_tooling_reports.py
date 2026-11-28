@@ -186,7 +186,9 @@ class ReplayDurationTest(unittest.TestCase):
                 patch.object(report_replay_drift.time, "monotonic", side_effect=[100.0, 342.5]),
                 redirect_stdout(out),
             ):
-                status = report_replay_drift.main(["run", str(root), str(tape), "arena_node.mjs", "2", "main", "--json"])
+                status = report_replay_drift.main(
+                    ["run", str(root), str(tape), "arena_node.mjs", "2", "main", "--json"]
+                )
             self.assertEqual(status, 0)
             verdict = json.loads(out.getvalue())
             self.assertEqual(verdict["seconds"], 242.5)
