@@ -34,6 +34,81 @@ function visibilityFootprint() {
   return mesh;
 }
 
+// The footprint's edge: a line round the ring of sight points, sharing the footprint's positions.
+function visibilityRim(footprint) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", footprint.geometry.attributes.position);
+  geometry.setIndex(Array.from({ length: SIGHT_SAMPLES }, (_, i) => i + 1));
+  const rim = new THREE.LineLoop(
+    geometry,
+    new THREE.LineBasicMaterial({ color: 0x8ff0e6, transparent: true, opacity: 0.55, depthWrite: false }),
+  );
+  rim.renderOrder = -1;
+  return rim;
+}
+
+// Ease the drawn sight ranges toward the latest sample, so the footprint's edge glides between the
+// quarter-second samples instead of jumping. A first sample (or a reset) is drawn as it is.
+export function easeRanges(current, target, dt, rate = 10) {
+  if (!current || current.length !== target.length) return Float64Array.from(target);
+  const k = Number.isFinite(dt) && dt > 0 ? Math.min(1, dt * rate) : 0;
+  for (let i = 0; i < target.length; i++) current[i] += (target[i] - current[i]) * k;
+  return current;
+}
+
+// An outline edge from `a` to `b`, solid, or `dashed` (0.8 m dashes with 0.6 m gaps), as segment pairs.
+export function outlineSegments(a, b, dashed) {
+  if (!dashed) return [[a, b]];
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]),
+    out = [];
+  for (let s = 0; s < length; s += 1.4) {
+    const e = Math.min(length, s + 0.8);
+    const at = (d) => [a[0] + ((b[0] - a[0]) * d) / length, a[1] + ((b[1] - a[1]) * d) / length];
+    out.push([at(s), at(e)]);
+  }
+  return out;
+}
+
+// A growable vertex buffer for the outlines: kept between updates and drawn up to what was written.
+class SegmentBuffer {
+  constructor(lines) {
+    this.lines = lines;
+    this.capacity = 0;
+    this.count = 0;
+  }
+  begin() {
+    this.count = 0;
+    this.positions = [];
+    this.colors = [];
+  }
+  push(from, to, color) {
+    this.positions.push(from[0], 0.14, -from[1], to[0], 0.14, -to[1]);
+    this.colors.push(...color, ...color);
+  }
+  end() {
+    const vertices = this.positions.length / 3;
+    const geometry = this.lines.geometry;
+    if (vertices > this.capacity || this.capacity === 0) {
+      this.capacity = Math.max(256, 2 ** Math.ceil(Math.log2(vertices)));
+      geometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(new Float32Array(this.capacity * 3), 3).setUsage(THREE.DynamicDrawUsage),
+      );
+      geometry.setAttribute(
+        "color",
+        new THREE.BufferAttribute(new Float32Array(this.capacity * 3), 3).setUsage(THREE.DynamicDrawUsage),
+      );
+    }
+    geometry.attributes.position.array.set(this.positions);
+    geometry.attributes.color.array.set(this.colors);
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+    geometry.setDrawRange(0, vertices);
+    geometry.computeBoundingSphere();
+    this.count = vertices;
+  }
+}
+
 // A debug view of geometric sensing, not a claim about a camera or learned perception model.
 export class PerceptionView {
   constructor(scene) {
@@ -42,32 +117,56 @@ export class PerceptionView {
     this.group.visible = false;
     this.last = -Infinity;
     this.footprint = visibilityFootprint();
-    this.group.add(this.footprint);
+    this.rim = visibilityRim(this.footprint);
+    this.group.add(this.footprint, this.rim);
     this.bounds = new THREE.LineSegments(
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
     );
+    this.outlines = new SegmentBuffer(this.bounds);
     this.group.add(this.bounds);
+    this.ranges = null;
+    this.target = new Float64Array(SIGHT_SAMPLES);
+    this.lastFrame = null;
   }
   setEnabled(on) {
     this.group.visible = on;
     this.last = -Infinity;
+    this.ranges = null;
+  }
+  // Every frame: keep the footprint on the car and glide its edge toward the latest sample.
+  follow(ego, now) {
+    const dt = this.lastFrame === null ? 0 : (now - this.lastFrame) / 1000;
+    this.lastFrame = now;
+    if (!this.ranges) return;
+    this.ranges = easeRanges(this.ranges, this.target, dt);
+    this.footprint.position.set(ego.x, 0.08, -ego.y);
+    const positions = this.footprint.geometry.attributes.position;
+    for (let i = 0; i < SIGHT_SAMPLES; i++) {
+      const angle = this.heading + (i / SIGHT_SAMPLES) * Math.PI * 2;
+      positions.setXYZ(i + 1, Math.cos(angle) * this.ranges[i], 0, -Math.sin(angle) * this.ranges[i]);
+    }
+    positions.needsUpdate = true;
+    this.footprint.geometry.computeBoundingSphere();
   }
   // `executing`: the manoeuvre the car is carrying out, so the snapshot sees it as the brain does
   // (going round a double-parked van, say)
   update(world, now, decision, executing = null) {
-    if (!this.group.visible || now - this.last < 250) return null;
+    if (!this.group.visible) return null;
+    if (now - this.last < 250) {
+      this.follow(world.ego, now);
+      return null;
+    }
     this.last = now;
     const snap = buildSnapshot(world, executing),
-      ego = world.ego,
-      boxes = [],
-      boxColors = [];
-    const addOutline = (from, to, color) => {
-      boxes.push(from[0], 0.14, -from[1], to[0], 0.14, -to[1]);
-      boxColors.push(...color, ...color);
+      ego = world.ego;
+    const outlines = this.outlines;
+    outlines.begin();
+    // (a hidden road user's outline is dashed, so seen and hidden differ by more than red and green)
+    const addOutline = (from, to, color, dashed = false) => {
+      for (const [a, b] of outlineSegments(from, to, dashed)) outlines.push(a, b, color);
     };
-    const positions = this.footprint.geometry.attributes.position;
-    this.footprint.position.set(ego.x, 0.08, -ego.y);
+    this.heading = ego.psi;
     for (let i = 0; i < SIGHT_SAMPLES; i++) {
       const angle = ego.psi + (i / SIGHT_SAMPLES) * Math.PI * 2,
         dx = Math.cos(angle),
@@ -82,10 +181,11 @@ export class PerceptionView {
           else hi = mid;
         }
       } else lo = range;
-      positions.setXYZ(i + 1, dx * lo, 0, -dy * lo);
+      this.target[i] = lo;
     }
-    positions.needsUpdate = true;
-    this.footprint.geometry.computeBoundingSphere();
+    // (a fresh footprint starts at the sample; later ones glide there)
+    if (!this.ranges) this.ranges = Float64Array.from(this.target);
+    this.follow(ego, now);
     const nearby = world.obstaclesNear(ego.x, ego.y, 80);
     let seen = 0,
       hidden = 0;
@@ -125,7 +225,7 @@ export class PerceptionView {
           : visible
             ? [0.34, 0.9, 0.66]
             : [0.96, 0.39, 0.42];
-      for (let i = 0; i < 4; i++) addOutline(corners[i], corners[(i + 1) % 4], color);
+      for (let i = 0; i < 4; i++) addOutline(corners[i], corners[(i + 1) % 4], color, !visible);
     }
     // school and playground zones in effect nearby: their side of the street outlined in yellow-green
     for (const [edgeId, spans] of world.map.zoneSpans) {
@@ -146,11 +246,7 @@ export class PerceptionView {
         }
       }
     }
-    this.bounds.geometry.dispose();
-    this.bounds.geometry = new THREE.BufferGeometry();
-    this.bounds.geometry.setAttribute("position", new THREE.Float32BufferAttribute(boxes, 3));
-    this.bounds.geometry.setAttribute("color", new THREE.Float32BufferAttribute(boxColors, 3));
-    this.bounds.geometry.computeBoundingSphere();
+    outlines.end();
     const reasons = {
       collision: "Predicted collision",
       visibility_stopping_distance: "Beyond stopping sight",
