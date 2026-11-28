@@ -299,3 +299,86 @@ export function batchStaticMeshes(group) {
   }
   return group;
 }
+
+// Merge a group's instanced chunk meshes that draw the same shape with the same material into one
+// instanced mesh: tiny map-wide props (street-name plates and their posts, say) gain nothing from
+// chunk culling, but every chunk in view costs a draw. Meshes merge when their geometries are the
+// same object, or the same kind of built-in shape with the same parameters and the same non-instanced
+// attributes, and their render state matches; their instanced attributes, transforms (world space)
+// and colours are concatenated in order. Works with or without multi-draw. Returns the group.
+export function mergeInstancedChunks(group) {
+  group.updateMatrixWorld(true);
+  const sets = new Map();
+  for (const mesh of group.children) {
+    if (!mesh.isInstancedMesh || mesh.isBatchedMesh || Array.isArray(mesh.material) || mesh.children.length) continue;
+    if (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || mesh.morphTexture) continue;
+    const g = mesh.geometry;
+    const shape = g.parameters ? `${g.type}:${JSON.stringify(g.parameters)}` : `#${g.id}`;
+    const attributes = Object.entries(g.attributes)
+      .map(([name, a]) => `${name}/${a.itemSize}/${a.isInstancedBufferAttribute ? "i" : "v"}`)
+      .sort()
+      .join(",");
+    const key = [
+      shape,
+      attributes,
+      g.index ? "indexed" : "flat",
+      mesh.material.id,
+      mesh.renderOrder,
+      mesh.castShadow,
+      mesh.receiveShadow,
+      mesh.layers.mask,
+      mesh.frustumCulled,
+      !!mesh.instanceColor,
+    ].join("|");
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(mesh);
+  }
+  const m = new THREE.Matrix4();
+  for (const meshes of sets.values()) {
+    if (meshes.length < 2) continue;
+    const [first] = meshes;
+    const count = meshes.reduce((n, mesh) => n + mesh.count, 0);
+    const shared = meshes.every((mesh) => mesh.geometry === first.geometry);
+    const geometry = shared ? first.geometry : first.geometry.clone();
+    if (!shared) {
+      for (const [name, attribute] of Object.entries(first.geometry.attributes)) {
+        if (!attribute.isInstancedBufferAttribute) continue;
+        const { itemSize } = attribute;
+        const array = new attribute.array.constructor(count * itemSize);
+        let offset = 0;
+        for (const mesh of meshes) {
+          const source = mesh.geometry.getAttribute(name);
+          array.set(source.array.subarray(0, mesh.count * itemSize), offset);
+          offset += mesh.count * itemSize;
+        }
+        geometry.setAttribute(name, new THREE.InstancedBufferAttribute(array, itemSize, attribute.normalized));
+      }
+    }
+    const merged = new THREE.InstancedMesh(geometry, first.material, count);
+    merged.name = first.name;
+    merged.castShadow = first.castShadow;
+    merged.receiveShadow = first.receiveShadow;
+    merged.renderOrder = first.renderOrder;
+    merged.layers.mask = first.layers.mask;
+    merged.frustumCulled = first.frustumCulled;
+    merged.matrixAutoUpdate = false;
+    let i = 0;
+    for (const mesh of meshes) {
+      for (let k = 0; k < mesh.count; k++, i++) {
+        merged.setMatrixAt(i, mesh.getMatrixAt(k, m).premultiply(mesh.matrixWorld));
+        if (mesh.instanceColor) merged.setColorAt(i, mesh.getColorAt(k, new THREE.Color()));
+      }
+    }
+    merged.computeBoundingSphere();
+    const at = group.children.indexOf(first);
+    for (const mesh of meshes) {
+      mesh.removeFromParent();
+      mesh.dispose(); // the instance buffers
+      if (!shared && mesh.geometry !== geometry) mesh.geometry.dispose();
+    }
+    group.add(merged);
+    group.children.splice(group.children.length - 1, 1);
+    group.children.splice(Math.min(at, group.children.length), 0, merged);
+  }
+  return group;
+}

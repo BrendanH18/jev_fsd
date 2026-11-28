@@ -5,12 +5,16 @@ import { harmonize, multiDrawAvailable, splitGroups } from "./batching.js";
 const BATCH_CELL = 120;
 // A multi-draw batch whose material no car has used for this many frames is released.
 const IDLE_FLUSHES = 120;
+// Past this distance from the camera a batched car leaves out its plates and brightwork, as
+// distant parked cars do (a few pixels each, but every instance is vertex work and culling).
+export const TRAFFIC_DETAIL_M = 150;
+const DETAIL_PARTS = new Set(["plates", "brightwork"]);
 
 export class TrafficCarBatches {
-  constructor(scene, { multiDraw = multiDrawAvailable() } = {}) {
+  constructor(scene, { multiDraw = multiDrawAvailable(), camera = null } = {}) {
     this.scene = scene;
     this.buckets = new Map();
-    this.multi = multiDraw ? new MultiDrawTraffic(scene) : null;
+    this.multi = multiDraw ? new MultiDrawTraffic(scene, camera) : null;
   }
 
   add(car) {
@@ -104,8 +108,9 @@ export class TrafficCarBatches {
 // lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
 // alpha. Transparent parts keep their own draws.
 class MultiDrawTraffic {
-  constructor(scene) {
+  constructor(scene, camera = null) {
     this.scene = scene;
+    this.camera = camera;
     this.entries = new Map();
     this.pieces = new WeakMap();
     this.glow = new THREE.Vector4();
@@ -114,8 +119,13 @@ class MultiDrawTraffic {
   add(car) {
     const { body, wheels, tail } = car.userData;
     car.updateMatrixWorld();
+    const far = !!this.camera && car.position.distanceToSquared(this.camera.position) > TRAFFIC_DETAIL_M ** 2;
     for (const part of body.children) {
       if (!part.isMesh || part.material.transparent) continue;
+      if (far && DETAIL_PARTS.has(part.name)) {
+        part.layers.disable(0); // drawn by neither the batch nor itself this frame
+        continue;
+      }
       if (part.material === tail) this.addTail(part, tail);
       else this.addPart(part, part.material, part.geometry);
     }
@@ -265,7 +275,10 @@ export function lampGlowMaterial(tail) {
       );
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float vLampGlow;")
-      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLampGlow;");
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLampGlow;",
+      );
   };
   material.customProgramCacheKey = () => "batched-lamp-glow";
   return material;

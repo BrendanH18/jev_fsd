@@ -37,7 +37,9 @@ const glowShader = {
   fragmentShader: THREE.ShaderLib.basic.fragmentShader,
 };
 glow.onBeforeCompile(glowShader);
-assert.ok(glowShader.vertexShader.includes("signalStrength > 0.0 ? projectionMatrix * mvPosition : vec4(2.0, 2.0, 2.0, 1.0)"));
+assert.ok(
+  glowShader.vertexShader.includes("signalStrength > 0.0 ? projectionMatrix * mvPosition : vec4(2.0, 2.0, 2.0, 1.0)"),
+);
 
 // 3. An empty batch releases its geometry and material and mounts nothing.
 let released = 0;
@@ -54,18 +56,18 @@ assert.equal(group.children.length, 0);
 // only shades shadows when asked; a strength set to its current value uploads nothing.
 const batch = new SignalBatch("lamps", new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial());
 const red = batch.add(new THREE.Matrix4().makeTranslation(1, 2, 3), 0xff0000, 0.04);
-const green = batch.add(new THREE.Matrix4(), 0x00ff00, 5);
+const greenLamp = batch.add(new THREE.Matrix4(), 0x00ff00, 5);
 const mesh = batch.mount(group, false);
 assert.equal(mesh.count === 2 && mesh.receiveShadow === false && mesh.matrixAutoUpdate === false, true);
 assert.equal(mesh.geometry.getAttribute("signalColor").getX(red), 1);
-assert.equal(mesh.geometry.getAttribute("signalColor").getY(green), 1);
-assert.equal(mesh.geometry.getAttribute("signalStrength").getX(green), 5);
+assert.equal(mesh.geometry.getAttribute("signalColor").getY(greenLamp), 1);
+assert.equal(mesh.geometry.getAttribute("signalStrength").getX(greenLamp), 5);
 assert.equal(batch.instances.length, 0, "the pending list is released once mounted");
 const version = batch.strengths.version;
 assert.equal(batch.setStrength(red, 0.04), false);
 assert.equal(batch.strengths.version, version);
 assert.equal(batch.setStrength(red, 5), true);
-assert.equal(batch.setStrength(green, 0.04), true);
+assert.equal(batch.setStrength(greenLamp, 0.04), true);
 assert.deepEqual(batch.strengths.updateRanges, [{ start: 0, count: 2 }], "one range covers both lamps");
 assert.equal(batch.setStrength(9, 1), false, "an unknown lamp is ignored");
 

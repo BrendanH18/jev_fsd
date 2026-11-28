@@ -21,7 +21,8 @@ import {
 import { buildRoads } from "./render/roads.js";
 import { buildBuildings } from "./render/buildings.js";
 import { buildTrees } from "./render/trees.js";
-import { batchStaticMeshes } from "./render/batching.js";
+import { batchStaticMeshes, mergeInstancedChunks } from "./render/batching.js";
+import { FrameStats } from "./render/frame-stats.js";
 import { boxNotice } from "./sim/junction-box.js";
 import { ZONE_NAMES, mapClock } from "./sim/speed-zones.js";
 import { frontTo, looked, stoppedAt } from "./sim/crosswalk.js";
@@ -133,6 +134,8 @@ export async function boot() {
   } catch (error) {
     throw new Error("3D graphics could not start. Check that WebGL is enabled in your browser.", { cause: error });
   }
+  // `?stats=1`: live frame rate, draw calls and triangles (render/frame-stats.js)
+  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer) : null;
   loadingText.textContent = "Building the neighbourhood…";
   const graphicsNotice = h(
     "div",
@@ -146,7 +149,10 @@ export async function boot() {
   const roads = buildRoads(map);
   // (one multi-draw per road surface and building material where the browser has multi-draw)
   view.scene.add(batchStaticMeshes(roads.group));
-  const signs = buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() });
+  // (the plates and posts of every chunk share a draw per atlas page: they are a few triangles each)
+  const signs = mergeInstancedChunks(
+    buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() }),
+  );
   view.addScenery(signs);
   const cityStyle = CITY_STYLES[status.map.id];
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
@@ -1534,7 +1540,11 @@ export async function boot() {
     lab.showPerception(perception.update(world, now, autopilot.lastDecision, autopilot.executing));
     weatherView.update(dt);
     featureViews.update(fleet, actors.people, actorDt, lightsOn);
-    if (!graphicsLost) view.render(dt, photo.active);
+    if (!graphicsLost) {
+      frameStats?.begin();
+      view.render(dt, photo.active);
+      frameStats?.end(now);
+    }
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
     audio.update(world.ego, world.weather, world.paused, view.mode === "hood");
     const blink = world.ego.signal && world.t % 0.8 < 0.45;

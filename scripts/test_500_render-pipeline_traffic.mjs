@@ -32,7 +32,8 @@ assert.equal(
   drawn.every((b) => b.name === "moving-traffic-batch" && !b.frustumCulled && !b.sortObjects),
   true,
 );
-const paintOf = (hex) => drawn.find((b) => b.material.color?.getHex() === hex && b.material.type === "MeshPhysicalMaterial");
+const paintOf = (hex) =>
+  drawn.find((b) => b.material.color?.getHex() === hex && b.material.type === "MeshPhysicalMaterial");
 assert.equal(visible(paintOf(0x335577)), 2, "cars of one colour share their paint batch, 300 m apart");
 assert.equal(visible(paintOf(0xaa2211)), 1);
 assert.equal(
@@ -92,13 +93,33 @@ const fleet = Array.from({ length: 20 }, (_, i) => {
   return mesh;
 });
 frame(fleet);
-const grown = batched().find((b) => b.material.type === "MeshPhysicalMaterial" && b.material.color.getHex() === 0x335577);
+const grown = batched().find(
+  (b) => b.material.type === "MeshPhysicalMaterial" && b.material.color.getHex() === 0x335577,
+);
 assert.equal(visible(grown), 20);
 assert.equal(grown.userData.geometryIds.size >= 2, true);
 // A hidden part stays out of its batch, and its source stays hidden.
 fleet[0].visible = false;
 frame(fleet);
 assert.equal(visible(grown), 19);
+// With a camera, a car beyond 150 m leaves out its plates and brightwork, and gets them back near.
+const camera = new THREE.PerspectiveCamera();
+const near = new THREE.Scene();
+const viewed = new TrafficCarBatches(near, { multiDraw: true, camera });
+const distant = createCarMesh(0x335577);
+syncCar(distant, { x: 400, y: 0, psi: 0, v: 5, ax: 0, latAccel: 0 }, 0.1, 1);
+near.add(distant);
+viewed.add(distant);
+viewed.flush();
+const plates = distant.userData.body.getObjectByName("plates");
+const platesBatch = () => near.children.find((o) => o.isBatchedMesh && o.material === plates.material);
+assert.equal(plates.layers.mask, 0);
+assert.equal(platesBatch(), undefined, "no plates drawn for the distant car");
+assert.equal(near.children.filter((o) => o.isBatchedMesh).length, 8);
+camera.position.set(390, 2, 0);
+viewed.add(distant);
+viewed.flush();
+assert.equal(visible(platesBatch()), 1);
 // Without multi-draw the instanced cells remain.
 const plain = new TrafficCarBatches(new THREE.Scene(), { multiDraw: false });
 assert.equal(plain.multi, null);

@@ -10,16 +10,16 @@ const {
   BatchLOD,
   batchStaticMeshes,
   harmonize,
+  mergeInstancedChunks,
   multiDrawAvailable,
   setMultiDraw,
   splitGroups,
-} = await import(
-  "../static/js/render/batching.js"
-);
+} = await import("../static/js/render/batching.js");
 const { sceneryFor } = await import("../static/js/map/scenery.js");
 const { buildTrees, TREE_DETAIL_M } = await import("../static/js/render/trees.js");
 const { buildParkedCars, hideParkedCar, restoreParkedCar } = await import("../static/js/render/cars.js");
 const { PARKED_DETAIL_M } = await import("../static/js/render/parked-batch.js");
+const { buildStreetSigns } = await import("../static/js/render/signs.js");
 
 // The flag follows the renderer's extensions, or a boolean.
 assert.equal(multiDrawAvailable(), false);
@@ -294,11 +294,38 @@ let released = 0;
 sourceGeometry.addEventListener("dispose", () => released++);
 batchStaticMeshes(on.group);
 setMultiDraw(false);
-const kinds = on.group.children.map((o) => (o.isBatchedMesh ? `batch ${o.renderOrder} ${o.instanceCount}` : o.type));
+const kinds = on.group.children.map((o) =>
+  o.isBatchedMesh ? `batch ${o.renderOrder} ${o.instanceCount}` : o.isInstancedMesh ? "InstancedMesh" : o.type,
+);
 assert.deepEqual(kinds, ["batch -30 2", "InstancedMesh", "batch -20 2", "Mesh", "Mesh"]);
 assert.equal(on.group.children[0].layers.mask, 2, "the mirror-skip layer carries over");
 assert.equal(on.group.children[0].material === on.road && on.group.children[2].material === on.paint, true);
 assert.equal(on.group.children.includes(on.moving) && on.group.children.includes(on.lamps), true);
 assert.equal(released, 1, "copied source geometry is released");
 assert.equal(on.group.children[0].parent === on.group, true);
+// Instanced chunks: street signs collapse to one plate and one post mesh per atlas page, keeping
+// every plate's transform and label in order. This needs no multi-draw.
+const signMap = {};
+const signPlacements = sceneryFor(signMap);
+for (let i = 0; i < 60; i++)
+  signPlacements.streetSigns.push({ x: i * 40, y: (i % 4) * 300, z: 2.4, heading: i, text: `Street ${i % 9}`, width: 2, height: 0.4 });
+const signs = buildStreetSigns(signMap);
+const before = signs.children.length;
+const plateRows = (root) => {
+  const rows = [];
+  const m = new THREE.Matrix4();
+  for (const o of root.children.filter((c) => c.geometry.getAttribute("signUv"))) {
+    const uv = o.geometry.getAttribute("signUv");
+    for (let i = 0; i < o.count; i++)
+      rows.push(`${o.getMatrixAt(i, m).elements.map((v) => v.toFixed(4)).join(",")}|${uv.getX(i).toFixed(4)},${uv.getY(i).toFixed(4)}`);
+  }
+  return rows.sort();
+};
+const plateBefore = plateRows(signs);
+mergeInstancedChunks(signs);
+assert.equal(before > 4, true, "the fixture spans several chunks");
+assert.equal(signs.children.length, 2, "one plate mesh and one post mesh");
+assert.equal(signs.children.every((o) => o.isInstancedMesh && o.count === 60), true);
+assert.deepEqual(plateRows(signs), plateBefore);
+assert.equal(signs.userData.signCount, 60);
 console.log("Multi-draw batch checks passed.");

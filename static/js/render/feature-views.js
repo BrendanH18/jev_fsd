@@ -250,7 +250,7 @@ export function mountActorViews(view, world, fleet) {
   };
   world.crowd.list.forEach(pedMesh);
   const npcMeshes = new Map();
-  const trafficBatches = new TrafficCarBatches(view.scene);
+  const trafficBatches = new TrafficCarBatches(view.scene, { camera: view.camera });
   const parkedMeshes = new Map();
   const parkedMesh = (car) => parkedMeshes.get(car.id)?.mesh;
   let lastVehicleTime = world.t;
