@@ -691,7 +691,6 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           { class: "published-replay-bar" },
           play,
           speedSelect,
-          h("label", { class: "published-replay-loop" }, loop, "Loop"),
           h("button", { class: "chip-button", type: "button", onclick: () => seek(0) }, "Start"),
           h("button", { class: "chip-button", type: "button", onclick: () => seek(duration) }, "End"),
           h("button", { class: "chip-button", type: "button", onclick: () => stepTime(-1) }, "−1 s"),
@@ -743,7 +742,13 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           scrub,
           markerButtons.length ? h("div", { class: "published-replay-markers" }, ...markerButtons) : null,
         ),
-        readout,
+        // (after the time slider, which stays the player's first input)
+        h(
+          "div",
+          { class: "published-replay-bar" },
+          readout,
+          h("label", { class: "published-replay-loop" }, loop, "Loop"),
+        ),
       )
     : readout;
 

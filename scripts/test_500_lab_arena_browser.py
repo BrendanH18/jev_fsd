@@ -9,7 +9,7 @@ Requires Playwright and its Chromium browser (or --chromium /path/to/chromium).
 
 import argparse
 import sys
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -46,16 +46,15 @@ def check_arena(page, url, errors):
     page.locator('[data-arena-sort="0"]').click()
     page.locator("#arena-filter-agent").select_option("rules")
     page.locator("#arena-search").fill("right")
-    query = parse_qs(urlparse(page.url).query)
+    # (the address changes in place; read it from the page rather than Playwright's navigation record)
+    query = parse_qs(page.evaluate("location.search").lstrip("?"))
     assert query == {"q": ["right"], "agent": ["rules"], "sort": ["0"], "dir": ["desc"]}, query
     expect(page.locator("#arena-results tr")).to_have_count(1)
     # The CSV keeps the table's columns and adds the attempt's identifiers and conditions.
     with page.expect_download() as download:
         page.locator("#arena-csv").click()
     csv = download.value.path().read_text(encoding="utf-8-sig").splitlines()
-    assert csv[0].endswith(
-        "Cost,Agent ID,Challenge ID,Map,Seed,Weather,Time of day,Decision clock,Failures"
-    ), csv[0]
+    assert csv[0].endswith("Cost,Agent ID,Challenge ID,Map,Seed,Weather,Time of day,Decision clock,Failures"), csv[0]
     assert len(csv) == 2 and ",rules,right-on-red,calgary," in csv[1] and ",realtime," in csv[1], csv
     page.locator("#arena-search").fill("")
     # Details step through the table, link to the drive and close with Escape.
@@ -167,7 +166,7 @@ def check_app(page, url):
         { ...base, title: 'Free drive', map: 'Kitsilano', score: 70, distance_m: 2400, elapsed_s: 311,
           started_at: '2026-11-27T18:05:00Z' },
         { ...base, title: 'Annex road test', map: 'Annex', score: 91, distance_m: 1800, elapsed_s: 274,
-          started_at: '2026-11-26T09:12:00Z', config: { challenge: 'road-test-annex' } },
+          started_at: '2026-11-26T09:12:00Z', config: { challenge: 'road-test-toronto' } },
       ]));
       window.__jev.driveReport.showHistory();
     }"""
@@ -182,7 +181,7 @@ def check_app(page, url):
     with page.expect_download() as history_csv:
         dialog.get_by_role("button", name="Export CSV").click()
     rows = history_csv.value.path().read_text(encoding="utf-8-sig").splitlines()
-    assert len(rows) == 2 and ",road-test,road-test-annex," in rows[1], rows
+    assert len(rows) == 2 and ",road-test,road-test-toronto," in rows[1], rows
     entries.first.click()
     dialog.get_by_role("button", name="← Your drives").click()
     expect(dialog.get_by_role("combobox", name="Filter by drive type")).to_have_value("road-test")
@@ -196,8 +195,9 @@ def check_results(page, url):
     link = page.locator("#results-open").get_by_role("link", name="Watch the replay").first
     expect(link).to_be_visible()
     link.click()
-    replay = parse_qs(urlparse(page.url).query).get("replay")
-    assert replay in (["jev-flagger"], ["claude-haiku-flagger"], ["jev-right-on-red"], ["jev-unprotected-left"]), page.url
+    page.wait_for_function("new URL(location.href).searchParams.has('replay')")
+    replay = parse_qs(page.evaluate("location.search").lstrip("?")).get("replay")
+    assert replay in (["jev-flagger"], ["claude-haiku-flagger"], ["jev-right-on-red"], ["jev-unprotected-left"]), replay
     player = page.locator(".published-replay-player")
     expect(player).to_be_visible(timeout=60_000)
     expect(page.get_by_role("checkbox", name="Loop playback")).to_be_visible()
