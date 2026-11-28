@@ -11,7 +11,9 @@ const bench = read("bench.yml");
 const demo = read("demo.yml");
 
 // Each benchmark leg appends its route verdicts to the run summary.
-assert.match(bench, /--json benchmark\.json\s+--summary "\$GITHUB_STEP_SUMMARY"/);
+assert.match(bench, /--json benchmark\.json\s+--summary "\$GITHUB_STEP_SUMMARY" --baseline newest\n/);
+// (report-only: a difference from the committed run never fails a leg)
+assert.doesNotMatch(bench, /--check baseline/);
 // The hard city slice's legs go to the summary too, from its own report.
 assert.match(
   bench,
@@ -55,4 +57,9 @@ assert.match(
 assert.match(demo, /name: server-log-browser-\$\{\{ strategy\.job-index \}\}/);
 for (const text of [bench, demo])
   assert.match(text, /if: failure\(\) && hashFiles\('server\.log'\) != ''\n\s+with:\n\s+name: server-log-/);
+// Dependabot proposes no release younger than a week, in every ecosystem it updates.
+const dependabot = readFileSync(join(workflows, "..", "dependabot.yml"), "utf8");
+const ecosystems = dependabot.split(/\n(?= {2}- package-ecosystem: )/).slice(1);
+assert.equal(ecosystems.length, 3);
+for (const block of ecosystems) assert.match(block, /\n {4}cooldown:\n {6}default-days: 7\n/, block.split("\n")[0]);
 console.log("500 tooling CI: ok");

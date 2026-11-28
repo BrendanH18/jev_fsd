@@ -58,6 +58,7 @@ const OPTIONS = [
   "start-at",
   "summary",
   "checkpoint",
+  "baseline",
 ];
 
 const USAGE = [
@@ -69,7 +70,8 @@ const USAGE = [
   "  --track <guarded|open>       rule enforcement track (default: guarded)",
   "  --port <port>                local server port (default: PORT or 8331)",
   "  --json <path[.gz]>           write per-drive JSON report, compressed with a .gz suffix",
-  "  --check <0|1|replay|submission>  exit 1 on failure, replay drift, or submission mismatch",
+  "  --check <0|1|replay|submission|baseline>  exit 1 on failure, replay drift, submission mismatch or baseline difference",
+  "  --baseline <path[.gz]>       compare each drive with a saved --json report by the same driver and track",
   "  --record <path[.gz]>         record model or local agent answers",
   "  --replay <path[.gz]>         replay from a recording",
   "  --reserve <usd>              stop recording when remaining budget falls below USD",
@@ -142,7 +144,7 @@ const say = args.quiet ? () => {} : console.log;
 const FILTERS = ["map", "region", "weather", "hazard", "difficulty"];
 let only, skip, limit, filters, expected;
 try {
-  checkMode(args.check, ["0", "1", "replay", "submission"]);
+  checkMode(args.check, ["0", "1", "replay", "submission", "baseline"]);
   only = commaList("only", args.only);
   skip = commaList("skip", args.skip);
   limit = wholeNumber("limit", args.limit, Number.MAX_SAFE_INTEGER, { min: 1 });
@@ -150,7 +152,7 @@ try {
     expected = wholeNumber("expect-drives", args["expect-drives"], undefined, { min: 1 });
   filters = FILTERS.flatMap((name) => (args[name] ? [[name, commaList(name, args[name])]] : []));
   checkFiles(
-    { replay: args.replay, agent: args.agent },
+    { replay: args.replay, agent: args.agent, baseline: args.baseline },
     {
       record: args.record,
       json: args.json,
@@ -176,6 +178,7 @@ if (
     args["comparison-json"] ||
     args.summary ||
     args.checkpoint ||
+    args.baseline ||
     args.reserve ||
     (args.check && args.check !== "0"))
 )
@@ -210,6 +213,7 @@ const reserve = args.reserve === undefined ? null : Number(args.reserve);
 if (reserve !== null && (!args.record || !Number.isFinite(reserve) || reserve <= 0))
   fail("--reserve needs --record and a positive number of dollars.");
 const checkSubmission = args.check === "submission";
+if (args.check === "baseline" && !args.baseline) fail("--check baseline requires --baseline.");
 const checkReplay = args.check === "replay" || checkSubmission;
 if (checkReplay && (!args.replay || args.reserve !== undefined))
   fail(`--check ${args.check} requires --replay without a budget reserve.`);
@@ -375,6 +379,23 @@ if (!replayJson && selectedAgent?.available === false)
 if (reserve !== null && localTape) fail("--reserve applies to model recordings.");
 if ((args.record || args.replay) && !localTape && !rec.driverKind(brain))
   fail(`--record and --replay need a model or custom driver, not "${brain}".`);
+
+// (read before driving: a saved --json report by this driver on this track, compared drive by drive)
+let baseline = null;
+if (args.baseline) {
+  const { readJson } = await import("./cli_tools.mjs");
+  try {
+    baseline = readJson(args.baseline);
+  } catch (error) {
+    fail(error.message);
+  }
+  if (!Array.isArray(baseline?.results) || baseline.results.some((drive) => typeof drive?.challenge !== "string"))
+    fail(`${args.baseline} is not a saved arena report.`);
+  if (baseline.summary?.brain !== brain || (baseline.summary?.track ?? "guarded") !== track)
+    fail(
+      `${args.baseline} was driven by ${baseline.summary?.brain ?? "an unknown driver"} on the ${baseline.summary?.track ?? "guarded"} track, not ${brain} on the ${track} track.`,
+    );
+}
 
 const { evaluateChallenge } = await import("../static/js/lab/evaluation.js");
 
@@ -671,8 +692,35 @@ if (replayJson)
       ? `replay: ${drifted.join(", ")} did not play out as recorded`
       : `replay: all ${results.length} drives played out as recorded`,
   );
+// Each drive against the baseline's, on the fields the baseline saved (its suite label and the
+// display-only comparison measurements aside).
+let baselineNote = null;
+let baselineDiffers = false;
+if (baseline) {
+  const saved = new Map(baseline.results.map((drive) => [drive.challenge, drive]));
+  const moved = [];
+  for (const r of results) {
+    if (!saved.has(r.challenge)) {
+      moved.push(r.challenge);
+      console.error(`  baseline ${r.challenge} new`);
+      continue;
+    }
+    const keys = Object.keys(saved.get(r.challenge)).filter(
+      (key) => !["suite_version", "comparison_score_inputs"].includes(key),
+    );
+    const pick = (drive) => Object.fromEntries(keys.map((key) => [key, drive[key] ?? null]));
+    const differences = jsonDifferences(pick(saved.get(r.challenge)), pick(r), rec.canonicalJson, { limit: 12 });
+    if (!differences.length) continue;
+    moved.push(r.challenge);
+    console.error(`  baseline ${r.challenge} changed`);
+    for (const line of differences) console.error(`    ${line}`);
+  }
+  baselineDiffers = moved.length > 0;
+  baselineNote = `Baseline ${args.baseline.split(/[\\/]/).pop()}: ${results.length - moved.length} of ${results.length} drives identical${moved.length ? ` (${moved.join(", ")} differ)` : ""}`;
+  console.error(baselineNote);
+}
 const failed =
-  args.check && args.check !== "0" && !checkReplay
+  args.check && !["0", "baseline"].includes(args.check) && !checkReplay
     ? [...new Set([...results.filter((r) => !r.pass).map((r) => r.challenge), ...drifted])]
     : [];
 if (failed.length)
@@ -694,6 +742,10 @@ if (args.summary) {
         drifted,
         stopped: budgetStop,
         suiteVersion: suite_version,
+        notes: [
+          ...(track === "open" ? [`${summary.flagged_choices} flagged choices on the open track`] : []),
+          ...(baselineNote ? [baselineNote] : []),
+        ],
       }),
     );
   } catch (error) {
@@ -702,5 +754,9 @@ if (args.summary) {
   }
 }
 process.stdout.write(`${JSON.stringify({ ...summary, suite_version })}\n`, () =>
-  process.exit(failed.length || failedReplay || budgetStop || process.exitCode ? 1 : 0),
+  process.exit(
+    failed.length || failedReplay || (args.check === "baseline" && baselineDiffers) || budgetStop || process.exitCode
+      ? 1
+      : 0,
+  ),
 );

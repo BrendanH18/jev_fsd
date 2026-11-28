@@ -338,31 +338,48 @@ def classified_routes(run: dict, key: str) -> dict[str, list[str]]:
     return result
 
 
+def _failing_routes(data: dict, run: dict) -> dict[str, list[str]]:
+    """Each failing route of one run with its failure labels, compact and complete evidence merged."""
+    is_soak = "runs" in data or "schema" in data or bool(CATEGORIES.keys() & run.keys())
+    failing = {}
+    for r in run.get("results", []):
+        labels = failure_labels(r)
+        labels.extend(label for label in inferred_labels(r) if label not in labels)
+        if not r.get("pass", False) or (is_soak and labels):
+            failing[r["id"]] = labels
+    for key in CATEGORIES:
+        for rid, labels in classified_routes(run, key).items():
+            existing = failing.setdefault(rid, [])
+            if key == "stuck" and "timeout" in existing:
+                continue
+            existing.extend(label for label in labels if label not in existing)
+    return failing
+
+
+def leg_reasons(data: dict) -> Counter:
+    """How many of a leg's failing routes give each failure reason, and its harness errors."""
+    reasons = Counter()
+    for run in artifact_runs(data):
+        if run.get("harness_error"):
+            reasons["harness error"] += 1
+        for labels in _failing_routes(data, run).values():
+            reasons.update(dict.fromkeys(labels or ["failed"]))
+    return reasons
+
+
 def leg_failures(data: dict) -> tuple[int, list[str]]:
     """The number of routes a leg drove, and one line per failed route or harness error."""
     # soak.json has a run per map and seed (or a harness error); run.json is a single run.
     total, failed = 0, []
     runs = artifact_runs(data)
     for run in runs:
-        is_soak = "runs" in data or "schema" in data or bool(CATEGORIES.keys() & run.keys())
         prefix = f"{run['id']} " if "id" in run else ""
         if run.get("harness_error"):
             failed.append(f"{prefix}harness error: {run['harness_error']}")
         if run.get("stopped"):
             failed.append(f"{prefix}stopped: {run['stopped']}")
-        failing = {}
-        for r in run.get("results", []):
-            total += 1
-            labels = failure_labels(r)
-            labels.extend(label for label in inferred_labels(r) if label not in labels)
-            if not r.get("pass", False) or (is_soak and labels):
-                failing[r["id"]] = labels
-        for key in CATEGORIES:
-            for rid, labels in classified_routes(run, key).items():
-                existing = failing.setdefault(rid, [])
-                if key == "stuck" and "timeout" in existing:
-                    continue
-                existing.extend(label for label in labels if label not in existing)
+        total += len(run.get("results", []))
+        failing = _failing_routes(data, run)
         failed += [f"{prefix}{rid}: {', '.join(dict.fromkeys(why)) or 'failed'}" for rid, why in failing.items()]
     if skipped := data.get("skipped"):
         failed.append(f"skipped configurations ({len(skipped)}): {', '.join(skipped)}")
@@ -406,6 +423,11 @@ def leg_categories(data: dict) -> dict[str, int]:
         for key, ids in affected.items():
             counts[key] += len(ids)
     return counts
+
+
+def ranked_reasons(reasons: Counter) -> list[tuple[str, int]]:
+    """Failure reasons, most routes first, then by name."""
+    return sorted(reasons.items(), key=lambda item: (-item[1], item[0]))
 
 
 def leg_dirs(root: Path) -> dict[str, list[Path]]:
@@ -456,6 +478,7 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
     rows, warnings, records = [], [], []
     totals = {"throws": 0, "stuck": 0, "collisions": 0, "audits": 0}
     coverage = Counter()
+    reasons = Counter()
     for name in expected + sorted(set(found) - set(expected)):
         candidates = found.get(name, [])
         if len(candidates) > 1:
@@ -487,6 +510,7 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
                 payload = json.load(stream)
             total, failed = leg_failures(payload)
             counts = leg_categories(payload)
+            leg_reason_counts = leg_reasons(payload)
         except (OSError, ValueError, EOFError, DeflateError) as err:
             coverage["unreadable"] += 1
             rows.append((name, "-", escape(f"unreadable {result}: {err}")))
@@ -495,11 +519,19 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
             continue
         for key in totals:
             totals[key] += counts[key]
+        reasons.update(leg_reason_counts)
         coverage["readable"] += 1
         coverage["routes"] += total
         rows.append((name, str(total), "<br>".join(map(escape, failed)) if failed else "passed"))
         records.append(
-            {"leg": name, "status": "failed" if failed else "passed", "routes": total, "failures": failed, **counts}
+            {
+                "leg": name,
+                "status": "failed" if failed else "passed",
+                "routes": total,
+                "failures": failed,
+                "reasons": dict(ranked_reasons(leg_reason_counts)),
+                **counts,
+            }
         )
         warnings += [f"{name}: {line}" for line in failed]
 
@@ -515,6 +547,15 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
             f"{coverage['unreadable']} unreadable, {coverage['routes']} routes.",
             f"Failure categories: throws={totals['throws']}, stuck={totals['stuck']}, "
             f"collisions={totals['collisions']}, audit failures={totals['audits']}.",
+            *(
+                [
+                    "Failure reasons over all legs: "
+                    + ", ".join(f"{escape(reason)} ({n})" for reason, n in ranked_reasons(reasons))
+                    + "."
+                ]
+                if reasons
+                else []
+            ),
             "",
             "| Leg | Routes | Failures |",
             "|---|---|---|",
@@ -539,6 +580,7 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
             "legs": records,
             "coverage": {key: coverage[key] for key in ("readable", "missing", "unreadable", "routes")},
             "categories": totals,
+            "reasons": dict(ranked_reasons(reasons)),
         }
         try:
             json_path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -152,7 +152,7 @@ Review the contents before committing the generated `.json` and `.json.gz` sourc
 the updated leaderboard. `uv run scripts/build_results.py --list` prints one tab-separated line
 per generated row (driver, suite version, track, suite, map, weather, passes, date and tape) without
 writing anything, and `--list --json` gives the same rows as JSON, so you can confirm the new row
-and where it sorts. Publish only recordings that the submitter has agreed to share. The
+and where it sorts. `--driver ID` and `--suite-version V` (each repeatable) narrow the listing. Publish only recordings that the submitter has agreed to share. The
 leaderboard marks the submitting handle and links to the report and recording. A full canonical
 suite appears alongside other entries for that suite. Subsets and drives made outside the pinned
 suite appear under **Custom runs**.

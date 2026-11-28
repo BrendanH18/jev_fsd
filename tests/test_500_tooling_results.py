@@ -53,6 +53,23 @@ class ListRowsTest(unittest.TestCase):
         self.assertTrue(all(len(line.split("\t")) == 9 for line in lines))
         self.assertEqual(lines[0].split("\t")[0], published["rows"][0]["driver"])
 
+    def test_filters_select_drivers_and_suite_versions(self):
+        published = json.loads((ROOT / "data" / "results.json").read_text(encoding="utf-8"))
+        status, out, _ = run(["--list", "--json", "--driver", "rules", "--suite-version", "v2"])
+        self.assertEqual(status, 0)
+        rows = json.loads(out)
+        expected = [r for r in published["rows"] if r["driver"] == "rules" and r["suite_version"] == "v2"]
+        self.assertEqual(len(rows), len(expected))
+        self.assertTrue(rows)
+        self.assertTrue(all(r["driver"] == "rules" and r["suite_version"] == "v2" for r in rows))
+        status, out, _ = run(["--list", "--json", "--driver", "rules", "--driver", "cautious"])
+        self.assertEqual({r["driver"] for r in json.loads(out)}, {"rules", "cautious"})
+        status, out, _ = run(["--list", "--json", "--driver", "nobody"])
+        self.assertEqual(json.loads(out), [])
+        status, _, err = run(["--driver", "rules"])
+        self.assertEqual(status, 2)
+        self.assertIn("filter --list", err)
+
     def test_listing_refuses_write_and_check_modes(self):
         for argv in (["--list", "--check"], ["--list", "--diff"], ["--list", "--validate-all"]):
             with self.subTest(argv=argv):

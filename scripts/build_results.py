@@ -1518,14 +1518,25 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--json", action="store_true", help="emit the --validate-all verdict and errors, or the --list rows, as JSON"
     )
+    parser.add_argument("--driver", action="append", help="with --list, only this driver's rows (repeatable)")
+    parser.add_argument(
+        "--suite-version", action="append", help="with --list, only rows of this suite version (repeatable)"
+    )
     args = parser.parse_args(argv)
+    if (args.driver or args.suite_version) and not args.list:
+        parser.error("--driver and --suite-version filter --list")
     if args.list and (args.validate_all or args.check or args.diff):
         parser.error("--list cannot be combined with --validate-all, --check or --diff")
     if args.json and (not (args.validate_all or args.list) or args.check or args.diff):
         parser.error("--json requires --validate-all or --list without --check or --diff")
     if args.list:
         try:
-            rows = [row_listing(row) for row in build()["rows"]]
+            rows = [
+                row_listing(row)
+                for row in build()["rows"]
+                if (not args.driver or row["driver"] in args.driver)
+                and (not args.suite_version or row["suite_version"] in args.suite_version)
+            ]
         except _ARTIFACT_ERRORS as err:
             print(f"Could not generate published results: {err}", file=sys.stderr)
             return 1

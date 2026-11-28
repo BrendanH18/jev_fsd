@@ -217,6 +217,16 @@ def run_replay(checkout: Path, tape: Path, runner: str, count: int, *, timeout=1
             print(server_log.read(), end="")
 
 
+def duration_text(seconds: float) -> str:
+    """12.3 s, 4 min 5 s or 1 h 2 min, for a replay's wall time."""
+    whole = int(seconds)
+    if whole < 60:
+        return f"{seconds:.1f} s"
+    if whole < 3600:
+        return f"{whole // 60} min {whole % 60} s"
+    return f"{whole // 3600} h {whole % 3600 // 60} min"
+
+
 def positive_int(value):
     try:
         number = int(value)
@@ -275,6 +285,7 @@ def main(argv=None) -> int:
         return 0
 
     tape = ROOT / args.tape
+    elapsed = None
     try:
         if not tape.is_file():
             raise FileNotFoundError(f"Replay tape does not exist: {tape}")
@@ -284,7 +295,9 @@ def main(argv=None) -> int:
             raise FileNotFoundError(f"Replay runner is missing from the checkout: {args.runner}")
         redirect = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
         with redirect:
+            started = time.monotonic()
             status, detail = run_replay(args.checkout, tape, args.runner, args.count, timeout=args.timeout)
+            elapsed = round(time.monotonic() - started, 1)
     except OSError as error:
         status, detail = "Error", str(error)
     try:
@@ -293,7 +306,9 @@ def main(argv=None) -> int:
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         revision = "unknown revision"
-    summary = f"{tape.name} on {args.target} ({revision}) — {status}. {detail}"
+    # (how long the replay took, server start included, to set the job's timeout by)
+    took = "" if elapsed is None else f" ({duration_text(elapsed)})"
+    summary = f"{tape.name} on {args.target} ({revision}) — {status}. {detail}{took}"
     annotation = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     if args.json:
         print(
@@ -306,6 +321,7 @@ def main(argv=None) -> int:
                     "revision": revision,
                     "runner": args.runner,
                     "count": args.count,
+                    "seconds": elapsed,
                 }
             )
         )

@@ -276,6 +276,14 @@ try {
     assert.equal(run.status, 1, args.join(" "));
     assert.match(run.stderr, message);
   }
+  for (const [args, message] of [
+    [["--check", "baseline"], /--check baseline requires --baseline/],
+    [["--list", "--baseline", older], /--list only lists drives/],
+  ]) {
+    const run = node("arena_node.mjs", ...args);
+    assert.equal(run.status, 1, args.join(" "));
+    assert.match(run.stderr, message);
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -44,6 +44,7 @@ export function runSummaryMarkdown({
   drifted = [],
   stopped,
   suiteVersion,
+  notes = [],
   limit = SUMMARY_ROWS,
 }) {
   if (!Array.isArray(results)) throw new Error("A run summary needs a results array.");
@@ -67,6 +68,7 @@ export function runSummaryMarkdown({
     "",
   ];
   if (stopped) lines.push(`Stopped early: ${markdownCell(stopped)}.`, "");
+  for (const note of notes) lines.push(`${markdownCell(note)}.`, "");
   if (reasons.length)
     lines.push(`Failures: ${reasons.map(([reason, n]) => `${markdownCell(reason)} (${n})`).join(", ")}.`, "");
   if (flagged.length) {

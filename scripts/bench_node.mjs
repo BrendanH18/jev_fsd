@@ -389,8 +389,10 @@ if (args.baseline) {
   } catch (error) {
     fail(error.message);
   }
-  if (!baseline) fail(`No complete saved run in ${RUNS} matches these conditions.`);
-  console.error(`baseline: ${baseline.path} (${baseline.run.config.engine ?? "unknown engine"})`);
+  // (with nothing to compare, only --check baseline fails: a report-only comparison skips itself)
+  if (!baseline && args.check === "baseline") fail(`No complete saved run in ${RUNS} matches these conditions.`);
+  if (baseline) console.error(`baseline: ${baseline.path} (${baseline.run.config.engine ?? "unknown engine"})`);
+  else console.error(`baseline: no complete saved run in ${RUNS} matches these conditions; not comparing.`);
 }
 const features = config.features || "bare";
 const driver = config.brain;
@@ -650,6 +652,7 @@ if (failed.length)
   );
 const failedReplay = args.check === "replay" && drifted.length > 0;
 let baselineDiffers = false;
+let baselineNote = null;
 if (baseline) {
   const { baselineComparison } = await import("./bench_baseline.mjs");
   const comparison = baselineComparison(baseline, results, {
@@ -660,11 +663,13 @@ if (baseline) {
     console.error(`  baseline ${route.id} ${route.status}`);
     for (const line of route.differences ?? []) console.error(`    ${line}`);
   }
-  console.error(
-    `baseline ${comparison.baseline}: ${comparison.same} of ${results.length} routes identical` +
-      `${comparison.changed ? `, ${comparison.changed} changed` : ""}${comparison.new ? `, ${comparison.new} not in the baseline` : ""}` +
-      `${comparison.baseline_engine !== config.engine ? ` (baseline engine ${comparison.baseline_engine}, this run ${config.engine})` : ""}`,
-  );
+  const changed = comparison.routes.filter((route) => route.status !== "same").map((route) => route.id);
+  baselineNote =
+    `Baseline ${comparison.baseline}: ${comparison.same} of ${results.length} routes identical` +
+    `${comparison.changed ? `, ${comparison.changed} changed` : ""}${comparison.new ? `, ${comparison.new} not in the baseline` : ""}` +
+    `${changed.length ? ` (${changed.join(", ")})` : ""}` +
+    `${comparison.baseline_engine !== config.engine ? `; baseline engine ${comparison.baseline_engine}, this run ${config.engine}` : ""}`;
+  console.error(baselineNote);
   baselineDiffers = comparison.changed + comparison.new > 0;
 }
 const failedBaseline = args.check === "baseline" && baselineDiffers;
@@ -680,6 +685,13 @@ if (args.summary) {
         drifted,
         stopped: budgetStop,
         suiteVersion: suite_version,
+        notes: [
+          ...(heldout ? ["Held-out routes: report them apart and never debug against them (docs/rules-baseline.md)"] : []),
+          ...(summary.flagged_choices !== undefined
+            ? [`${summary.flagged_choices} flagged choices on the open track`]
+            : []),
+          ...(baselineNote ? [baselineNote] : []),
+        ],
       }),
     );
   } catch (error) {

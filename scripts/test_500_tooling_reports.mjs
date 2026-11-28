@@ -71,6 +71,9 @@ try {
   assert.match(text, /\| s1-4 \| — \| simulation error; error: boom&#124;bad \|/);
   assert.equal(text.split("\n").filter((line) => line.startsWith("| s1-")).length, 4);
 
+  const noted = runSummaryMarkdown({ title: "t", results: [results[0]], notes: ["Baseline x.json: 1 of 1 | same"] });
+  assert.match(noted, /\n\nBaseline x\.json: 1 of 1 &#124; same\.\n/);
+
   // All passing: no failure line or table; arena drives are named by challenge.
   const clean = runSummaryMarkdown({
     title: "Arena: rules",
@@ -160,6 +163,19 @@ try {
   const set = node("check_driver.mjs", "--agent", agent, "--set", "nope");
   assert.equal(set.status, 1);
   assert.match(set.stderr, /use challenges, road-tests, all, or compound/);
+
+  // Every option the two runners accept is in their --help.
+  for (const script of ["bench_node.mjs", "arena_node.mjs"]) {
+    const source = readFileSync(join(scripts, script), "utf8");
+    const values = [...source.match(/const OPTIONS = \[([\s\S]*?)\];/)[1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
+    const switches = [
+      ...source.match(/parseOptions\(process\.argv\.slice\(2\), OPTIONS, \[([\s\S]*?)\]\)/)[1].matchAll(/"([a-z-]+)"/g),
+    ].map((m) => m[1]);
+    const help = node(script, "--help");
+    assert.equal(help.status, 0, script);
+    assert.ok(values.length > 10 && switches.length > 3, script);
+    for (const option of [...values, ...switches]) assert.ok(help.stdout.includes(`--${option}`), `${script} --${option}`);
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

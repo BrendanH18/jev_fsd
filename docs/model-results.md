@@ -49,7 +49,8 @@ A drifted replay runs out of recorded answers and falls back to Rules, so its ve
 model's. The weekly [replay drift workflow](../.github/workflows/replay-drift.yml) replays every
 published tape on main and on its declared revision and reports both; it never fails a change. Its
 summary opens with a table of the tapes, runners, drive counts, Node versions and published
-revisions (`scripts/report_replay_drift.py matrix --markdown`).
+revisions (`scripts/report_replay_drift.py matrix --markdown`), and each replay's line gives its
+wall time, server start included (`seconds` in its `--json` verdict), to set the job's timeout by.
 
 ## The open track (ROADMAP 4.2), 20 November 2026
 
