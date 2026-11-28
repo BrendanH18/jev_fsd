@@ -34,6 +34,102 @@ PILOT_ROW_FITS = """() => {
     detail: JSON.stringify({ content: [Math.round(left), Math.round(right)], rects: all.map(r => [Math.round(r.left), Math.round(r.right), Math.round(r.top)]) }) }];
 }"""
 
+# The default driving HUD leaves at least 75% of a 1440x900 viewport to the road (ROADMAP R3): the
+# union of every visible HUD panel, on a 4 px grid.
+HUD_ROAD_SHARE = """() => {
+  if (window.__jev.lab.dialog.open) window.__jev.lab.dialog.close(); // (the page opens on the drive lab's welcome)
+  const rects = [...document.querySelectorAll('.hud .panel, .drawer:not([hidden]), #badge:not([hidden])')]
+    .filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+  const cell = 4, cols = Math.ceil(innerWidth / cell), rows = Math.ceil(innerHeight / cell), grid = new Uint8Array(cols * rows);
+  for (const r of rects) for (let y = Math.max(0, Math.floor(r.top / cell)); y < Math.min(rows, Math.ceil(r.bottom / cell)); y++)
+    for (let x = Math.max(0, Math.floor(r.left / cell)); x < Math.min(cols, Math.ceil(r.right / cell)); x++) grid[y * cols + x] = 1;
+  const road = 1 - grid.reduce((a, b) => a + b, 0) / grid.length;
+  const below = document.elementFromPoint(150, innerHeight - 40), beside = document.elementFromPoint(innerWidth - 120, innerHeight - 150);
+  return [{ name: 'The default HUD leaves at least 75% of the viewport to the road', ok: innerWidth === 1440 && road >= 0.75,
+    detail: JSON.stringify({ road: Math.round(road * 1000) / 10, panels: rects.length }) },
+    { name: 'The road under the empty parts of the HUD columns takes the pointer', ok: below?.id === 'view' && beside?.id === 'view',
+      detail: JSON.stringify([below?.id || below?.className, beside?.id || beside?.className]) }];
+}"""
+
+# Paint and vehicle swap in the live scene (ROADMAP R3.2); T opens the insights drawer on its pilot tab.
+LIVE_GARAGE = """() => {
+  const app = window.__jev, $ = s => document.querySelector(s), first = app.egoMesh, spec = app.world.ego.spec;
+  if (app.lab.dialog.open) app.lab.dialog.close(); // (the page opens on the drive lab's welcome)
+  app.world.ego.v = 0;
+  $('[data-paint="a32932"]').click();
+  const painted = app.egoMesh !== first && !first.parent && app.egoMesh.parent === app.view.scene
+    && new URL(location.href).searchParams.get('paint') === 'a32932';
+  $('[data-vehicle="suv"]').click();
+  const swapped = app.vehicle.id === 'suv' && app.world.ego.spec !== spec && app.egoMesh.userData.modelId === 'suv'
+    && new URL(location.href).searchParams.get('car') === 'suv';
+  app.world.ego.v = 6;
+  $('[data-vehicle="sedan"]').click();
+  const refused = app.vehicle.id === 'suv' && $('#badge').textContent.includes('Stop the car');
+  app.world.ego.v = 0;
+  $('[data-vehicle="sedan"]').click();
+  $('[data-paint="1f5fd6"]').click();
+  const restored = app.vehicle.id === 'sedan' && app.world.ego.spec.length === spec.length;
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 't', bubbles: true }));
+  const drawer = !$('#insights-body').hidden && !$('#insights-pilot').hidden && document.body.classList.contains('telemetry-expanded');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 't', bubbles: true }));
+  app.lab.toggleEyes(true);
+  const eyes = !$('#insights-eyes').hidden && !app.lab.perception.hidden && $('#insights-eyes').contains(app.lab.perception)
+    && $('#insights-eyes-off').hidden;
+  app.lab.toggleEyes(false);
+  const hint = !$('#insights-eyes-off').hidden;
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const escaped = $('#insights-body').hidden;
+  const traffic = $('#traffic-density'), before = traffic.value;
+  traffic.value = traffic.value === '80' ? '16' : '80'; traffic.dispatchEvent(new Event('change', { bubbles: true }));
+  const pending = $('#restart-world').classList.contains('on') && $('#world-settings-note').textContent.includes('traffic');
+  traffic.value = before; traffic.dispatchEvent(new Event('change', { bubbles: true }));
+  const settled = !$('#restart-world').classList.contains('on');
+  const minimap = $('#minimap'), span = app.minimap.followSpan;
+  minimap.focus(); minimap.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true }));
+  const zoomed = app.minimap.followSpan === 90 && localStorage.getItem('jev-fsd-ui-minimap-span') === '90'
+    && minimap.width === Math.round(220 * Math.min(3, Math.max(1, devicePixelRatio)));
+  let syncs = 0;
+  const sync = app.minimap.syncSize;
+  app.minimap.syncSize = function () { syncs++; return sync.call(this); };
+  minimap.style.display = 'none';
+  app.minimap.draw({ ego: app.world.ego });
+  const hiddenSyncs = syncs;
+  minimap.style.display = '';
+  app.minimap.draw({ ego: app.world.ego });
+  app.minimap.syncSize = sync;
+  const skipped = hiddenSyncs === 0 && syncs > 0;
+  $('#trip-more-toggle').click(); app.insights.open('coach');
+  $('#reset-hud-layout').click();
+  const reset = $('#trip-more').hidden && $('#insights-body').hidden && app.minimap.followSpan === span
+    && $('#settings-tab-world').getAttribute('aria-selected') === 'true';
+  const output = getComputedStyle($('#drive-volume-value')).fontSize === '11.5px';
+  const idle = $('#insights-finish').hidden;
+  app.world.paused = false; // (the welcome dialog's close event, which resumes the world, comes later)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true }));
+  app.advance(0.1);
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
+  app.advance(0.05);
+  const finish = idle && !$('#insights-finish').hidden;
+  return [
+    { name: 'AI eyes opens on its insights tab and offers itself again when off', ok: eyes && hint },
+    { name: 'Escape closes the insights drawer once nothing else is open', ok: escaped },
+    { name: 'Start new world lights up and names a pending traffic change', ok: pending && settled },
+    { name: 'Plus zooms the focused minimap, remembered, at the display pixel ratio', ok: zoomed },
+    { name: 'The minimap skips drawing while it is not displayed', ok: skipped },
+    { name: 'Reset HUD layout returns every remembered region to its first view', ok: reset },
+    { name: 'Slider values read at control size', ok: output },
+    { name: 'The collapsed drawer offers Finish once a drive is under way', ok: finish },
+    { name: 'The page title names the drive', ok: document.title.startsWith('Jev FSD · ') && !document.title.endsWith('Drive Lab') },
+    { name: 'A paint choice repaints the car in the live scene and the URL', ok: painted },
+    { name: 'A vehicle choice swaps the body and its physics spec without a reload', ok: swapped },
+    { name: 'The vehicle does not swap while the car is moving', ok: refused },
+    { name: 'The original car comes back the same way', ok: restored },
+    { name: 'T opens the insights drawer on the pilot tab', ok: drawer && $('#insights-body').hidden },
+  ];
+}"""
+
 # Exercise the real finish hook, using fresh authored challenges rather than synthetic reports.
 PRACTICE_FINISH = """async kind => {
   const { PRACTICE_KEY, readPractice, challengeFailures } = await import('/js/lab/practice.js');
@@ -1001,6 +1097,8 @@ def check(url, chromium=None, groups=GROUPS):
             results = page.evaluate("import('/tests/render-tests.js').then(m => m.runRenderTests())")
             ok &= report("renderer tests", results)
             ok &= report("HUD layout", page.evaluate(PILOT_ROW_FITS))
+            ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
+            ok &= report("live garage", page.evaluate(LIVE_GARAGE))
             check_snapshot_form(page)
             page.close()  # Release the renderer's software-WebGL workload before the finish fixtures.
 
