@@ -284,7 +284,10 @@ Preview the dispatch order with `node scripts/node_checks.mjs --list`.
 `--match TEXT` and `--exclude TEXT` filter test basenames. `--show-output`
 prints passing checks' output. `--fail-fast` lets running checks finish and
 skips the rest. `--json report.json.gz` exports per-file outcomes and the
-retained failure logs.
+retained failure logs. `--summary FILE` appends a Markdown summary (CI passes
+`$GITHUB_STEP_SUMMARY`): the counts, the failures, the `--slowest` checks and any passing check
+missing from `scripts/ci_test_times.json`, with the measured time to add there (the shard planner
+counts an unlisted check at the median).
 
 Use `node scripts/ci_shard.mjs --shards 6 --file test_bench_options.mjs` to
 find a check's shard. Add `--json` to a lookup, shard listing or full plan to

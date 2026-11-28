@@ -131,7 +131,11 @@ For **exact replay of a published tape**, use the source commit and exact Node r
 in its manifest (`source_commit` and `engine`). `engine_version` gives the V8 build. The
 published tapes currently use Node v22.23.4. For older tapes, use `replay_source_commit` and
 `engine` in the [published row](../../data/results.json). The leaderboard supplies the matching
-runner command. Use `--check replay` on checkouts that support it. On older checkouts, look for
+runner command. `node --experimental-default-type=module scripts/run_manifest.mjs --check
+TAPE.json.gz` (or a report) prints the manifest's driver, suite, commit and engine and lists what
+this checkout must change first (the commit to check out, the Node release or V8 build to use,
+uncommitted changes on either side), exiting 1 while anything is listed. Use `--check replay` on
+checkouts that support it. On older checkouts, look for
 the terminal line confirming that all drives played out as recorded. The published-drive web
 player provides a visual replay.
 
@@ -346,6 +350,11 @@ New Node publication manifests use `jev-run-manifest/2`. The report, manifest, t
 Use `bench_node.mjs --replay TAPE.json.gz --check replay --json RUN.json` to export a complete exact benchmark replay for publication. The report retains the tape's manifest and recording date when the recorded engine and suite match.
 
 When a change alters any canonical result, add a new definition and switch the Node writers to it: add `data/suites/vN.json` (`defined_from` is the main commit the change was built on), list it in `SUITES` in `scripts/canonical_suite.mjs` and make it `activeSuite`. Keep earlier definitions and recordings so publication and replay can verify older results on their declared source and engine. Every definition stays loaded: `canonical_suite.mjs --check`, the merge tools, `compare_repeats.mjs --plan` and `build_results.py` check an artifact against the definition it declares, so a `v1` report or tape still verifies as `v1` and never becomes `v2`. No `v1` result was published before `v2` replaced it; the rows published before either are `legacy`.
+
+`canonical_suite.mjs` explains one report (`declared`, `eligible` and the `issues` that keep it
+from a numbered suite) or several at once: with more than one path it prints the explanations
+keyed by path, lists an unreadable report with its `error` instead of stopping, and with `--check`
+exits 1 unless every report qualifies for the suite it declares.
 
 ## Select and rerun benchmark routes
 

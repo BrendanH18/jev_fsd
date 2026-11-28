@@ -151,14 +151,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
       allowPositionals: true,
     });
-    const usage = "Usage: node scripts/canonical_suite.mjs [--check] REPORT.json[.gz]";
+    const usage = "Usage: node scripts/canonical_suite.mjs [--check] REPORT.json[.gz] [REPORT.json[.gz] ...]";
     if (values.help) console.log(usage);
     else {
-      if (positionals.length !== 1) throw new Error(usage);
-      const explanation = explainSuite(readJson(positionals[0]));
-      console.log(JSON.stringify(explanation, null, 2));
-      if (values.check && (!suiteDefinition(explanation.eligible) || explanation.declared !== explanation.eligible))
-        process.exitCode = 1;
+      if (!positionals.length) throw new Error(usage);
+      if (new Set(positionals).size !== positionals.length) throw new Error("Name each report once.");
+      // (one report prints its explanation; several print one per file, keyed by path, and a report
+      // that cannot be read is listed with its error so the rest are still explained)
+      const explanations = positionals.map((file) => {
+        try {
+          return [file, explainSuite(readJson(file))];
+        } catch (error) {
+          if (positionals.length === 1) throw error;
+          return [file, { error: error.message }];
+        }
+      });
+      const qualifies = ([, e]) => !e.error && suiteDefinition(e.eligible) && e.declared === e.eligible;
+      console.log(
+        JSON.stringify(positionals.length === 1 ? explanations[0][1] : Object.fromEntries(explanations), null, 2),
+      );
+      if (values.check && !explanations.every(qualifies)) process.exitCode = 1;
     }
   } catch (error) {
     console.error(error.message);
