@@ -30,6 +30,7 @@ How the car, traffic, regional road rules and the decision pipeline work.
 - [Lane changes and turn lanes](lane-changes.md)
 - [All-way stops](all-way-stops.md)
 - [Provincial road rules coverage and gap analysis](provincial-rules.md)
+- [Simulation diagnostics: inspections, step failures and the decision trace](sim-diagnostics.md)
 
 ## Benchmarks and development
 
