@@ -103,5 +103,4 @@ export function navigate(root, action, { onBack = null } = {}) {
   if (!onBack) return back(root);
   onBack();
   return true;
-  return false;
 }
