@@ -1,7 +1,7 @@
-// Static scenery drawn through BatchedMesh: every instance of every shape that shares a material,
-// across the whole map and both detail levels, in one multi-draw call per pass. BatchedMesh culls
-// each instance against the camera's frustum on its own, and BatchLOD swaps an instance's shape
-// with its distance from the camera, so a batch needs neither chunks nor a THREE.LOD per chunk.
+// Scenery and traffic drawn through BatchedMesh: every instance of every shape that shares a
+// material, across a wide cell (BatchCells) and every detail level, in one multi-draw call per pass.
+// BatchedMesh culls each instance against the camera's frustum on its own, and BatchLOD swaps an
+// instance's shape with its distance from the camera, so a batch needs no THREE.LOD per chunk.
 //
 // Without WEBGL_multi_draw Three draws a BatchedMesh one instance at a time, which is far more draw
 // calls than the instanced chunks it replaces. SceneView records whether the extension exists

@@ -308,7 +308,15 @@ assert.equal(on.group.children[0].parent === on.group, true);
 const signMap = {};
 const signPlacements = sceneryFor(signMap);
 for (let i = 0; i < 60; i++)
-  signPlacements.streetSigns.push({ x: i * 40, y: (i % 4) * 300, z: 2.4, heading: i, text: `Street ${i % 9}`, width: 2, height: 0.4 });
+  signPlacements.streetSigns.push({
+    x: i * 40,
+    y: (i % 4) * 300,
+    z: 2.4,
+    heading: i,
+    text: `Street ${i % 9}`,
+    width: 2,
+    height: 0.4,
+  });
 const signs = buildStreetSigns(signMap);
 const before = signs.children.length;
 const plateRows = (root) => {
@@ -317,7 +325,12 @@ const plateRows = (root) => {
   for (const o of root.children.filter((c) => c.geometry.getAttribute("signUv"))) {
     const uv = o.geometry.getAttribute("signUv");
     for (let i = 0; i < o.count; i++)
-      rows.push(`${o.getMatrixAt(i, m).elements.map((v) => v.toFixed(4)).join(",")}|${uv.getX(i).toFixed(4)},${uv.getY(i).toFixed(4)}`);
+      rows.push(
+        `${o
+          .getMatrixAt(i, m)
+          .elements.map((v) => v.toFixed(4))
+          .join(",")}|${uv.getX(i).toFixed(4)},${uv.getY(i).toFixed(4)}`,
+      );
   }
   return rows.sort();
 };
@@ -325,7 +338,10 @@ const plateBefore = plateRows(signs);
 mergeInstancedChunks(signs);
 assert.equal(before > 4, true, "the fixture spans several chunks");
 assert.equal(signs.children.length, 2, "one plate mesh and one post mesh");
-assert.equal(signs.children.every((o) => o.isInstancedMesh && o.count === 60), true);
+assert.equal(
+  signs.children.every((o) => o.isInstancedMesh && o.count === 60),
+  true,
+);
 assert.deepEqual(plateRows(signs), plateBefore);
 assert.equal(signs.userData.signCount, 60);
 console.log("Multi-draw batch checks passed.");

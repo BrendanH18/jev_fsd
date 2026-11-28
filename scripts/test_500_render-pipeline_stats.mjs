@@ -40,7 +40,12 @@ const frame = (now, passes) => {
   return stats.end(now);
 };
 assert.equal(frame(0, [[100, 1e6]]), null, "the first frame starts the clock");
-for (let i = 1; i < 30; i++) frame(i * 16.7, [[200, 1.5e6], [80, 5e5], [3, 2]]);
+for (let i = 1; i < 30; i++)
+  frame(i * 16.7, [
+    [200, 1.5e6],
+    [80, 5e5],
+    [3, 2],
+  ]);
 const text = frame(30 * 16.7, [
   [200, 1.5e6],
   [80, 5e5],

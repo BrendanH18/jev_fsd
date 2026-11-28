@@ -322,19 +322,21 @@ its own server. Counts include shadows, the mirror, the Ultra prepass and post-p
 
 | Case | Draw calls before → after | Triangles before → after |
 |---|---:|---:|
-| High, dry | 1,100 → 297 (−73%) | 3,004,083 → 1,682,578 (−44%) |
-| High, rain | 1,951 → 475 (−76%) | 4,873,241 → 2,874,783 (−41%) |
-| Ultra, dry | 1,104 → 464 (−58%) | 3,004,087 → 2,820,896 (−6%) |
-| Low, dry | 1,083 → 281 (−74%) | 3,004,066 → 1,682,562 (−44%) |
+| High, dry | 1,100 → 290 (−74%) | 3,004,083 → 1,682,578 (−44%) |
+| High, rain | 1,951 → 468 (−76%) | 4,873,241 → 2,874,783 (−41%) |
+| Ultra, dry | 1,104 → 457 (−59%) | 3,004,087 → 2,820,896 (−6%) |
+| Low, dry | 1,083 → 274 (−75%) | 3,004,066 → 1,682,562 (−44%) |
 
-In the dry High frame the main pass went from 837 draws to 214 and the shadow pass from 159 to 67;
+In the dry High frame the main pass went from 837 draws to 207 and the shadow pass from 159 to 67;
 the headlamp shadow pass is gone. In rain the mirror pass went from 841 draws to 138, so rain no
 longer doubles the frame. Ultra's 183 post-pass draws include the new depth prepass. Triangles fall
-because detail is chosen per object rather than per chunk. The CPU submission time of the
-software-rendered frame fell from 34 to 18 ms dry and from 44 to 31 ms in rain, but SwiftShader
-does its rasterising on the CPU, so these are not GPU timings or frame rates; check those in a
-visible browser with `?stats=1`. The frames before and after look the same in each case (the
-screenshots are in [`validation/five-hundred/shots/03-render-pipeline/`](validation/five-hundred/shots/03-render-pipeline/)).
+because detail is chosen per object rather than per chunk. The remaining dry draws are mostly the
+road layers and road furniture (63), two cyclists (35), feature scenery (32), the outskirts (28),
+parked cars (28) and street trees (20). The software-rendered frame's CPU submission time fell in
+every matched case, by 29–63% over two runs, but SwiftShader rasterises on the CPU, so these are
+not GPU timings or frame rates; check those in a visible browser with `?stats=1`. The frames before
+and after look the same in each case (the screenshots, at 640 × 400 after profiling, are in
+[`validation/five-hundred/shots/03-render-pipeline/`](validation/five-hundred/shots/03-render-pipeline/)).
 
 ## Reproduce and test
 

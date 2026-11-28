@@ -150,7 +150,8 @@ class MultiDrawTraffic {
     }
     // The soft contact shadow under each car: one transparent decal, the same for a body style.
     const { blob } = car.userData;
-    if (blob?.isMesh) this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
+    if (blob?.isMesh)
+      this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
   }
 
   // Cars build their own contact-shadow plane; planes of the same size share one batch shape.
