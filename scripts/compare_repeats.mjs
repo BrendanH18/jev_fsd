@@ -329,7 +329,10 @@ function spread(values) {
 // whose verdict changed between repeats (the ones a single run cannot be trusted on) and the drives
 // that failed every repeat.
 export function repeatMarkdown(report) {
-  const cell = (value) => String(value).replace(/[\r\n]+/g, " ").replaceAll("|", "&#124;");
+  const cell = (value) =>
+    String(value)
+      .replace(/[\r\n]+/g, " ")
+      .replaceAll("|", "&#124;");
   const range = (s, digits = 1, meanDigits = digits) =>
     s
       ? s.min === s.max

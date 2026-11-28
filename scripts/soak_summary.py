@@ -363,7 +363,7 @@ def leg_reasons(data: dict) -> Counter:
         if run.get("harness_error"):
             reasons["harness error"] += 1
         for labels in _failing_routes(data, run).values():
-            reasons.update(dict.fromkeys(labels or ["failed"]))
+            reasons.update(list(dict.fromkeys(labels or ["failed"])))
     return reasons
 
 
