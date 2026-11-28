@@ -1,0 +1,62 @@
+# Server, model backends, maps and routing
+
+This area makes the local server and its tools say more about what went wrong, without changing any
+route, pack or seeded result. Missing artifacts answer 404, empty route and drive-suggestion replies
+explain themselves, diagnostics list fallback maps and setting problems, and snapshot expectations
+are checked on save and before any paid `verify_jev.py` call. Endpoint files report repeated fields,
+unknown fields and clamped timeouts. Model replies that carry a provider error, a context-window stop
+or a reasoning block are read correctly. The OSM download never caches an extract without streets,
+map files reach the disk before they are published, and the offline audit gains four structural
+checks that every bundled map passes. Every route on the bundled maps is unchanged: the before-and-after
+benchmark and arena comparison is identical.
+
+1. Answer HTTP 404 instead of 400 when a named benchmark run or recording does not exist or the results file is missing, while an unreadable file stays a 400. Validated by: `tests/test_500_python_server.py` (ArtifactReplyTests).
+2. Accept a benchmark run's file name with its `.json` suffix in `GET /api/bench/runs?name=`, as recording lookups already did. Validated by: `tests/test_500_python_server.py` (test_run_name_may_carry_its_file_suffix).
+3. Refuse a non-boolean `synthetic` flag on `/api/route` and `/api/drives` before any map loads, instead of silently treating it as false. Validated by: `tests/test_500_python_server.py` (test_route_and_drive_requests_need_a_boolean_synthetic_flag).
+4. Add a `reason` to an empty `/api/route` reply (start or destination off the network, destination only on closed streets, closures cutting it off, turn restrictions, or no drivable path) through a read-only `Router.no_route_reason`, leaving replies with routes unchanged. Validated by: `tests/test_500_python_server.py` (RouteReplyTests) and the identical before-and-after comparison.
+5. Add a `reason` to an empty `/api/drives` reply that says whether the car is off the street network or no destination in range is reachable. Validated by: `tests/test_500_python_server.py` (test_empty_drive_suggestions_say_why).
+6. List the maps served by the synthetic fallback in `/api/diagnostics`, with their download error and the seconds until the next retry. Validated by: `tests/test_500_python_server.py` (test_diagnostics_list_fallback_maps_and_setting_problems).
+7. Include the configuration problems (setting names, ranges and defaults only) in `/api/diagnostics`. Validated by: `tests/test_500_python_server.py` (test_diagnostics_list_fallback_maps_and_setting_problems).
+8. Report which sidecar layers the loaded map carries in `/api/status`, from one `MAP_LAYERS` list that the map builder also uses. Validated by: `tests/test_500_python_server.py` (test_status_lists_the_loaded_map_layers) and `tests/test_5k_server_maps.py`.
+9. Name the server's default preset (or `custom`) in `/api/maps`. Validated by: `tests/test_500_python_server.py` (test_map_catalog_names_the_default_preset).
+10. Check a snapshot's `expect` block field by field on `/api/snapshot/save` (known fields, types, a probability from 0 to 1, no contradictory motion), so a misspelt expectation is refused rather than never checked. Validated by: `tests/test_500_python_server.py` (test_snapshot_expectations_are_checked_before_saving) and `tests/test_5k_server_artifacts.py`.
+11. Return the saved snapshot's final name from `/api/snapshot/save`, as run and recording saves do. Validated by: `tests/test_500_python_server.py` (test_snapshot_reply_names_the_saved_file).
+12. Name the loaded map in the startup banner (`map Kitsilano, Vancouver: ...`). Validated by: `tests/test_500_python_server.py` (test_startup_banner_names_the_map) and `tests/test_5k_server_settings.py`.
+13. Accept preset names regardless of case, spaces, hyphens and underscores (`Mount Pleasant`, `mount-pleasant`) in `JEV_FSD_BBOX`, `?bbox=` and `fetch_map.py`. Validated by: `tests/test_500_python_tools.py` (test_presets_accept_how_people_write_them).
+14. Warn at startup when `JEV_FSD_BBOX` covers more than the 0.25 square degrees one OpenStreetMap download allows. Validated by: `tests/test_500_python_tools.py` (test_oversized_bbox_is_reported).
+15. Report an unrecognised `JEV_FSD_QUIET` value, which is treated as on, in the settings problems. Validated by: `tests/test_500_python_tools.py` (test_unrecognised_quiet_value_is_reported).
+16. Refuse unknown command-line options in `scripts/verify_jev.py` (a mistyped `--ofline` no longer becomes a snapshot path). Validated by: `tests/test_500_python_tools.py` (test_unknown_options_are_refused).
+17. Validate each snapshot's `expect` fields in `verify_jev.py` with the same shared validator as the server (`jev.decide.validate_expect`), and confirm every committed Jev case passes it. Validated by: `tests/test_500_python_tools.py` (test_misspelt_expectation_fails_offline, test_expectation_validator_accepts_every_committed_case) and `uv run scripts/verify_jev.py --offline` (40 valid).
+18. Check every snapshot offline before a live `verify_jev.py` run and make no paid call while any is invalid. Validated by: `tests/test_500_python_tools.py` (test_live_run_calls_no_model_while_a_snapshot_is_invalid, test_live_run_uses_the_preflighted_snapshots).
+19. Let a directory argument to `verify_jev.py` stand for the JSON snapshots inside it, in name order. Validated by: `tests/test_500_python_tools.py` (test_directory_arguments_expand_to_their_snapshots).
+20. Read snapshots as UTF-8, refuse repeated fields, and report unreadable or missing files as invalid lines instead of tracebacks in both modes. Validated by: `tests/test_500_python_tools.py` (test_repeated_fields_and_bad_files_are_reported_not_raised).
+21. Add `fetch_map.py --list`, which prints every preset with its box, whether its pack is prepared and which layers exist, without building anything. Validated by: `tests/test_500_python_tools.py` (test_list_shows_presets_and_prepared_files_without_building, test_list_refuses_build_options).
+22. Refuse a `--osm-file` that is not an existing file before any map is built. Validated by: `tests/test_500_python_tools.py` (test_missing_osm_file_is_refused_before_building).
+23. List the preset names in `fetch_map.py`'s error for an unknown area. Validated by: `tests/test_500_python_tools.py` (test_unknown_area_lists_the_presets).
+24. Label an audited area written as a spelled-out preset by its preset id in the audit report. Validated by: `tests/test_500_python_tools.py` (test_audit_names_a_spelled_out_preset_by_its_id).
+25. Name a signal or stop line that refers to an unknown edge in `migrate_packs.py` instead of reporting a bare key. Validated by: `tests/test_500_python_tools.py` (test_migration_names_an_unknown_line_edge).
+26. Refuse an endpoints file in which an object repeats a field, instead of letting the last copy win. Validated by: `tests/test_500_python_models.py` (test_repeated_field_in_an_endpoints_file_is_a_problem).
+27. Report fields an LLM or decision endpoint entry sets that the server never reads (fields starting with `_` stay comments), while the endpoint still loads. Validated by: `tests/test_500_python_models.py` (test_unknown_fields_are_reported_but_the_endpoint_still_loads, test_committed_examples_and_setup_fields_raise_no_notes).
+28. Report a `timeout_s` outside 1-60 s and the value actually used, instead of clamping it silently. Validated by: `tests/test_500_python_models.py` (test_clamped_timeouts_are_reported).
+29. Treat `*.localhost` names and IPv4-mapped IPv6 addresses of local machines as local endpoints, and mapped public addresses as remote. Validated by: `tests/test_500_python_models.py` (test_local_hosts_include_localhost_names_and_mapped_addresses).
+30. Report the round-trip time of a ready endpoint status probe as `latency_ms`. Validated by: `tests/test_500_python_models.py` (test_ready_probe_reports_its_round_trip).
+31. Report an LLM reply that comes with HTTP 200 but carries a provider error (OpenRouter, Anthropic) by the provider's own message, with the key scrubbed before the message is shortened. Validated by: `tests/test_500_python_models.py` (test_error_body_with_http_200_names_the_provider_error, test_a_completion_beside_an_error_field_is_still_read).
+32. Treat Anthropic's `model_context_window_exceeded` stop as a cut-off answer. Validated by: `tests/test_500_python_models.py` (test_context_window_stop_is_a_cut_off_answer).
+33. Strip leading `<thinking>` and `<reasoning>` blocks before a model's JSON answer, as `<think>` already was. Validated by: `tests/test_500_python_models.py` (test_thinking_and_reasoning_blocks_are_stripped).
+34. Refuse an LLM request whose conversation opens with an assistant turn, which Anthropic's API rejects, while still allowing later system messages. Validated by: `tests/test_500_python_models.py` (test_conversation_must_open_with_the_user).
+35. Fill prices and the effort default for dated Claude snapshots (`claude-haiku-4-5-20251001`) from their alias in the Connect a model dialog. Validated by: `tests/test_500_python_models.py` (test_dated_claude_snapshots_get_alias_prices, test_dated_claude_snapshot_gets_the_effort_default).
+36. Explain a provider's 5xx while listing models as temporary trouble, with a retry or manual-entry hint. Validated by: `tests/test_500_python_models.py` (test_model_listing_explains_provider_trouble).
+37. Report a decision endpoint's HTTP 200 reply that carries an error instead of answers by the provider's message. Validated by: `tests/test_500_python_models.py` (test_decision_error_body_with_http_200_is_reported).
+38. Add `remaining_usd` to the spend snapshot (null when the budget is off). Validated by: `tests/test_500_python_models.py` (test_spend_snapshot_shows_what_is_left).
+39. Never cache an OSM download that holds no streets: try the next source at once, without backoff. Validated by: `tests/test_500_python_tools.py` (test_extract_without_streets_is_not_cached, test_only_empty_extracts_fail_without_caching) and `tests/test_osm.py`.
+40. Name the current release in the OpenStreetMap User-Agent instead of a stale `0.1`. Validated by: `tests/test_500_python_tools.py` (test_user_agent_names_this_release).
+41. Flush map packs, layers and raw OSM to disk before publishing them under their final name. Validated by: `tests/test_500_python_tools.py` (test_map_files_reach_the_disk_before_publication).
+42. Read map catalog previews with the strict map decoder (no repeated keys, NaN or Infinity). Validated by: `tests/test_500_python_tools.py` (test_map_preview_uses_the_strict_map_decoder) and `tests/test_backend_hardening.py`.
+43. Audit that every signal approach edge ends at one of its signal's vertices. Validated by: `tests/test_500_python_tools.py` (test_signal_approach_must_end_at_the_signal, test_bundled_pack_passes_the_new_checks) and `fetch_map.py --audit --all` in `tests/test_5k_maps_audit.py`.
+44. Audit that each edge's stored length matches the length of its points within rounding. Validated by: `tests/test_500_python_tools.py` (test_edge_length_must_match_its_points) and the bundled audit.
+45. Audit that each roundabout's listed edges name it as their ring. Validated by: `tests/test_500_python_tools.py` (test_roundabout_edges_must_name_their_ring) and the bundled audit.
+46. Audit that every edge lies in the one strongly connected street network the importer keeps. Validated by: `tests/test_500_python_tools.py` (test_dead_end_edge_outside_the_network_is_reported) and the bundled audit.
+47. Open each map in the text audit report with its file and issue counts (`PASS (13 files, 0 issues)`). Validated by: `tests/test_500_python_tools.py` (test_text_report_counts_files_and_issues).
+48. Pin that an empty `avoid` in any form, and the clock with restrictions off, leave every route on sampled Kitsilano trips unchanged. Validated by: `tests/test_500_python_routing.py` (RoutingInvariants).
+49. Pin that asking for alternatives never changes the best route and that alternatives are numbered in order. Validated by: `tests/test_500_python_routing.py` (test_alternatives_never_change_the_best_route).
+50. Pin that every bundled preset, with its turn restrictions loaded, routes sampled trips identically from two separately built routers, starting on the snapped edge. Validated by: `tests/test_500_python_routing.py` (test_every_preset_routes_the_same_way_twice).
