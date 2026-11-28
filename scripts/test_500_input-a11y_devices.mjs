@@ -208,6 +208,29 @@ clock = 1032;
 n.poll();
 assert.equal(looks.length, count, "no camera turn while a dialog holds the drive");
 
+// Navigation through Input.poll, which releases every source on each blocked frame.
+{
+  const { Input } = await import("../static/js/ui/input.js");
+  let dialogOpen = false;
+  document.querySelector = (selector) => (dialogOpen && selector === "dialog[open]" ? { open: true } : null);
+  const input = new Input({});
+  const moves = [];
+  pads = [pad({ index: 5 })];
+  input.addSource(
+    new GamepadInput({ getPads: () => pads, now, blocked: () => input.isBlocked(), navigate: (a) => moves.push(a) }),
+  );
+  input.poll();
+  dialogOpen = true;
+  input.poll();
+  pads = [pad({ index: 5, buttons: { [BUTTON.DOWN]: button(1) } })];
+  input.poll();
+  pads = [pad({ index: 5, buttons: { [BUTTON.B]: button(1) } })];
+  input.poll();
+  assert.equal(moves.join(), "next,back", "the per-frame release while blocked does not swallow navigation");
+  dialogOpen = false;
+  document.querySelector = () => null;
+}
+
 // Touch steering: the anchor follows past full lock; keys hold half or full lock.
 assert.equal(followAnchor(100, 150, 90), 100);
 assert.equal(followAnchor(100, 250, 90), 160);

@@ -399,7 +399,8 @@ export class GamepadInput {
       if (turn) this.look(turn.dx, turn.dy);
     }
     if (this.blocked()) {
-      const entering = !this.wasBlocked || resample;
+      // (Input releases every source on each blocked frame, so a release does not mean "entering")
+      const entering = !this.wasBlocked;
       this.wasBlocked = true;
       this.waitForNeutral = true;
       this.state = { ...IDLE };

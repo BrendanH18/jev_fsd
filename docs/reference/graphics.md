@@ -16,9 +16,14 @@ The **cinematic** camera cuts automatically between five shots: a roadside camer
 past, a low bumper chase, a slow helicopter orbit, a tracking shot from ahead and a wheel-height
 side profile. **Photo mode** (`O`) pauses the world and hides the HUD. You can frame the car with
 the free, cinematic, chase or hood camera. Sliders set exposure (±2 EV), contrast, saturation,
-vignette and time of day. **Save photo** downloads the rendered frame as a PNG at the canvas
-resolution; the controls are never included. Leaving photo mode restores the previous camera,
-the default look and the previous pause state.
+vignette, field of view (20° to 100°, or the camera's own) and time of day; **Natural**, **Vivid**,
+**Moody**, **Muted** and **Faded** set the four grades at once. **Guides** overlays the rule of
+thirds, the golden ratio, a centre cross, or a square or 4:5 crop. With the view focused, Space
+saves, `H` hides the panel, `G` changes the guide, the arrows orbit and `+` / `−` zoom; a gamepad
+moves through the panel and `B` leaves. **Save photo** downloads the rendered frame as a PNG at the
+canvas resolution and names the file; **Copy** puts it on the clipboard where the browser allows
+images there. The controls and guides are never included. Leaving photo mode restores the previous
+camera, field of view, the default look and the previous pause state.
 
 Parked cars and trees use distance-based detail to reduce distant geometry. Nearby scenery
 retains detailed meshes and shadows, while hysteresis prevents repeated detail switches around

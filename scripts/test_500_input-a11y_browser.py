@@ -47,7 +47,7 @@ CHECKS = """async () => {
   slot.click(); key(slot, 'z', { code: 'KeyW' });
   check('A new key is applied and read out', slot.textContent === 'Z' && status.textContent === 'Accelerate: Z.');
   check('The new key is saved', JSON.parse(localStorage.getItem('jev-fsd-ui-driving-keys')).throttle[0] === 'z');
-  check('The keyboard help shows the new key', $('keyboard-drive-keys').textContent.startsWith('Z/↑'));
+  check('The keyboard help shows the new key', $('keyboard-drive-keys').textContent === 'ZASD / ↑←↓→');
   $('view').focus();
   key($('view'), 'z', { code: 'KeyW' });
   check('The remapped key drives', app.input.throttle === 1);
@@ -62,10 +62,10 @@ CHECKS = """async () => {
   check('An empty second key offers to add one', second.textContent === 'Add key' && second.classList.contains('empty'));
   [...section.querySelectorAll('button')].find(b => b.textContent === 'Reset driving keys').click();
   check('Reset restores the defaults and clears the saved keys', slot.textContent === 'W'
-    && localStorage.getItem('jev-fsd-ui-driving-keys') === null && $('keyboard-drive-keys').textContent.startsWith('W/↑'));
+    && localStorage.getItem('jev-fsd-ui-driving-keys') === null && $('keyboard-drive-keys').textContent === 'WASD / ↑←↓→');
   const response = section.querySelector('select');
   response.value = 'fine'; response.dispatchEvent(new Event('change'));
-  check('Gamepad steering response is saved', localStorage.getItem('jev-fsd-gamepad-steer-response') === 'fine');
+  check('Gamepad steering response is saved', localStorage.getItem('jev-gamepad-steer-response') === 'fine');
   response.value = 'linear'; response.dispatchEvent(new Event('change'));
   const alerts = section.querySelector('input[type="range"]');
   alerts.value = '40'; alerts.dispatchEvent(new Event('input'));
@@ -94,7 +94,11 @@ CHECKS = """async () => {
   const pad = { id: 'Fake pad (STANDARD GAMEPAD)', index: 0, mapping: 'standard', connected: true,
     axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })) };
   const press = (i, on) => { pad.buttons[i] = { value: on ? 1 : 0, pressed: on }; };
-  navigator.getGamepads = () => [pad];
+  const setPads = (list) => Object.defineProperty(navigator, 'getGamepads', { value: () => list, configurable: true });
+  setPads([pad]);
+  const padState = () => JSON.stringify({ active: document.activeElement?.tagName + '#' + (document.activeElement?.id || ''),
+    pad: app.assists.gamepad?.pad, blocked: app.input.isBlocked(), focused: app.input.windowFocused, hidden: document.hidden,
+    pads: navigator.getGamepads().length, mode: app.view.mode });
   app.advance(0.05);
   app.explorer.open();
   await wait(50);
@@ -102,17 +106,17 @@ CHECKS = """async () => {
   const dialog = app.explorer.dialog;
   const start = document.activeElement;
   press(13, true); app.advance(0.04); press(13, false); app.advance(0.04);
-  check('D-pad down moves focus within the open dialog', dialog.contains(document.activeElement) && document.activeElement !== start);
+  check('D-pad down moves focus within the open dialog', dialog.contains(document.activeElement) && document.activeElement !== start, padState());
   press(1, true); app.advance(0.04); press(1, false); app.advance(0.04);
-  check('B closes the dialog', !dialog.open);
+  check('B closes the dialog', !dialog.open, padState());
   const azimuth = app.view.orbit.azimuth;
   pad.axes[2] = 1;
   app.world.paused = true;
   for (let i = 0; i < 5; i++) { app.advance(0.04); await wait(20); }
   pad.axes[2] = 0; app.advance(0.04);
-  check('The right stick turns the 360° camera', app.view.mode === 'orbit' && app.view.orbit.azimuth !== azimuth);
+  check('The right stick turns the 360° camera', app.view.mode === 'orbit' && app.view.orbit.azimuth !== azimuth, padState());
   app.view.setCamera('chase');
-  navigator.getGamepads = () => [];
+  setPads([]);
   app.advance(0.05);
 
   // Explorer: arrow keys between cards, Escape empties the search before closing.
@@ -126,7 +130,12 @@ CHECKS = """async () => {
     check('Home goes to the first card', document.activeElement === dialog.querySelector('[data-map]:not([disabled])'));
   } else check('The explorer lists at least two maps to move between', false, String(cards.length));
   const search = app.explorer.search;
-  search.focus(); search.value = 'zzz'; search.dispatchEvent(new Event('input'));
+  search.focus(); search.value = 'van'; search.dispatchEvent(new Event('input'));
+  const spoken = () => app.explorer.mapStatus.textContent;
+  const early = spoken();
+  await wait(900);
+  check('The result count is read once typing pauses', early === '' && spoken().includes('neighbourhoods'), early + ' | ' + spoken());
+  search.value = 'zzz'; search.dispatchEvent(new Event('input'));
   key(search, 'Escape');
   check('Escape empties a search and keeps the explorer open', dialog.open && search.value === '' && app.explorer.filters.query === '');
   app.explorer.close();
@@ -151,6 +160,22 @@ CHECKS = """async () => {
   const distance = app.view.orbit.distance;
   key(document.body, '-');
   check('Minus zooms out', app.view.orbit.distance > distance);
+  const canvas = $('view'), toBlob = canvas.toBlob, render = app.view.render;
+  canvas.toBlob = (cb) => cb(new Blob(['png'], { type: 'image/png' }));
+  const clicks = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {};
+  photo.capture();
+  HTMLAnchorElement.prototype.click = clicks;
+  check('The save status names the file', /as jev-.*\\.png$/.test(photo.status.textContent), photo.status.textContent);
+  let copied = null;
+  const clipboard = navigator.clipboard.write;
+  navigator.clipboard.write = async (items) => { copied = items; };
+  photo.copy();
+  await wait(50);
+  check('Copy puts the frame on the clipboard', !photo.copyButton.hidden && copied?.length === 1
+    && photo.status.textContent === 'Photo copied to the clipboard', photo.status.textContent);
+  navigator.clipboard.write = clipboard; canvas.toBlob = toBlob; app.view.render = render;
+  app.view.render = () => {};
   photo.exit();
   check('Leaving photo mode restores the automatic field of view', !app.view.photoFov);
   photo.guide.value = 'none'; photo.guide.dispatchEvent(new Event('change'));
@@ -183,7 +208,24 @@ CHECKS = """async () => {
     range.value = 'quick'; range.dispatchEvent(new Event('change'));
     check('The touch slide setting applies at once', touch.range === 60);
     range.value = 'standard'; range.dispatchEvent(new Event('change'));
+    const brakePedal = touch.pedalEls.brake, goPedal = touch.pedalEls.throttle;
+    const at = (el) => { const r = el.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; };
+    const pointer = (el, type, where) => el.dispatchEvent(new PointerEvent(type, { pointerId: 31, pointerType: 'touch', button: 0, bubbles: true, ...where }));
+    pointer(brakePedal, 'pointerdown', at(brakePedal));
+    check('A finger on the brake pedal brakes', touch.state.brake === 1 && touch.state.throttle === 0);
+    pointer(brakePedal, 'pointermove', at(goPedal));
+    check('Sliding the finger onto the accelerator moves it there', touch.state.brake === 0 && touch.state.throttle === 1
+      && goPedal.getAttribute('aria-pressed') === 'true');
+    pointer(goPedal, 'pointerup', at(goPedal));
+    check('Lifting the finger releases the accelerator', touch.state.throttle === 0);
   } else check('Touch controls are shown with ?touch=1', false);
+  // Reduced motion (the page emulates it): the collision flash is a faint vignette.
+  const flash = document.createElement('div');
+  flash.className = 'flash';
+  document.body.append(flash);
+  const background = getComputedStyle(flash).backgroundImage;
+  flash.remove();
+  check('Under reduced motion the collision flash is faint', background.includes('0.18'), background);
   return results;
 }"""
 
@@ -196,6 +238,12 @@ def report(label, results):
     return not failed and len(results) > 0
 
 
+def clip(page, selector, path):
+    """A screenshot of one element's box (no stability wait: software WebGL frames are slow)."""
+    box = page.locator(selector).bounding_box()
+    page.screenshot(path=path, clip=box, full_page=True, animations="disabled", timeout=TIMEOUT_MS)
+
+
 def shots(browser, url, out, errors):
     """Settings, keyboard help, photo mode with a guide, and high-contrast touch controls."""
     out.mkdir(parents=True, exist_ok=True)
@@ -206,15 +254,15 @@ def shots(browser, url, out, errors):
     page.evaluate("window.__jev.advance(0.5)")
     page.evaluate("""() => { document.getElementById('settings-toggle').click();
       const s = document.querySelector('.controls-settings'); if (s) { s.open = true; s.scrollIntoView(); } }""")
-    page.locator("#settings").screenshot(path=str(out / "settings.png"))
+    clip(page, "#settings", str(out / "settings.png"))
     page.evaluate("document.getElementById('settings-toggle').click(); document.getElementById('keys-toggle').click()")
-    page.locator("#keys-help").screenshot(path=str(out / "keys-help.png"))
+    clip(page, "#keys-help", str(out / "keys-help.png"))
     page.evaluate("document.getElementById('keys-toggle').click()")
-    page.set_viewport_size({"width": 800, "height": 500})
+    page.set_viewport_size({"width": 720, "height": 450})
     page.evaluate("""() => { const p = window.__jev.photo; p.enter();
       if (p.guide) { p.applyPreset('moody'); p.setGuide('phi'); } else if (p.gridToggle) { p.gridToggle.click(); }
       window.__jev.advance(0.2); }""")
-    page.screenshot(path=str(out / "photo.png"))
+    page.screenshot(path=str(out / "photo.png"), timeout=TIMEOUT_MS)
     page.evaluate("() => { const p = window.__jev.photo; if (p.setGuide) p.setGuide('none'); p.exit(); }")
     page.close()
     touch = browser.new_page(viewport={"width": 390, "height": 700}, bypass_csp=True, has_touch=True)
@@ -225,7 +273,7 @@ def shots(browser, url, out, errors):
     )
     touch.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
     touch.evaluate("window.__jev.advance(0.5)")
-    touch.locator("#touch-controls").screenshot(path=str(out / "touch.png"))
+    clip(touch, "#touch-controls", str(out / "touch.png"))
     touch.close()
 
 
@@ -253,6 +301,7 @@ def main():
                 timeout=TIMEOUT_MS,
             )
             page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+            page.emulate_media(reduced_motion="reduce")
             page.evaluate("localStorage.clear()")
             ok &= report("input and accessibility (500/07)", page.evaluate(CHECKS))
             page.close()

@@ -162,12 +162,13 @@ export function bindingsPreference(shortcutKeys, storage) {
   };
 }
 
-// The keyboard help's driving rows ("W / ↑"), rebuilt as the bindings change.
+// The keyboard help's driving keys, first keys then second keys ("W A S D / ↑ ← ↓ →"), rebuilt as
+// the bindings change.
 export function bindingKeys(bindings, actions) {
-  return actions.flatMap((action, i) => [
-    i ? " " : "",
-    ...bindings[action].flatMap((key, j) => [j ? "/" : "", h("kbd", {}, keyLabel(key))]),
-  ]);
+  const slot = (n) => actions.map((action) => bindings[action][n]).filter((key) => key != null);
+  return [slot(0), slot(1)]
+    .filter((keys) => keys.length)
+    .flatMap((keys, i) => [i ? " / " : "", ...keys.map((key) => h("kbd", {}, keyLabel(key)))]);
 }
 
 // Settings rows to rebind the driving keys. Activate a key button, then press the new key: Escape
