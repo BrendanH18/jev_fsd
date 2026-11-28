@@ -21,6 +21,7 @@ import {
 import { buildRoads } from "./render/roads.js";
 import { buildBuildings } from "./render/buildings.js";
 import { buildTrees } from "./render/trees.js";
+import { batchStaticMeshes } from "./render/batching.js";
 import { boxNotice } from "./sim/junction-box.js";
 import { ZONE_NAMES, mapClock } from "./sim/speed-zones.js";
 import { frontTo, looked, stoppedAt } from "./sim/crosswalk.js";
@@ -143,12 +144,13 @@ export async function boot() {
   document.body.append(graphicsNotice);
   hud.setQuality(view.quality);
   const roads = buildRoads(map);
-  view.scene.add(roads.group);
+  // (one multi-draw per road surface and building material where the browser has multi-draw)
+  view.scene.add(batchStaticMeshes(roads.group));
   const signs = buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() });
   view.addScenery(signs);
   const cityStyle = CITY_STYLES[status.map.id];
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
-  view.scene.add(buildings);
+  view.scene.add(batchStaticMeshes(buildings));
   view.addScenery(buildTrees(map));
   mountFeatureScenery(view, map);
   view.scene.add(buildSurroundings(map));

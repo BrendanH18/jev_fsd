@@ -150,7 +150,9 @@ export class GroundReflection {
     // The oblique near plane below rewrites the projection's depth row, so a nearer far plane
     // could not cull anything: hide what lies wholly beyond the fog's reach for this pass instead.
     this.cullDistance = mirrorFar(this.scene.fog?.density, cam.far);
-    const culled = this.cullBeyond(m.position, this.cullDistance);
+    // Half a texel of the mirror target, as an angle: anything narrower cannot show in it.
+    const texel = THREE.MathUtils.degToRad(cam.fov) / Math.max(1, this.rt.height);
+    const culled = this.cullBeyond(m.position, this.cullDistance, texel * 0.5);
     try {
       r.setRenderTarget(this.rt);
       r.clear();
@@ -166,12 +168,14 @@ export class GroundReflection {
     return true;
   }
 
-  // Meshes whose bounds lie entirely farther than `distance` from `position`, hidden until the
-  // caller shows them again. Bounds come from last frame's world matrices, which only matters for
-  // something moving at the edge of the fog. Objects that skip frustum culling (the sky) stay.
-  cullBeyond(position, distance) {
+  // Meshes whose bounds lie entirely farther than `distance` from `position`, or that subtend less
+  // than `minAngle` (radians of bounding radius per meter of distance: too small to cover a texel
+  // of the mirror), hidden until the caller shows them again. Bounds come from last frame's world
+  // matrices, which only matters for something moving at the edge. Objects that skip frustum
+  // culling (the sky) stay.
+  cullBeyond(position, distance, minAngle = 0) {
     const culled = this._culled;
-    if (!(distance < this.camera.far)) return culled;
+    if (!(distance < this.camera.far) && !(minAngle > 0)) return culled;
     this.scene.traverseVisible((object) => {
       if (!object.isMesh || !object.frustumCulled || !object.layers.test(this.mirror.layers)) return;
       let sphere = object.boundingSphere;
@@ -184,7 +188,9 @@ export class GroundReflection {
         sphere = object.geometry.boundingSphere;
       }
       const s = this._sphere.copy(sphere).applyMatrix4(object.matrixWorld);
-      if (Number.isFinite(s.radius) && s.radius >= 0 && s.center.distanceTo(position) - s.radius > distance) {
+      if (!Number.isFinite(s.radius) || s.radius < 0) return;
+      const d = s.center.distanceTo(position);
+      if (d - s.radius > distance || s.radius < minAngle * (d - s.radius)) {
         object.visible = false;
         culled.push(object);
       }

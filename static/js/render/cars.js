@@ -886,7 +886,12 @@ function batchKit() {
     styleOf: (car) => streetCarStyle(car.id, car.style),
     style(name) {
       const st = STYLES[name];
-      return { near: styleGeometry(name), distant: distantCarGeometry(name), wheels: wheelGeometry(st.tire, name), tire: st.tire };
+      return {
+        near: styleGeometry(name),
+        distant: distantCarGeometry(name),
+        wheels: wheelGeometry(st.tire, name),
+        tire: st.tire,
+      };
     },
     wheelOffsets: wheelsAt(CAR),
     materials: {

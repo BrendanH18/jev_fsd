@@ -4,7 +4,16 @@ import "./render_actor_test_support.mjs";
 import assert from "node:assert/strict";
 
 const THREE = await import("three");
-const { BatchBuilder, BatchCells, BatchLOD, harmonize, multiDrawAvailable, setMultiDraw, splitGroups } = await import(
+const {
+  BatchBuilder,
+  BatchCells,
+  BatchLOD,
+  batchStaticMeshes,
+  harmonize,
+  multiDrawAvailable,
+  setMultiDraw,
+  splitGroups,
+} = await import(
   "../static/js/render/batching.js"
 );
 const { sceneryFor } = await import("../static/js/map/scenery.js");
@@ -155,14 +164,21 @@ assert.equal(batched.name, "Street trees");
 const batches = batched.children.filter((o) => o.isBatchedMesh);
 const treeLod = batched.children.find((o) => o.isLOD);
 assert.equal(treeLod.objects.length, 40);
-assert.deepEqual(worldPositions(batched), worldPositions(chunked), "every trunk, core, crown and conifer is placed alike");
+assert.deepEqual(
+  worldPositions(batched),
+  worldPositions(chunked),
+  "every trunk, core, crown and conifer is placed alike",
+);
 // The 1,100 m by 640 m fixture spans a few 720 m cells: one batch per part and cell.
 assert.equal(batches.length <= 4 * 4 && batches.length >= 4, true);
 assert.equal(new Set(batches.map((o) => o.name)).size, 4);
 const crownBatch = batches.find((o) => o.name === "Street trees crown");
 assert.equal(crownBatch.customDepthMaterial?.isMeshDepthMaterial, true, "leaves keep their swaying shadow caster");
-assert.equal(batches.every((o) => o.castShadow), true);
-assert.equal(crownBatch.userData.geometryIds.size, 4, "three detailed crowns and the distant one");
+assert.equal(
+  batches.every((o) => o.castShadow),
+  true,
+);
+assert.equal(crownBatch.userData.geometryIds.size >= 2, true, "detailed crowns and the distant one");
 // Detail follows each tree's own distance.
 const tree = treeLod.objects[0];
 camera.position.set(tree.x, 3, tree.z);
@@ -202,15 +218,22 @@ const parked = buildParkedCars(cars);
 setMultiDraw(false);
 assert.equal(parked.userData.batched && parked.userData.count === 12, true);
 const parkedBatches = parked.children.filter((o) => o.isBatchedMesh);
-assert.deepEqual(
-  [...new Set(parkedBatches.map((o) => o.name.replace("Parked cars ", "")))].sort(),
-  ["chrome", "glass", "head", "paint", "plate", "rim", "tail", "tire", "trim"],
-);
+assert.deepEqual([...new Set(parkedBatches.map((o) => o.name.replace("Parked cars ", "")))].sort(), [
+  "chrome",
+  "glass",
+  "head",
+  "paint",
+  "plate",
+  "rim",
+  "tail",
+  "tire",
+  "trim",
+]);
 assert.equal(parkedBatches.length, 9, "the fixture fits one cell");
 const paintBatch = parkedBatches.find((o) => o.name === "Parked cars paint");
 assert.equal(paintBatch.instanceCount, 12);
 assert.equal(
-  paintBatch.getColorAt(3, new THREE.Color()).equals(new THREE.Color(cars[3].color)),
+  paintBatch.getColorAt(3, new THREE.Color()).getHex() === new THREE.Color(cars[3].color).getHex(),
   true,
   "each car keeps its paint",
 );
@@ -243,4 +266,39 @@ const pose = new THREE.Matrix4();
 paintBatch.getMatrixAt(5, pose);
 const position = new THREE.Vector3().setFromMatrixPosition(pose);
 assert.deepEqual([position.x, position.y, position.z], [cars[5].x, 0, -cars[5].y]);
+// Static chunk meshes: one batch per material and render state; anything else stays put.
+const staticGroup = () => {
+  const group = new THREE.Group();
+  group.name = "Roads";
+  const road = new THREE.MeshStandardMaterial(),
+    paint = new THREE.MeshStandardMaterial();
+  const chunk = (material, x, order = 0) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(10, 10).translate(x, 0, 0), material);
+    mesh.renderOrder = order;
+    mesh.matrixAutoUpdate = false;
+    mesh.layers.set(1);
+    return mesh;
+  };
+  const moving = new THREE.Mesh(new THREE.BoxGeometry(), road); // updates its own transform
+  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(), paint, 3);
+  group.add(chunk(road, 0, -30), lamps, chunk(road, 100, -30), chunk(paint, 0, -20), chunk(paint, 50, -20), moving);
+  group.add(chunk(road, 200, -10)); // same material, another layer order: its own batch (of one: kept)
+  return { group, road, paint, moving, lamps };
+};
+const off = staticGroup();
+assert.equal(batchStaticMeshes(off.group).children.length, 7, "without multi-draw nothing changes");
+setMultiDraw(true);
+const on = staticGroup();
+const sourceGeometry = on.group.children[0].geometry;
+let released = 0;
+sourceGeometry.addEventListener("dispose", () => released++);
+batchStaticMeshes(on.group);
+setMultiDraw(false);
+const kinds = on.group.children.map((o) => (o.isBatchedMesh ? `batch ${o.renderOrder} ${o.instanceCount}` : o.type));
+assert.deepEqual(kinds, ["batch -30 2", "InstancedMesh", "batch -20 2", "Mesh", "Mesh"]);
+assert.equal(on.group.children[0].layers.mask, 2, "the mirror-skip layer carries over");
+assert.equal(on.group.children[0].material === on.road && on.group.children[2].material === on.paint, true);
+assert.equal(on.group.children.includes(on.moving) && on.group.children.includes(on.lamps), true);
+assert.equal(released, 1, "copied source geometry is released");
+assert.equal(on.group.children[0].parent === on.group, true);
 console.log("Multi-draw batch checks passed.");

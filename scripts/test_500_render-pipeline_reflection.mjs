@@ -41,12 +41,13 @@ const renderer = {
     target = t;
   },
   clear() {},
-  render(scene, camera) {
+  render(_scene, camera) {
     calls.push({
       target,
       mask: camera.layers.mask,
       sampler: reflection.texture.value,
       visible: [near.visible, far.visible, farSky.visible, farHidden.visible],
+      small: [tiny.visible, closeTiny.visible],
     });
   },
 };
@@ -67,7 +68,12 @@ farHidden.visible = false;
 const farInstanced = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 2);
 farInstanced.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 5, -500));
 farInstanced.setMatrixAt(1, new THREE.Matrix4().makeTranslation(30, 5, -520));
-scene.add(near, far, farSky, farHidden, farInstanced);
+// A 0.2 m prop 100 m off is narrower than half a quarter-size mirror texel; 10 m off it is not.
+const tiny = new THREE.Mesh(new THREE.SphereGeometry(0.1));
+tiny.position.set(0, 1, -100);
+const closeTiny = new THREE.Mesh(new THREE.SphereGeometry(0.1));
+closeTiny.position.set(0, 1, 0);
+scene.add(near, far, farSky, farHidden, farInstanced, tiny, closeTiny);
 scene.updateMatrixWorld();
 scene.fog = new THREE.FogExp2(0xffffff, 0.0065);
 const camera = new THREE.PerspectiveCamera(58, 1.6, 0.3, 6000);
@@ -89,7 +95,8 @@ assert.equal(calls[0].target === mirror.rt, true);
 assert.equal(calls[0].sampler, null, "the reflection sampler is unbound while its target is drawn");
 assert.equal(Math.round(mirror.cullDistance), 305);
 assert.deepEqual(calls[0].visible, [true, false, true, false], "only meshes wholly beyond the fog are left out");
-assert.equal([near, far, farSky].every((o) => o.visible) && !farHidden.visible, true, "visibility comes back");
+assert.deepEqual(calls[0].small, [false, true], "props smaller than a mirror texel are left out");
+assert.equal([near, far, farSky, tiny].every((o) => o.visible) && !farHidden.visible, true, "visibility comes back");
 assert.equal(farInstanced.visible, true);
 assert.equal(target === outer, true, "the caller's render target is restored");
 assert.equal(reflection.texture.value === mirror.rt.texture, true);
@@ -102,6 +109,7 @@ assert.ok(point.w > 0 && point.x / point.w > 0 && point.x / point.w < 1);
 scene.fog.density = 0;
 mirror.render();
 assert.deepEqual(calls.at(-1).visible, [true, true, true, false]);
+assert.deepEqual(calls.at(-1).small, [false, true], "the texel test holds without fog");
 assert.equal(mirror.cullDistance, 6000);
 
 // A throwing pass still restores the caller's target.

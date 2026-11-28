@@ -1,0 +1,91 @@
+// Moving traffic through multi-draw batches: one batch per material, each part at its animated pose.
+import "./render_actor_test_support.mjs";
+import assert from "node:assert/strict";
+
+const THREE = await import("three");
+const { createCarMesh, syncCar } = await import("../static/js/render/cars.js");
+const { TrafficCarBatches } = await import("../static/js/render/traffic-cars.js");
+
+const scene = new THREE.Scene();
+const batches = new TrafficCarBatches(scene, { multiDraw: true });
+const cars = [0x335577, 0x335577, 0xaa2211].map((color, i) => {
+  const mesh = createCarMesh(color);
+  syncCar(mesh, { x: i * 300, y: i * 7, psi: i * 0.4, v: 8, ax: 0, latAccel: 0 }, 0.1, 1);
+  scene.add(mesh);
+  return mesh;
+});
+const batched = () => scene.children.filter((o) => o.isBatchedMesh);
+const frame = (list) => {
+  for (const car of list) batches.add(car);
+  batches.flush();
+};
+frame(cars);
+const drawn = batched();
+const visible = (batch) => {
+  let n = 0;
+  for (let i = 0; i < batch.maxInstanceCount; i++) if (batch.getVisibleAt(i)) n++;
+  return n;
+};
+// Two paints, glass, trim, chrome, plates, head lenses, running lights, tires and rims.
+assert.equal(drawn.length, 10);
+assert.equal(
+  drawn.every((b) => b.name === "moving-traffic-batch" && !b.frustumCulled && !b.sortObjects),
+  true,
+);
+const paintOf = (hex) => drawn.find((b) => b.material.color?.getHex() === hex && b.material.type === "MeshPhysicalMaterial");
+assert.equal(visible(paintOf(0x335577)), 2, "cars of one colour share their paint batch, 300 m apart");
+assert.equal(visible(paintOf(0xaa2211)), 1);
+assert.equal(
+  drawn.filter((b) => visible(b) === 12).length,
+  2,
+  "the tires and the rims of all three cars' wheels: one batch each",
+);
+// Every source part leaves the frame; the batch draws it at the same world pose.
+const body = cars[2].userData.body;
+const trim = body.getObjectByName("trim-and-interior");
+assert.equal(trim.layers.mask, 0);
+const trimBatch = drawn.find((b) => b.material === trim.material);
+const m = new THREE.Matrix4();
+let match = false;
+for (let i = 0; i < visible(trimBatch); i++) {
+  trimBatch.getMatrixAt(i, m);
+  if (m.elements.every((v, k) => Math.abs(v - trim.matrixWorld.elements[k]) < 1e-4)) match = true;
+}
+assert.equal(match, true);
+assert.equal(body.getObjectByName("rear-lamps").layers.mask, 1, "rear lamps keep their own draws");
+assert.equal(trimBatch.castShadow, false);
+assert.equal(paintOf(0x335577).castShadow, true);
+// Parts follow the animation each frame.
+syncCar(cars[2], { x: 650, y: 14, psi: 0.8, v: 8, ax: 0, latAccel: 0 }, 0.1, 1.1);
+frame(cars);
+assert.equal(batched().length, 10, "a moved car reuses its batches");
+trimBatch.getMatrixAt(2, m);
+cars[2].updateMatrixWorld();
+assert.equal(Math.abs(m.elements[12] - trim.matrixWorld.elements[12]) < 1e-4, true);
+// A car that leaves the fleet stops drawing; a batch nobody uses is released after a while.
+frame(cars.slice(0, 2));
+assert.equal(visible(paintOf(0xaa2211)), 0);
+let released = 0;
+paintOf(0xaa2211).addEventListener("dispose", () => released++);
+for (let i = 0; i < 121; i++) frame(cars.slice(0, 2));
+assert.equal(released, 1);
+assert.equal(batched().length, 9);
+// More cars than the batch holds: it grows and keeps every shape.
+const fleet = Array.from({ length: 20 }, (_, i) => {
+  const mesh = createCarMesh(0x335577, `car_${i}`, i); // several body styles
+  syncCar(mesh, { x: i * 10, y: 0, psi: 0, v: 5, ax: 0, latAccel: 0 }, 0.1, 1);
+  scene.add(mesh);
+  return mesh;
+});
+frame(fleet);
+const grown = batched().find((b) => b.material.type === "MeshPhysicalMaterial" && b.material.color.getHex() === 0x335577);
+assert.equal(visible(grown), 20);
+assert.equal(grown.userData.geometryIds.size >= 2, true);
+// A hidden part stays out of its batch, and its source stays hidden.
+fleet[0].visible = false;
+frame(fleet);
+assert.equal(visible(grown), 19);
+// Without multi-draw the instanced cells remain.
+const plain = new TrafficCarBatches(new THREE.Scene(), { multiDraw: false });
+assert.equal(plain.multi, null);
+console.log("Multi-draw traffic checks passed.");

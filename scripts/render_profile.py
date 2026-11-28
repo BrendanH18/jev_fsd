@@ -77,9 +77,11 @@ def profile_case(browser, source, name, url, case, args):
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.on(
         "console",
-        lambda message: gl_messages.append(message.text)
-        if "WebGL" in message.text or "GL_" in message.text or "GL ERROR" in message.text
-        else None,
+        lambda message: (
+            gl_messages.append(message.text)
+            if "WebGL" in message.text or "GL_" in message.text or "GL ERROR" in message.text
+            else None
+        ),
     )
     # No automatic frames: the drive stays at simulation time zero until the pose draws one. Waits
     # therefore poll on a timer (Playwright's default polling uses requestAnimationFrame).

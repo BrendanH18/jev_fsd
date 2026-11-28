@@ -244,3 +244,58 @@ export class BatchLOD extends THREE.Object3D {
     }
   }
 }
+
+const IDENTITY = new THREE.Matrix4();
+
+// Merge a group's static, world-space child meshes (the road layers and building walls of every
+// chunk, say) into one BatchedMesh per material and render state. Each source mesh becomes one
+// instance, so the chunk is still the culling unit, but a material costs one draw per pass instead
+// of one per chunk in view. Only plain meshes qualify: one material, an identity transform that
+// never updates, no children and no per-object render hooks; anything else stays as it was. The
+// sources' geometry is copied into the batch and released. Returns the group.
+export function batchStaticMeshes(group) {
+  if (!multiDraw) return group;
+  group.updateMatrixWorld(true);
+  if (!group.matrixWorld.equals(IDENTITY)) return group;
+  const sets = new Map();
+  for (const mesh of group.children) {
+    if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || mesh.isBatchedMesh) continue;
+    if (Array.isArray(mesh.material) || mesh.matrixAutoUpdate || !mesh.visible || mesh.children.length) continue;
+    if (!mesh.matrix.equals(IDENTITY) || mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) continue;
+    if (Object.keys(mesh.geometry.morphAttributes).length || mesh.geometry.groups.length > 1) continue;
+    const key = [
+      mesh.material.id,
+      mesh.renderOrder,
+      mesh.castShadow,
+      mesh.receiveShadow,
+      mesh.layers.mask,
+      mesh.frustumCulled,
+    ].join("|");
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(mesh);
+  }
+  for (const meshes of sets.values()) {
+    if (meshes.length < 2) continue;
+    const [first] = meshes;
+    const builder = new BatchBuilder(first.material, {
+      name: first.name || `${group.name || "Static"} batch`,
+      castShadow: first.castShadow,
+      receiveShadow: first.receiveShadow,
+    });
+    for (const mesh of meshes) builder.add(mesh.geometry, IDENTITY);
+    const batch = builder.build();
+    batch.renderOrder = first.renderOrder;
+    batch.layers.mask = first.layers.mask;
+    batch.frustumCulled = first.frustumCulled;
+    batch.userData.sources = meshes.length;
+    const at = group.children.indexOf(first);
+    for (const mesh of meshes) mesh.removeFromParent();
+    const kept = new Set(group.children.map((o) => o.geometry));
+    for (const mesh of meshes) if (!kept.has(mesh.geometry)) mesh.geometry.dispose();
+    // Keep the batch where its first source was, so draw order among equal render orders holds.
+    group.add(batch);
+    group.children.splice(group.children.length - 1, 1);
+    group.children.splice(Math.min(at, group.children.length), 0, batch);
+  }
+  return group;
+}

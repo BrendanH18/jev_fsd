@@ -396,7 +396,11 @@ function buildBatchedTrees(group, spots, { geometry, materials, distant, depth }
     const builder = cells.at(kind, materials[kind], x, -y, { name: `Street trees ${kind}`, castShadow: true });
     const near = geometry[kind](v);
     builder.shape(distant[kind]); // the batch holds both levels; BatchLOD picks one per tree
-    const matrix = new THREE.Matrix4().compose(position.set(x, z, -y), q.setFromAxisAngle(Y, rot), scale.set(sx, sy, sz));
+    const matrix = new THREE.Matrix4().compose(
+      position.set(x, z, -y),
+      q.setFromAxisAngle(Y, rot),
+      scale.set(sx, sy, sz),
+    );
     return { builder, id: builder.add(near, matrix, color), levels: [near, distant[kind]] };
   };
   for (const t of spots) {

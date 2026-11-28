@@ -71,7 +71,9 @@ export function runRenderPipelineTests(check, app = window.__jev) {
         batched.some((o) => o.name.startsWith("Street trees")) &&
           (app.world.parked.list.length === 0 || batched.some((o) => o.name.startsWith("Parked cars"))),
       );
-      const treeDraws = breakdown.top.filter((row) => row.label.startsWith("Street trees")).reduce((n, r) => n + r.draws, 0);
+      const treeDraws = breakdown.top
+        .filter((row) => row.label.startsWith("Street trees"))
+        .reduce((n, r) => n + r.draws, 0);
       check("batched trees take a handful of draws per pass", treeDraws > 0 && treeDraws < 60);
     }
 
@@ -85,7 +87,12 @@ export function runRenderPipelineTests(check, app = window.__jev) {
     // Wet roads: the mirror never draws a ground layer, which faces away from it.
     const groundMeshes = [];
     view.scene.traverse((o) => {
-      if (o.isMesh && o.renderOrder >= LAYER.grass && o.renderOrder <= LAYER.pool && o.layers.mask === 1 << MIRROR_SKIP_LAYER)
+      if (
+        o.isMesh &&
+        o.renderOrder >= LAYER.grass &&
+        o.renderOrder <= LAYER.pool &&
+        o.layers.mask === 1 << MIRROR_SKIP_LAYER
+      )
         groundMeshes.push(o);
     });
     view.setQuality("high");

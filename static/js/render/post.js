@@ -67,8 +67,7 @@ export function prepassRole(object) {
   const materials = Array.isArray(object.material) ? object.material : [object.material];
   let cutout = false;
   for (const m of materials) {
-    if (!m || m.transparent || m.depthWrite === false || m.depthTest === false || m.colorWrite === false)
-      return "hide";
+    if (!m || m.transparent || m.depthWrite === false || m.depthTest === false || m.colorWrite === false) return "hide";
     if (m.alphaTest > 0 || m.alphaToCoverage) cutout = true;
   }
   if (!cutout) return "depth";

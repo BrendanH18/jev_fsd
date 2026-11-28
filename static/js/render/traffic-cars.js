@@ -1,15 +1,20 @@
 import * as THREE from "three";
+import { harmonize, multiDrawAvailable, splitGroups } from "./batching.js";
 
 // Keep batches spatial so reflection, shadow and main cameras can still cull distant traffic.
 const BATCH_CELL = 120;
+// A multi-draw batch whose material no car has used for this many frames is released.
+const IDLE_FLUSHES = 120;
 
 export class TrafficCarBatches {
-  constructor(scene) {
+  constructor(scene, { multiDraw = multiDrawAvailable() } = {}) {
     this.scene = scene;
     this.buckets = new Map();
+    this.multi = multiDraw ? new MultiDrawTraffic(scene) : null;
   }
 
   add(car) {
+    if (this.multi) return this.multi.add(car);
     const { x, z } = car.position;
     const cell = `${Math.floor(x / BATCH_CELL)},${Math.floor(z / BATCH_CELL)}`;
     const { body, wheels, tail } = car.userData;
@@ -37,6 +42,7 @@ export class TrafficCarBatches {
   }
 
   flush() {
+    if (this.multi) return this.multi.flush();
     for (const [key, bucket] of this.buckets) {
       const { parts } = bucket;
       const count = parts.length;
@@ -86,6 +92,124 @@ export class TrafficCarBatches {
     if (!batch) return;
     batch.removeFromParent();
     // The source car factory owns the shared geometry and materials.
+    batch.dispose();
+  }
+}
+
+// With multi-draw, every ordinary car's opaque parts that share a material draw together, whatever
+// the body style or where the car is: one BatchedMesh per material (and shadow setting) holds each
+// part's shape, and each frame places one instance per visible part at that part's animated pose.
+// BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
+// Wheels split into tire and rim shapes. Rear lamps keep their own draws (each car's brake light
+// sets its own glow), as do transparent parts.
+class MultiDrawTraffic {
+  constructor(scene) {
+    this.scene = scene;
+    this.entries = new Map();
+    this.pieces = new WeakMap();
+  }
+
+  add(car) {
+    const { body, wheels, tail } = car.userData;
+    car.updateMatrixWorld();
+    for (const part of body.children)
+      if (part.isMesh && part.material !== tail && !part.material.transparent)
+        this.addPart(part, part.material, part.geometry);
+    for (const { wheel } of wheels) {
+      const materials = [wheel.material].flat();
+      if (materials.length === 1) {
+        this.addPart(wheel, materials[0], wheel.geometry);
+        continue;
+      }
+      let pieces = this.pieces.get(wheel.geometry);
+      if (!pieces) {
+        pieces = splitGroups(wheel.geometry);
+        this.pieces.set(wheel.geometry, pieces);
+      }
+      wheel.geometry.groups.forEach((group, k) => this.addPart(wheel, materials[group.materialIndex ?? k], pieces[k]));
+    }
+  }
+
+  addPart(part, material, geometry) {
+    // Keep the source mesh as the animation target. Its visibility still belongs to the animator.
+    part.layers.enable(0);
+    for (let object = part; object; object = object.parent) if (!object.visible) return;
+    const key = `${material.id}:${part.castShadow}`;
+    let entry = this.entries.get(key);
+    if (!entry) {
+      entry = { material, castShadow: part.castShadow, receiveShadow: part.receiveShadow, parts: [], shapes: [], batch: null, idle: 0 };
+      this.entries.set(key, entry);
+    }
+    entry.parts.push(part);
+    entry.shapes.push(geometry);
+  }
+
+  // Room for every shape this material has drawn and `count` instances; rebuilt when outgrown.
+  prepare(entry, count) {
+    const known = entry.batch?.userData.geometryIds;
+    const missing = entry.shapes.some((shape) => !known?.has(shape));
+    if (entry.batch && !missing && count <= entry.batch.maxInstanceCount) return entry.batch;
+    const shapes = [...new Set([...(known?.keys() ?? []), ...entry.shapes])];
+    const views = harmonize(shapes);
+    let vertices = 0,
+      indices = 0;
+    for (const view of views) {
+      vertices += view.getAttribute("position").count;
+      indices += view.getIndex()?.count ?? 0;
+    }
+    const capacity = Math.max(16, count * 2, entry.batch?.maxInstanceCount ?? 0);
+    const batch = new THREE.BatchedMesh(capacity, vertices, Math.max(1, indices), entry.material);
+    batch.name = "moving-traffic-batch";
+    batch.castShadow = entry.castShadow;
+    batch.receiveShadow = entry.receiveShadow;
+    batch.sortObjects = false;
+    batch.frustumCulled = false; // its instances move; each is culled on its own
+    batch.userData.geometryIds = new Map(shapes.map((shape, i) => [shape, batch.addGeometry(views[i])]));
+    const first = batch.userData.geometryIds.values().next().value;
+    for (let i = 0; i < capacity; i++) batch.setVisibleAt(batch.addInstance(first), false);
+    batch.userData.shown = 0;
+    this.retire(entry.batch);
+    this.scene.add(batch);
+    entry.batch = batch;
+    return batch;
+  }
+
+  flush() {
+    for (const [key, entry] of this.entries) {
+      const { parts, shapes } = entry;
+      const count = parts.length;
+      if (!count) {
+        if (entry.batch?.userData.shown) {
+          for (let i = 0; i < entry.batch.userData.shown; i++) entry.batch.setVisibleAt(i, false);
+          entry.batch.userData.shown = 0;
+        }
+        if (++entry.idle > IDLE_FLUSHES) {
+          this.retire(entry.batch);
+          this.entries.delete(key);
+        }
+        continue;
+      }
+      entry.idle = 0;
+      const batch = this.prepare(entry, count);
+      const ids = batch.userData.geometryIds;
+      for (let i = 0; i < count; i++) {
+        const geometry = ids.get(shapes[i]);
+        if (batch.getGeometryIdAt(i) !== geometry) batch.setGeometryIdAt(i, geometry);
+        batch.setMatrixAt(i, parts[i].matrixWorld);
+        if (!batch.getVisibleAt(i)) batch.setVisibleAt(i, true);
+        parts[i].layers.disable(0);
+      }
+      for (let i = count; i < batch.userData.shown; i++) batch.setVisibleAt(i, false);
+      batch.userData.shown = count;
+      parts.length = 0;
+      shapes.length = 0;
+    }
+  }
+
+  retire(batch) {
+    if (!batch) return;
+    batch.removeFromParent();
+    // The source car factory owns the materials; the batch owns its copied geometry.
     batch.dispose();
   }
 }
