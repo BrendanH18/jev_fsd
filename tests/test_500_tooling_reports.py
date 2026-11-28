@@ -91,7 +91,10 @@ class SoakSummaryJsonTest(unittest.TestCase):
 class ReplayMatrixMarkdownTest(unittest.TestCase):
     def test_table_lists_each_tape(self):
         data = replay_matrix(
-            [row("data/recordings/jev_a.json.gz"), row("data/recordings/b.json.gz", map="kitsilano", total=12, passed=12)]
+            [
+                row("data/recordings/jev_a.json.gz"),
+                row("data/recordings/b.json.gz", map="kitsilano", total=12, passed=12),
+            ]
         )
         text = matrix_markdown(data)
         self.assertTrue(text.startswith("2 published tapes to replay"))

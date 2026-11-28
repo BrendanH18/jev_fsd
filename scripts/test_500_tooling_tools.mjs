@@ -186,9 +186,18 @@ try {
     ],
   });
   assert.match(repeats, /^## Repeated runs: suite v2, open track\n/);
-  assert.match(repeats, /\| jev \| 3 \| 1 \/ 1\.7 \/ 2 \| 50\.0 \/ 55\.5 \/ 61\.0 \| 0\.010 \/ 0\.020 \/ 0\.030 \| 0 \| 1\.00 \/ 1\.10 \/ 1\.20 \|/);
-  assert.match(repeats, /### Verdicts that changed between repeats\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| flagger \| 2 of 3 \| timeout \(1\) \|/);
-  assert.match(repeats, /### Failed in every repeat\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| on-your-bumper \| red light \(3\) \|/);
+  assert.match(
+    repeats,
+    /\| jev \| 3 \| 1 \/ 1\.7 \/ 2 \| 50\.0 \/ 55\.5 \/ 61\.0 \| 0\.010 \/ 0\.020 \/ 0\.030 \| 0 \| 1\.00 \/ 1\.10 \/ 1\.20 \|/,
+  );
+  assert.match(
+    repeats,
+    /### Verdicts that changed between repeats\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| flagger \| 2 of 3 \| timeout \(1\) \|/,
+  );
+  assert.match(
+    repeats,
+    /### Failed in every repeat\n\n\| Driver[^\n]*\n[^\n]*\n\| jev \| on-your-bumper \| red light \(3\) \|/,
+  );
   assert.ok(!repeats.includes("zipper"));
   const steady = repeatMarkdown({
     suite_version: "v2",

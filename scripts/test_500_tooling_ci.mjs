@@ -48,7 +48,10 @@ const lint = read("lint.yml");
 assert.match(lint, /run: uv run --locked ruff check --output-format=github\n/);
 assert.match(lint, /run: npm run lint -- --reporter=github\n/);
 // A failed benchmark leg or browser group keeps its whole server log.
-assert.match(bench, /name: server-log-\$\{\{ matrix\.hard && 'hard-city' \|\| format\('\{0\}-\{1\}', matrix\.features, matrix\.weather\) \}\}/);
+assert.match(
+  bench,
+  /name: server-log-\$\{\{ matrix\.hard && 'hard-city' \|\| format\('\{0\}-\{1\}', matrix\.features, matrix\.weather\) \}\}/,
+);
 assert.match(demo, /name: server-log-browser-\$\{\{ strategy\.job-index \}\}/);
 for (const text of [bench, demo])
   assert.match(text, /if: failure\(\) && hashFiles\('server\.log'\) != ''\n\s+with:\n\s+name: server-log-/);
