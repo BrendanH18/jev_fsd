@@ -178,7 +178,8 @@ try {
     const help = node(script, "--help");
     assert.equal(help.status, 0, script);
     assert.ok(values.length > 10 && switches.length > 3, script);
-    for (const option of [...values, ...switches]) assert.ok(help.stdout.includes(`--${option}`), `${script} --${option}`);
+    for (const option of [...values, ...switches])
+      assert.ok(help.stdout.includes(`--${option}`), `${script} --${option}`);
   }
 } finally {
   rmSync(temp, { recursive: true, force: true });

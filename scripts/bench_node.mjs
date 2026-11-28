@@ -686,7 +686,9 @@ if (args.summary) {
         stopped: budgetStop,
         suiteVersion: suite_version,
         notes: [
-          ...(heldout ? ["Held-out routes: report them apart and never debug against them (docs/rules-baseline.md)"] : []),
+          ...(heldout
+            ? ["Held-out routes: report them apart and never debug against them (docs/rules-baseline.md)"]
+            : []),
           ...(summary.flagged_choices !== undefined
             ? [`${summary.flagged_choices} flagged choices on the open track`]
             : []),

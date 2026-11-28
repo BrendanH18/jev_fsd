@@ -40,7 +40,10 @@ export function findBaseline(config, { directory = RUNS } = {}) {
   } catch {
     return null;
   }
-  for (const file of files.filter((name) => RUN_NAME.test(name)).sort().reverse()) {
+  for (const file of files
+    .filter((name) => RUN_NAME.test(name))
+    .sort()
+    .reverse()) {
     let run;
     try {
       run = readJson(join(directory, file));
