@@ -9,6 +9,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { sceneryFor } from "../map/scenery.js";
 import { LAYER } from "./scene.js";
 import { lampPoolTexture } from "./textures.js";
+import { skipInMirror } from "./reflection.js";
 import { glowsAtNight, lighting } from "./atmosphere.js";
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -98,6 +99,7 @@ export function buildStreetLights(map, group) {
     pools.setMatrixAt(i, m.compose(position.set(l.lx, 0.035, -l.ly), q.identity(), scale.set(r, 1, r)));
   });
   pools.renderOrder = LAYER.pool;
+  skipInMirror(pools); // facing up, away from the wet-road mirror
   pools.computeBoundingSphere();
   luminous.add(pools);
   pools.matrixAutoUpdate = false;

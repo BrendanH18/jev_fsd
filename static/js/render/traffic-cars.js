@@ -114,6 +114,7 @@ class MultiDrawTraffic {
     this.entries = new Map();
     this.pieces = new WeakMap();
     this.glow = new THREE.Vector4();
+    this.flushes = 0;
   }
 
   add(car) {
@@ -167,6 +168,7 @@ class MultiDrawTraffic {
         batch: null,
         idle: 0,
         owned: false,
+        seen: new Map(), // shape -> the flush that last drew it
       };
       this.entries.set(key, entry);
     }
@@ -178,17 +180,22 @@ class MultiDrawTraffic {
     part.layers.enable(0);
     for (let object = part; object; object = object.parent) if (!object.visible) return false;
     const entry = this.entry(key, material, part);
+    entry.name ??= `moving traffic ${part.name || "wheels"}`;
     entry.parts.push(part);
     entry.shapes.push(geometry);
+    entry.seen.set(geometry, this.flushes);
     return true;
   }
 
-  // Room for every shape this material has drawn and `count` instances; rebuilt when outgrown.
+  // Room for the shapes this material has drawn lately and `count` instances; rebuilt when
+  // outgrown. A rebuild leaves out shapes no car has drawn for IDLE_FLUSHES frames, so a long
+  // drive past many body styles does not grow the batch without bound.
   prepare(entry, count) {
     const known = entry.batch?.userData.geometryIds;
     const missing = entry.shapes.some((shape) => !known?.has(shape));
     if (entry.batch && !missing && count <= entry.batch.maxInstanceCount) return entry.batch;
-    const shapes = [...new Set([...(known?.keys() ?? []), ...entry.shapes])];
+    for (const [shape, flush] of entry.seen) if (this.flushes - flush > IDLE_FLUSHES) entry.seen.delete(shape);
+    const shapes = [...entry.seen.keys()];
     const views = harmonize(shapes);
     let vertices = 0,
       indices = 0;
@@ -198,7 +205,7 @@ class MultiDrawTraffic {
     }
     const capacity = Math.max(16, count * 2, entry.batch?.maxInstanceCount ?? 0);
     const batch = new THREE.BatchedMesh(capacity, vertices, Math.max(1, indices), entry.material);
-    batch.name = "moving-traffic-batch";
+    batch.name = entry.name ?? "moving-traffic-batch";
     batch.castShadow = entry.castShadow;
     batch.receiveShadow = entry.receiveShadow;
     batch.sortObjects = false;
@@ -214,6 +221,7 @@ class MultiDrawTraffic {
   }
 
   flush() {
+    this.flushes++;
     for (const [key, entry] of this.entries) {
       const { parts, shapes } = entry;
       const count = parts.length;

@@ -1,6 +1,6 @@
-// Behaviour of the render pipeline's scenery and signal modules that no check pinned before:
-// signal lamp batches and materials, distant LOD shadows, the outskirts' geography, haze and
-// determinism, and street tree colours.
+// Behaviour of the render pipeline's scenery, signal and post modules that no check pinned before:
+// signal lamp batches and materials, distant LOD shadows, the outskirts' geography, water, haze and
+// determinism, street tree colours and the occlusion's distance fade.
 import "./render_actor_test_support.mjs";
 import assert from "node:assert/strict";
 
@@ -147,4 +147,39 @@ assert.equal(colours.length, 2);
 const plum = colours.find((c) => c.r > c.g),
   green = colours.find((c) => c.g > c.r);
 assert.equal(!!plum && !!green, true);
+// 10. A Vancouver map gets English Bay's water as a ground layer; elsewhere there is none.
+const { LAYER } = await import("../static/js/render/scene.js");
+const kits = buildSurroundings({ extent: [-300, -300, 300, 300], pack: { origin: { lat: 49.265, lon: -123.16 } } });
+const sea = kits.children.find((o) => o.renderOrder === LAYER.water);
+assert.equal(!!sea && sea.material.depthWrite === false && sea.receiveShadow, true);
+assert.equal(
+  once.children.some((o) => o.renderOrder === LAYER.water),
+  false,
+);
+assert.equal(kits.userData.counts.towers > 0 && kits.userData.counts.forest > 0, true);
+
+// 11. A colour lens takes its signal colour as its diffuse colour only while lit.
+const colourLens = signalLensMaterial({ colorLens: true });
+const colourShader = {
+  uniforms: {},
+  vertexShader: THREE.ShaderLib.standard.vertexShader,
+  fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+};
+colourLens.onBeforeCompile(colourShader);
+assert.ok(colourShader.fragmentShader.includes("if (vSignalStrength > 1.0) diffuseColor.rgb = vSignalColor;"));
+assert.equal(colourShader.fragmentShader.includes("discard"), false, "a colour lens never hides");
+
+// 12. Ambient occlusion fades out between 60 m and 160 m, where depth-reconstructed normals turn to
+// noise: the fade must survive Three's GTAO shader text.
+globalThis.Image ??= class {};
+const { PostFX } = await import("../static/js/render/post.js");
+const post = new PostFX(
+  { capabilities: { maxSamples: 4 }, getDrawingBufferSize: (v) => v.set(64, 32) },
+  new THREE.Scene(),
+  new THREE.PerspectiveCamera(),
+  { ao: true },
+);
+assert.ok(post.ao.gtaoMaterial.fragmentShader.includes("ao = mix(ao, 1.0, smoothstep(60.0, 160.0, -viewPos.z));"));
+assert.equal(post.ao.width === 32 && post.ao.height === 16, true, "occlusion runs at half resolution");
+post.dispose();
 console.log("Render pipeline coverage checks passed.");

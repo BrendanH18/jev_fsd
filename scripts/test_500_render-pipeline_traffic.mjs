@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 const THREE = await import("three");
 const { createCarMesh, syncCar } = await import("../static/js/render/cars.js");
 const { TrafficCarBatches } = await import("../static/js/render/traffic-cars.js");
+const { VEHICLE_MODELS } = await import("../static/js/sim/vehicle-models.js");
 
 const scene = new THREE.Scene();
 const batches = new TrafficCarBatches(scene, { multiDraw: true });
@@ -29,7 +30,7 @@ const visible = (batch) => {
 // Two paints, glass, trim, chrome, plates, head lenses, running lights, rear lamps, tires and rims.
 assert.equal(drawn.length, 11);
 assert.equal(
-  drawn.every((b) => b.name === "moving-traffic-batch" && !b.frustumCulled && !b.sortObjects),
+  drawn.every((b) => b.name.startsWith("moving traffic ") && !b.frustumCulled && !b.sortObjects),
   true,
 );
 const paintOf = (hex) =>
@@ -98,10 +99,22 @@ const grown = batched().find(
 );
 assert.equal(visible(grown), 20);
 assert.equal(grown.userData.geometryIds.size >= 2, true);
+// A rebuild leaves out shapes no car has drawn for a while: after the mixed fleet has gone for
+// more than 120 frames, a new style's arrival rebuilds the paint batch with the current shapes only.
+const shapesBefore = grown.userData.geometryIds.size;
+for (let i = 0; i < 125; i++) frame(fleet.slice(0, 1));
+const newcomer = createCarMesh(0x335577, "car_new", VEHICLE_MODELS[0].id); // a garage model's own body
+syncCar(newcomer, { x: 5, y: 5, psi: 0, v: 5, ax: 0, latAccel: 0 }, 0.1, 1);
+scene.add(newcomer);
+frame([fleet[0], newcomer]);
+const rebuilt = batched().find((b) => b.material === grown.material);
+assert.equal(rebuilt !== grown, true);
+assert.equal(rebuilt.userData.geometryIds.size <= 2 && shapesBefore > 2, true);
+assert.equal(visible(rebuilt), 2);
 // A hidden part stays out of its batch, and its source stays hidden.
 fleet[0].visible = false;
 frame(fleet);
-assert.equal(visible(grown), 19);
+assert.equal(visible(batched().find((b) => b.material === grown.material)), 19);
 // With a camera, a car beyond 150 m leaves out its plates and brightwork, and gets them back near.
 const camera = new THREE.PerspectiveCamera();
 const near = new THREE.Scene();
