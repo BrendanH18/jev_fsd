@@ -27,8 +27,9 @@ const visible = (batch) => {
   for (let i = 0; i < batch.maxInstanceCount; i++) if (batch.getVisibleAt(i)) n++;
   return n;
 };
-// Two paints, glass, trim, chrome, plates, head lenses, running lights, rear lamps, tires and rims.
-assert.equal(drawn.length, 11);
+// Two paints, glass, trim, chrome, plates, head lenses, running lights, rear lamps, tires, rims
+// and the contact shadows.
+assert.equal(drawn.length, 12);
 assert.equal(
   drawn.every((b) => b.name.startsWith("moving traffic ") && !b.frustumCulled && !b.sortObjects),
   true,
@@ -71,10 +72,15 @@ lampBatch.material.onBeforeCompile(lampShader);
 assert.ok(lampShader.fragmentShader.includes("totalEmissiveRadiance *= vLampGlow;"));
 assert.equal(trimBatch.castShadow, false);
 assert.equal(paintOf(0x335577).castShadow, true);
+// Contact shadows share one decal batch in their render order, still skipping the mirror.
+const blobBatch = drawn.find((b) => b.material === cars[0].userData.blob.material);
+assert.equal(visible(blobBatch), 3);
+assert.equal(blobBatch.renderOrder === 1 && blobBatch.layers.mask === 2, true);
+assert.equal(cars[0].userData.blob.layers.mask, 0);
 // Parts follow the animation each frame.
 syncCar(cars[2], { x: 650, y: 14, psi: 0.8, v: 8, ax: 0, latAccel: 0 }, 0.1, 1.1);
 frame(cars);
-assert.equal(batched().length, 11, "a moved car reuses its batches");
+assert.equal(batched().length, 12, "a moved car reuses its batches");
 trimBatch.getMatrixAt(2, m);
 cars[2].updateMatrixWorld();
 assert.equal(Math.abs(m.elements[12] - trim.matrixWorld.elements[12]) < 1e-4, true);
@@ -85,7 +91,7 @@ let released = 0;
 paintOf(0xaa2211).addEventListener("dispose", () => released++);
 for (let i = 0; i < 121; i++) frame(cars.slice(0, 2));
 assert.equal(released, 1);
-assert.equal(batched().length, 10);
+assert.equal(batched().length, 11);
 // More cars than the batch holds: it grows and keeps every shape.
 const fleet = Array.from({ length: 20 }, (_, i) => {
   const mesh = createCarMesh(0x335577, `car_${i}`, i); // several body styles
@@ -128,7 +134,7 @@ const plates = distant.userData.body.getObjectByName("plates");
 const platesBatch = () => near.children.find((o) => o.isBatchedMesh && o.material === plates.material);
 assert.equal(plates.layers.mask, 0);
 assert.equal(platesBatch(), undefined, "no plates drawn for the distant car");
-assert.equal(near.children.filter((o) => o.isBatchedMesh).length, 8);
+assert.equal(near.children.filter((o) => o.isBatchedMesh).length, 9);
 camera.position.set(390, 2, 0);
 viewed.add(distant);
 viewed.flush();

@@ -106,7 +106,9 @@ export class TrafficCarBatches {
 // BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
 // Wheels split into tire and rim shapes. Rear lamps share one batch too: each car's glow (its
 // lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
-// alpha. Transparent parts keep their own draws.
+// alpha. Each car's contact-shadow decal joins a batch of decals of its size (they are ground
+// shading drawn in one render order, so their order among themselves does not matter). Other
+// transparent parts keep their own draws.
 class MultiDrawTraffic {
   constructor(scene, camera = null) {
     this.scene = scene;
@@ -115,6 +117,8 @@ class MultiDrawTraffic {
     this.pieces = new WeakMap();
     this.glow = new THREE.Vector4();
     this.flushes = 0;
+    this.shapes = new Map(); // canonical decal planes by size
+    this.masks = new WeakMap(); // batched part -> its own layer mask
   }
 
   add(car) {
@@ -124,7 +128,8 @@ class MultiDrawTraffic {
     for (const part of body.children) {
       if (!part.isMesh || part.material.transparent) continue;
       if (far && DETAIL_PARTS.has(part.name)) {
-        part.layers.disable(0); // drawn by neither the batch nor itself this frame
+        this.restore(part);
+        this.hide(part); // drawn by neither the batch nor itself this frame
         continue;
       }
       if (part.material === tail) this.addTail(part, tail);
@@ -143,10 +148,26 @@ class MultiDrawTraffic {
       }
       wheel.geometry.groups.forEach((group, k) => this.addPart(wheel, materials[group.materialIndex ?? k], pieces[k]));
     }
+    // The soft contact shadow under each car: one transparent decal, the same for a body style.
+    const { blob } = car.userData;
+    if (blob?.isMesh) this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
+  }
+
+  // Cars build their own contact-shadow plane; planes of the same size share one batch shape.
+  canonical(geometry) {
+    if (!geometry.parameters) return geometry;
+    const key = `${geometry.type}:${JSON.stringify(geometry.parameters)}`;
+    let shape = this.shapes.get(key);
+    if (!shape) {
+      shape = geometry;
+      this.shapes.set(key, shape);
+    }
+    return shape;
   }
 
   // Rear lamps batch by colour and glow colour; the glow strength is per instance.
   addTail(part, tail) {
+    this.restore(part); // (its own layers, before a new batch copies them)
     const key = `tail:${tail.color.getHex()}:${tail.emissive.getHex()}:${part.castShadow}`;
     if (!this.entries.has(key)) {
       const entry = this.entry(key, lampGlowMaterial(tail), part);
@@ -168,6 +189,8 @@ class MultiDrawTraffic {
         batch: null,
         idle: 0,
         owned: false,
+        renderOrder: part.renderOrder,
+        layers: part.layers.mask, // (the contact shadows skip the wet-road mirror)
         seen: new Map(), // shape -> the flush that last drew it
       };
       this.entries.set(key, entry);
@@ -175,9 +198,22 @@ class MultiDrawTraffic {
     return entry;
   }
 
+  // A batched part leaves every camera's layers until it is added again: its own mask is kept.
+  hide(part) {
+    if (!this.masks.has(part)) this.masks.set(part, part.layers.mask);
+    part.layers.mask = 0;
+  }
+
+  restore(part) {
+    const mask = this.masks.get(part);
+    if (mask === undefined) return;
+    part.layers.mask = mask;
+    this.masks.delete(part);
+  }
+
   addPart(part, material, geometry, key = `${material.id}:${part.castShadow}`) {
     // Keep the source mesh as the animation target. Its visibility still belongs to the animator.
-    part.layers.enable(0);
+    this.restore(part);
     for (let object = part; object; object = object.parent) if (!object.visible) return false;
     const entry = this.entry(key, material, part);
     entry.name ??= `moving traffic ${part.name || "wheels"}`;
@@ -206,6 +242,8 @@ class MultiDrawTraffic {
     const capacity = Math.max(16, count * 2, entry.batch?.maxInstanceCount ?? 0);
     const batch = new THREE.BatchedMesh(capacity, vertices, Math.max(1, indices), entry.material);
     batch.name = entry.name ?? "moving-traffic-batch";
+    batch.renderOrder = entry.renderOrder;
+    batch.layers.mask = entry.layers;
     batch.castShadow = entry.castShadow;
     batch.receiveShadow = entry.receiveShadow;
     batch.sortObjects = false;
@@ -246,7 +284,7 @@ class MultiDrawTraffic {
         batch.setMatrixAt(i, parts[i].matrixWorld);
         if (entry.glows) batch.setColorAt(i, this.glow.set(1, 1, 1, entry.glows[i]));
         if (!batch.getVisibleAt(i)) batch.setVisibleAt(i, true);
-        parts[i].layers.disable(0);
+        this.hide(parts[i]);
       }
       for (let i = count; i < batch.userData.shown; i++) batch.setVisibleAt(i, false);
       batch.userData.shown = count;

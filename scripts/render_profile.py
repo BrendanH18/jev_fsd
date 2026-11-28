@@ -12,7 +12,8 @@ and profileDrawCalls (the same frame broken down by pass and scene object). The 
 read from this checkout and loaded into every page, so an older tree is measured with the same code.
 
 The JSON lists one record per server and case. A server that logs a WebGL error or a page error
-fails the run (exit 1). Screenshots are PNGs of the canvas at --shot-size, drawn after profiling.
+fails the run (exit 1), as does a case on the last server over --fail-above draw calls. Screenshots
+are PNGs of the canvas at --shot-size, drawn after profiling.
 """
 
 import argparse
@@ -138,7 +139,10 @@ def main():
     parser.add_argument("--shot-size", type=parse_size, default=(640, 400))
     parser.add_argument("--show", type=int, default=12, help="print this many of the busiest draw labels per case")
     parser.add_argument(
-        "--fail-above", type=int, metavar="DRAWS", help="fail when a case submits more draw calls than this"
+        "--fail-above",
+        type=int,
+        metavar="DRAWS",
+        help="fail when a case on the last --url server submits more draw calls than this",
     )
     parser.add_argument("--chromium")
     parser.add_argument(
@@ -179,8 +183,9 @@ def main():
         browser.close()
     print_deltas(records)
     if args.fail_above is not None:
+        last = args.url[-1][0]  # the budget applies to the last server: the "after" of a comparison
         for record in records:
-            if record["profile"]["draw_calls"] > args.fail_above:
+            if record["server"] == last and record["profile"]["draw_calls"] > args.fail_above:
                 ok = False
                 print(
                     f"{record['server']} {record['quality']}:{record['weather']} submits "

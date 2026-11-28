@@ -620,6 +620,7 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
   }
   g.userData = {
     wheels,
+    blob,
     spin: 0,
     tire: st.tire,
     tail,
