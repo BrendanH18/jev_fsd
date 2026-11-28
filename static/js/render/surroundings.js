@@ -10,7 +10,10 @@ import { hash01 } from "./geo.js";
 import { macroTexture } from "./textures.js";
 
 const CITY_RADIUS = 2600;
-const CHUNK = 500;
+// Out here a chunk is only a culling unit: each holds cheap boxes, prisms and blobs, so a wide one
+// costs little extra vertex work off screen and saves a draw per kind for every chunk in view (the
+// 500 m chunks were about one draw call in nine of the dry High frame).
+const CHUNK = 1000;
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -123,7 +126,7 @@ function sceneryMaterial({ facade = null, roughness = 0.85, metalness = 0 } = {}
   return mat;
 }
 
-function instanced(group, geo, mat, items, { shadow = false } = {}) {
+function instanced(group, geo, mat, items, { shadow = false, name = "" } = {}) {
   // chunked so the camera can skip what is behind it
   if (!items.length) return;
   const chunks = new Map();
@@ -145,6 +148,7 @@ function instanced(group, geo, mat, items, { shadow = false } = {}) {
       mesh.setMatrixAt(i, m.compose(position.set(it.x, it.z || 0, -it.y), q, scale.set(it.sx, it.sy, it.sz)));
       if (it.color !== undefined) mesh.setColorAt(i, color.set(it.color));
     });
+    mesh.name = name;
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
@@ -155,6 +159,7 @@ function instanced(group, geo, mat, items, { shadow = false } = {}) {
 
 export function buildSurroundings(map) {
   const group = new THREE.Group();
+  group.name = "Surroundings";
   const [ex0, ey0, ex1, ey1] = map.extent;
   const insideMap = (x, y, margin = 12) => x > ex0 - margin && x < ex1 + margin && y > ey0 - margin && y < ey1 + margin;
   // geography queries in the Kitsilano frame; outside Vancouver there is only land
@@ -348,9 +353,9 @@ export function buildSurroundings(map) {
       },
     }),
     houses,
-    { shadow: true },
+    { shadow: true, name: "Surrounding houses" },
   );
-  instanced(group, prism, sceneryMaterial(), roofs, { shadow: true });
+  instanced(group, prism, sceneryMaterial(), roofs, { shadow: true, name: "Surrounding roofs" });
   instanced(
     group,
     box,
@@ -369,9 +374,9 @@ export function buildSurroundings(map) {
       },
     }),
     blocks,
-    { shadow: true },
+    { shadow: true, name: "Surrounding apartments" },
   );
-  instanced(group, blob, sceneryMaterial({ roughness: 0.9 }), trees);
+  instanced(group, blob, sceneryMaterial({ roughness: 0.9 }), trees, { name: "Surrounding trees" });
   instanced(
     group,
     box,
@@ -392,8 +397,9 @@ export function buildSurroundings(map) {
       metalness: 0.3,
     }),
     towers,
+    { name: "Downtown towers" },
   );
-  instanced(group, cone, sceneryMaterial({ roughness: 0.95 }), forest);
+  instanced(group, cone, sceneryMaterial({ roughness: 0.95 }), forest, { name: "Stanley Park forest" });
 
   // filler streets: flat asphalt strips along the grid, under everything
   const spos = [];

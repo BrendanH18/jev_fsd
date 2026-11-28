@@ -11,9 +11,10 @@ import { grassTexture, setMaxAnisotropy, withMacroVariation } from "./textures.j
 import { snowable } from "./weather.js";
 import { PostFX, QUALITY } from "./post.js";
 import { atmosphereFor, lighting, updateNightMaterials } from "./atmosphere.js";
-import { GroundReflection } from "./reflection.js";
+import { GroundReflection, MIRROR_SKIP_LAYER } from "./reflection.js";
 import { buildBackdrop, tintBackdrop } from "./backdrop.js";
 import { OrbitCamera } from "./orbit-camera.js";
+import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -65,6 +66,8 @@ export function groundLayer(mesh, order) {
     m.polygonOffsetUnits = -1;
   }
   mesh.renderOrder = order;
+  // Facing up, a ground layer is invisible to the wet-road mirror below it: skip it there.
+  mesh.layers.set(MIRROR_SKIP_LAYER);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
   return mesh;
@@ -179,6 +182,8 @@ export class SceneView {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer = renderer;
+    // Scenery built after this draws through BatchedMesh where multi-draw exists (batching.js).
+    this.multiDraw = setMultiDraw(renderer);
     setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
@@ -186,6 +191,7 @@ export class SceneView {
     this.scene.background = new THREE.Color();
     this.scene.fog = new THREE.FogExp2(0xffffff, 0.0016);
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.3, 6000);
+    this.camera.layers.enable(MIRROR_SKIP_LAYER);
     this.mode = "chase";
     this.orbit = new OrbitCamera();
     this.cinematic = new CinematicCamera();
@@ -224,6 +230,9 @@ export class SceneView {
       far: 800,
     });
     sun.shadow.camera.updateProjectionMatrix();
+    // Shadows follow the shadow camera's own layers, so wet frames (whose shadows render during
+    // the mirror pass) still cast from objects the mirror skips.
+    sun.shadow.camera.layers.enable(MIRROR_SKIP_LAYER);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
     sun.shadow.radius = 2.5;
@@ -317,6 +326,7 @@ export class SceneView {
     tintBackdrop(this.backdrop, a);
     lighting.night.value = a.night;
     lighting.wet.value = a.wet;
+    this.reflection.setRain(a.weather === "rain" ? 1 : 0);
     lighting.sunDir.value.copy(a.sun.dir);
     updateNightMaterials();
     if (
