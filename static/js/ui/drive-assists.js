@@ -48,8 +48,11 @@ export class DriveAssists {
       onAlertVolume: (value) => audio.setAlertVolume(value),
     });
     audio.setAlertVolume(this.controls.alertVolume());
+    // Settings > Controls holds the section (hud.js would otherwise adopt a stray into Agents).
+    const panel = settingsRoot?.querySelector('[data-settings-panel="controls"]');
     const footer = settingsRoot?.querySelector(".world-settings-footer");
-    if (footer) footer.before(this.controls.el);
+    if (panel) panel.append(this.controls.el);
+    else if (footer) footer.before(this.controls.el);
     else settingsRoot?.append(this.controls.el);
     this.extendHelp(keysHelp);
     this.showBindings();

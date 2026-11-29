@@ -33,7 +33,9 @@ CHECKS = """async () => {
 
   // Settings: rebind Accelerate to Z, drive with it, see the help follow, refuse a shortcut, reset.
   $('settings-toggle').click();
+  $('settings-tab-controls')?.click();
   const section = document.querySelector('.controls-settings');
+  check('The section sits on the Controls tab', section.closest('[data-settings-panel]')?.dataset.settingsPanel === 'controls');
   check('Settings has a Controls and sound section', section && section.querySelector('summary').textContent === 'Controls and sound');
   section.open = true;
   const slot = section.querySelector('[data-binding="throttle:0"]');
@@ -262,6 +264,7 @@ def shots(browser, url, out, errors):
     page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
     page.evaluate("window.__jev.advance(0.5)")
     page.evaluate("""() => { document.getElementById('settings-toggle').click();
+      document.getElementById('settings-tab-controls')?.click();
       const s = document.querySelector('.controls-settings'); if (s) { s.open = true; s.scrollIntoView(); } }""")
     clip(page, "#settings", str(out / "settings.png"))
     page.evaluate("document.getElementById('settings-toggle').click(); document.getElementById('keys-toggle').click()")
