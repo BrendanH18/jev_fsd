@@ -450,11 +450,10 @@ export async function boot() {
     }
     // A route is built for one car's size (Route checks controls within its front bumper's reach), so
     // the new car starts without one rather than follow the old car's.
+    // (a route still loading for the old car is dropped too)
+    routeRequests.cancel();
     const hadRoute = !!world.route;
-    if (hadRoute) {
-      routeRequests.cancel();
-      replaceDriveRoute(null, null);
-    }
+    if (hadRoute) replaceDriveRoute(null, null);
     world.ego.spec = model.spec;
     autopilot.bumpEpoch();
     autopilot.executing = null;

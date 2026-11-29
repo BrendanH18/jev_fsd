@@ -1,6 +1,7 @@
 // Compare a benchmark run with a saved one under the same conditions (AGENTS.md: after a change to
 // physics, traffic, planner or router, rerun suite seed 1 and compare with the newest committed run in
 // data/runs/). Used by `bench_node.mjs --baseline FILE|newest`.
+import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,14 +33,38 @@ function usable(run) {
   );
 }
 
-// The newest complete saved run (by its timestamped name) with the same conditions, or null.
-export function findBaseline(config, { directory = RUNS } = {}) {
+// The runs in `directory` that git tracks: data/runs/ is gitignored, so an ordinary local run lands
+// there too, and only a committed run is the reference (as build_results.py's committed_runs). Null
+// outside a git checkout (a release archive), where every run there is what was shipped.
+function trackedRuns(directory) {
+  try {
+    const out = execFileSync("git", ["ls-files", "-z", "--", "."], {
+      cwd: directory,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return new Set(
+      out
+        .toString()
+        .split("\0")
+        .filter(Boolean)
+        .map((path) => basename(path)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+// The newest complete saved run (by its timestamped name) with the same conditions, or null. Under
+// data/runs/ (the default) only committed runs count; `committed: false` takes every run there.
+export function findBaseline(config, { directory = RUNS, committed = directory === RUNS } = {}) {
   let files;
   try {
     files = readdirSync(directory);
   } catch {
     return null;
   }
+  const tracked = committed ? trackedRuns(directory) : null;
+  if (tracked) files = files.filter((name) => tracked.has(name));
   for (const file of files
     .filter((name) => RUN_NAME.test(name))
     .sort()

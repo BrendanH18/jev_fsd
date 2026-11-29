@@ -285,6 +285,7 @@ try {
     [["--check", "baseline"], /--check baseline requires --baseline/],
     [["--baseline", "newest", "--trace", join(temp, "t.json")], /--baseline compares a fresh drive/],
     [["--list", "--baseline", "newest"], /--list only plans the suite/],
+    [["--baseline", older, "--json", older], /need different files/],
   ]) {
     const run = node("bench_node.mjs", ...args);
     assert.equal(run.status, 1, args.join(" "));

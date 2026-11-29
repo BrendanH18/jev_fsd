@@ -155,6 +155,15 @@ if (parsed.help) {
 const args = parsed.args;
 const say = args.quiet ? () => {} : console.log;
 const integer = (name, fallback, min) => wholeNumber(name, args[name], fallback, { min });
+// Every file this run may write (checked against its inputs, a baseline included).
+const outputFiles = () => ({
+  record: args.record,
+  json: args.json,
+  "prompt-audit": args["prompt-audit"],
+  trace: args.trace,
+  checkpoint: args.checkpoint,
+  summary: args.summary,
+});
 let only, skip, limit, ranges;
 try {
   checkMode(args.check, ["0", "1", "replay", "baseline"]);
@@ -180,17 +189,14 @@ try {
   for (const name of ["park", "diagnostics", "heldout"])
     if (args[name] !== undefined && !["0", "1"].includes(args[name])) fail(`--${name} must be 0 or 1.`);
   checkFiles(
-    { replay: args.replay, "trace-from": args["trace-from"] },
     {
-      record: args.record,
-      json: args.json,
-      "prompt-audit": args["prompt-audit"],
-      trace: args.trace,
-      checkpoint: args.checkpoint,
-      summary: args.summary,
+      replay: args.replay,
+      "trace-from": args["trace-from"],
+      // (a named baseline is an input: no output may overwrite it; `newest` is checked once found)
+      baseline: args.baseline === "newest" ? undefined : args.baseline,
     },
+    outputFiles(),
   );
-  if (args.baseline !== undefined && args.baseline !== "newest") checkFiles({ baseline: args.baseline }, {});
   // (checked again once the modules load; an unknown name fails here without needing a server)
   if (args.weather !== undefined && !Object.hasOwn(WEATHER, args.weather))
     fail(`Unknown weather "${args.weather}": use one of ${Object.keys(WEATHER).join(", ")}.`);
@@ -391,6 +397,13 @@ if (args.baseline) {
   }
   // (with nothing to compare, only --check baseline fails: a report-only comparison skips itself)
   if (!baseline && args.check === "baseline") fail(`No complete saved run in ${RUNS} matches these conditions.`);
+  if (baseline && args.baseline === "newest") {
+    try {
+      checkFiles({ baseline: baseline.path }, outputFiles());
+    } catch (error) {
+      fail(error.message);
+    }
+  }
   if (baseline) console.error(`baseline: ${baseline.path} (${baseline.run.config.engine ?? "unknown engine"})`);
   else console.error(`baseline: no complete saved run in ${RUNS} matches these conditions; not comparing.`);
 }
