@@ -18,6 +18,7 @@ import { zoneLimit } from "./speed-zones.js";
 import { boxBlocker, routeBoxAhead } from "./junction-box.js";
 import { inspectParking } from "./parking-inspection.js";
 import { inspectWorld } from "./world-inspection.js";
+import { inspectCrowd } from "./crowd-inspection.js";
 
 import {
   FEATURES,
@@ -197,10 +198,14 @@ export class World {
     buildFeatures(this, features, seed, map);
   }
 
-  // Read-only diagnostics (sim/world-inspection.js, sim/parking-inspection.js): pause a drive, then
+  // Read-only diagnostics (sim/world-inspection.js, sim/parking-inspection.js, sim/crowd-inspection.js): pause a drive, then
   // `window.__jev.world.inspect()`. Nothing is stepped and no random number is drawn.
   inspect() {
-    return { world: inspectWorld(this), parking: inspectParking(this.parked, this.map) };
+    return {
+      world: inspectWorld(this),
+      parking: inspectParking(this.parked, this.map),
+      crowd: inspectCrowd(this.crowd),
+    };
   }
   inspectParking() {
     return inspectParking(this.parked, this.map);
@@ -272,11 +277,16 @@ export class World {
         Math.min(e.length, 200) * (e.cls === "residential" ? 1.2 : 1) * (e.control ? 0.8 : 1) * (0.4 + centrality);
       if (!best || score > best.score) best = { e, score };
     }
+    if (!best) throw new RangeError("World.spawnEgo: the map has no road inside its extent to start on");
     const lane = this.map.lane(best.e.id, best.e.lanes - 1);
     this.placeOnLane(lane, lane.length / 2);
   }
 
   placeOnLane(lane, s) {
+    // (checked before the car moves: a bad lane or distance would put it down at NaN, failing a later step)
+    if (!Array.isArray(lane?.pts) || !Array.isArray(lane.cum) || lane.pts.length < 2 || lane.cum.length < 2)
+      throw new TypeError("World.placeOnLane requires a lane with a polyline and its cumulative lengths");
+    if (!Number.isFinite(s)) throw new RangeError("World.placeOnLane requires a finite distance along the lane");
     const { pointAt, headingAt } = lanePoint(lane, s);
     this.ego.x = pointAt[0];
     this.ego.y = pointAt[1];
@@ -306,7 +316,9 @@ export class World {
   }
 
   phase(intersectionId) {
-    return phaseOf(this.map.intersections.get(intersectionId), this.t);
+    const inter = this.map.intersections.get(intersectionId);
+    if (!inter) throw new RangeError(`World.phase: the map has no intersection "${String(intersectionId)}"`);
+    return phaseOf(inter, this.t);
   }
   // The light for one movement through a signal: from the approach `edgeId`, turning `turn`
   // including a movement-specific signal or a temporary signal state supplied by a feature.

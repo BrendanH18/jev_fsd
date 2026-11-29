@@ -25,6 +25,10 @@ export const WORLD_ISSUES = Object.freeze({
   feature_calls: "A registered feature's calls are not a Map.",
   feature_seen: "A registered feature's seen flag is not true or false.",
   events: "The per-step events are not an array.",
+  event_type: "A per-step event without a type, which the HUD, the trace and the metrics cannot file.",
+  stuck_time: "The time the car has stood stuck is negative or not finite, so the creep never starts.",
+  destination:
+    "The destination is not an [x, y] point of finite metres; features that plan round a closed road read it so.",
 });
 
 const finite = (...numbers) => numbers.every(Number.isFinite);
@@ -72,6 +76,15 @@ export function inspectWorld(world) {
     if (f.seen && typeof world?.[f.seen] !== "boolean") issue(issues, "feature_seen", { feature: f.key, slot: f.seen });
   }
   if (!Array.isArray(world?.events)) issue(issues, "events");
+  else
+    world.events.forEach((event, index) => {
+      if (typeof event?.type !== "string" || !event.type) issue(issues, "event_type", { index });
+    });
+  const goal = world?.destination;
+  if (goal != null && !(Array.isArray(goal) && goal.length >= 2 && finite(goal[0], goal[1])))
+    issue(issues, "destination", { destination: Array.isArray(goal) ? goal.slice(0, 2) : typeof goal });
+  if (world?.stuckFor !== undefined && (!Number.isFinite(world.stuckFor) || world.stuckFor < 0))
+    issue(issues, "stuck_time", { stuckFor: world.stuckFor });
   return {
     t: world?.t ?? null,
     tick: world?.tick ?? null,
