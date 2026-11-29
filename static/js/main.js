@@ -147,7 +147,7 @@ export async function boot() {
     throw new Error("3D graphics could not start. Check that WebGL is enabled in your browser.", { cause: error });
   }
   // `?stats=1`: live frame rate, draw calls and triangles (render/frame-stats.js)
-  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer) : null;
+  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer, { view }) : null;
   loadingText.textContent = "Building the neighbourhood…";
   const graphicsNotice = h(
     "div",
@@ -258,6 +258,8 @@ export async function boot() {
   const actors = mountActorViews(view, world, fleet);
   const previousEgo = {};
   loadingText.textContent = "Preparing the drive…";
+  // (the scene's shaders compile together now rather than one by one in the first frames)
+  await view.precompile();
   world._road = world.roadInfo();
   if (!agentAvailable(autopilot.brainName)) autopilot.setBrain("rules");
   hud.setBrain(autopilot.brainName);

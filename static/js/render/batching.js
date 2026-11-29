@@ -135,9 +135,13 @@ export class BatchBuilder {
 
 // Builders keyed by material and a coarse ground cell. A cell keeps the per-instance culling work
 // to the batches the camera can see (the renderer culls a whole batch by its bounds first), while
-// one cell still covers several of the old instanced chunks.
+// one cell still covers several of the old instanced chunks. Every instance is culled on its own
+// either way, so a wider cell costs no extra drawing, only the culling of a few more instances: at
+// 2 km a neighbourhood map's trees or parked cars fall in one to four cells instead of four to nine,
+// and each material costs that many draws a pass.
+export const BATCH_CELL_M = 2000;
 export class BatchCells {
-  constructor(cell = 1000) {
+  constructor(cell = BATCH_CELL_M) {
     this.cell = cell;
     this.builders = new Map();
   }

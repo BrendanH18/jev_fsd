@@ -103,20 +103,37 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   if (!Number.isInteger(top) || top < 1) throw new Error("top must be a positive integer");
   const { world, view } = app,
     renderer = view.renderer;
-  const shadowCamera = view.sun?.shadow?.camera;
+  // Every shadow-casting light's camera (each sun cascade, the headlamps) draws into a shadow map.
+  const shadowCameras = new Set();
+  view.scene.traverse((o) => {
+    if (o.isLight && o.shadow?.camera) shadowCameras.add(o.shadow.camera);
+  });
   const passes = {},
     labels = new Map(),
     roots = new Map();
+  // An unnamed top-level group is told apart by its index and the first names found inside it
+  // ("#10 Group: Static batch, Sign posts"), so the roads, buildings and the rest read in a profile.
+  const rootNames = new Map();
   const rootOf = (object) => {
     let o = object;
     while (o.parent && o.parent !== view.scene) o = o.parent;
     if (o.parent !== view.scene) return "(outside the scene)";
-    return o.name || `#${view.scene.children.indexOf(o)} ${o.type}`;
+    if (o.name) return o.name;
+    if (!rootNames.has(o)) {
+      const inside = new Set();
+      o.traverse((child) => {
+        if (child !== o && child.name && inside.size < 2) inside.add(child.name);
+      });
+      const base = `#${view.scene.children.indexOf(o)} ${o.type}`;
+      rootNames.set(o, inside.size ? `${base}: ${[...inside].join(", ")}` : base);
+    }
+    return rootNames.get(o);
   };
   const passOf = (camera) => {
     const target = renderer.getRenderTarget();
-    if (camera === shadowCamera) return "shadow";
+    if (shadowCameras.has(camera)) return "shadow";
     if (target && target === view.reflection?.rt) return "reflection";
+    if (target && target === view.post?.depthRT) return "prepass";
     if (view.post ? target === view.post.sceneRT : target === null) return "main";
     return "post";
   };
@@ -140,8 +157,13 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
     entry.instances += instances;
     const names = [];
     for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
-    // Unnamed meshes are told apart by the top-level object they hang from.
-    const label = names.length ? names.join(" < ") : `${object.type} ${material?.type ?? "?"} in ${rootOf(object)}`;
+    // Unnamed meshes are told apart by their shape and material, and the object they hang from.
+    const kind = `${object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh ? `${object.geometry?.type ?? "?"} ` : ""}${material?.type ?? "?"}`;
+    const label = object.name
+      ? names.join(" < ")
+      : names.length
+        ? `${kind} < ${names.join(" < ")}`
+        : `${object.type} ${kind} in ${rootOf(object)}`;
     const row = labels.get(label) ?? { label, draws: 0, instances: 0, passes: {} };
     row.draws++;
     row.instances += instances;
@@ -235,4 +257,21 @@ export function profileScene(app = window.__jev) {
     gpu: { geometries: info.memory.geometries, textures: info.memory.textures },
     multi_draw: !!view.multiDraw,
   };
+}
+
+// The GPU memory the scene and the view's render targets hold (render/gpu-memory.js), loaded from
+// the page's own origin so this module also works when it is loaded from a blob (render_profile.py).
+// Null on a tree without the estimator.
+export async function profileMemory(app = window.__jev) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  try {
+    const { estimateGPUMemory, viewTargets } = await import(new URL("/js/render/gpu-memory.js", location.origin).href);
+    const info = app.view.renderer.info;
+    return {
+      ...estimateGPUMemory(app.view.scene, { targets: viewTargets(app.view) }),
+      renderer: { ...info.memory, programs: info.programs?.length ?? null },
+    };
+  } catch {
+    return null;
+  }
 }

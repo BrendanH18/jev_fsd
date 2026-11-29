@@ -11,6 +11,11 @@ stops the page's own frame loop so the drive stays at simulation time zero, plac
 and profileDrawCalls (the same frame broken down by pass and scene object). The profiling module is
 read from this checkout and loaded into every page, so an older tree is measured with the same code.
 
+--matrix adds every quality in every weather (Low, High and Ultra by dry, rain, fog and snow: the
+twelve cases of the R1-R3 exit test), and --table writes the records as a Markdown table (draws by
+pass, triangles, GPU memory from render/gpu-memory.js, WebGL errors). Each record also carries that
+memory estimate, and the comparison prints each pass's change and the memory's.
+
 The JSON lists one record per server and case. A server that logs a WebGL error or a page error
 fails the run (exit 1), as does a case on the last server over --fail-above draw calls. Screenshots
 are PNGs of the canvas at --shot-size, drawn after profiling.
@@ -20,8 +25,6 @@ import argparse
 import json
 import sys
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE_JS = ROOT / "static" / "tests" / "render-profile.js"
@@ -39,11 +42,12 @@ RUN_PROFILE = """async ([source, pose, frames, warmup]) => {
   const profile = m.profileRendering(app, { frames, warmup });
   const breakdown = m.profileDrawCalls(app, { top: 60 });
   const census = m.profileScene ? m.profileScene(app) : null;
+  const memory_estimate = m.profileMemory ? await m.profileMemory(app) : null;
   const info = app.view.renderer.info;
   const gl = app.view.renderer.getContext();
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-  return { where, profile, breakdown, census, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
+  return { where, profile, breakdown, census, memory_estimate, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
     gl_error: gl.getError() };
 }"""
 
@@ -53,6 +57,11 @@ def parse_case(text):
     if quality not in QUALITIES or weather not in WEATHERS:
         raise argparse.ArgumentTypeError(f"case {text!r}: use QUALITY:WEATHER, e.g. high:dry")
     return quality, weather
+
+
+def matrix_cases():
+    """Every quality in every weather: the R1-R3 exit test's twelve cases."""
+    return [(quality, weather) for quality in QUALITIES for weather in WEATHERS]
 
 
 def parse_url(text):
@@ -115,20 +124,68 @@ def profile_case(browser, source, name, url, case, args):
     return record
 
 
+def megabytes(record):
+    estimate = record.get("memory_estimate") or {}
+    total = estimate.get("total_bytes")
+    return None if total is None else total / (1024 * 1024)
+
+
+def errors(record):
+    return (
+        record.get("gl_messages", [])
+        + record.get("page_errors", [])
+        + ([record["gl_error"]] if record.get("gl_error") else [])
+    )
+
+
 def summary(record):
     profile, breakdown = record["profile"], record["breakdown"]
     passes = ", ".join(f"{p} {v['draws']}" for p, v in sorted(breakdown["passes"].items()))
+    mb = megabytes(record)
     return (
         f"{record['server']:>8} {record['quality']}:{record['weather']:<5} {profile['draw_calls']:>6} draws "
         f"{'multi-draw ' if record.get('multi_draw') else ''}"
-        f"{profile['triangles']:>10,} triangles {profile['cpu_ms']['p50']:6.1f} ms  {passes}"
+        f"{profile['triangles']:>10,} triangles {profile['cpu_ms']['p50']:6.1f} ms"
+        f"{f'  {mb:.0f} MB' if mb is not None else ''}  {passes}"
     )
+
+
+def markdown_table(records):
+    """One row per case and server: draw calls by pass, triangles, GPU memory and WebGL errors."""
+    passes = sorted({p for record in records for p in record["breakdown"]["passes"]})
+    head = ["Server", "Case", "Draw calls", *passes, "Triangles", "GPU MB", "WebGL errors"]
+    rows = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * 2 + ["---:"] * (len(head) - 3) + ["---"]) + "|"]
+    for record in records:
+        by_pass = record["breakdown"]["passes"]
+        mb = megabytes(record)
+        rows.append(
+            "| "
+            + " | ".join(
+                [
+                    record["server"],
+                    f"{record['quality'].capitalize()}, {record['weather']}",
+                    f"{record['profile']['draw_calls']:,}",
+                    *(f"{by_pass[p]['draws']:,}" if p in by_pass else "0" for p in passes),
+                    f"{record['profile']['triangles']:,}",
+                    "?" if mb is None else f"{mb:.0f}",
+                    str(len(errors(record))),
+                ]
+            )
+            + " |"
+        )
+    return "\n".join(rows) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", action="append", type=parse_url, required=True, help="NAME=http://host:port")
     parser.add_argument("--case", action="append", type=parse_case, help="QUALITY:WEATHER (default high:dry)")
+    parser.add_argument(
+        "--matrix",
+        action="store_true",
+        help="every quality in every weather (Low, High, Ultra by dry, rain, fog, snow)",
+    )
+    parser.add_argument("--table", help="also write the records as a Markdown table here")
     parser.add_argument("--pose", choices=("spawn", "pedestrian", "traffic"), default="spawn")
     parser.add_argument("--time", default="afternoon")
     parser.add_argument("--seed", type=int, default=1)
@@ -153,6 +210,9 @@ def main():
         parser.error("--frames must be positive and --warmup nonnegative")
     source = PROFILE_JS.read_text()
     records, ok = [], True
+    cases = (args.case or []) + (matrix_cases() if args.matrix else [])
+    from playwright.sync_api import sync_playwright  # (only a run needs it: the helpers above import without)
+
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -161,7 +221,7 @@ def main():
             if args.gpu
             else ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         )
-        for case in args.case or [("high", "dry")]:
+        for case in cases or [("high", "dry")]:
             for name, url in args.url:
                 try:
                     record = profile_case(browser, source, name, url, case, args)
@@ -177,11 +237,13 @@ def main():
                 print("    roots: " + ", ".join(f"{r['root']} {r['draws']}" for r in roots), flush=True)
                 if args.out:  # written after every case, so a later failure keeps what was measured
                     Path(args.out).write_text(json.dumps(records, indent=1) + "\n")
-                if record["gl_messages"] or record["page_errors"] or record["gl_error"]:
+                if errors(record):
                     ok = False
                     print(f"  errors: {record['gl_messages'] + record['page_errors']} gl {record['gl_error']}")
         browser.close()
     print_deltas(records)
+    if args.table:
+        Path(args.table).write_text(markdown_table(records))
     if args.fail_above is not None:
         last = args.url[-1][0]  # the budget applies to the last server: the "after" of a comparison
         for record in records:
@@ -203,13 +265,32 @@ def print_deltas(records):
         base = first[case]
         if base is record:
             continue
-        for key in ("draw_calls", "triangles"):
-            before, after = base["profile"][key], record["profile"][key]
-            change = (after - before) / before * 100 if before else 0.0
-            print(
-                f"{case[0]}:{case[1]} {key.replace('_', ' ')} {base['server']} {before:,} -> "
-                f"{record['server']} {after:,} ({change:+.1f}%)"
-            )
+        for line in delta_lines(base, record):
+            print(line)
+
+
+def delta_lines(base, record):
+    """The change from `base` to `record` in draw calls, triangles, each pass's draws and GPU memory."""
+    case = f"{record['quality']}:{record['weather']}"
+    lines = []
+    for key in ("draw_calls", "triangles"):
+        before, after = base["profile"][key], record["profile"][key]
+        change = (after - before) / before * 100 if before else 0.0
+        lines.append(
+            f"{case} {key.replace('_', ' ')} {base['server']} {before:,} -> {record['server']} {after:,} ({change:+.1f}%)"
+        )
+    before_passes, after_passes = base["breakdown"]["passes"], record["breakdown"]["passes"]
+    moved = [
+        f"{p} {before_passes.get(p, {}).get('draws', 0)} -> {after_passes.get(p, {}).get('draws', 0)}"
+        for p in sorted(set(before_passes) | set(after_passes))
+        if before_passes.get(p, {}).get("draws", 0) != after_passes.get(p, {}).get("draws", 0)
+    ]
+    if moved:
+        lines.append(f"{case} passes: " + ", ".join(moved))
+    before_mb, after_mb = megabytes(base), megabytes(record)
+    if before_mb is not None and after_mb is not None:
+        lines.append(f"{case} GPU memory {before_mb:.1f} -> {after_mb:.1f} MB ({after_mb - before_mb:+.1f})")
+    return lines
 
 
 if __name__ == "__main__":

@@ -13,7 +13,9 @@ const CITY_RADIUS = 2600;
 // Out here a chunk is only a culling unit: each holds cheap boxes, prisms and blobs, so a wide one
 // costs little extra vertex work off screen and saves a draw per kind for every chunk in view (the
 // 500 m chunks were about one draw call in nine of the dry High frame).
-const CHUNK = 1500;
+// At 3 km a chunk is a quarter of the outskirts: three or four in view instead of about eight, for a
+// few thousand more box triangles off screen.
+export const CHUNK = 3000;
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);

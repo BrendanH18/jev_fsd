@@ -163,7 +163,10 @@ export function mountFeatureViews(view, world) {
   const handles = {},
     live = [];
   for (const mount of VIEWS.mount) {
+    const before = view.scene.children.length;
     const mounted = mount.run({ view, scene: view.scene, world, map: world.map }) ?? null;
+    // (what a feature adds to the scene unnamed takes its key, so render profiles can say whose it is)
+    for (const child of view.scene.children.slice(before)) if (!child.name) child.name = `feature ${mount.key}`;
     handles[mount.key] = mounted;
     if (mounted) live.push({ mount, mounted });
   }
@@ -382,12 +385,7 @@ export function mountActorViews(view, world, fleet) {
         if (car) for (const drawn of VIEWS.car) drawn.effect?.(world, mesh, n);
         if (visitRoadVehicle && adapter.roadEffects !== false && !adapter.onRails) visitRoadVehicle(pose);
       }
-      // Collect only after all fleet callbacks succeed, so an interrupted update leaves no pending parts.
-      for (const n of fleet.vehicles) {
-        const { mesh, adapter } = npcMeshes.get(n.id);
-        if (adapter === carView && (n.kind == null || n.kind === "car")) trafficBatches.add(mesh);
-      }
-      trafficBatches.flush();
+      const bikes = [];
       for (const { list, after } of VIEWS.traffic) {
         const next = indexReplay(replayNext && list(replayNext.world));
         for (const n of list(world) ?? []) {
@@ -396,9 +394,19 @@ export function mountActorViews(view, world, fleet) {
           if (!entry) continue;
           entry.adapter.sync(entry.mesh, pose, dt, t, lightsOn);
           after?.(entry.mesh, n);
+          if (entry.adapter === bikeView) bikes.push(entry.mesh);
           if (visitRoadVehicle && entry.adapter.roadEffects !== false && !entry.adapter.onRails) visitRoadVehicle(pose);
         }
       }
+      // Collect only after every callback succeeds, so an interrupted update leaves no pending parts.
+      // (bicycles, in the fleet or kept beside it, share the batches too)
+      for (const n of fleet.vehicles) {
+        const { mesh, adapter } = npcMeshes.get(n.id);
+        if (adapter === carView && (n.kind == null || n.kind === "car")) trafficBatches.add(mesh);
+        else if (adapter === bikeView) trafficBatches.addBike(mesh);
+      }
+      for (const bike of bikes) trafficBatches.addBike(bike);
+      trafficBatches.flush();
       const frame = { dt, t, lightsOn, camera: view.camera };
       for (const { sync } of VIEWS.parked) sync?.(world, parkedMesh, frame);
     },

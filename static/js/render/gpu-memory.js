@@ -1,0 +1,139 @@
+// An estimate of the GPU memory a scene holds, from what is reachable from it: vertex and index
+// buffers (instance matrices and colours included), batch data textures, material and uniform
+// textures with their mip chains, and the render targets and shadow maps the view keeps. Three's own
+// renderer.info.memory counts objects, not bytes; this says how big they are, so a leak or a costly
+// texture shows as megabytes. Sizes are what the data occupies before the driver pads or compresses it.
+const MIP_CHAIN = 4 / 3; // a full mip chain adds a third
+
+// Bytes per texel for Three's common formats and types (RGBA unless the format says otherwise).
+const TYPE_BYTES = { 1009: 1, 1010: 1, 1011: 2, 1012: 2, 1013: 4, 1014: 4, 1015: 4, 1016: 2, 1020: 4 };
+const FORMAT_CHANNELS = {
+  1021: 1,
+  1022: 3,
+  1023: 4,
+  1026: 1,
+  1027: 1,
+  1028: 1,
+  1029: 1,
+  1030: 2,
+  1031: 2,
+  1032: 3,
+  1033: 4,
+};
+
+export function texelBytes(texture) {
+  const type = TYPE_BYTES[texture.type] ?? 1;
+  // (depth-stencil and packed types are one 32-bit word a texel)
+  if (texture.isDepthTexture) return 4;
+  return type * (FORMAT_CHANNELS[texture.format] ?? 4);
+}
+
+function imageSize(texture) {
+  const image = texture.image ?? texture.source?.data;
+  if (!image) return [0, 0, 1];
+  if (Array.isArray(image)) return [image[0]?.width ?? 0, image[0]?.height ?? 0, image.length]; // a cube
+  return [image.width ?? 0, image.height ?? 0, image.depth ?? 1];
+}
+
+export function textureBytes(texture) {
+  const [w, h, layers] = imageSize(texture);
+  const mipmapped = texture.generateMipmaps || (texture.mipmaps?.length ?? 0) > 1;
+  return Math.round(w * h * layers * texelBytes(texture) * (mipmapped ? MIP_CHAIN : 1));
+}
+
+// A render target's colour attachments (one per sample when multisampled) and its depth buffer.
+export function targetBytes(target) {
+  if (!target) return 0;
+  const { width = 0, height = 0 } = target;
+  const samples = Math.max(1, target.samples || 0);
+  let bytes = 0;
+  for (const texture of target.textures ?? [target.texture]) {
+    if (!texture) continue;
+    const colour = width * height * texelBytes(texture);
+    bytes += colour * (texture.generateMipmaps ? MIP_CHAIN : 1);
+    if (samples > 1) bytes += colour * samples; // (the multisampled renderbuffer it resolves from)
+  }
+  if (target.depthBuffer !== false) bytes += width * height * 4 * samples;
+  return Math.round(bytes);
+}
+
+function attributeBytes(attribute) {
+  return attribute?.array?.byteLength ?? 0;
+}
+
+function geometryBytes(geometry) {
+  let bytes = attributeBytes(geometry.index);
+  for (const attribute of Object.values(geometry.attributes)) bytes += attributeBytes(attribute);
+  for (const list of Object.values(geometry.morphAttributes ?? {}))
+    for (const attribute of list) bytes += attributeBytes(attribute);
+  return bytes;
+}
+
+function materialTextures(material, out) {
+  for (const value of Object.values(material)) if (value?.isTexture) out.add(value);
+  for (const uniform of Object.values(material.uniforms ?? {})) {
+    const value = uniform?.value;
+    if (value?.isTexture) out.add(value);
+    else if (Array.isArray(value)) for (const item of value) if (item?.isTexture) out.add(item);
+  }
+}
+
+// `targets`: render targets kept outside the scene (the view's post-processing and mirror).
+export function estimateGPUMemory(scene, { targets = [] } = {}) {
+  const geometries = new Set(),
+    textures = new Set(),
+    shadowTargets = new Set();
+  let instanceBytes = 0;
+  scene.traverse((object) => {
+    if (object.geometry) geometries.add(object.geometry);
+    if (object.isInstancedMesh) {
+      instanceBytes += attributeBytes(object.instanceMatrix) + attributeBytes(object.instanceColor);
+    }
+    if (object.isBatchedMesh) {
+      for (const texture of [object._matricesTexture, object._indirectTexture, object._colorsTexture])
+        if (texture) textures.add(texture);
+    }
+    if (object.isSkinnedMesh && object.skeleton?.boneTexture) textures.add(object.skeleton.boneTexture);
+    if (object.isLight && object.shadow?.map) shadowTargets.add(object.shadow.map);
+    for (const material of [object.material].flat()) if (material) materialTextures(material, textures);
+  });
+  if (scene.background?.isTexture) textures.add(scene.background);
+  if (scene.environment?.isTexture) textures.add(scene.environment);
+  let geometry = instanceBytes;
+  for (const g of geometries) geometry += geometryBytes(g);
+  const renderTargets = new Set(targets.filter(Boolean));
+  // (a render target's texture is counted with the target, not again as a texture)
+  const attached = new Set();
+  for (const target of [...renderTargets, ...shadowTargets])
+    for (const texture of target.textures ?? [target.texture]) attached.add(texture);
+  let texture = 0;
+  for (const t of textures) if (!attached.has(t)) texture += textureBytes(t);
+  let target = 0;
+  for (const t of renderTargets) target += targetBytes(t);
+  let shadow = 0;
+  for (const t of shadowTargets) shadow += targetBytes(t);
+  return {
+    geometry_bytes: geometry,
+    texture_bytes: texture,
+    target_bytes: target,
+    shadow_bytes: shadow,
+    total_bytes: geometry + texture + target + shadow,
+    geometries: geometries.size,
+    textures: textures.size,
+  };
+}
+
+// The render targets a SceneView keeps outside its scene graph.
+export function viewTargets(view) {
+  const post = view.post;
+  const targets = [view.reflection?.rt, view.environmentTarget];
+  if (post) {
+    targets.push(post.sceneRT, post.displayRT, post.blendRT, post.depthRT);
+    const bloom = post.bloom;
+    if (bloom) targets.push(bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical);
+    if (post.smaa) targets.push(post.smaa._edgesRT, post.smaa._weightsRT);
+  }
+  return targets;
+}
+
+export const megabytes = (bytes) => bytes / (1024 * 1024);
