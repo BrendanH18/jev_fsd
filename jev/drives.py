@@ -7,7 +7,9 @@ import math
 from . import geometry as g
 
 
-def suggested_drives(router, start: dict) -> list:
+def destinations(router, start: dict) -> dict:
+    """The destinations a drive from `start` is looked for at: one lane point in each 150 m cell that
+    is 180 m to 1.3 km away and inside the map, at most 32."""
     x0, y0, x1, y1 = router.pack["extent"]
     candidates = {}
     # Spread endpoints across the neighbourhood, then route through the directed street graph.
@@ -24,6 +26,12 @@ def suggested_drives(router, start: dict) -> list:
         candidates.setdefault(cell, p)
         if len(candidates) == 32:
             break
+    return candidates
+
+
+def suggested_drives(router, start: dict) -> list:
+    """Up to three drives from `start`."""
+    candidates = destinations(router, start)
     routes = []
     for goal in candidates.values():
         found = router.routes(start, {"x": goal[0], "y": goal[1]}, k=1)

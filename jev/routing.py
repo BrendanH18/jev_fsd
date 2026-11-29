@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import heapq
 import math
+import threading
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import geometry as g
+from .shapes import EdgeSummary, Explanation, GraphStats, Route, SnapSummary
 from .osm.restrictions import banned, in_effect  # noqa: F401
 
 TURN_PENALTY_S = {"straight": 0.0, "right": 2.0, "left": 4.0, "uturn": 20.0}
@@ -29,6 +33,36 @@ RESAMPLE_M = 1.0
 ALT_COST_FACTOR = 1.6
 ALT_MIN_DIFFERENT = 0.25
 GRID_CELL_M = 50.0
+# Finished route searches each router keeps (about 0.2 MB for a 2 km route); the drive suggestions ask
+# for up to 32 routes from one place, and the app asks again when the picker reopens.
+ROUTE_CACHE_SIZE = 64
+
+
+def _key_number(value):
+    """A cache key part that tells apart every input a search could treat differently: the type (a huge
+    int is not its float), the value, and the sign of a zero."""
+    if value is None:
+        return None
+    if isinstance(value, float):
+        return (float, value, math.copysign(1.0, value))
+    return (type(value), value)
+
+
+def _route_key(start, goal, k, restrictions, hour, weekday, avoid):
+    try:
+        key = (
+            tuple(_key_number(start.get(axis)) for axis in ("x", "y", "heading")),
+            tuple(_key_number(goal.get(axis)) for axis in ("x", "y")),
+            k,
+            restrictions,
+            _key_number(hour),
+            weekday,
+            avoid,
+        )
+        hash(key)
+    except TypeError:
+        return None
+    return key
 
 
 def _finite_number(value, field):
@@ -155,6 +189,12 @@ class Router:
         self._restriction_source = None
         self._restriction_index: Dict[Tuple[str, str], List[dict]] = {}
         self._build_restriction_index()
+        # Finished route searches, keyed by their exact arguments (see routes and cache_info).
+        self._route_cache: "OrderedDict[tuple, List[dict]]" = OrderedDict()
+        self._route_cache_source = _restriction_records(pack)
+        self._route_cache_lock = threading.Lock()
+        self._route_cache_hits = 0
+        self._route_cache_misses = 0
 
     def _build_restriction_index(self) -> None:
         records = _restriction_records(self.pack)
@@ -295,10 +335,12 @@ class Router:
         hour=15.5,
         weekday=0,
         avoid: Optional[frozenset] = None,
+        stats: Optional[dict] = None,
     ) -> Optional[Tuple[List[str], float]]:
         """(edge sequence, cost) from start to goal, or None. Cost is travel time plus turn penalties.
         `avoid`: edges the search never enters (a block closed to traffic, static/js/sim/road-closures.js);
-        the start edge itself is where the car already is."""
+        the start edge itself is where the car already is. `stats`, when given, counts the edges the
+        search settled (`expanded`) and queued (`queued`); it never changes the result."""
         if not isinstance(start_edge, str) or start_edge not in self.edges:
             raise ValueError(f"unknown start edge {start_edge!r}")
         if not isinstance(goal_edge, str) or goal_edge not in self.edges:
@@ -307,6 +349,11 @@ class Router:
         _finite_number(goal_s, "goal distance")
         _clock(restrictions, hour, weekday)
         avoid = _avoid_edges(avoid)
+        if stats is not None:
+            if not isinstance(stats, dict):
+                raise ValueError("search stats must be a dict")
+            stats.setdefault("expanded", 0)
+            stats.setdefault("queued", 0)
         if extra_cost is not None:
             if not isinstance(extra_cost, Mapping):
                 raise ValueError("extra costs must map edge ids to multipliers")
@@ -344,6 +391,8 @@ class Router:
             if cur in closed:
                 continue
             closed.add(cur)
+            if stats is not None:
+                stats["expanded"] += 1
             if cur == goal_edge and cur != start_edge:
                 path = []
                 node: Optional[str] = cur
@@ -369,6 +418,8 @@ class Router:
                     parent[nxt] = cur
                     heapq.heappush(heap, (cost + h(nxt), counter, nxt))
                     counter += 1
+                    if stats is not None:
+                        stats["queued"] += 1
         return None
 
     def routes(
@@ -380,7 +431,7 @@ class Router:
         hour=15.5,
         weekday=0,
         avoid: Optional[Sequence[str]] = None,
-    ) -> List[dict]:
+    ) -> List[Route]:
         """`start` = {x, y, heading?}, `goal` = {x, y}. Up to k distinct routes, best first. `avoid`: edge
         ids no route may enter (a block closed for an event); empty, the routes are exactly as without it."""
         _pose(start, "from")
@@ -391,6 +442,38 @@ class Router:
         avoid = _avoid_edges(avoid)
         if k == 0:
             return []
+        key = _route_key(start, goal, k, restrictions, hour, weekday, avoid)
+        if key is not None:
+            with self._route_cache_lock:
+                records = _restriction_records(self.pack)
+                if records is not self._route_cache_source:
+                    self._route_cache.clear()
+                    self._route_cache_source = records
+                cached = self._route_cache.get(key)
+                if cached is not None:
+                    self._route_cache.move_to_end(key)
+                    self._route_cache_hits += 1
+                    return deepcopy(cached)
+                self._route_cache_misses += 1
+        found = self._search_routes(start, goal, k, restrictions, hour, weekday, avoid)
+        if key is not None:
+            with self._route_cache_lock:
+                self._route_cache[key] = deepcopy(found)
+                while len(self._route_cache) > ROUTE_CACHE_SIZE:
+                    self._route_cache.popitem(last=False)
+        return found
+
+    def cache_info(self) -> dict:
+        """How often `routes` answered from its cache of finished searches (diagnostics only)."""
+        with self._route_cache_lock:
+            return {
+                "hits": self._route_cache_hits,
+                "misses": self._route_cache_misses,
+                "size": len(self._route_cache),
+                "max_size": ROUTE_CACHE_SIZE,
+            }
+
+    def _search_routes(self, start, goal, k, restrictions, hour, weekday, avoid) -> List[dict]:
         s = self.snap(start["x"], start["y"], start.get("heading"))
         if s is None:
             return []
@@ -484,6 +567,194 @@ class Router:
             return "turn restrictions in effect at this hour forbid every way to the destination"
         return "no drivable path leads from the start to the destination (one-way streets or dead ends)"
 
+    # Diagnostics: read-only views of the graph and of a search, for /api/route's `explain`,
+    # /api/snap and /api/routing/stats. None of them changes what `routes` returns.
+
+    def edge_summary(self, edge_id: str) -> EdgeSummary:
+        """What a person checking a map wants to know about one directed edge."""
+        e = self.edges.get(edge_id) if isinstance(edge_id, str) else None
+        if e is None:
+            raise ValueError(f"unknown edge {edge_id!r}")
+        control = e.get("control")
+        return {
+            "edge": edge_id,
+            "street": e.get("name", ""),
+            "class": e.get("cls"),
+            "lanes": e.get("lanes", 1),
+            "oneway": bool(e.get("oneway", False)),
+            "limit_mps": e.get("limit"),
+            "length_m": g.r1(e["length"]),
+            "control": control.get("type") if isinstance(control, Mapping) else None,
+            "ring": e.get("ring"),
+        }
+
+    def snap_summary(self, snap: Optional[dict]) -> Optional[SnapSummary]:
+        """A snap (from `snap` or `snap_all`) with its street, rounded for a reply."""
+        if snap is None:
+            return None
+        return {
+            **self.edge_summary(snap["edge"]),
+            "lane": snap["lane"],
+            "s": g.r2(snap["s"]),
+            "distance_m": g.r2(snap["distance"]),
+            "heading": round(snap["heading"], 4),
+        }
+
+    def route_cost(self, path: Sequence[str], start_s: float, goal_s: float) -> dict:
+        """The cost the search gives `path` (without the alternatives' detour surcharge), edge by edge:
+        seconds driven on each edge at its limit and the turn penalty into it. The legs are added in the
+        search's own order, so `cost_s` equals the cost `astar` returns for the same path."""
+        if not isinstance(path, (list, tuple)) or not path:
+            raise ValueError("a route path requires a sequence of edge ids")
+        for eid in path:
+            if not isinstance(eid, str) or eid not in self.edges:
+                raise ValueError(f"route contains unknown edge {eid!r}")
+        _finite_number(start_s, "start distance")
+        _finite_number(goal_s, "goal distance")
+        legs = []
+        total = 0.0
+        drive = 0.0
+        last = len(path) - 1
+        for i, eid in enumerate(path):
+            e = self.edges[eid]
+            limit = max(e["limit"], 1.0)
+            if last == 0:
+                travel = (goal_s - start_s) / limit
+            elif i == 0:
+                travel = (e["length"] - start_s) / limit
+            elif i == last:
+                travel = goal_s / limit
+            else:
+                travel = e["length"] / limit
+            turn, penalty = None, 0.0
+            if i:
+                turn = self.turn(path[i - 1], eid)
+                penalty = self.turn_penalty(path[i - 1], eid)
+                if penalty and turn != "uturn" and penalty == TURN_PENALTY_S["uturn"]:
+                    turn = "sharp"  # (a turn past SHARP_TURN is priced as a U-turn)
+                total = total + penalty
+            total += travel
+            drive += travel
+            legs.append(
+                {
+                    "edge": eid,
+                    "street": e.get("name", ""),
+                    "turn": turn,
+                    "turn_penalty_s": penalty,
+                    "drive_s": round(travel, 3),
+                }
+            )
+        return {"cost_s": total, "drive_s": drive, "turn_penalty_s": total - drive, "legs": legs}
+
+    def endpoints_detail(self, start: dict, goal: dict) -> dict:
+        """Where the start and the destination snap: the start lane, and each lane the destination may be
+        on (a click on a two-way street's centreline is near both directions)."""
+        _pose(start, "from")
+        _pose(goal, "to")
+        snap = self.snap(start["x"], start["y"], start.get("heading"))
+        return {
+            "start": self.snap_summary(snap),
+            "destinations": [self.snap_summary(c) for c in self.snap_all(goal["x"], goal["y"])],
+        }
+
+    def explain(
+        self,
+        start: dict,
+        goal: dict,
+        routes: Sequence[dict],
+        *,
+        restrictions=False,
+        hour=15.5,
+        weekday=0,
+        avoid: Optional[Sequence[str]] = None,
+    ) -> Explanation:
+        """How `routes` reached its answer: the start snap, every destination lane it tried with the cost
+        of the best path there (and how many edges that search settled), and each returned route's cost
+        edge by edge. Call it with the routes `routes` returned for the same arguments."""
+        _pose(start, "from")
+        _pose(goal, "to")
+        _clock(restrictions, hour, weekday)
+        avoid = _avoid_edges(avoid)
+        snap = self.snap(start["x"], start["y"], start.get("heading"))
+        out = {"start": self.snap_summary(snap), "destinations": [], "routes": []}
+        if snap is None:
+            return out
+        chosen = routes[0]["edges"][-1] if routes else None
+        for cand in self.snap_all(goal["x"], goal["y"]):
+            item = self.snap_summary(cand)
+            if avoid and cand["edge"] in avoid:
+                out["destinations"].append({**item, "closed": True, "cost_s": None, "expanded": 0})
+                continue
+            stats: dict = {}
+            res = self.astar(
+                snap["edge"],
+                snap["s"],
+                cand["edge"],
+                cand["s"],
+                restrictions=restrictions,
+                hour=hour,
+                weekday=weekday,
+                avoid=avoid,
+                stats=stats,
+            )
+            out["destinations"].append(
+                {
+                    **item,
+                    "cost_s": round(res[1], 3) if res else None,
+                    "expanded": stats["expanded"],
+                    "chosen": bool(routes) and cand["edge"] == chosen and res is not None,
+                }
+            )
+        for route in routes:
+            cost = self.route_cost(route["edges"], route["start_s"], route["goal_s"])
+            out["routes"].append(
+                {
+                    "id": route.get("id"),
+                    "cost_s": round(cost["cost_s"], 3),
+                    "drive_s": round(cost["drive_s"], 3),
+                    "turn_penalty_s": round(cost["turn_penalty_s"], 3),
+                    "legs": cost["legs"],
+                }
+            )
+        return out
+
+    def stats(self) -> GraphStats:
+        """Counts that describe the street graph this router searches."""
+        nodes = set()
+        out_degree: Dict[str, int] = {}
+        in_degree: Dict[str, int] = {}
+        controls = {"signal": 0, "stop": 0, "yield": 0}
+        road_m = lane_m = 0.0
+        oneway = ring = 0
+        for e in self.edges.values():
+            nodes.update((e["from"], e["to"]))
+            out_degree[e["from"]] = out_degree.get(e["from"], 0) + 1
+            in_degree[e["to"]] = in_degree.get(e["to"], 0) + 1
+            road_m += e["length"]
+            oneway += bool(e.get("oneway"))
+            ring += bool(e.get("ring"))
+            control = e.get("control")
+            if isinstance(control, Mapping) and control.get("type") in controls:
+                controls[control["type"]] += 1
+        for lane in self.lanes.values():
+            lane_m += lane["length"]
+        if _restriction_records(self.pack) is not self._restriction_source:
+            self._build_restriction_index()
+        return {
+            "edges": len(self.edges),
+            "lanes": len(self.lanes),
+            "nodes": len(nodes),
+            "oneway_edges": oneway,
+            "ring_edges": ring,
+            "dead_ends": sum(1 for n in nodes if not out_degree.get(n)),
+            "unreachable_nodes": sum(1 for n in nodes if not in_degree.get(n)),
+            "controlled_edges": controls,
+            "road_km": round(road_m / 1000, 3),
+            "lane_km": round(lane_m / 1000, 3),
+            "grid_cells": len(self._grid),
+            "restricted_movements": len(self._restriction_index),
+        }
+
     # Geometry
 
     def _roundabout_turn(self, path: Sequence[str], first: int, at: float) -> dict:
@@ -508,7 +779,7 @@ class Router:
             return 0  # leftmost before a left turn
         return n - 1  # rightmost
 
-    def build_route(self, path: Sequence[str], start_snap: dict, goal_snap: dict) -> dict:
+    def build_route(self, path: Sequence[str], start_snap: dict, goal_snap: dict) -> Route:
         """Polyline along lane centerlines from the snapped start to the snapped goal, with fillets
         at turns, resampled at 1 m. Also the turn list and total length."""
         if not isinstance(path, (list, tuple)) or not path:
