@@ -715,8 +715,13 @@ if (baseline) {
     console.error(`  baseline ${r.challenge} changed`);
     for (const line of differences) console.error(`    ${line}`);
   }
-  baselineDiffers = moved.length > 0;
-  baselineNote = `Baseline ${args.baseline.split(/[\\/]/).pop()}: ${results.length - moved.length} of ${results.length} drives identical${moved.length ? ` (${moved.join(", ")} differ)` : ""}`;
+  // A baseline drive this run left out: every one in a full run, the selected ones in a partial run.
+  const driven = new Set(results.map((r) => r.challenge));
+  const selectedIds = new Set(drives.map((drive) => drive.id));
+  const missing = [...saved.keys()].filter((id) => !driven.has(id) && (!partial || selectedIds.has(id)));
+  for (const id of missing) console.error(`  baseline ${id} missing`);
+  baselineDiffers = moved.length + missing.length > 0;
+  baselineNote = `Baseline ${args.baseline.split(/[\\/]/).pop()}: ${results.length - moved.length} of ${results.length} drives identical${moved.length ? ` (${moved.join(", ")} differ)` : ""}${missing.length ? `; ${missing.length} baseline drives not driven (${missing.join(", ")})` : ""}`;
   console.error(baselineNote);
 }
 const failed =

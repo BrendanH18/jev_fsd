@@ -69,7 +69,7 @@ float nightBeamShape( vec3 toward, vec4 aim ) {
 	float flatLen = length( toward.xz );
 	float along = flatLen > 1e-3 ? dot( toward.xz, aim.xy ) / flatLen : 0.0;
 	float spread = smoothstep( mix( 0.8, 0.86, aim.w ), mix( 0.97, 0.985, aim.w ), along );
-	float cut = smoothstep( mix( 0.035, 0.2, aim.w ), mix( -0.03, 0.0, aim.w ), toward.y );
+	float cut = 1.0 - smoothstep( mix( -0.03, 0.0, aim.w ), mix( 0.035, 0.2, aim.w ), toward.y );
 	return spread * cut;
 }
 // The light reaching a point in the air from every lamp and beam (for rain, snow and spray).

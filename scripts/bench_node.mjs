@@ -658,6 +658,7 @@ if (baseline) {
   const comparison = baselineComparison(baseline, results, {
     comparable: recordingModule.comparableResult,
     canonicalJson: recordingModule.canonicalJson,
+    expected: partial ? selected.map((scenario) => scenario.id) : null,
   });
   for (const route of comparison.routes.filter((route) => route.status !== "same")) {
     console.error(`  baseline ${route.id} ${route.status}`);
@@ -667,10 +668,11 @@ if (baseline) {
   baselineNote =
     `Baseline ${comparison.baseline}: ${comparison.same} of ${results.length} routes identical` +
     `${comparison.changed ? `, ${comparison.changed} changed` : ""}${comparison.new ? `, ${comparison.new} not in the baseline` : ""}` +
+    `${comparison.missing ? `, ${comparison.missing} in the baseline but not driven` : ""}` +
     `${changed.length ? ` (${changed.join(", ")})` : ""}` +
     `${comparison.baseline_engine !== config.engine ? `; baseline engine ${comparison.baseline_engine}, this run ${config.engine}` : ""}`;
   console.error(baselineNote);
-  baselineDiffers = comparison.changed + comparison.new > 0;
+  baselineDiffers = comparison.changed + comparison.new + comparison.missing > 0;
 }
 const failedBaseline = args.check === "baseline" && baselineDiffers;
 if (args.summary) {

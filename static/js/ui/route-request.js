@@ -53,7 +53,9 @@ export class RouteRequest {
         }
         if (!Array.isArray(result?.routes)) throw new Error("The server returned an invalid route list.");
         if (!result.routes.length) {
-          this.show("No route here. Choose another street.");
+          // (the local server says why; the static demo's router does not)
+          const reason = typeof result.reason === "string" && result.reason.trim() ? result.reason.trim() : "";
+          this.show(reason ? `No route: ${reason}. Choose another street.` : "No route here. Choose another street.");
           return false;
         }
         route = result.routes[0];

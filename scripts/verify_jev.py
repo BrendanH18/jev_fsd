@@ -44,7 +44,7 @@ def check(expect: dict, answers: dict) -> list:
                 problems.append("motion probability missing (wanted at least %.2f)" % expect.get("motion_min_p", 0.0))
             elif p < expect.get("motion_min_p", 0.0):
                 problems.append("motion p=%.2f below %.2f" % (p, expect["motion_min_p"]))
-    if "motion_absent" in expect and "motion" in answers:
+    if expect.get("motion_absent") and "motion" in answers:
         problems.append("motion was asked but should have been resolved locally")
     v = answers.get("vector")
     if "vector_in" in expect and (not v or v["choice"] not in expect["vector_in"]):

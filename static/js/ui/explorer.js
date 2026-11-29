@@ -338,6 +338,7 @@ export class Explorer {
     const request = (this.driveRequest = new AbortController()),
       generation = ++this.generation;
     this.drives = [];
+    this.drivesReason = "";
     this.driveError = null;
     this.loading = true;
     this.renderDrives();
@@ -356,6 +357,8 @@ export class Explorer {
       this.drives = data.drives.filter(
         (drive) => drive?.route && typeof drive.title === "string" && Array.isArray(drive.destination),
       );
+      // Why the server found none, when it says (the static demo does not).
+      this.drivesReason = typeof data.reason === "string" && data.reason.trim() ? data.reason.trim() : "";
     } catch (err) {
       if (generation !== this.generation || request.signal.aborted || !this.dialog.open) return;
       this.driveError = err.message;
@@ -485,7 +488,9 @@ export class Explorer {
           : h(
               "p",
               { class: "explorer-empty muted" },
-              "No suggested routes from this position. Return to a lane or choose a destination on the minimap.",
+              this.drivesReason
+                ? `No suggested routes: ${this.drivesReason}. Choose a destination on the minimap.`
+                : "No suggested routes from this position. Return to a lane or choose a destination on the minimap.",
             ),
     );
   }

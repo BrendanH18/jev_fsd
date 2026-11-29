@@ -65,9 +65,16 @@ export function readBaseline(path, config) {
 }
 
 // Each driven route against the baseline's: `same`, `changed` (with the first differing fields) or
-// `new` (the baseline did not drive it). Timings and diagnostics are left out by `comparable`.
-export function baselineComparison({ path, run }, results, { comparable, canonicalJson, limit = 12 }) {
+// `new` (the baseline did not drive it), then `missing` for a baseline route this run did not drive.
+// `expected` limits the missing ones to a partial run's selection (null: a full run, all of them).
+// Timings and diagnostics are left out by `comparable`.
+export function baselineComparison({ path, run }, results, { comparable, canonicalJson, limit = 12, expected = null }) {
   const saved = new Map(run.results.map((result) => [result.id, result]));
+  const driven = new Set(results.map((result) => result.id));
+  const wanted = expected ? new Set(expected) : null;
+  const missing = [...saved.keys()]
+    .filter((id) => !driven.has(id) && (!wanted || wanted.has(id)))
+    .map((id) => ({ id, status: "missing" }));
   const routes = results.map((result) => {
     if (!saved.has(result.id)) return { id: result.id, status: "new" };
     const differences = jsonDifferences(comparable(saved.get(result.id)), comparable(result), canonicalJson, {
@@ -75,6 +82,7 @@ export function baselineComparison({ path, run }, results, { comparable, canonic
     });
     return differences.length ? { id: result.id, status: "changed", differences } : { id: result.id, status: "same" };
   });
+  routes.push(...missing);
   const count = (status) => routes.filter((route) => route.status === status).length;
   return {
     baseline: basename(path),
@@ -82,6 +90,7 @@ export function baselineComparison({ path, run }, results, { comparable, canonic
     same: count("same"),
     changed: count("changed"),
     new: count("new"),
+    missing: count("missing"),
     routes,
   };
 }

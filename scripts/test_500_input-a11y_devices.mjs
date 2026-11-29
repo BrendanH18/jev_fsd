@@ -107,6 +107,17 @@ assert.equal(disconnects.length, 0, "the first pad is still connected, so no dis
 pads = [pad({ index: 0, buttons: { [BUTTON.A]: button(1) } }), pad({ index: 1 })];
 g.poll();
 assert.equal(g.pad.startsWith("1:"), true, "a button held on the old pad through the handover does not claim it back");
+// A pad without the standard layout cannot claim the drive while a standard one is connected
+// (pickPad would hand it straight back on the next poll).
+pads = [pads[0], pads[1], pad({ index: 2, id: "Raw pad", mapping: "" })];
+g.poll();
+pads = [pads[0], pads[1], pad({ index: 2, id: "Raw pad", mapping: "", buttons: { [BUTTON.A]: button(1) } })];
+g.poll();
+assert.equal(g.pad.startsWith("1:"), true, "a raw-layout pad does not take over from a standard one");
+pads = [pads[0], pads[1], pad({ index: 2, id: "Raw pad", mapping: "" })];
+g.poll();
+pads = [pads[0], pads[1]];
+g.poll();
 
 // Disconnect report: whether the lost pad was driving in the last two seconds.
 pads = [pad({ index: 1, axes: [0.9, 0, 0, 0] })];

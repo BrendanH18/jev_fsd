@@ -5,6 +5,7 @@ import { MapData } from "./map/mapdata.js";
 import { Route } from "./map/route.js";
 import { World } from "./sim/world.js";
 import { actorTime } from "./render/actor-motion.js";
+import { retireActor } from "./render/actor-resources.js";
 import { SceneView } from "./render/scene.js";
 import { mountActorViews, mountFeatureScenery, mountFeatureViews, replayActorPose } from "./render/feature-views.js";
 import {
@@ -406,13 +407,11 @@ export async function boot() {
     next.searchParams.set("paint", selectedPaint);
     history.replaceState(history.state, "", next);
   }
-  // Geometry is cached per body style (render/cars.js); only the car's own lamps and materials go.
+  // Body geometry and paints are cached per style and colour (render/cars.js, marked shared); the
+  // car's own lamps, beam cones and wiper parts go with it, and its spot lights free their shadow maps.
   function releaseCar(mesh) {
-    const u = mesh.userData;
-    u.tail?.dispose?.();
-    for (const sprite of u.brake || []) sprite.material?.dispose?.();
-    u.pool?.material?.dispose?.();
-    for (const light of u.headlights || []) light.dispose?.();
+    for (const light of mesh.userData.headlights || []) light.dispose?.();
+    retireActor(mesh);
   }
   function rebuildEgoMesh() {
     const previous = egoMesh;
@@ -448,6 +447,13 @@ export async function boot() {
       hud.setAutopilot(false);
       overlays.setCandidates(null);
     }
+    // A route is built for one car's size (Route checks controls within its front bumper's reach), so
+    // the new car starts without one rather than follow the old car's.
+    const hadRoute = !!world.route;
+    if (hadRoute) {
+      routeRequests.cancel();
+      replaceDriveRoute(null, null);
+    }
     world.ego.spec = model.spec;
     autopilot.bumpEpoch();
     autopilot.executing = null;
@@ -455,7 +461,7 @@ export async function boot() {
     selectedVehicle = model;
     rebuildEgoMesh();
     lastWeather = null; // (the conditions line names the car)
-    hud.badge(`car: ${model.name}`, "", 1000);
+    hud.badge(hadRoute ? `car: ${model.name} · choose the destination again` : `car: ${model.name}`, "", 1800);
     return true;
   }
   $("#vehicle-options").addEventListener("click", (ev) => {

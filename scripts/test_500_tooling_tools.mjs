@@ -267,6 +267,19 @@ try {
     ["same", "changed", "new"],
   );
   assert.match(comparison.routes[1].differences[0], /time_s/);
+  // A baseline route the run left out is missing in a full run, and in a partial run only when selected.
+  const short = baselineComparison(found, [route("s1-1")], { comparable: comparableResult, canonicalJson });
+  assert.deepEqual([short.same, short.missing], [1, 1]);
+  assert.deepEqual(
+    short.routes.map((r) => `${r.id}:${r.status}`),
+    ["s1-1:same", "s1-2:missing"],
+  );
+  const subset = baselineComparison(found, [route("s1-1")], {
+    comparable: comparableResult,
+    canonicalJson,
+    expected: ["s1-1"],
+  });
+  assert.equal(subset.missing, 0);
   for (const [args, message] of [
     [["--check", "baseline"], /--check baseline requires --baseline/],
     [["--baseline", "newest", "--trace", join(temp, "t.json")], /--baseline compares a fresh drive/],

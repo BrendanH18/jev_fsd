@@ -337,6 +337,8 @@ export class GamepadInput {
   claimant(pads) {
     let claim = null;
     const seen = new Set();
+    // pickPad keeps to standard layouts while one is connected, so only such a pad may claim then.
+    const standardLive = pads.some((pad) => pad && pad.connected !== false && pad.mapping === "standard");
     for (const pad of pads) {
       if (!pad || pad.connected === false) continue;
       const id = padId(pad);
@@ -345,7 +347,8 @@ export class GamepadInput {
       const held = anyHeld(pad);
       // (a pad seen for the first time with a button down does not take over: it may be stuck;
       // nor does any pad before one is in use, when pickPad chooses)
-      if (this.pad && held && this.others.get(id) === false && !claim) claim = pad;
+      const eligible = !standardLive || pad.mapping === "standard";
+      if (this.pad && held && eligible && this.others.get(id) === false && !claim) claim = pad;
       this.others.set(id, held);
     }
     for (const id of this.others.keys()) if (!seen.has(id)) this.others.delete(id);

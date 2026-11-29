@@ -164,7 +164,7 @@ export function makeSplashes(count = 1200) {
     `,
     `
       float r = length(2.0 * vParticleUV - 1.0);
-      float alpha = smoothstep(1.0, 0.7, r) * smoothstep(0.15, 0.55, r);
+      float alpha = (1.0 - smoothstep(0.7, 1.0, r)) * smoothstep(0.15, 0.55, r);
     `,
     "rain-splashes",
   );
