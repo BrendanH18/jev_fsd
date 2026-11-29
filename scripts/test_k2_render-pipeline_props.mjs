@@ -16,7 +16,15 @@ const positions = (root) => {
   root.traverse((o) => {
     if (!o.isMesh) return;
     const p = o.geometry.getAttribute("position");
-    for (let i = 0; i < p.count; i++) out.push(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).toArray().map((x) => x.toFixed(4)).join(","));
+    for (let i = 0; i < p.count; i++)
+      out.push(
+        v
+          .fromBufferAttribute(p, i)
+          .applyMatrix4(o.matrixWorld)
+          .toArray()
+          .map((x) => x.toFixed(4))
+          .join(","),
+      );
   });
   return [...new Set(out)].sort(); // (vertices, whether a mesh shares them through an index or not)
 };
@@ -73,7 +81,14 @@ const positions = (root) => {
   const { RoadClosureView } = await import("../static/js/render/road-closures.js");
   const scene = new THREE.Scene();
   const end = { k: 0, x: 3, y: 5, psi: 0.3, lo: -2, hi: 2 };
-  const edge = { pts: [[0, 0], [80, 0]], cum: [0, 80], asphalt: [-4, 4] };
+  const edge = {
+    pts: [
+      [0, 0],
+      [80, 0],
+    ],
+    cum: [0, 80],
+    asphalt: [-4, 4],
+  };
   const closure = {
     id: 1,
     edges: ["road"],
@@ -93,9 +108,9 @@ const positions = (root) => {
   mesh.traverse((o) => o.isMesh && draws++);
   // (two ends: rails, legs, lamps, posts, two sign faces, cones and bands; four tents: canopy, legs)
   assert.ok(draws <= 2 * 8 + 4 * 2, `draws: ${draws}`);
-  const ends = mesh.children.filter((o) => o.isGroup && o.children.every((c) => c.isMesh));
+  const ends = mesh.children.slice(0, closure.ends.length); // (the ends come first, then the tents)
   assert.equal(ends[0].position.x, 3);
-  const lamp = ends[0].children.find((o) => o.material.emissive?.getHex() === 0xffa000);
+  const lamp = ends[0].children.find((o) => o.material?.emissive?.getHex() === 0xffa000);
   assert.ok(lamp.userData.sources >= 2, "the end's lamps are one mesh");
   view.sync(world, 0.75);
   assert.equal(lamp.material.emissiveIntensity, 0, "and flash together");
@@ -108,7 +123,17 @@ const positions = (root) => {
 // material for the map.
 {
   const { buildContraflow } = await import("../static/js/render/contraflow.js");
-  const e = { id: "e", from: "a", to: "b", pts: [[0, 0], [120, 0]], length: 120, asphalt: [-4, 4] };
+  const e = {
+    id: "e",
+    from: "a",
+    to: "b",
+    pts: [
+      [0, 0],
+      [120, 0],
+    ],
+    length: 120,
+    asphalt: [-4, 4],
+  };
   const map = {
     contraflow: new Map([["e", { edge: "e", side: "right", kind: "lane" }]]),
     edges: new Map([["e", e]]),
@@ -140,9 +165,20 @@ const positions = (root) => {
   setMultiDraw(false);
   const batches = [];
   group.traverse((o) => o.isBatchedMesh && batches.push(o));
-  assert.deepEqual(batches.map((b) => b.name).sort(), ["Street light heads", "Street light lenses", "Street light poles"]);
-  assert.equal(batches.every((b) => b.instanceCount === 3), true);
-  assert.equal(batches.every((b) => b.userData.geometryIds.size === 2), true, "the tall and the short design");
+  assert.deepEqual(batches.map((b) => b.name).sort(), [
+    "Street light heads",
+    "Street light lenses",
+    "Street light poles",
+  ]);
+  assert.equal(
+    batches.every((b) => b.instanceCount === 3),
+    true,
+  );
+  assert.equal(
+    batches.every((b) => b.userData.geometryIds.size === 2),
+    true,
+    "the tall and the short design",
+  );
   const lenses = batches.find((b) => b.name === "Street light lenses");
   assert.equal(lenses.castShadow, false);
   assert.equal(batches.filter((b) => b.castShadow).length, 2);
@@ -334,7 +370,7 @@ const positions = (root) => {
   const camera = new THREE.PerspectiveCamera();
   const view = { scene, camera, addScenery: (g) => scene.add(g) };
   const near = { id: "near", look: "a", x: 10, y: 0, psi: 0, v: 1, phase: 0 };
-  const far = { id: "far", look: "b", x: 200, y: 0, psi: 0, v: 1, phase: 0 };
+  const far = { id: "far", look: "b", x: 100, y: 0, psi: 0, v: 1, phase: 0 }; // (drawn: within 130 m)
   const world = {
     map: { edges: new Map(), intersections: new Map(), calming: [], rail: [], buslanes: [], transit: [] },
     t: 0,
@@ -409,7 +445,12 @@ const positions = (root) => {
   const app = {
     world: { ego, paused: false, t: 0 },
     view: { snapCamera: false },
-    fleet: { vehicles: [{ id: "car_1", kind: "car", x: 5, y: 5, psi: 0 }, { id: "bike_1", kind: "bike", x: 40, y: 2, psi: Math.PI / 2 }] },
+    fleet: {
+      vehicles: [
+        { id: "car_1", kind: "car", x: 5, y: 5, psi: 0 },
+        { id: "bike_1", kind: "bike", x: 40, y: 2, psi: Math.PI / 2 },
+      ],
+    },
     advance: (s) => advanced.push(s),
   };
   const where = setProfilePose(app, "cyclist");

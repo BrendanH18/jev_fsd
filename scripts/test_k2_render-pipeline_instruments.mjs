@@ -181,7 +181,13 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.equal(new GPUTimer(null).ext, null);
   assert.equal(info.autoReset, true);
   // With a renderer's shadow maps and Ultra's prepass: each pass's share, the rest as the view's.
-  const shadowInfo = { autoReset: true, render: { calls: 0, triangles: 0 }, reset() { this.render.calls = 0; } };
+  const shadowInfo = {
+    autoReset: true,
+    render: { calls: 0, triangles: 0 },
+    reset() {
+      this.render.calls = 0;
+    },
+  };
   const shadowMap = {
     render() {
       shadowInfo.render.calls += 40;
@@ -228,6 +234,8 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   const sprite = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.SpriteMaterial());
   car.add(sprite);
   scene.add(roads, car);
+  // (a post-processing pass's full-screen quad, outside the scene, its shader named)
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial({ name: "SMAAEdgesShader" }));
   const sceneRT = { name: "scene" },
     depthRT = { name: "depth" },
     mirrorRT = { name: "mirror" },
@@ -261,6 +269,7 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
       draw(camera, sceneRT, plain);
       draw(camera, sceneRT, sprite);
       draw(camera, { name: "display" }, plain);
+      draw(camera, { name: "display" }, quad);
     },
   };
   const breakdown = profileDrawCalls({ world: { paused: false }, view }, { top: 10 });
@@ -268,8 +277,8 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.equal(breakdown.passes.prepass.draws, 1);
   assert.equal(breakdown.passes.reflection.draws, 1);
   assert.equal(breakdown.passes.main.draws, 3);
-  assert.equal(breakdown.passes.post.draws, 1);
-  assert.equal(breakdown.draw_calls, 9);
+  assert.equal(breakdown.passes.post.draws, 2);
+  assert.equal(breakdown.draw_calls, 10);
   // Triangles by pass and by label: the box has 12, the cylinder 96 and the plane 2.
   assert.equal(breakdown.passes.shadow.triangles, 36);
   assert.equal(breakdown.passes.main.triangles, 12 + new THREE.CylinderGeometry().index.count / 3 + 2);
@@ -279,6 +288,10 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.ok(labels.includes("PlaneGeometry SpriteMaterial < car-sedan"), labels.join(" | "));
   const unnamed = labels.find((l) => l.startsWith("Mesh CylinderGeometry MeshStandardMaterial in #"));
   assert.ok(unnamed?.endsWith("Group: Sign posts"), unnamed);
+  assert.ok(
+    labels.includes('Mesh PlaneGeometry ShaderMaterial "SMAAEdgesShader" in (outside the scene)'),
+    labels.join(" | "),
+  );
   assert.ok(breakdown.roots.some((r) => r.root.endsWith("Group: Sign posts") && r.draws === 8));
 }
 

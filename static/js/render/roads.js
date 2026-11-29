@@ -33,6 +33,8 @@ import {
   grassTexture,
   macroTexture,
   stopSignTexture,
+  yieldSignTexture,
+  YIELD_FACE,
   utilityCoverTexture,
   withMacroVariation,
   walkSignalTexture,
@@ -703,9 +705,22 @@ function buildSignals(map, group) {
     glowMesh.visible = false;
     vehicleHeads.get(key).push({ lamps, glows, glowMesh, mask: hasArrow ? 0b11111 : 0b00111 });
   }
-  addMerged(group, poles, metal());
-  addMerged(group, housings, new THREE.MeshStandardMaterial({ color: 0xd7a91e, roughness: 0.55, metalness: 0.1 }));
-  addMerged(group, plates, new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }));
+  // (named, so a render profile says what each merged mesh is)
+  addMerged(group, poles, metal(), true, "Signal poles");
+  addMerged(
+    group,
+    housings,
+    new THREE.MeshStandardMaterial({ color: 0xd7a91e, roughness: 0.55, metalness: 0.1 }),
+    true,
+    "Signal housings",
+  );
+  addMerged(
+    group,
+    plates,
+    new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }),
+    true,
+    "Signal backplates",
+  );
   for (const batch of [balls, arrows, walks, hands]) batch.mount(group);
   const last = new Map();
   const pedestrians = new Map();
@@ -892,8 +907,8 @@ function addHardware(group, hardware, posts, backs) {
     hardware.backs.push(...backs);
     return;
   }
-  addMerged(group, posts, signPostMaterial());
-  addMerged(group, backs, signBackMaterial());
+  addMerged(group, posts, signPostMaterial(), true, "Sign posts");
+  addMerged(group, backs, signBackMaterial(), true, "Sign backs");
 }
 
 // Crosswalk signs at marked crosswalks between junctions (map/scenery.js places them): a square
@@ -949,40 +964,53 @@ function buildZoneSigns(map, group, hardware = null) {
 }
 
 // Yield signs at roundabout entries: a white inverted triangle with a red border, on a post at the
-// right curb just before the yield line.
+// right curb just before the yield line. The face is one triangle printed from the sign-face atlas
+// (one draw for every sign's face, not a red and a white mesh), with a grey back like the others.
 function buildYieldSigns(map, group, hardware = null) {
   const signs = sceneryFor(map).yieldSigns;
   if (!signs.length) return;
-  const tri = (r, x) => {
-    // in the local YZ plane facing -x, point down
+  const r = 0.45;
+  // in the local YZ plane, point down, facing -x (the traffic) or +x (a back); u runs along +z seen
+  // from the front, as on the other faces
+  const tri = (x, facing) => {
+    const { u, v, r: R } = YIELD_FACE;
     const g = new THREE.BufferGeometry();
-    const pts = [0, -r, 0, 0, r / 2, r * 0.866, 0, r / 2, -r * 0.866];
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const corners = [
+      [0, -r, 0, u, v - R],
+      [0, r / 2, r * 0.866, u + 0.866 * R, v + R / 2],
+      [0, r / 2, -r * 0.866, u - 0.866 * R, v + R / 2],
+    ];
+    g.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        corners.flatMap((c) => c.slice(0, 3)),
+        3,
+      ),
+    );
+    g.setAttribute(
+      "uv",
+      new THREE.Float32BufferAttribute(
+        corners.flatMap((c) => c.slice(3)),
+        2,
+      ),
+    );
+    g.setIndex(facing < 0 ? [0, 1, 2] : [0, 2, 1]);
     g.computeVertexNormals();
     return g.translate(x, 2.2, 0);
   };
   const pole = new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8).translate(0, 1.15, 0);
+  const face = tri(-0.07, -1);
+  const back = tri(-0.06, 1);
   const poles = [],
-    reds = [],
-    whites = [];
-  const border = tri(0.45, -0.06);
-  const inset = tri(0.3, -0.075);
+    faces = [],
+    backs = [];
   for (const { x, y, heading: h } of signs) {
     const matrix = placement(x, y, 0, h);
     poles.push(placed(pole, matrix));
-    reds.push(placed(border, matrix));
-    whites.push(placed(inset, matrix));
+    faces.push(placed(face, matrix));
+    backs.push(placed(back, matrix));
   }
-  addHardware(group, hardware, poles, []);
-  addMerged(
-    group,
-    reds,
-    retroreflective(new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.45, side: THREE.DoubleSide })),
-  );
-  addMerged(
-    group,
-    whites,
-    retroreflective(new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.45, side: THREE.DoubleSide })),
-  );
-  for (const g of [pole, border, inset]) g.dispose();
+  addHardware(group, hardware, poles, backs);
+  addFaces(group, hardware, yieldSignTexture(), faces, "Yield sign faces");
+  for (const g of [pole, face, back]) g.dispose();
 }

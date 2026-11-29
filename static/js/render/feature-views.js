@@ -413,6 +413,8 @@ export function mountActorViews(view, world, fleet) {
           entry.adapter.sync(entry.mesh, pose, dt, t, lightsOn);
           after?.(entry.mesh, n);
           if (entry.adapter === bikeView) bikes.push(entry.mesh);
+          // (a car kept beside the fleet draws its own parts, but its brake glows join the fleet's)
+          else if (entry.adapter === carView) trafficBatches.addBrakes(entry.mesh);
           if (visitRoadVehicle && entry.adapter.roadEffects !== false && !entry.adapter.onRails) visitRoadVehicle(pose);
         }
       }
@@ -444,6 +446,8 @@ export function mountActorViews(view, world, fleet) {
           world.t,
         );
         for (const carried of VIEWS.person) carried.sync(mesh, p);
+        // (someone too far to be drawn at all keeps the setting until they are drawn again)
+        if (!mesh.visible) continue;
         const d2 = mesh.position.distanceToSquared(eye);
         const casting = mesh.userData.castsShadow ?? true;
         if (casting ? d2 > outward * outward : d2 < inward * inward) setShadowCasting(mesh, !casting);

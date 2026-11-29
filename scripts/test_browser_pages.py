@@ -757,7 +757,14 @@ RENDER_MATRIX_JS = """async () => {
   const queued = [];
   for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
-  return { results, queued, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
+  // (what the case costs: a frame's draw calls and triangles, and the GPU memory the scene holds)
+  const profile = await import('/tests/render-profile.js');
+  const frame = profile.profileRendering(app, { frames: 2, warmup: 1 });
+  const memory = await profile.profileMemory(app);
+  const cost = { draw_calls: frame.draw_calls, triangles: frame.triangles,
+    gpu_memory_mb: memory?.total_bytes == null ? null : Math.round(memory.total_bytes / 1048576) };
+  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  return { results, queued, cost, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
     lost: gl.isContextLost(), renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
 }"""
 
@@ -819,6 +826,7 @@ def check_render_matrix(browser, url, record=None, only=None):
                 "gl_errors": run["queued"],
                 "page_errors": page_errors[:20],
                 "multi_draw": run["multiDraw"],
+                **run["cost"],
                 "renderer": run["renderer"],
             }
         )

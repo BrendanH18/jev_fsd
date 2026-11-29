@@ -165,8 +165,12 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
     entry.triangles += drawn;
     const names = [];
     for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
-    // Unnamed meshes are told apart by their shape and material, and the object they hang from.
-    const kind = `${object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh ? `${object.geometry?.type ?? "?"} ` : ""}${material?.type ?? "?"}`;
+    // Unnamed meshes are told apart by their shape and material (with the material's own name, which
+    // tells post-processing's full-screen passes apart), and the object they hang from.
+    const shape =
+      object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh ? `${object.geometry?.type ?? "?"} ` : "";
+    const named = material?.name && material.name !== "unspecified" ? ` "${material.name}"` : "";
+    const kind = `${shape}${material?.type ?? "?"}${named}`;
     const label = object.name
       ? names.join(" < ")
       : names.length

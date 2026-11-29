@@ -47,7 +47,8 @@ export function runRenderPipelineTests(check, app = window.__jev) {
     info.reset();
     let breakdown;
     try {
-      breakdown = profileDrawCalls(app);
+      // (every row: finer labels can push the trees' rows out of a short top list)
+      breakdown = profileDrawCalls(app, { top: 100000 });
     } finally {
       info.autoReset = autoReset;
     }
@@ -72,10 +73,21 @@ export function runRenderPipelineTests(check, app = window.__jev) {
         batched.some((o) => o.name.startsWith("Street trees")) &&
           (app.world.parked.list.length === 0 || batched.some((o) => o.name.startsWith("Parked cars"))),
       );
-      const treeDraws = breakdown.top
-        .filter((row) => row.label.startsWith("Street trees"))
-        .reduce((n, r) => n + r.draws, 0);
-      check("batched trees take a handful of draws per pass", treeDraws > 0 && treeDraws < 60);
+      // A handful per camera: a material per tree part for each 2 km cell in view, in the main view,
+      // the mirror, the prepass and each shadow cascade (a wet Ultra frame has all of them).
+      const treeRows = breakdown.top.filter((row) => row.label.startsWith("Street trees"));
+      const perPass = {};
+      for (const row of treeRows)
+        for (const [pass, n] of Object.entries(row.passes)) perPass[pass] = (perPass[pass] ?? 0) + n;
+      let cascades = 0;
+      view.scene.traverse((o) => {
+        if (o.isLight && o.castShadow && o.shadow?.camera) cascades++;
+      });
+      const perCamera = Object.entries(perPass).map(([pass, n]) => (pass === "shadow" ? n / Math.max(1, cascades) : n));
+      check("batched trees take a handful of draws per pass", treeRows.length > 0 && perCamera.every((n) => n <= 16), {
+        perPass,
+        cascades,
+      });
     }
 
     // Daylight: the driven car's unlit headlamps neither light nor shadow the scene.
@@ -157,9 +169,16 @@ export function runRenderPipelineTests(check, app = window.__jev) {
         wipers.length === 2 && wipers.every((arm) => arm.layers.mask === 0),
       );
     }
+    // (a glow counts when the batches took its car and it shows: every object above it visible)
     const shownSprites = [];
     view.scene.traverse((o) => {
-      if (o.isSprite && o.visible && o.parent?.parent?.parent?.userData?.brake?.includes(o)) shownSprites.push(o);
+      if (!o.isSprite) return;
+      let car = o.parent;
+      while (car && !car.userData?.brake?.includes(o)) car = car.parent;
+      if (!car?.userData.brakesBatched) return;
+      let shown = o.visible;
+      for (let p = o.parent; shown && p; p = p.parent) shown = p.visible;
+      if (shown) shownSprites.push(o);
     });
     check(
       "lit brake glows draw as one instanced batch, not a sprite each",

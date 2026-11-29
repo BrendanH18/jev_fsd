@@ -141,7 +141,8 @@ const plates = distant.userData.body.getObjectByName("plates");
 const platesBatch = () => near.children.find((o) => o.isBatchedMesh && o.material === plates.material);
 assert.equal(plates.layers.mask, 0);
 assert.equal(platesBatch(), undefined, "no plates drawn for the distant car");
-assert.equal(near.children.filter((o) => o.isBatchedMesh).length, 9);
+// (its contact shadow is left out too, second-thousand batch: 11 batches less plates, brightwork and the decal)
+assert.equal(near.children.filter((o) => o.isBatchedMesh).length, 8);
 camera.position.set(390, 2, 0);
 viewed.add(distant);
 viewed.flush();

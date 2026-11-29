@@ -80,9 +80,16 @@ class ProfileHelpers(unittest.TestCase):
         )
         self.assertEqual(len(table), 4)
         self.assertEqual(table[2], "| base | High, dry | 353 | 293 | 0 | 60 | 353,000 | 200 | 0 |")
-        self.assertEqual(table[3], "| head | High, dry | 280 | 200 | 20 | 60 | 280,000 | ? | 0 |")
+        self.assertEqual(table[3], "| head | High, dry | 280 (-73) | 200 | 20 | 60 | 280,000 | ? | 0 |")
         # Right-aligned numeric columns between the two text columns and the error count.
         self.assertTrue(table[1].startswith("|---|---|---:|"))
+
+    def test_table_change_only_against_a_matching_base_case(self):
+        rows = [record("base", draws=353), record("head", weather="rain", draws=311), record("head", draws=200)]
+        table = rp.markdown_table(rows).splitlines()
+        self.assertEqual(table[3].split(" | ")[2], "311", "no base case to compare with")
+        self.assertEqual(table[4].split(" | ")[2], "200 (-153)")
+        self.assertEqual(rp.markdown_table([]).count("\n"), 2, "just the head")
 
     def test_delta_lines(self):
         base = record("base", draws=353, total_bytes=100 * 1024 * 1024)
@@ -111,6 +118,7 @@ class SeveralPoses(unittest.TestCase):
         ]
         table = rp.markdown_table(rows).splitlines()
         self.assertIn("| base | High, dry, pedestrian | 350 |", table[3])
+        self.assertIn("| head | High, dry, pedestrian | 280 (-70) |", table[5], "against the same pose")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rp.print_deltas(rows)

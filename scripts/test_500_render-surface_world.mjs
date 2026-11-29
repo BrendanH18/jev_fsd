@@ -268,7 +268,8 @@ lighting.night.value = 0;
 updateNightMaterials();
 // (sign faces glow at 0.05 by day; lamp heads have their own levels)
 const faces = quebec.group.children.filter((m) => m.material?.emissiveIntensity === 0.05);
-assert.equal(faces.length >= 3, true, "stop face and both yield layers");
+// (the stop and yield faces print from one shared atlas mesh since the second-thousand batch)
+assert.equal(faces.length >= 1 && faces.some((m) => m.name === "Sign faces"), true, "the shared sign faces");
 const day = faces.map((m) => m.material.emissiveIntensity);
 lighting.night.value = 1;
 updateNightMaterials();

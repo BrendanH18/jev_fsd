@@ -162,11 +162,25 @@ def largest_textures(record, n=3):
 
 
 def markdown_table(records):
-    """One row per case and server: draw calls by pass, triangles, GPU memory and WebGL errors."""
+    """One row per case and server: draw calls by pass, triangles, GPU memory and WebGL errors.
+
+    With several servers, the draw calls of every server after the first also give the change from the
+    first server's same case and pose ("200 (-153)").
+    """
     passes = sorted({p for record in records for p in record["breakdown"]["passes"]})
     poses = len({record.get("pose") for record in records}) > 1  # (name the pose when there are several)
     head = ["Server", "Case", "Draw calls", *passes, "Triangles", "GPU MB", "WebGL errors"]
     rows = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * 2 + ["---:"] * (len(head) - 3) + ["---"]) + "|"]
+    first = records[0]["server"] if records else None
+    base = {
+        (r["quality"], r["weather"], r.get("pose")): r["profile"]["draw_calls"] for r in records if r["server"] == first
+    }
+
+    def draws(record):
+        n = record["profile"]["draw_calls"]
+        was = base.get((record["quality"], record["weather"], record.get("pose")))
+        return f"{n:,}" if record["server"] == first or was is None else f"{n:,} ({n - was:+,})"
+
     for record in records:
         by_pass = record["breakdown"]["passes"]
         mb = megabytes(record)
@@ -176,7 +190,7 @@ def markdown_table(records):
                 [
                     record["server"],
                     f"{record['quality'].capitalize()}, {record['weather']}" + (f", {record['pose']}" if poses else ""),
-                    f"{record['profile']['draw_calls']:,}",
+                    draws(record),
                     *(f"{by_pass[p]['draws']:,}" if p in by_pass else "0" for p in passes),
                     f"{record['profile']['triangles']:,}",
                     "?" if mb is None else f"{mb:.0f}",

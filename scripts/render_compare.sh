@@ -6,6 +6,8 @@
 #       --pose pedestrian --out data/runs/render-compare.json --shots data/runs/render-shots
 #
 # The first argument is the base commit (or any git revision); the rest go to render_profile.py.
+# `scripts/render_compare.sh c69d21fe --pose pedestrian --matrix` profiles all twelve quality and weather
+# cases from the matched pedestrian pose (render_profile.py's --matrix).
 # The base tree is extracted with git archive into a temporary directory and served on port 8323,
 # this checkout on 8322 (BASE_PORT and HEAD_PORT choose others, so a server already running on the
 # default port is left alone). Both servers stop when the script ends.

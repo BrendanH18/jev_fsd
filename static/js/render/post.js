@@ -23,6 +23,37 @@ import { cullForPass, restoreCulled } from "./pass-culling.js";
 // noise a few hundred meters out, and occlusion there is invisible anyway.
 export const AO_FADE_M = [60, 160];
 
+// Name the full-screen passes' materials, so a render profile's post-processing draws say which pass
+// they belong to ("Bloom blur 2", "SMAA edges") instead of an anonymous ShaderMaterial. Names change no
+// shader. Missing passes or materials are skipped.
+export function namePassMaterials(post) {
+  const name = (material, label) => {
+    if (material && !material.name) material.name = label;
+  };
+  name(post.display, "Display grade");
+  const bloom = post.bloom;
+  if (bloom) {
+    name(bloom.materialHighPassFilter, "Bloom bright pass");
+    (bloom.separableBlurMaterials ?? []).forEach((m, i) => name(m, `Bloom blur ${i}`));
+    name(bloom.compositeMaterial, "Bloom composite");
+    name(bloom.blendMaterial, "Bloom blend");
+  }
+  const smaa = post.smaa;
+  if (smaa) {
+    name(smaa._materialEdges, "SMAA edges");
+    name(smaa._materialWeights, "SMAA weights");
+    name(smaa._materialBlend, "SMAA blend");
+  }
+  const ao = post.ao;
+  if (ao) {
+    name(ao.gtaoMaterial, "GTAO");
+    name(ao.pdMaterial, "GTAO denoise");
+    name(ao.copyMaterial, "GTAO copy");
+    name(ao.blendMaterial, "GTAO blend");
+  }
+  return post;
+}
+
 // Display-referred grade. Contrast pivots around mid-grey, saturation is measured against Rec. 709
 // luma, and a half-step of blue-noise-like dither hides 8-bit banding in smooth sky gradients.
 const displayShader = {
@@ -127,6 +158,7 @@ export class PostFX {
     this.smaa._weightsRT.depthBuffer = false;
     this.smaa.setSize(w, h);
     this.smaa.renderToScreen = true;
+    namePassMaterials(this);
   }
 
   // The prepass target matches the occlusion's half resolution. Only its depth is read.
@@ -170,6 +202,7 @@ export class PostFX {
       `ao = pow(ao, scale);\n\t\t\tao = mix(ao, 1.0, smoothstep(${AO_FADE_M[0].toFixed(1)}, ${AO_FADE_M[1].toFixed(1)}, -viewPos.z));`,
     );
     m.needsUpdate = true;
+    namePassMaterials(this);
   }
 
   setSize(w, h) {

@@ -106,13 +106,13 @@ const straight = (id, x0, y0, x1, y1) => {
   assert.equal(posts[0].geometry.getAttribute("position").count, 5 * cylinder, "five posts");
   assert.equal(posts[0].material.color.getHex(), 0x9aa0a6);
   assert.equal(backs[0].material.color.getHex(), 0x8d9298);
-  // Every printed face in one atlas mesh: stop, crosswalk and the zone kind.
+  // Every printed face in one atlas mesh: stop, yield, crosswalk and the zone kind.
   const faces = group.children.filter((o) => o.name === "Sign faces");
   assert.equal(faces.length, 1);
   for (const name of ["Stop sign faces", "Crosswalk sign faces", "Zone sign faces"])
     assert.equal(group.children.filter((o) => o.name === name).length, 0, name);
   const atlas = faces[0].material.map;
-  assert.equal(atlas.image.width, 4 * SIGN_CELL, "three kinds in one row of four cells");
+  assert.equal(atlas.image.width, 4 * SIGN_CELL, "four kinds in one row of four cells");
   assert.equal(atlas.image.height, SIGN_CELL);
   assert.equal(faces[0].material.alphaTest, 0.5, "a cut-out, not a sorted transparent");
   assert.equal(faces[0].material.transparent, false);
@@ -120,10 +120,10 @@ const straight = (id, x0, y0, x1, y1) => {
   const uv = faces[0].geometry.getAttribute("uv");
   const cells = new Set();
   for (let i = 0; i < uv.count; i++) {
-    assert.ok(uv.getX(i) > 0 && uv.getX(i) < 0.75 && uv.getY(i) > 0 && uv.getY(i) < 1);
+    assert.ok(uv.getX(i) > 0 && uv.getX(i) < 1 && uv.getY(i) > 0 && uv.getY(i) < 1);
     cells.add(Math.floor(uv.getX(i) * 4));
   }
-  assert.deepEqual([...cells].sort(), [0, 1, 2], "each kind reads its own cell");
+  assert.deepEqual([...cells].sort(), [0, 1, 2, 3], "each kind reads its own cell");
   // The atlas's cell rectangles: half a texel inside each cell.
   const one = signFaceAtlas([new THREE.Texture({ width: 256, height: 256 })]);
   assert.equal(one.texture.image.width, SIGN_CELL);

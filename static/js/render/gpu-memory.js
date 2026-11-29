@@ -69,12 +69,23 @@ function geometryBytes(geometry) {
   return bytes;
 }
 
-function materialTextures(material, out) {
-  for (const value of Object.values(material)) if (value?.isTexture) out.add(value);
-  for (const uniform of Object.values(material.uniforms ?? {})) {
+// The nearest name on an object or above it, for labelling what it uses.
+function ownerName(object) {
+  for (let o = object; o; o = o.parent) if (o.name) return o.name;
+  return object.type;
+}
+
+// `labels` (optional): an unnamed texture's first user, as "owner slot" ("Sign faces map").
+function materialTextures(material, out, labels = null, owner = "") {
+  const add = (texture, slot) => {
+    out.add(texture);
+    if (labels && !texture.name && !labels.has(texture)) labels.set(texture, `${owner} ${slot}`.trim());
+  };
+  for (const [slot, value] of Object.entries(material)) if (value?.isTexture) add(value, slot);
+  for (const [slot, uniform] of Object.entries(material.uniforms ?? {})) {
     const value = uniform?.value;
-    if (value?.isTexture) out.add(value);
-    else if (Array.isArray(value)) for (const item of value) if (item?.isTexture) out.add(item);
+    if (value?.isTexture) add(value, slot);
+    else if (Array.isArray(value)) for (const item of value) if (item?.isTexture) add(item, slot);
   }
 }
 
@@ -83,7 +94,8 @@ function materialTextures(material, out) {
 export function estimateGPUMemory(scene, { targets = [], largest = 0 } = {}) {
   const geometries = new Set(),
     textures = new Set(),
-    shadowTargets = new Set();
+    shadowTargets = new Set(),
+    labels = largest > 0 ? new Map() : null;
   let instanceBytes = 0;
   scene.traverse((object) => {
     if (object.geometry) geometries.add(object.geometry);
@@ -96,7 +108,8 @@ export function estimateGPUMemory(scene, { targets = [], largest = 0 } = {}) {
     }
     if (object.isSkinnedMesh && object.skeleton?.boneTexture) textures.add(object.skeleton.boneTexture);
     if (object.isLight && object.shadow?.map) shadowTargets.add(object.shadow.map);
-    for (const material of [object.material].flat()) if (material) materialTextures(material, textures);
+    for (const material of [object.material].flat())
+      if (material) materialTextures(material, textures, labels, labels && ownerName(object));
   });
   if (scene.background?.isTexture) textures.add(scene.background);
   if (scene.environment?.isTexture) textures.add(scene.environment);
@@ -115,7 +128,8 @@ export function estimateGPUMemory(scene, { targets = [], largest = 0 } = {}) {
     texture += bytes;
     if (largest > 0) {
       const [w, h] = imageSize(t);
-      sized.push({ name: t.name || t.uuid.slice(0, 8), width: w, height: h, bytes });
+      // (an unnamed texture is told by the object and material slot that first uses it)
+      sized.push({ name: t.name || labels.get(t) || t.uuid.slice(0, 8), width: w, height: h, bytes });
     }
   }
   let target = 0;

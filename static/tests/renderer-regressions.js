@@ -725,14 +725,20 @@ function actorChecks(check) {
     }
   });
   // (an end's parts merge into a mesh per material: find the lamps and a sign face by material)
-  const endParts = barricade.children[0].children.filter((child) => child.isMesh);
+  // (a part with no other of its material, a lone sign, stays where it was built: search the whole end)
+  const endParts = [];
+  barricade.children[0].traverse((child) => child.isMesh && endParts.push(child));
   const lamp = endParts.find((child) => child.material.emissive?.getHex() === 0xffa000).material;
   const on = lamp.emissiveIntensity;
   closures.sync(closureWorld, 0.75);
   check("Cover the visible on and off phases of closure lamps", on > 0 && lamp.emissiveIntensity === 0);
-  const signFace = (closureMesh) =>
-    closureMesh.children[0].children.find((child) => child.isMesh && child.material.alphaTest > 0 && child.material.map)
-      .material;
+  const signFace = (closureMesh) => {
+    let face = null;
+    closureMesh.children[0].traverse((child) => {
+      if (!face && child.isMesh && child.material.alphaTest > 0 && child.material.map) face = child;
+    });
+    return face.material;
+  };
   const sign = signFace(barricade);
   closureWorld.roadClosures.list = [{ ...closure, id: 2 }];
   closures.sync(closureWorld);

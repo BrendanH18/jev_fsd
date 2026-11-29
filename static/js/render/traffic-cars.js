@@ -34,6 +34,12 @@ export class TrafficCarBatches {
       if (!part.material.transparent && !part.material.userData.batchTint) this.addPart(cell, part);
   }
 
+  // Only a car's brake glows, for cars whose other parts keep their own draws (a car a feature keeps
+  // beside the fleet): the glows still join the fleet's one instanced draw.
+  addBrakes(car) {
+    this.brakes.add(car);
+  }
+
   add(car) {
     this.brakes.add(car);
     if (this.multi) return this.multi.add(car);
@@ -120,15 +126,6 @@ export class TrafficCarBatches {
   }
 }
 
-// With multi-draw, every ordinary car's opaque parts that share a material draw together, whatever
-// the body style or where the car is: one BatchedMesh per material (and shadow setting) holds each
-// part's shape, and each frame places one instance per visible part at that part's animated pose.
-// BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
-// Wheels split into tire and rim shapes. Rear lamps share one batch too: each car's glow (its
-// lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
-// alpha. Each car's contact-shadow decal joins a batch of decals of its size (they are ground
-// shading drawn in one render order, so their order among themselves does not matter). Other
-// transparent parts keep their own draws.
 // Every batched car's brake glows (two additive sprites at its rear lamps) drawn as one instanced
 // draw of camera-facing quads, the way the signal glows are: additive light adds up in any order,
 // so one draw for the fleet looks the same as a sprite per lamp. Each glow's colour carries its
@@ -149,6 +146,8 @@ export class BrakeGlows {
   }
 
   add(car) {
+    // (marked, so a check can tell the cars whose glows the batch draws)
+    if (car.userData.brake?.length) car.userData.brakesBatched = true;
     for (const sprite of car.userData.brake ?? []) {
       const mask = this.masks.get(sprite);
       if (mask !== undefined) {
@@ -210,7 +209,8 @@ export class BrakeGlows {
       const { color, opacity } = sprite.material;
       this.color.copy(color).multiplyScalar(opacity / GLOW_OPACITY);
       const c = i * 3;
-      if (!tinted) tinted = tints[c] !== f(this.color.r) || tints[c + 1] !== f(this.color.g) || tints[c + 2] !== f(this.color.b);
+      if (!tinted)
+        tinted = tints[c] !== f(this.color.r) || tints[c + 1] !== f(this.color.g) || tints[c + 2] !== f(this.color.b);
       colors.setXYZ(i, this.color.r, this.color.g, this.color.b);
       this.masks.set(sprite, sprite.layers.mask);
       sprite.layers.mask = 0;
@@ -242,6 +242,17 @@ function bikeParts(bike) {
   return parts;
 }
 
+// With multi-draw, every ordinary car's opaque parts that share a material draw together, whatever
+// the body style or where the car is: one BatchedMesh per material (and shadow setting) holds each
+// part's shape, and each frame places one instance per visible part at that part's animated pose.
+// BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
+// Wheels split into tire and rim shapes. Rear lamps share one batch too: each car's glow (its
+// lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
+// alpha. Each car's contact-shadow decal joins a batch of decals of its size (they are ground
+// shading drawn in one render order, so their order among themselves does not matter). Car paint
+// and bicycle frames, one material per colour, share a white material per finish with the colour per
+// instance; bicycles' rigid parts and the driven car's wipers join like any part. Other transparent
+// parts keep their own draws (brake glows have BrakeGlows above).
 class MultiDrawTraffic {
   constructor(scene, camera = null) {
     this.scene = scene;
