@@ -338,31 +338,48 @@ def classified_routes(run: dict, key: str) -> dict[str, list[str]]:
     return result
 
 
+def _failing_routes(data: dict, run: dict) -> dict[str, list[str]]:
+    """Each failing route of one run with its failure labels, compact and complete evidence merged."""
+    is_soak = "runs" in data or "schema" in data or bool(CATEGORIES.keys() & run.keys())
+    failing = {}
+    for r in run.get("results", []):
+        labels = failure_labels(r)
+        labels.extend(label for label in inferred_labels(r) if label not in labels)
+        if not r.get("pass", False) or (is_soak and labels):
+            failing[r["id"]] = labels
+    for key in CATEGORIES:
+        for rid, labels in classified_routes(run, key).items():
+            existing = failing.setdefault(rid, [])
+            if key == "stuck" and "timeout" in existing:
+                continue
+            existing.extend(label for label in labels if label not in existing)
+    return failing
+
+
+def leg_reasons(data: dict) -> Counter:
+    """How many of a leg's failing routes give each failure reason, and its harness errors."""
+    reasons = Counter()
+    for run in artifact_runs(data):
+        if run.get("harness_error"):
+            reasons["harness error"] += 1
+        for labels in _failing_routes(data, run).values():
+            reasons.update(list(dict.fromkeys(labels or ["failed"])))
+    return reasons
+
+
 def leg_failures(data: dict) -> tuple[int, list[str]]:
     """The number of routes a leg drove, and one line per failed route or harness error."""
     # soak.json has a run per map and seed (or a harness error); run.json is a single run.
     total, failed = 0, []
     runs = artifact_runs(data)
     for run in runs:
-        is_soak = "runs" in data or "schema" in data or bool(CATEGORIES.keys() & run.keys())
         prefix = f"{run['id']} " if "id" in run else ""
         if run.get("harness_error"):
             failed.append(f"{prefix}harness error: {run['harness_error']}")
         if run.get("stopped"):
             failed.append(f"{prefix}stopped: {run['stopped']}")
-        failing = {}
-        for r in run.get("results", []):
-            total += 1
-            labels = failure_labels(r)
-            labels.extend(label for label in inferred_labels(r) if label not in labels)
-            if not r.get("pass", False) or (is_soak and labels):
-                failing[r["id"]] = labels
-        for key in CATEGORIES:
-            for rid, labels in classified_routes(run, key).items():
-                existing = failing.setdefault(rid, [])
-                if key == "stuck" and "timeout" in existing:
-                    continue
-                existing.extend(label for label in labels if label not in existing)
+        total += len(run.get("results", []))
+        failing = _failing_routes(data, run)
         failed += [f"{prefix}{rid}: {', '.join(dict.fromkeys(why)) or 'failed'}" for rid, why in failing.items()]
     if skipped := data.get("skipped"):
         failed.append(f"skipped configurations ({len(skipped)}): {', '.join(skipped)}")
@@ -408,6 +425,11 @@ def leg_categories(data: dict) -> dict[str, int]:
     return counts
 
 
+def ranked_reasons(reasons: Counter) -> list[tuple[str, int]]:
+    """Failure reasons, most routes first, then by name."""
+    return sorted(reasons.items(), key=lambda item: (-item[1], item[0]))
+
+
 def leg_dirs(root: Path) -> dict[str, list[Path]]:
     """Each downloaded leg's directory by name (its leg.txt, else the directory's name)."""
     if not root.is_dir():
@@ -442,7 +464,7 @@ def _single_line(text: str) -> str:
     return text.replace("%", "%25").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
 
-def main(root: Path, *, workflow=None) -> int:
+def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
     try:
         found = leg_dirs(root)
     except OSError as err:
@@ -453,15 +475,17 @@ def main(root: Path, *, workflow=None) -> int:
     except (OSError, ValueError) as err:
         expected = []
         print(f"::warning title=City soak::{_single_line(f'could not read the expected legs: {err}')}")
-    rows, warnings = [], []
+    rows, warnings, records = [], [], []
     totals = {"throws": 0, "stuck": 0, "collisions": 0, "audits": 0}
     coverage = Counter()
+    reasons = Counter()
     for name in expected + sorted(set(found) - set(expected)):
         candidates = found.get(name, [])
         if len(candidates) > 1:
             detail = f"multiple artifacts claim this leg ({', '.join(p.name for p in candidates)})"
             warnings.append(f"{name}: {detail}")
             rows.append((name, "-", escape(detail)))
+            records.append({"leg": name, "status": "unreadable", "detail": detail})
             coverage["unreadable"] += 1
             continue
         leg = candidates[0] if candidates else None
@@ -470,11 +494,13 @@ def main(root: Path, *, workflow=None) -> int:
             detail = f"multiple report files in one artifact ({', '.join(reports)})"
             warnings.append(f"{name}: {detail}")
             rows.append((name, "-", escape(detail)))
+            records.append({"leg": name, "status": "unreadable", "detail": detail})
             coverage["unreadable"] += 1
             continue
         if not reports:
             coverage["missing"] += 1
             rows.append((name, "-", NO_RESULT))
+            records.append({"leg": name, "status": "missing", "detail": NO_RESULT})
             warnings.append(f"{name}: {NO_RESULT}")
             continue
         result = reports[0]
@@ -484,16 +510,29 @@ def main(root: Path, *, workflow=None) -> int:
                 payload = json.load(stream)
             total, failed = leg_failures(payload)
             counts = leg_categories(payload)
+            leg_reason_counts = leg_reasons(payload)
         except (OSError, ValueError, EOFError, DeflateError) as err:
             coverage["unreadable"] += 1
             rows.append((name, "-", escape(f"unreadable {result}: {err}")))
+            records.append({"leg": name, "status": "unreadable", "detail": f"unreadable {result}: {err}"})
             warnings.append(f"{name}: unreadable {result}: {err}")
             continue
         for key in totals:
             totals[key] += counts[key]
+        reasons.update(leg_reason_counts)
         coverage["readable"] += 1
         coverage["routes"] += total
         rows.append((name, str(total), "<br>".join(map(escape, failed)) if failed else "passed"))
+        records.append(
+            {
+                "leg": name,
+                "status": "failed" if failed else "passed",
+                "routes": total,
+                "failures": failed,
+                "reasons": dict(ranked_reasons(leg_reason_counts)),
+                **counts,
+            }
+        )
         warnings += [f"{name}: {line}" for line in failed]
 
     out = ["## City soak", ""]
@@ -508,6 +547,15 @@ def main(root: Path, *, workflow=None) -> int:
             f"{coverage['unreadable']} unreadable, {coverage['routes']} routes.",
             f"Failure categories: throws={totals['throws']}, stuck={totals['stuck']}, "
             f"collisions={totals['collisions']}, audit failures={totals['audits']}.",
+            *(
+                [
+                    "Failure reasons over all legs: "
+                    + ", ".join(f"{escape(reason)} ({n})" for reason, n in ranked_reasons(reasons))
+                    + "."
+                ]
+                if reasons
+                else []
+            ),
             "",
             "| Leg | Routes | Failures |",
             "|---|---|---|",
@@ -525,6 +573,19 @@ def main(root: Path, *, workflow=None) -> int:
             warnings.append(f"could not write step summary: {err}")
     else:
         sys.stdout.write(text)
+    if json_path is not None:
+        # (the same verdicts as the table, unescaped, so weekly summaries can be compared over time)
+        report = {
+            "format": "jev-soak-summary/1",
+            "legs": records,
+            "coverage": {key: coverage[key] for key in ("readable", "missing", "unreadable", "routes")},
+            "categories": totals,
+            "reasons": dict(ranked_reasons(reasons)),
+        }
+        try:
+            json_path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        except OSError as err:
+            warnings.append(f"could not write {json_path}: {err}")
     for line in warnings:
         print(f"::warning title=City soak::{_single_line(line)}")
     return 0
@@ -534,8 +595,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path, help="directory of downloaded soak artifacts")
     parser.add_argument("--workflow", type=Path, help="derive expected legs from another workflow file")
+    parser.add_argument("--json", type=Path, help="also write the legs' verdicts as JSON to this file")
     args = parser.parse_args()
     try:
-        main(args.artifacts, workflow=args.workflow)
+        main(args.artifacts, workflow=args.workflow, json_path=args.json)
     except Exception as err:  # report-only: a broken summary must not turn the soak red
         print(f"::warning title=City soak::{_single_line(f'the summary failed: {err!r}')}")

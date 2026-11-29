@@ -124,8 +124,16 @@ jobs:
       - name: Server log
         if: failure() && hashFiles('server.log') != ''
         run: tail -n 200 server.log
+      # (the whole log, when a browser group fails and the last 200 lines are not enough)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && hashFiles('server.log') != ''
+        with:
+          name: server-log-browser-${{ strategy.job-index }}
+          path: server.log
+          retention-days: 7
 
   build:
+    name: Build the browser demo
     needs: [python, node, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -164,6 +172,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
 
   deploy:
+    name: Deploy the demo to GitHub Pages
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: demo-passed
     runs-on: ubuntu-24.04

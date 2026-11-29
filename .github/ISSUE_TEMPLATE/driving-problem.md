@@ -20,4 +20,7 @@ Attach the benchmark JSON or arena export if available. Remove API keys or any o
 
 **Version**
 
-Share the demo URL or commit, and the browser or Node version you used.
+Share the demo URL or commit, and the browser or Node version you used. For a saved Node run, include
+its `suite_version` and the output of
+`node --experimental-default-type=module scripts/run_manifest.mjs REPORT.json`, which names the commit
+and Node release the run replays on.

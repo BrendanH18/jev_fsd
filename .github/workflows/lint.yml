@@ -26,8 +26,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
+      # (findings also annotate the lines they are on in a pull request's changed files)
       - name: Lint Python
-        run: uv run --locked ruff check
+        run: uv run --locked ruff check --output-format=github
       - name: Check Python formatting
         run: uv run --locked ruff format --check
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -38,4 +39,4 @@ jobs:
       - name: Install Biome
         run: npm ci
       - name: Lint and check formatting of JavaScript
-        run: npm run lint
+        run: npm run lint -- --reporter=github

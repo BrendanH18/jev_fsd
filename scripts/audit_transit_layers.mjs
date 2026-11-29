@@ -3,9 +3,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { auditTransitLayers } from "../static/js/sim/transit-validation.js";
 import { commaList, parseOptions, readJson } from "./cli_tools.mjs";
-import { names } from "./drive_lab_maps.mjs";
-
-const bundledMaps = { ...names, quebec_city: "8e99888cb743" };
+import { names as bundledMaps, PACK_VERSION } from "./drive_lab_maps.mjs";
 
 const USAGE = `Usage: node --experimental-default-type=module scripts/audit_transit_layers.mjs [options]
   --map ID[,ID...]   select bundled maps (default: all)
@@ -21,7 +19,7 @@ function bundled(map) {
     throw new Error(`Unknown map "${map}". Choose ${Object.keys(bundledMaps).join(", ")}.`);
   const path = (suffix) => fileURLToPath(new URL(`../data/maps/${bundledMaps[map]}.${suffix}.json`, import.meta.url));
   const optional = (suffix) => (existsSync(path(suffix)) ? readJson(path(suffix)) : undefined);
-  return auditTransitLayers(readJson(path("v6.pack")), {
+  return auditTransitLayers(readJson(path(`v${PACK_VERSION}.pack`)), {
     transit: optional("transit.v1"),
     rail: optional("rail.v1"),
   });

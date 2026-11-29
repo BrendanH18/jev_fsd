@@ -84,7 +84,7 @@ collisions, darkness, startup reliability and final seeded comparisons.
 
 The project notes on the benchmark code, moved here verbatim from `AGENTS.md`, which keeps a summary.
 
-**Benchmark** (`static/js/bench/`): `scenarios.buildSuite` (seeded, routes via `/api/route`), `runner.runScenario` / `setupScenario` (also used by the app's `/?replay=1`), and `metrics.DriveMetrics`. Pass/fail rules live in `failures()` (collisions, red lights, stop signs, failures to yield, off road). Who made the decisions is counted in the autopilot (`Autopilot.decidedBy`, classified where `fire` applies each decision) and reported by `decidedBy` in `metrics.js` for every driver but Rules (`model_decisions`, `partial_decisions`, `local_decisions`, `fallback_decisions` and their shares); Rules results never get these fields, so earlier records compare. Bench runs take a `weather` option. They also take `features`: `bare` (the default: every opt-in feature off, so earlier records compare) or `city` (the free drive's features from `freeDriveOptions` in `sim/free-drive.js`, without parking at the destination, on the app's 15:30 Monday clock, with routes that keep to turn restrictions). `freeDriveOptions` is the one definition of a free drive: the app builds its world from it, so a new opt-in feature is added there, never inline in `main.js` (`scripts/test_free_drive.mjs` checks every `World` option is in it). `node --experimental-default-type=module scripts/bench_node.mjs --features city` runs the city suite. A drive's deadline is its route length at 2.5 m/s (divided by the weather's speed for city snow); when a road closure re-plans the route (`autopilot.detourRouting`), it becomes the distance driven plus the new route at the same pace, while other re-plans keep theirs. Both presets accept `--park 1` (the challenge parking verdict, except that an arrival with no space ever planned near the destination, where the car stops in its lane as a free drive does, records `no_space` and is no failure; a space given up still fails) and `--hour 23.5` (local Monday time, including darkness and time-dependent populations); defaults keep earlier records unchanged. City accepts `--without geese,ice` (World/fleet option names) and `--cover 0` through `12`, the seeded binary pairwise array in `bench/features.js`, including destination parking and respecting `stepOuts`/`hazards`. `scripts/soak.mjs --port 8381 --maps kitsilano,toronto,calgary,victoria --seeds 1,2,3 --count 2 --shard 0 --shards 8 --json soak.json` runs city map/seed samples plus all covering rows on the first map/seed; `--mode city` or `pairs` selects one part. Throws, deadlocks/timeouts and collisions fail it; other audits are reported separately while city triage is open. `.github/workflows/soak.yml` runs the eight shards and four parking/night suites weekly and manually, report-only, on GitHub-hosted runners; its `Soak summary` job (`scripts/soak_summary.py`) lists each leg's failed routes in the run summary and as warning annotations, since the run itself stays green. Runs are stored by `server.py` under `data/runs/`, which is gitignored, so a baseline has to be added with `git add -f`. Model recordings (`static/js/brain/recording.js`: `bench_node.mjs --record PATH` / `--replay PATH`, `window.__bench.run({ record | replay })`, the `tape` option of `runScenario` and `evaluateChallenge`, lockstep only) wrap a model brain's `transport` and are saved under `data/recordings/`, which is committed; with no tape every result is exactly as before.
+**Benchmark** (`static/js/bench/`): `scenarios.buildSuite` (seeded, routes via `/api/route`), `runner.runScenario` / `setupScenario` (also used by the app's `/?replay=1`), and `metrics.DriveMetrics`. Pass/fail rules live in `failures()` (collisions, red lights, stop signs, failures to yield, off road). Who made the decisions is counted in the autopilot (`Autopilot.decidedBy`, classified where `fire` applies each decision) and reported by `decidedBy` in `metrics.js` for every driver but Rules (`model_decisions`, `partial_decisions`, `local_decisions`, `fallback_decisions` and their shares); Rules results never get these fields, so earlier records compare. Bench runs take a `weather` option. They also take `features`: `bare` (the default: every opt-in feature off, so earlier records compare) or `city` (the free drive's features from `freeDriveOptions` in `sim/free-drive.js`, without parking at the destination, on the app's 15:30 Monday clock, with routes that keep to turn restrictions). `freeDriveOptions` is the one definition of a free drive: the app builds its world from it, so a new opt-in feature is added there, never inline in `main.js` (`scripts/test_free_drive.mjs` checks every `World` option is in it). `node --experimental-default-type=module scripts/bench_node.mjs --features city` runs the city suite. A drive's deadline is its route length at 2.5 m/s (divided by the weather's speed for city snow); when a road closure re-plans the route (`autopilot.detourRouting`), it becomes the distance driven plus the new route at the same pace, while other re-plans keep theirs. Both presets accept `--park 1` (the challenge parking verdict, except that an arrival with no space ever planned near the destination, where the car stops in its lane as a free drive does, records `no_space` and is no failure; a space given up still fails) and `--hour 23.5` (local Monday time, including darkness and time-dependent populations); defaults keep earlier records unchanged. City accepts `--without geese,ice` (World/fleet option names) and `--cover 0` through `12`, the seeded binary pairwise array in `bench/features.js`, including destination parking and respecting `stepOuts`/`hazards`. `scripts/soak.mjs --port 8381 --maps kitsilano,toronto,calgary,victoria --seeds 1,2,3 --count 2 --shard 0 --shards 8 --json soak.json` runs city map/seed samples plus all covering rows on the first map/seed; `--mode city` or `pairs` selects one part. Throws, deadlocks/timeouts and collisions fail it; other audits are reported separately while city triage is open. `.github/workflows/soak.yml` runs the eight shards and four parking/night suites weekly and manually, report-only, on GitHub-hosted runners; its `Soak summary` job (`scripts/soak_summary.py`) lists each leg's failed routes in the run summary and as warning annotations, since the run itself stays green, and keeps the same verdicts as JSON (`--json`, format `jev-soak-summary/1`) in a `soak-summary` artifact for 90 days, so weekly soaks can be compared. The summary also counts the failure reasons over all legs (each failing route counts a reason once, harness errors apart), and the JSON gives them per leg and in all. Runs are stored by `server.py` under `data/runs/`, which is gitignored, so a baseline has to be added with `git add -f`. Model recordings (`static/js/brain/recording.js`: `bench_node.mjs --record PATH` / `--replay PATH`, `window.__bench.run({ record | replay })`, the `tape` option of `runScenario` and `evaluateChallenge`, lockstep only) wrap a model brain's `transport` and are saved under `data/recordings/`, which is committed; with no tape every result is exactly as before.
 
 ## Before-and-after runs
 
@@ -94,6 +94,21 @@ untracked files from another worktree measures the wrong code), and confirm its 
 reproduce the previous record before running the change. WebKit can expose timing bugs V8 misses.
 On the Mac, keep these trees out of `/tmp`: macOS clears it at restart and deletes files left
 unused for three days, and the server writes each run into the tree's own `data/runs/`.
+
+For the comparison with a committed run, `bench_node.mjs --baseline newest` finds the newest
+complete run in `data/runs/` under the same conditions (driver, map and box, pack version, count,
+seed, traffic, weather, preset and options, and the same JavaScript runtime) before it drives, and
+afterwards lists each route that differs from it field by field (timings, diagnostics and suite
+labels aside) or that it did not drive. `--baseline FILE` names the run instead and refuses one
+made under other conditions. When `newest` finds nothing, the run goes on without a comparison;
+`--check baseline` instead exits 1 then, and on any difference, whatever the verdicts. The result
+line also goes into the `--summary`. Benchmark CI runs every leg with `--baseline newest`,
+report-only, so a change that moves results shows which routes moved in the run summary:
+
+```sh
+node --experimental-default-type=module scripts/bench_node.mjs --features city --weather fog \
+  --baseline newest --check baseline
+```
 
 ## Trace a tuned Rules drive across engines
 
@@ -118,6 +133,12 @@ result field that differs. Add `--check` to exit nonzero on any of these differe
 `1e-9` tolerance for numeric state fields.
 Use tuned seeds for diagnosis.
 
+`bench_trace.mjs` takes `--position-tolerance` (metres), `--heading-tolerance` (radians) and
+`--speed-tolerance` (metres per second) when a single numeric tolerance is insufficient.
+`--exact --check` treats even sub-tolerance state differences as divergence.
+`--output comparison.json.gz` writes the comparison directly to a compressed artifact. `--compact`
+omits indentation.
+
 Bun provides a headless JavaScriptCore comparison on Linux. Safari's WKWebView results remain in
 the [Rules baseline](../rules-baseline.md). See the [engine trace validation](../validation/benchmark-engine-drift-2026-11-21.md).
 
@@ -125,7 +146,11 @@ For **exact replay of a published tape**, use the source commit and exact Node r
 in its manifest (`source_commit` and `engine`). `engine_version` gives the V8 build. The
 published tapes currently use Node v22.23.4. For older tapes, use `replay_source_commit` and
 `engine` in the [published row](../../data/results.json). The leaderboard supplies the matching
-runner command. Use `--check replay` on checkouts that support it. On older checkouts, look for
+runner command. `node --experimental-default-type=module scripts/run_manifest.mjs --check
+TAPE.json.gz` (or a report) prints the manifest's driver, suite, commit and engine and lists what
+this checkout must change first (the commit to check out, the Node release or V8 build to use,
+uncommitted changes on either side), exiting 1 while anything is listed. Use `--check replay` on
+checkouts that support it. On older checkouts, look for
 the terminal line confirming that all drives played out as recorded. The published-drive web
 player provides a visual replay.
 
@@ -245,7 +270,8 @@ node --experimental-default-type=module scripts/soak.mjs --port 8331 --mode hard
 
 The runner exits nonzero on any failed verdict or fingerprint mismatch and preserves the
 per-leg results or harness error in the report. Benchmark CI publishes the report as the
-`hard-city` artifact. Rules passed 5/5 on Node 22.23.5 on 23 November 2026, with elapsed drive
+`hard-city` artifact and adds the slice's Markdown table (`scripts/hard_city_report.mjs --format
+markdown`) to the run summary. Rules passed 5/5 on Node 22.23.5 on 23 November 2026, with elapsed drive
 times of 296.7, 235.2, 275.2, 318.9 and 236.9 seconds in the order above.
 
 ## Publish a Node run
@@ -316,6 +342,11 @@ emergency brake interventions, fallbacks, model share and recorded cost. The `ru
 has each repeat's decision and flag counts, violation totals and failed drives. The `by_drive`
 section gives the score range and failure reasons for each matched drive.
 
+`--markdown` prints the comparison as tables for a validation record instead: each driver's
+repeats, passes, score, flags per decision, fallbacks and cost as min / mean / max, the drives whose
+verdict changed between repeats, and the drives that failed every repeat. With `--json` the full
+report still goes to the file.
+
 For the first repeated comparison, use `--plan FILE` with the pinned
 [open-track arena plan](../validation/arena-repeat-plan.md). The option checks the named
 suite, track, drivers, repeat counts and declared model settings.
@@ -340,6 +371,11 @@ Use `bench_node.mjs --replay TAPE.json.gz --check replay --json RUN.json` to exp
 
 When a change alters any canonical result, add a new definition and switch the Node writers to it: add `data/suites/vN.json` (`defined_from` is the main commit the change was built on), list it in `SUITES` in `scripts/canonical_suite.mjs` and make it `activeSuite`. Keep earlier definitions and recordings so publication and replay can verify older results on their declared source and engine. Every definition stays loaded: `canonical_suite.mjs --check`, the merge tools, `compare_repeats.mjs --plan` and `build_results.py` check an artifact against the definition it declares, so a `v1` report or tape still verifies as `v1` and never becomes `v2`. No `v1` result was published before `v2` replaced it; the rows published before either are `legacy`.
 
+`canonical_suite.mjs` explains one report (`declared`, `eligible` and the `issues` that keep it
+from a numbered suite) or several at once: with more than one path it prints the explanations
+keyed by path, lists an unreadable report with its `error` instead of stopping, and with `--check`
+exits 1 unless every report qualifies for the suite it declares.
+
 ## Select and rerun benchmark routes
 
 Use the same seed, map and requested count to regenerate route IDs. Use
@@ -356,10 +392,27 @@ node --experimental-default-type=module scripts/bench_node.mjs \
   --quiet --progress --json subset.json.gz
 ```
 
+`arena_node.mjs` takes `--start-at ID` the same way: the named drive and every later one in set
+order, before `--only`, `--skip`, the filters and `--limit`, so a stopped run resumes where it
+left off. An unknown ID fails like one in `--only`, and the run is labelled `custom`.
+`--checkpoint FILE` rewrites an explicitly partial per-drive report (`stopped: "intermediate
+checkpoint"`, its `summary.next` naming the drive to resume from) after every finished drive, so
+an interrupted run keeps what it drove even without `--record`. `--baseline FILE` compares each
+drive with a saved `--json` report by the same driver on the same track, on the fields that report
+kept (its suite label and the comparison measurements aside), and lists the drives that differ or
+that it lacks; `--check baseline` exits 1 when any does. Save the report on the tree before a change
+and pass it on the tree after.
+
 With `--quiet`, the final JSON summary is the only standard-output line.
 `--progress` sends each drive start to standard error. The full artifact is
 written with `--json`; a `.gz` suffix compresses it. Selected subsets carry
 the custom suite label.
+
+Both runners take `--summary FILE`, which appends a Markdown summary of the finished run to the
+file: the conditions, passes, mean score and suite version, failure reasons with their counts and
+a table of the failed, errored or drifted routes or drives (the first 50). Benchmark CI passes
+`$GITHUB_STEP_SUMMARY`, so each leg's verdicts appear in the run summary. Nothing is added to the
+saved reports.
 
 The browser benchmark can collect incident context, run a city covering row
 and skip saving the run. Search the results by route ID or failure. The page
@@ -374,10 +427,3 @@ recorded drive verdict count, and `--require-count` checks the requested number
 of routes completed. `--fail-fast` finishes the report after the first failed
 configuration and lists IDs still queued. The scheduled soak retains its usual
 policies.
-
-For trace comparison, use `--position-tolerance` (metres),
-`--heading-tolerance` (radians) and `--speed-tolerance` (metres per second) when
-a single numeric tolerance is insufficient. `--exact --check` treats even
-sub-tolerance state differences as divergence. `--output comparison.json.gz`
-writes the comparison directly to a compressed artifact. `--compact` omits
-indentation.

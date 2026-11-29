@@ -3,7 +3,10 @@ import fs from "node:fs";
 
 const { MapData } = await import("../static/js/map/mapdata.js");
 
-const packVersion = "6";
+// The street pack version the bundled maps are built at (jev/osm/pack.py PACK_VERSION; checked by
+// tests/test_500_tooling_maps.py, so a pack bump cannot leave the offline loaders reading old packs).
+export const PACK_VERSION = "6";
+const packVersion = PACK_VERSION;
 const bundled = new URL("../data/maps/", import.meta.url);
 export const names = Object.freeze({
   saskatoon: "ca5573a8d934",

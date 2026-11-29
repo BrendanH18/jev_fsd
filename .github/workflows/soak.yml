@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# One soak at a time: a manual run started during the scheduled one waits for it instead of sharing
+# runners with it (two runs at once slow each other, as the schedule note above records).
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   soak:
     name: City maps/seeds and feature pairs, shard ${{ matrix.shard }}
@@ -95,7 +101,8 @@ jobs:
         run: |
           read -r -a arguments <<< "$OPTIONS"
           node --experimental-default-type=module scripts/bench_node.mjs --port 8381 \
-            --features city --weather "$WEATHER" "${arguments[@]}" --check 1 --json run.json
+            --features city --weather "$WEATHER" "${arguments[@]}" --check 1 --json run.json \
+            --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -122,4 +129,11 @@ jobs:
         with:
           path: legs
       - name: Failed legs
-        run: python3 scripts/soak_summary.py legs
+        run: python3 scripts/soak_summary.py legs --json soak-summary.json
+      # (the week's verdicts as JSON, kept longer than the legs, so soaks can be compared over time)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('soak-summary.json') != '' }}
+        with:
+          name: soak-summary
+          path: soak-summary.json
+          retention-days: 90

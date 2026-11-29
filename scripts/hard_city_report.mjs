@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import hardCity from "../data/suites/hard-city-v1.json" with { type: "json" };
 import { driveScores } from "../static/js/bench/scores.js";
 import { checkFiles, readJson, writeArtifact } from "./cli_tools.mjs";
+import { failureCounts } from "./run_summary.mjs";
 
 const equalList = (left, right) =>
   Array.isArray(left) && left.length === right.length && right.every((value, index) => left[index] === value);
@@ -183,12 +184,21 @@ function markdownCell(value) {
 }
 
 export function hardCityMarkdown(report) {
+  // (failure reasons over every route the slice drove, and the legs that did not report a verdict)
+  const reasons = failureCounts(report.legs.flatMap((leg) => leg.routes ?? []));
+  const unreported = ["error", "skipped", "missing"].filter((status) => report.counts[status]);
   return [
     `# ${report.slice}`,
     "",
     `${report.map} · seed ${report.seed} · ${report.counts.pass}/${report.legs.length} legs passed · ` +
       `shards ${report.shards_received.length}/${report.shards_expected ?? 0} · ${report.passed ? "passed" : "failed"}`,
     "",
+    ...(reasons.length
+      ? [`Failures: ${reasons.map(([reason, n]) => `${markdownCell(reason)} (${n})`).join(", ")}.`, ""]
+      : []),
+    ...(unreported.length
+      ? [`Without a verdict: ${unreported.map((status) => `${report.counts[status]} ${status}`).join(", ")}.`, ""]
+      : []),
     "| Leg | Weather | Hour | Parking | Routes | Status | Evidence |",
     "|---|---|---:|---|---|---|---|",
     ...report.legs.map((leg) => {

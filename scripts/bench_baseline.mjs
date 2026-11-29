@@ -1,0 +1,87 @@
+// Compare a benchmark run with a saved one under the same conditions (AGENTS.md: after a change to
+// physics, traffic, planner or router, rerun suite seed 1 and compare with the newest committed run in
+// data/runs/). Used by `bench_node.mjs --baseline FILE|newest`.
+import { readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { jsonDifferences, readJson } from "./cli_tools.mjs";
+
+export const RUNS = fileURLToPath(new URL("../data/runs/", import.meta.url));
+const RUN_NAME = /^\d{8}-\d{6}-[a-z0-9]+\.json$/;
+const runtime = (engine) => String(engine ?? "").split(" ")[0];
+
+// The config keys whose values differ between two runs, ignoring the engine's version (which is
+// reported apart: results are only comparable within one JavaScript engine, docs/rules-baseline.md).
+export function conditionDifferences(baseline, config) {
+  const keys = [...new Set([...Object.keys(baseline ?? {}), ...Object.keys(config ?? {})])].filter(
+    (key) => key !== "engine",
+  );
+  const differ = keys.filter((key) => JSON.stringify(baseline?.[key]) !== JSON.stringify(config?.[key])).sort();
+  if (runtime(baseline?.engine) !== runtime(config?.engine)) differ.push("engine");
+  return differ;
+}
+
+function usable(run) {
+  return (
+    run?.config &&
+    typeof run.config === "object" &&
+    Array.isArray(run.results) &&
+    run.results.length > 0 &&
+    !run.stopped &&
+    run.results.every((result) => typeof result?.id === "string")
+  );
+}
+
+// The newest saved run (by its timestamped name) with the same conditions, or null.
+export function findBaseline(config, { directory = RUNS } = {}) {
+  let files;
+  try {
+    files = readdirSync(directory);
+  } catch {
+    return null;
+  }
+  for (const file of files
+    .filter((name) => RUN_NAME.test(name))
+    .sort()
+    .reverse()) {
+    let run;
+    try {
+      run = readJson(join(directory, file));
+    } catch {
+      continue;
+    }
+    if (usable(run) && !conditionDifferences(run.config, config).length) return { path: join(directory, file), run };
+  }
+  return null;
+}
+
+// Read a named baseline and check it was run under these conditions.
+export function readBaseline(path, config) {
+  const run = readJson(path);
+  if (!usable(run)) throw new Error(`${path} is not a complete saved benchmark run.`);
+  const differ = conditionDifferences(run.config, config);
+  if (differ.length) throw new Error(`${path} was run under other conditions (${differ.join(", ")}).`);
+  return { path, run };
+}
+
+// Each driven route against the baseline's: `same`, `changed` (with the first differing fields) or
+// `new` (the baseline did not drive it). Timings and diagnostics are left out by `comparable`.
+export function baselineComparison({ path, run }, results, { comparable, canonicalJson, limit = 12 }) {
+  const saved = new Map(run.results.map((result) => [result.id, result]));
+  const routes = results.map((result) => {
+    if (!saved.has(result.id)) return { id: result.id, status: "new" };
+    const differences = jsonDifferences(comparable(saved.get(result.id)), comparable(result), canonicalJson, {
+      limit,
+    });
+    return differences.length ? { id: result.id, status: "changed", differences } : { id: result.id, status: "same" };
+  });
+  const count = (status) => routes.filter((route) => route.status === status).length;
+  return {
+    baseline: basename(path),
+    baseline_engine: run.config.engine ?? null,
+    same: count("same"),
+    changed: count("changed"),
+    new: count("new"),
+    routes,
+  };
+}

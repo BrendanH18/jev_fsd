@@ -2,7 +2,9 @@ name: Seeded benchmark
 # Rules over the seeded Kitsilano suite, in the bare world (every opt-in feature off, as the
 # benchmark always was) and the city world (the free drive's features: static/js/sim/free-drive.js).
 # Every change runs both in dry weather; the weekly run adds the city world in fog, rain and snow.
-# Any route that fails, throws or gets stuck fails the job (scripts/bench_node.mjs --check 1).
+# Any route that fails, throws or gets stuck fails the job (scripts/bench_node.mjs --check 1). Each leg
+# also lists, report-only, the routes that differ from the newest committed run under the same
+# conditions in data/runs/ (--baseline newest), so a change that moves results shows where.
 on:
   push:
     branches: [main]
@@ -71,6 +73,7 @@ jobs:
         run: >
           node --experimental-default-type=module scripts/bench_node.mjs --port 8331 --map kitsilano
           --features "$FEATURES" --weather "$WEATHER" --require-count --check 1 --json benchmark.json
+          --summary "$GITHUB_STEP_SUMMARY" --baseline newest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && !matrix.hard && hashFiles('benchmark.json') != '' }}
         with:
@@ -82,14 +85,28 @@ jobs:
         run: >
           node --experimental-default-type=module scripts/soak.mjs --port 8331
           --mode hard --json hard-city.json
+      # (the slice's legs, conditions and route verdicts in the run summary: scripts/hard_city_report.mjs)
+      - name: Hard city slice summary
+        if: ${{ !cancelled() && matrix.hard && hashFiles('hard-city.json') != '' }}
+        run: >
+          node --experimental-default-type=module scripts/hard_city_report.mjs --format markdown
+          --output hard-city.md hard-city.json && cat hard-city.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && matrix.hard && hashFiles('hard-city.json') != '' }}
         with:
           name: hard-city
           path: hard-city.json
+          retention-days: 7
       - name: Server log
         if: failure() && hashFiles('server.log') != ''
         run: tail -n 200 server.log
+      # (the whole log, when a leg fails and the last 200 lines are not enough)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && hashFiles('server.log') != ''
+        with:
+          name: server-log-${{ matrix.hard && 'hard-city' || format('{0}-{1}', matrix.features, matrix.weather) }}
+          path: server.log
+          retention-days: 7
 
   # The check the main ruleset requires. A job that a failed job `needs` is skipped, and a skipped
   # required check counts as passing, so this runs always() and passes only if every benchmark leg passed.

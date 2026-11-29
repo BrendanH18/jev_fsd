@@ -364,7 +364,7 @@ function report({ results, skipped, skippedPaths, wall, busy, parallel, lowestFr
   };
 }
 
-function appendSummary(file, { results, failed, skipped, wall }, timeout) {
+function appendSummary(file, { results, failed, skipped, wall }, timeout, { slowest = 8, times } = {}) {
   const markdown = (value) =>
     String(value)
       .replace(/[\r\n]+/g, " ")
@@ -386,6 +386,19 @@ function appendSummary(file, { results, failed, skipped, wall }, timeout) {
     ...failed.slice(0, 50).map((r) => `- ${markdown(r.label)} — ${markdown(verdict(r, timeout))}`),
   ];
   if (failed.length > 50) lines.push(`- ${failed.length - 50} more failures are listed in the job log.`);
+  const seconds = (r) => `${markdown(r.label)} (${r.seconds.toFixed(1)} s)`;
+  if (slowest && results.length) {
+    const ranked = [...results].sort((a, b) => b.seconds - a.seconds || byLabel(a, b)).slice(0, slowest);
+    lines.push("", `Slowest: ${ranked.map(seconds).join(", ")}.`);
+  }
+  // (a passing check the timing table does not list is planned at the median; its measured time is
+  // what to add to scripts/ci_test_times.json)
+  const unlisted = times ? results.filter((r) => r.ok && !Object.hasOwn(times, path.basename(r.file))) : [];
+  if (unlisted.length)
+    lines.push(
+      "",
+      `Not in the timing table, so planned at the median: ${unlisted.sort(byLabel).map(seconds).join(", ")}.`,
+    );
   appendFileSync(file, `${lines.join("\n")}\n\n`);
 }
 
@@ -429,7 +442,15 @@ async function main() {
         console.log(`::error file=${file}::${workflowEscape(`${r.label}: ${verdict(r, opts.timeout)}`)}`);
       }
     }
-    if (opts.summary) appendSummary(opts.summary, run, opts.timeout);
+    if (opts.summary) {
+      let times;
+      try {
+        times = measuredTimes(opts.times);
+      } catch {
+        times = undefined;
+      }
+      appendSummary(opts.summary, run, opts.timeout, { slowest: opts.slowest, times });
+    }
     if (opts.json) {
       const json = `${JSON.stringify(report(run, opts))}\n`;
       if (opts.json === "-") process.stdout.write(json);
