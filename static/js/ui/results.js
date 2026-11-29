@@ -7,7 +7,7 @@ import { driveScores } from "../bench/scores.js";
 import { CHALLENGES } from "../lab/challenges.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 import { CHALLENGE_SCORE_METHOD } from "../lab/score-inputs.js";
-import { mountPublishedReplay } from "./published-replay.js";
+import { mountPublishedReplay, publishedReplayOf } from "./published-replay.js";
 import {
   checkResults,
   summary,
@@ -54,6 +54,34 @@ const verdict = (row, text) =>
   h("span", { class: row ? (row.passed === row.total ? "pass" : "fail") : "muted", title: sources(row) || null }, text);
 const seconds = (s) => (Number.isFinite(s) ? `${s.toFixed(1)} s` : "duration unavailable");
 const submissionSource = (row) => (row?.submitter ? h("small", {}, source(row.sources[0], "Submission report")) : null);
+// Open a gallery replay in the player further down the page, keeping the page's other settings.
+function watchReplayLink(id) {
+  const url = new URL(location.href);
+  url.searchParams.set("replay", id);
+  url.searchParams.delete("at");
+  url.searchParams.delete("speed");
+  url.hash = "replay-heading";
+  return h(
+    "a",
+    {
+      href: url.href,
+      onclick: (event) => {
+        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const target = new URL(location.href);
+        target.searchParams.set("replay", id);
+        target.searchParams.delete("at");
+        target.searchParams.delete("speed");
+        target.hash = "replay-heading";
+        history.pushState(history.state, "", target);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+        $("#replay-heading").scrollIntoView();
+        $("#replay-heading").focus({ preventScroll: true });
+      },
+    },
+    "Watch the replay",
+  );
+}
 function cellScore(cell) {
   if (!cell?.score_inputs) return null;
   return driveScores({ ...cell.score_inputs, time_s: cell.time_s }).score;
@@ -482,9 +510,10 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
               "tr",
               {},
               h("th", { scope: "row" }, rowTitle(row), c?.roadTest ? h("small", {}, "Road test") : null),
-              ...row.cells.map((cell) => {
+              ...row.cells.map((cell, idx) => {
                 const score = cellScore(cell);
                 const measuredScore = pathScore(cell);
+                const galleryId = open && cell ? publishedReplayOf(row.id, matrix.drivers[idx]) : null;
                 return h(
                   "td",
                   {},
@@ -507,6 +536,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                             )
                           : null,
                         cell.failures.length ? h("small", {}, cell.failures.join(", ")) : null,
+                        galleryId ? h("small", {}, watchReplayLink(galleryId)) : null,
                       ]
                     : h("span", { class: "muted" }, "not run"),
                 );

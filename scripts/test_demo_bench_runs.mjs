@@ -44,6 +44,6 @@ await demoApi("/api/bench/save", {
 const { runs: withCustom } = await demoApi("/api/bench/runs");
 assert.equal(withCustom[0].suite_version, "custom");
 assert.equal(withCustom[0].results[0].suite_version, "custom");
-const missing = await demoApi("/api/bench/runs?name=nope");
-assert.equal(missing.results, undefined);
+// (an unknown name is an error naming the run, as the local server answers)
+await assert.rejects(demoApi("/api/bench/runs?name=nope"), /No saved run named nope/);
 console.log("✓ the demo lists saved runs and returns one by name, results and all");

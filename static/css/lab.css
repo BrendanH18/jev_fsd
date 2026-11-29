@@ -144,3 +144,8 @@ body:has(.replay-controls:not([hidden])) .cluster { bottom: 180px; }
 .incident-model { position: fixed; z-index: 12; right: 12px; top: 72px; width: min(350px, 43vw); max-height: 55dvh; overflow: auto; padding: 12px; font-size: 12px; }
 .incident-model canvas { display: block; width: 100%; height: auto; }
 .incident-model p { margin: 5px 0; }
+/* Drive lab additions (500/06): examiner distance, comparison headline. */
+.examiner-distance { display: inline-block; margin-top: 4px; color: #f2ce90; font: 11px var(--mono); }
+.comparison-headline { font-weight: 600; color: var(--text); }
+.replay-ticks .replay-tick { pointer-events: auto; padding: 0; border: 0; cursor: pointer; }
+.replay-ticks .replay-tick:hover { filter: brightness(1.3); transform: scaleY(1.4); }

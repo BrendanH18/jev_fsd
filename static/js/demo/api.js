@@ -343,9 +343,17 @@ export async function demoApi(path, body, { signal } = {}) {
   if (api === "/api/maps") return { maps: structuredClone(await loadCatalog(signal)) };
   if (api === "/api/results") return json("results.json", { signal, validate: resultsIssue });
   if (api === "/api/bench/runs") {
-    const runs = readRuns(localRunStorage());
     const name = url.searchParams.get("name");
-    if (name) return runs.find((run) => run.name === name) || {};
+    const all = readRuns(localRunStorage());
+    if (name) {
+      // (as the local server answers: an error naming the run, not an empty record)
+      const run = all.find((saved) => saved.name === name);
+      if (!run) throw new Error(`No saved run named ${name} on this browser.`);
+      return run;
+    }
+    // (the local server's driver filter, so a filtered list means the same thing on the demo)
+    const driver = url.searchParams.get("driver");
+    const runs = driver ? all.filter((run) => run.config.brain === driver) : all;
     return {
       runs:
         url.searchParams.get("summary") === "1"

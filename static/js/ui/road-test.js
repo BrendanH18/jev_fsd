@@ -3,7 +3,7 @@
 // and their rewind links.
 import { h } from "../common.js";
 import { projectPoint } from "../map/mapdata.js";
-import { examine, examinerScript, instructionAt } from "../lab/examiner.js";
+import { examine, examinerScript, instructionAt, instructionDistance } from "../lab/examiner.js";
 import { readRoadTests, roadTestRecord } from "../lab/practice.js";
 
 const DONE = "That's the end of the test. Select Finish & review, or wait for the report, to see the examiner's sheet.";
@@ -24,23 +24,31 @@ export class ExaminerPrompt {
         { class: "examiner-instruction", role: "status", "aria-live": "polite" },
         this.script[0]?.text || "Follow the road ahead.",
       )),
+      // (the distance changes every update, so it stays out of the announced status text)
+      (this.distance = h("span", { class: "examiner-distance", "aria-hidden": "true", hidden: true })),
     );
   }
 
   update(world, drive, now = performance.now()) {
     if (now - this.lastUpdate < 250 || !this.route) return;
     this.lastUpdate = now;
-    let text;
+    let text,
+      metres = null;
     if (drive?.finished) text = DONE;
     else {
       const p = projectPoint(this.route.pts, this.route.cum, [world.ego.x, world.ego.y], this.hint);
       this.hint = p && p.distance < 15 ? p.index : null;
+      const line = p && p.distance < 15 ? instructionAt(this.script, p.s) : null;
+      metres = line ? instructionDistance(line, p.s) : null;
       text =
         !p || p.distance >= 15
           ? "Return to the route: follow the highlighted line."
-          : instructionAt(this.script, p.s)?.text || "Follow the road ahead.";
+          : line?.text || "Follow the road ahead.";
     }
     if (this.text.textContent !== text) this.text.textContent = text;
+    const distance = metres === null ? "" : `In ${metres} m`;
+    if (this.distance.textContent !== distance) this.distance.textContent = distance;
+    this.distance.hidden = metres === null;
   }
 }
 
@@ -132,7 +140,8 @@ export function examinerSheet(test, report, incidentRow) {
 
 // The practice note under a road test report: this attempt, and the best eligible manual attempt.
 export function roadTestNote(test, report) {
-  const best = roadTestRecord(test, readRoadTests().records)?.best;
+  const record = roadTestRecord(test, readRoadTests().records),
+    best = record?.best;
   const outcome = report.practice?.outcome;
   return [
     outcome === "passed"
@@ -147,5 +156,6 @@ export function roadTestNote(test, report) {
     best
       ? ` Your best: ${best.pass ? "Pass" : "Fail"} · ${plural(best.demerits, "demerit")} (${new Date(best.at).toLocaleDateString()}).`
       : "",
+    record?.attempts ? ` Passed ${record.passes} of ${plural(record.attempts, "recorded attempt")}.` : "",
   ].join("");
 }

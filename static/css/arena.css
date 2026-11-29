@@ -58,3 +58,9 @@ body.arena { background: radial-gradient(ellipse at 80% 0, #193a34, #0b131d 50%)
 [aria-sort="ascending"] > .table-sort::after { content: " ▲"; }
 [aria-sort="descending"] > .table-sort::after { content: " ▼"; }
 #arena-progress { width: min(100%, 360px); accent-color: var(--accent); }
+.arena-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-basis: 100%; }
+.arena-custom span { color: #afc0cc; font-size: 12px; }
+.arena .toggle.confirming { border-color: #ff999c; color: #ff999c; }
+.details-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 4px; }
+.details-position { color: #91a8b6; font-size: 12px; }
+.details-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

@@ -111,15 +111,42 @@ branch keeps its event text but shows **Replay unavailable**. Saved reports do n
 
 Search the challenge library by title, street, place, authored conditions or the challenge ID
 from a drive link. **Best clean score** orders challenges by your recorded score from a clean
-manual arrival. Completed challenge cards show that score when measured, and road-test cards
-show how many of your recorded attempts passed.
+manual arrival. Completed challenge cards show that score when measured, attempted cards show
+how many times you have driven them, and road-test cards show how many of your recorded attempts
+passed. The library's search, filters and sort stay as you left them for the rest of the browser
+tab's session, including after a challenge starts. **Surprise me** opens a random drive among the
+matches, preferring ones you have not tried. A **Beat the AI** badge marks a challenge that a
+published model (not Rules or a built-in agent) failed in the newest results, on the track named in
+its tooltip; the badges come from `data/results.json` and appear once it has loaded.
 
-In the **Agent arena**, choose **Road tests only** to run the longer examiner drives. The
-results table can filter by track and search for an agent, map or challenge. **Export CSV**
-uses the displayed selection and order. A dash in **Flagged choices** means the count is
-unavailable. An Open Track result can report zero. To inspect a decision, select the driver in
-a result row and narrow the timeline by event type. **Close details** returns focus to the
-inspected row.
+The same-drive comparison opens with a one-line verdict: whether you passed, how many of the
+published drivers did, and which of them failed where you passed. Where the leaderboard's replay
+gallery holds a model drive of the challenge, the comparison links to it. On a road test the HUD
+shows how far ahead the examiner's next manoeuvre is (in 10 m steps; the spoken instruction is
+not repeated as it counts down), and the report's practice note gives your passes out of your
+recorded attempts.
+
+**History ↗** lists the last 20 drives saved on this device. Filter it by type (challenges and
+road tests, road tests alone, or free drives), city or driver, sort it by date, score or
+distance, and **Export CSV** to download the filtered list. A report opened from the list has
+**← Your drives** to go back with the same filters.
+
+In the **Agent arena**, choose **Road tests only** to run the longer examiner drives, a single
+city's challenges, or **Choose individual drives** with **Select all** and **Clear selection**.
+The arena remembers the agents, decision clock, track and road-test choice of your last
+evaluation on this browser. While an evaluation runs, the status line estimates the time left,
+the tab title shows progress, and leaving the page asks for confirmation. The results table can
+filter by agent, outcome and track and search for an agent, map or challenge; the filters and
+sort are kept in the page address, so a filtered view can be reloaded or shared. Text columns sort
+in natural order. **Export CSV** uses the displayed selection and order and adds each attempt's
+agent and challenge IDs, map, seed, weather, time of day, decision clock and failures. A dash in
+**Flagged choices** means the count is unavailable. An Open Track result can report zero. To
+inspect a decision, select the driver in a result row and narrow the timeline by event type.
+**Previous attempt** and **Next attempt** step through the table's rows, **Download this attempt**
+saves the row's JSON, and **Drive it yourself** or **Watch Rules drive it** open the challenge with
+its authored setup. **Close details** or Escape returns focus to the inspected row. **Delete saved
+run** asks for a second press before it removes an evaluation. Each agent's summary includes its
+median clean-arrival time.
 
 On the **Results** page, **Coverage** isolates comparable conditions measured for every
 displayed driver, or shows which conditions are still missing a result. Copy the page URL
@@ -145,8 +172,11 @@ Pausing holds the displayed position; pressing **Play replay** at the end starts
 the oldest retained checkpoint.
 
 **Rewind** opens the timeline. **Before incident** seeks three seconds before the preceding
-retained incident. **Take over here** starts manual control from the selected state; **Try this
-driver** restarts the pilot there. **Try manoeuvre** revalidates the selected candidate against
+retained incident, as does clicking an incident's tick under the slider. **Oldest** and **Latest**
+jump to the ends of the recording, playback runs from 0.25× to 4×, and the status line gives the
+drive time and checkpoint shown. **Take over here** starts manual control from the selected state; **Try this
+driver** restarts the pilot there. **Try manoeuvre** (unavailable where the checkpoint recorded no
+eligible manoeuvre) revalidates the selected candidate against
 the restored world, applies it briefly, then lets the existing driver continue. The shared
 emergency brake remains active. Branching discards the old future and labels the result as
 a replay branch. Return to drive restores the newest checkpoint. Saved history reports retain

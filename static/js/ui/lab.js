@@ -1,6 +1,8 @@
 import { showDrive } from "./published-replay.js";
 import { describe } from "./hud.js";
-import { $, h, appUrl } from "../common.js";
+import { $, api, h, appUrl } from "../common.js";
+import { downloadJson } from "./export.js";
+import { checkResults, modelFailures } from "../lab/results.js";
 import { CHALLENGES, COMPOUND_DRIVES, challengeConfig } from "../lab/challenges.js";
 import { driveLink } from "../lab/share.js";
 import { agentDefinitions, registerAgent, agentOptionLabel } from "../brain/registry.js";
@@ -12,23 +14,33 @@ import {
   exportPracticeBackup,
   filterChallenges,
   importPracticeBackup,
+  placesText,
   practiceStatus,
+  readLibraryFilters,
   readPractice,
   readRoadTests,
   resetPractice,
   roadTestRecord,
   roadTestStatus,
+  surpriseChallenge,
+  writeLibraryFilters,
 } from "../lab/practice.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 
 const PRACTICE_LABELS = { untried: "Untried", attempted: "Attempted", completed: "Completed cleanly" };
 const ROAD_TEST_LABELS = { untried: "Untried", attempted: "Not yet passed", passed: "Passed" };
-// Challenges where committed model runs in data/results.json failed.
-const AI_FAILED_CHALLENGES = {
-  flagger: "Claude Haiku 5.5 failed this challenge on the open track",
-  "on-your-bumper": "Claude Haiku 5.5 failed this challenge on the guarded track",
-  "double-parked": "DeepSeek V4.1 Flash failed this challenge on the guarded track",
-};
+// Challenges a published model failed (data/results.json through /api/results, lab/results.js
+// modelFailures), fetched once when the library first opens; no badges until it arrives or if it fails.
+let aiFailuresRequest = null;
+const aiFailures = () =>
+  (aiFailuresRequest ||= api("/api/results")
+    .then((data) => modelFailures(checkResults(data)))
+    .catch(() => new Map()));
+let placesRequest = null;
+const catalogPlaces = () =>
+  (placesRequest ||= api("/api/maps")
+    .then((data) => placesText(data?.maps))
+    .catch(() => null));
 // Numeric positions preserve the display order when a registered feature supplies a line.
 const PERCEPTION_FIELDS = [
   [5, "emergency", "Emergency"],
@@ -158,23 +170,32 @@ export class DriveLab {
                 this.lastTick = performance.now();
               },
             },
+            h("option", { value: "0.25" }, "0.25×"),
             h("option", { value: "0.5" }, "0.5×"),
             h("option", { value: "1", selected: true }, "1×"),
             h("option", { value: "2" }, "2×"),
+            h("option", { value: "4" }, "4×"),
           )),
+          h("button", { class: "chip-button", onclick: () => this.jump(0) }, "Oldest"),
           h("button", { class: "chip-button", onclick: () => this.stepFrame(-1) }, "−0.5 s"),
           h("button", { class: "chip-button", onclick: () => this.stepFrame(1) }, "+0.5 s"),
+          h("button", { class: "chip-button", onclick: () => this.jump(Infinity) }, "Latest"),
           h("button", { class: "chip-button", onclick: () => this.previousIncident() }, "Before incident"),
           h("button", { class: "chip-button", onclick: () => this.nextIncident() }, "Next incident"),
           h("button", { class: "chip-button", onclick: () => this.branch("manual") }, "Take over here"),
           (this.branchAgent = h("select", { "aria-label": "Branch driver" })),
           h("button", { class: "chip-button", onclick: () => this.branch(this.branchAgent.value) }, "Try this driver"),
           (this.branchCandidate = h("select", { "aria-label": "Alternate manoeuvre" })),
-          h(
+          (this.tryCandidate = h(
             "button",
-            { class: "chip-button", onclick: () => this.branch(`candidate:${this.branchCandidate.value}`) },
+            {
+              class: "chip-button",
+              onclick: () => {
+                if (this.branchCandidate.value) this.branch(`candidate:${this.branchCandidate.value}`);
+              },
+            },
             "Try manoeuvre",
-          ),
+          )),
           h("button", { class: "chip-button", onclick: () => this.live() }, "Return to drive"),
         ),
       )),
@@ -316,7 +337,12 @@ export class DriveLab {
         h(
           "div",
           { class: "lab-footer" },
-          h("span", {}, "12 neighbourhoods · 11 Canadian cities · No key needed for Rules"),
+          ((line) => {
+            catalogPlaces().then((text) => {
+              if (text) line.textContent = `${text} · No key needed for Rules`;
+            });
+            return line;
+          })(h("span", {}, "Real Canadian neighbourhoods · No key needed for Rules")),
           h(
             "span",
             { class: "lab-footer-links" },
@@ -375,16 +401,7 @@ export class DriveLab {
   challenges() {
     let practice = this.practice?.available === false ? this.practice : readPractice();
     let roadTests = readRoadTests();
-    const filters = (this.challengeFilters ||= {
-      query: "",
-      city: "",
-      province: "",
-      skill: "",
-      weather: "",
-      time: "",
-      progress: "",
-      sort: "",
-    });
+    const filters = (this.challengeFilters ||= readLibraryFilters());
     const controls = {};
     const unique = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const picker = (key, label, options, ariaLabel = `Filter by ${label.toLowerCase()}`, defaultLabel = null) =>
@@ -512,10 +529,12 @@ export class DriveLab {
         return 0;
       });
     };
+    let failedByAi = new Map();
     const challengeCard = (c) => {
       const status = practiceStatus(c, practice.records);
       const best = cleanScore(c);
-      const aiFail = AI_FAILED_CHALLENGES[c.id];
+      const aiFail = failedByAi.get(c.id);
+      const attempts = status === "untried" ? 0 : practice.records[c.id]?.attempts || 0;
       const city = challengeCity(c);
       const neighbourhood = challengeNeighbourhood(c);
       const place = neighbourhood.toLowerCase() === city.toLowerCase() ? city : `${city} · ${neighbourhood}`;
@@ -538,6 +557,7 @@ export class DriveLab {
           { class: "challenge-badges" },
           h("span", { class: `practice-badge practice-${status}` }, PRACTICE_LABELS[status]),
           best == null ? null : h("span", { class: "practice-badge" }, `Best: ${best}/100`),
+          attempts ? h("span", { class: "practice-badge" }, `${attempts} attempt${attempts === 1 ? "" : "s"}`) : null,
           aiFail ? h("span", { class: "practice-badge beat-ai-badge", title: aiFail }, "Beat the AI") : null,
         ),
         h("p", {}, c.description),
@@ -556,6 +576,7 @@ export class DriveLab {
       );
     };
     const render = () => {
+      writeLibraryFilters(filters);
       renderRoadTests();
       compoundGrid.replaceChildren(...COMPOUND_DRIVES.map(challengeCard));
       const filtered = filterChallenges(CHALLENGES, filters, practice.records);
@@ -572,7 +593,28 @@ export class DriveLab {
       next.textContent = recommendation ? `Practise next: ${recommendation.title} →` : "Practise next";
       if (recommendation) next.href = challengeUrl(recommendation);
       else next.removeAttribute("href");
+      surprise.disabled = !matches.length;
     };
+    // (a random drive among the matches, untried ones first: lab/practice.js surpriseChallenge)
+    const surprise = h(
+      "button",
+      {
+        type: "button",
+        class: "chip-button",
+        onclick: () => {
+          const pick = surpriseChallenge(
+            sortMatches(filterChallenges(CHALLENGES, filters, practice.records)),
+            practice.records,
+          );
+          if (pick) location.assign(challengeUrl(pick));
+        },
+      },
+      "Surprise me",
+    );
+    aiFailures().then((failures) => {
+      failedByAi = failures;
+      if (grid.isConnected) render();
+    });
 
     // Practice backup controls live in their own `.practice-backup` container so `.challenge-library-actions` keeps "Clear filters" first.
     let resetArmed = false,
@@ -647,12 +689,7 @@ export class DriveLab {
         return;
       }
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const url = URL.createObjectURL(
-        new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json" }),
-      );
-      const a = h("a", { href: url, download: `jev-practice-backup-${stamp}.json` });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJson(`jev-practice-backup-${stamp}.json`, payload);
       backupStatus.textContent = "Practice backup exported.";
     };
 
@@ -779,6 +816,7 @@ export class DriveLab {
           count,
           h("button", { class: "chip-button", onclick: reset }, "Clear filters"),
           next,
+          surprise,
         ),
         grid,
         empty,
@@ -799,6 +837,9 @@ export class DriveLab {
         ),
       ),
     );
+    // (a remembered filter whose option no longer exists falls back to showing everything)
+    for (const [key, control] of Object.entries(controls))
+      if (control.tagName === "SELECT" && control.value !== filters[key]) filters[key] = control.value;
     render();
   }
   setAgent(name) {
@@ -891,12 +932,17 @@ export class DriveLab {
     const firstT = frames[0].t;
     const span = Math.max(0.001, frames.at(-1).t - firstT);
     const markers = this.recorder.markers || [];
+    // (a tick rewinds to three seconds before its event, as Before incident does; keyboard users
+    // reach the same moments with the incident buttons, so the ticks stay out of the tab order)
     this.incidentTicks.replaceChildren(
       ...markers.map((m) =>
-        h("span", {
+        h("button", {
+          type: "button",
+          tabindex: "-1",
           class: "replay-tick",
           style: { left: `${Math.max(0, Math.min(100, ((m.t - firstT) / span) * 100))}%` },
-          title: `${m.t.toFixed(1)} s · ${m.type.replaceAll("_", " ")}`,
+          title: `${m.t.toFixed(1)} s · ${m.type.replaceAll("_", " ")} · rewind to just before it`,
+          onclick: () => this.rewindTo(m.t),
         }),
       ),
     );
@@ -936,6 +982,13 @@ export class DriveLab {
     this.playing = !this.playing;
     this.lastTick = performance.now();
     this.play.textContent = this.playing ? "Pause replay" : "Play replay";
+  }
+  // Jump to the oldest or latest recorded checkpoint, paused.
+  jump(index) {
+    if (!this.reviewing || !this.recorder?.frames.length) return;
+    this.playing = false;
+    this.play.textContent = "Play replay";
+    this.seek(Math.max(0, Math.min(this.recorder.frames.length - 1, index)));
   }
   stepFrame(delta) {
     if (!this.reviewing || !this.recorder?.frames.length) return;
@@ -984,15 +1037,41 @@ export class DriveLab {
     this.slider.value = index;
     this.onSeek(index);
     const frame = this.recorder.frames[index];
+    const alternatives = (frame?.state.pilot?.lastDecision?.candidates || [])
+      // (only those that passed the safety checks: not the open track's flagged ones, brain/tracks.js)
+      .filter((c) => c.eligible && !c.flagged);
     this.branchCandidate.replaceChildren(
-      ...(frame?.state.pilot.lastDecision?.candidates || [])
-        // (only those that passed the safety checks: not the open track's flagged ones, brain/tracks.js)
-        .filter((c) => c.eligible && !c.flagged)
-        .map((c) => h("option", { value: c.id }, describe(c))),
+      ...(alternatives.length
+        ? alternatives.map((c) => h("option", { value: c.id }, describe(c)))
+        : [h("option", { value: "" }, "No recorded manoeuvres here")]),
     );
-    this.replayStatus.textContent = `${frame?.t.toFixed(1) || 0} s · recorded checkpoints every 0.5 s`;
+    this.branchCandidate.disabled = this.tryCandidate.disabled = !alternatives.length;
+    const elapsed = frame?.state.drive?.elapsed;
+    const position = `${index + 1} of ${this.recorder.frames.length}`;
+    this.replayStatus.textContent = Number.isFinite(elapsed)
+      ? `${elapsed.toFixed(1)} s into the drive · checkpoint ${position}, every 0.5 s`
+      : `${frame?.t.toFixed(1) || 0} s · checkpoint ${position}, every 0.5 s`;
+    this.slider.setAttribute(
+      "aria-valuetext",
+      Number.isFinite(elapsed) ? `${elapsed.toFixed(1)} seconds into the drive` : `checkpoint ${position}`,
+    );
+  }
+  // Paused, three seconds before simulation time `t` (or the oldest checkpoint).
+  rewindTo(t) {
+    if (!this.reviewing || !this.recorder?.frames.length) return;
+    const frames = this.recorder.frames;
+    const target = Math.max(frames[0].t, t - 3);
+    this.playing = false;
+    this.play.textContent = "Play replay";
+    this.seek(
+      Math.max(
+        0,
+        frames.findLastIndex((f) => f.t <= target),
+      ),
+    );
   }
   previousIncident() {
+    if (!this.recorder?.frames.length) return;
     const t = this.recorder.frames[Number(this.slider.value)]?.t ?? Infinity;
     const marker = [...this.recorder.markers].reverse().find((m) => m.t < t);
     const target = marker ? Math.max(this.recorder.frames[0].t, marker.t - 3) : this.recorder.frames[0].t;

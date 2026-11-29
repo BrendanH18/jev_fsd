@@ -69,3 +69,5 @@
 .results-toolbar input[type="search"] { min-width: min(180px, 100%); }
 .published-replay-log button { flex-wrap: wrap; overflow-wrap: anywhere; }
 .published-replay-log button:focus-visible, .published-replay-marker:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.published-replay-loop { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #afc0cc; }
+.published-replay-keys { margin-top: 4px; }

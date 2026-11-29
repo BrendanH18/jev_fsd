@@ -21,7 +21,27 @@ import { decidedByText } from "../bench/metrics.js";
 import { driveScores, rankDrivers, scoresText } from "../bench/scores.js";
 import { CUSTOM_SUITE, suiteVersion } from "../bench/suite-version.js";
 import { examine } from "./examiner.js";
-import { arenaDrives, arenaOutcome, filterArenaResults, filterTimeline, timelineTypes } from "./arena-view.js";
+import {
+  arenaCsv,
+  arenaDrives,
+  arenaOutcome,
+  durationText,
+  evaluationEta,
+  filterArenaResults,
+  filterTimeline,
+  medianPassTime,
+  neighbourAttempt,
+  readArenaPrefs,
+  readArenaView,
+  sortArenaRows,
+  subsetLabel,
+  timelineTypes,
+  writeArenaPrefs,
+  writeArenaView,
+} from "./arena-view.js";
+import { challengeConfig } from "./challenge-config.js";
+import { driveLink } from "./share.js";
+import { challengeCity, challengeNeighbourhood } from "./practice.js";
 
 // Version saved browser comparisons. The evaluator's version is also part of recording hashes.
 const HISTORY_ENGINE_VERSION = "drive-lab-4"; // Time limits now start when driving begins.
@@ -33,7 +53,11 @@ let running = false,
   current = null,
   saved = [],
   history = null,
-  detailsTrigger = null;
+  detailsTrigger = null,
+  deleteArmed = null;
+const PAGE_TITLE = document.title;
+// (the module's `history` is the saved-evaluation store: lab/history.js)
+const pageHistory = globalThis.history;
 const agentLabel = (id) => agentDefinitions().find((a) => a.id === id)?.label || id;
 const challengeLabel = (id) =>
   CHALLENGES.find((c) => c.id === id)?.title || ROAD_TESTS.find((t) => t.id === id)?.title || id;
@@ -85,22 +109,45 @@ function filteredResults(shown) {
     },
     { agent: agentLabel, challenge: challengeLabel },
   );
-  if (tableSort === null) return list;
-  const [, value] = COLUMNS[tableSort];
-  return list
-    .map((r) => [r, value(r)])
-    .sort(([, a], [, b]) => {
-      if (a == null || b == null) return Number(a == null) - Number(b == null);
-      return sortDirection * (typeof a === "number" ? a - b : a.localeCompare(b));
-    })
-    .map(([r]) => r);
+  return tableSort === null ? list : sortArenaRows(list, COLUMNS[tableSort][1], sortDirection);
+}
+
+// Keep the table's filters and sort in the address (lab/arena-view.js) without adding history entries.
+function saveView() {
+  const url = new URL(location.href);
+  writeArenaView(url.searchParams, {
+    query: $("#arena-search").value,
+    agent: $("#arena-filter-agent").value,
+    verdict: $("#arena-filter-outcome").value,
+    track: $("#arena-filter-track").value,
+    sort: tableSort,
+    direction: sortDirection,
+  });
+  if (url.href !== location.href) pageHistory.replaceState(pageHistory.state, "", url);
+}
+let pendingAgentFilter = "";
+function restoreView() {
+  const view = readArenaView(new URL(location.href).searchParams, COLUMNS.length);
+  $("#arena-search").value = view.query;
+  $("#arena-filter-outcome").value = view.verdict;
+  $("#arena-filter-track").value = view.track;
+  pendingAgentFilter = view.agent;
+  tableSort = view.sort;
+  sortDirection = view.direction;
 }
 
 function exportName(run, suffix) {
   return `jev-agent-evaluation-${run.created_at.replace(/[^0-9]+/g, "-").replace(/-$/, "")}.${suffix}`;
 }
+let preferredAgents = [];
 function agents() {
-  const selection = new Set([...$("#agents").querySelectorAll("input:checked")].map((i) => i.value));
+  let selection = new Set([...$("#agents").querySelectorAll("input:checked")].map((i) => i.value));
+  // (the agents chosen for the last evaluation on this browser, where they are still available)
+  if (!selection.size && preferredAgents.length) {
+    const usable = preferredAgents.filter((id) => agentDefinitions().some((a) => a.id === id && a.available !== false));
+    if (usable.length) selection = new Set(usable);
+    preferredAgents = [];
+  }
   $("#agents").replaceChildren(
     ...agentDefinitions().map((a) =>
       h(
@@ -169,7 +216,11 @@ function render() {
     h("option", { value: "" }, "All agents"),
     ...[...new Set(shown.map((r) => r.brain))].map((id) => h("option", { value: id }, agentLabel(id))),
   );
-  if ([...agentFilter.options].some((option) => option.value === agentValue)) agentFilter.value = agentValue;
+  const wanted = pendingAgentFilter || agentValue;
+  if ([...agentFilter.options].some((option) => option.value === wanted)) {
+    agentFilter.value = wanted;
+    pendingAgentFilter = "";
+  }
   const focus = document.activeElement?.dataset.arenaSort;
   $("#arena-columns").replaceChildren(
     h(
@@ -189,6 +240,7 @@ function render() {
                 sortDirection = tableSort === index ? -sortDirection : 1;
                 tableSort = index;
                 render();
+                saveView();
               },
             },
             label,
@@ -330,6 +382,9 @@ function render() {
         { class: "agent-summary" },
         h("h3", {}, agentLabel(id)),
         h("p", {}, `${percent(summary.pass_rate)} passes · ${summary.count} attempts · ${summary.incidents} incidents`),
+        ((median) => (median == null ? null : h("p", {}, `Median clean arrival ${median.toFixed(1)} s`)))(
+          medianPassTime(rows),
+        ),
         h(
           "p",
           {},
@@ -405,6 +460,57 @@ function decisionDetails(decision, age) {
       : null,
   );
 }
+const authoredDrive = (id) => CHALLENGES.find((c) => c.id === id) || ROAD_TESTS.find((t) => t.id === id) || null;
+function detailsNavigation(result) {
+  const rows = filteredResults(visibleRun()?.results || []);
+  const step = (direction) => {
+    const next = neighbourAttempt(rows, result, direction);
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "toggle",
+        disabled: !next,
+        onclick: () => next && details(next, detailsTrigger),
+      },
+      direction < 0 ? "← Previous attempt" : "Next attempt →",
+    );
+  };
+  const index = rows.indexOf(result);
+  return h(
+    "div",
+    { class: "details-actions" },
+    step(-1),
+    step(1),
+    index >= 0 ? h("span", { class: "details-position" }, `${index + 1} of ${rows.length} in the table`) : null,
+  );
+}
+function detailsLinks(result) {
+  const drive = authoredDrive(result.challenge);
+  return h(
+    "p",
+    { class: "details-links" },
+    h(
+      "button",
+      {
+        type: "button",
+        class: "toggle",
+        onclick: () =>
+          downloadJson(`jev-attempt-${result.brain.replace(/[^\w-]+/g, "-")}-${result.challenge}.json`, result),
+      },
+      "Download this attempt",
+    ),
+    drive
+      ? [
+          " ",
+          h("a", { href: driveLink({ ...challengeConfig(drive), drive: "manual" }) }, "Drive it yourself"),
+          " · ",
+          h("a", { href: driveLink({ ...challengeConfig(drive), drive: "rules" }) }, "Watch Rules drive it"),
+          result.version !== (drive.version || 1) ? " (current version)" : "",
+        ]
+      : null,
+  );
+}
 function details(result, trigger) {
   detailsTrigger = trigger;
   const trace = result.decisions_trace || [];
@@ -439,6 +545,7 @@ function details(result, trigger) {
   $("#details-heading").textContent = `${agentLabel(result.brain)} · ${challengeLabel(result.challenge)}`;
   $("#details-content").replaceChildren(
     ...[
+      detailsNavigation(result),
       h(
         "p",
         {},
@@ -465,6 +572,7 @@ function details(result, trigger) {
         {},
         "Each event links to the most recent recorded decision, not proof that the decision caused it. Emergency braking and unseen hazards can intervene.",
       ),
+      detailsLinks(result),
       !result.decisions_trace ? h("p", {}, "This older export has scoring incidents but no decision context.") : null,
       result.trace_truncated
         ? h("p", {}, "Recording reached its size limit; some later events or decisions are unavailable.")
@@ -485,7 +593,13 @@ function details(result, trigger) {
   $("#details-heading").focus();
   $("#arena-details").scrollIntoView({ behavior: "instant", block: "start" });
 }
+function closeDetails() {
+  $("#arena-details").hidden = true;
+  (detailsTrigger?.isConnected ? detailsTrigger : $("#arena-search")).focus();
+  detailsTrigger = null;
+}
 function busy(value) {
+  if (value) disarmDelete();
   $("#arena-run").disabled = editingHistory;
   $("#arena-export").disabled = value || !visibleRun()?.results.length;
   $("#arena-delete").disabled = value || $("#arena-history").value === "current";
@@ -500,6 +614,8 @@ function busy(value) {
     "arena-road-tests",
     "arena-subset",
     "arena-custom",
+    "arena-custom-all",
+    "arena-custom-none",
   ])
     if ($(`#${id}`)) $(`#${id}`).disabled = value;
   $("#agents")
@@ -508,6 +624,22 @@ function busy(value) {
       i.disabled = value || agentDefinitions().find((a) => a.id === i.value)?.available === false;
     });
   if (!value) baselineAgents();
+}
+function savePrefs(selected) {
+  writeArenaPrefs({
+    agents: selected,
+    mode: $("#arena-mode").value,
+    track: $("#arena-track").value,
+    roadTests: $("#arena-road-tests").checked,
+  });
+}
+function restorePrefs() {
+  const prefs = readArenaPrefs();
+  if (!prefs) return null;
+  $("#arena-mode").value = prefs.mode;
+  $("#arena-track").value = prefs.track;
+  $("#arena-road-tests").checked = prefs.roadTests;
+  return prefs;
 }
 async function persist(run) {
   try {
@@ -543,6 +675,7 @@ async function run() {
     $("#arena-status").textContent = "Choose at least one drive.";
     return;
   }
+  savePrefs(selected);
   running = true;
   stop = false;
   results = [];
@@ -566,15 +699,27 @@ async function run() {
   const mode = $("#arena-mode").value,
     track = $("#arena-track")?.value === "open" ? "open" : "guarded";
   const packs = new Map();
+  const total = pool.length * selected.length,
+    startedAt = performance.now();
   try {
     for (const challenge of pool) {
       if (stop) break;
-      if (!packs.has(challenge.map)) packs.set(challenge.map, await api(`/api/map?map=${challenge.map}`));
+      if (!packs.has(challenge.map)) {
+        try {
+          packs.set(challenge.map, await api(`/api/map?map=${encodeURIComponent(challenge.map)}`));
+        } catch (error) {
+          throw new Error(`could not load the ${challenge.map} map for ${challenge.title} (${error.message})`, {
+            cause: error,
+          });
+        }
+      }
       const map = new MapData(packs.get(challenge.map));
       for (const brain of selected) {
         if (stop) break;
+        const eta = evaluationEta(results.length, total, performance.now() - startedAt);
         $("#arena-status").textContent =
-          `${challenge.title} · ${agentLabel(brain)} · ${results.length + 1}/${pool.length * selected.length}`;
+          `${challenge.title} · ${agentLabel(brain)} · ${results.length + 1}/${total}${eta ? ` · ${durationText(eta.elapsed_s)} elapsed, about ${durationText(eta.remaining_s)} left` : ""}`;
+        document.title = `${results.length}/${total} · ${PAGE_TITLE}`;
         const result = await evaluateChallenge(map, challenge, { brain, mode, track, shouldStop: () => stop });
         results.push({ ...result, engine_version: HISTORY_ENGINE_VERSION, suite_version: current.suite_version });
         progress.value = results.length;
@@ -598,6 +743,8 @@ async function run() {
     running = false;
     busy(false);
     $("#arena-run").textContent = "Run evaluation";
+    progress.hidden = true;
+    document.title = PAGE_TITLE;
     render();
   }
 }
@@ -614,7 +761,10 @@ async function importRun(file) {
     $("#arena-history").value = "current";
     $("#arena-details").hidden = true;
     await persist(imported);
-    $("#arena-status").textContent = `Imported ${results.length} attempts. No agents were executed.`;
+    const agentsIn = [...new Set(results.map((r) => r.brain))].map(agentLabel);
+    const made = Date.parse(imported.created_at);
+    $("#arena-status").textContent =
+      `Imported ${results.length} attempts${agentsIn.length ? ` by ${agentsIn.join(", ")}` : ""}${Number.isFinite(made) ? `, evaluated ${new Date(made).toLocaleString()}` : ""}. No agents were executed.`;
   } catch (error) {
     $("#history-status").textContent = `Import failed: ${error.message}`;
   } finally {
@@ -624,42 +774,80 @@ async function importRun(file) {
     render();
   }
 }
+function disarmDelete() {
+  if (!deleteArmed) return;
+  clearTimeout(deleteArmed.timer);
+  deleteArmed = null;
+  $("#arena-delete").textContent = "Delete saved run";
+  $("#arena-delete").classList.remove("confirming");
+}
 async function boot() {
+  preferredAgents = restorePrefs()?.agents ?? [];
+  restoreView();
   history = await openEvaluationHistory();
   saved = await history.list();
   historyControls();
   $("#arena-run").addEventListener("click", run);
   const subset = $("#arena-subset");
+  const place = (c) => {
+    const city = challengeCity(c),
+      area = challengeNeighbourhood(c);
+    return area && area.toLowerCase() !== city.toLowerCase() ? `${city} · ${area}` : city;
+  };
   for (const map of new Set(CHALLENGES.map((challenge) => challenge.map)))
-    subset.append(h("option", { value: map }, map.replaceAll("-", " ")));
+    subset.append(h("option", { value: map }, `${subsetLabel(map, CHALLENGES, place)} challenges`));
   $("#arena-custom").replaceChildren(
     ...[...CHALLENGES, ...ROAD_TESTS].map((challenge) => h("option", { value: challenge.id }, challenge.title)),
   );
+  const customCount = () => {
+    const chosen = $("#arena-custom").selectedOptions.length;
+    $("#arena-custom-count").textContent = `${chosen} of ${$("#arena-custom").options.length} drives selected`;
+  };
+  const selectAll = (value) => {
+    for (const option of $("#arena-custom").options) option.selected = value;
+    customCount();
+  };
+  $("#arena-custom-all").addEventListener("click", () => selectAll(true));
+  $("#arena-custom-none").addEventListener("click", () => selectAll(false));
+  $("#arena-custom").addEventListener("change", customCount);
+  customCount();
   subset.addEventListener("change", () => {
     $("#arena-custom-wrap").hidden = subset.value !== "custom";
   });
   for (const filter of ARENA_FILTERS)
-    $(filter).addEventListener(filter === "#arena-search" ? "input" : "change", render);
+    $(filter).addEventListener(filter === "#arena-search" ? "input" : "change", () => {
+      pendingAgentFilter = "";
+      render();
+      saveView();
+    });
   $("#arena-clear-filters").addEventListener("click", () => {
     for (const filter of ARENA_FILTERS) $(filter).value = "";
+    pendingAgentFilter = "";
     render();
+    saveView();
     $("#arena-search").focus();
   });
-  $("#arena-close-details").addEventListener("click", () => {
-    $("#arena-details").hidden = true;
-    (detailsTrigger?.isConnected ? detailsTrigger : $("#arena-search")).focus();
-    detailsTrigger = null;
+  $("#arena-close-details").addEventListener("click", closeDetails);
+  $("#arena-details").addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      closeDetails();
+    }
+  });
+  // (leaving mid-run loses the attempts not yet saved)
+  window.addEventListener("beforeunload", (event) => {
+    if (!running && !editingHistory) return;
+    event.preventDefault();
+    event.returnValue = "";
   });
   $("#arena-csv").addEventListener("click", () => {
     const run = visibleRun();
-    downloadCsv(
-      exportName(run, "csv"),
-      COLUMNS.map(([label]) => label),
-      filteredResults(run.results).map((r) => COLUMNS.map(([, value]) => value(r))),
-    );
+    const csv = arenaCsv(filteredResults(run.results), COLUMNS);
+    downloadCsv(exportName(run, "csv"), csv.headers, csv.rows);
   });
   $("#arena-history").addEventListener("change", () => {
     $("#arena-details").hidden = true;
+    disarmDelete();
     render();
   });
   $("#arena-baseline").addEventListener("change", () => {
@@ -671,6 +859,18 @@ async function boot() {
   $("#arena-delete").addEventListener("click", async () => {
     const doomed = saved[Number($("#arena-history").value)];
     if (!doomed || running || editingHistory) return;
+    // (a second press within a few seconds confirms: deletion cannot be undone)
+    if (deleteArmed?.run !== doomed) {
+      disarmDelete();
+      const timer = setTimeout(disarmDelete, 5000);
+      deleteArmed = { run: doomed, timer };
+      $("#arena-delete").textContent = "Confirm delete?";
+      $("#arena-delete").classList.add("confirming");
+      $("#history-status").textContent =
+        `Press Confirm delete to remove the evaluation from ${new Date(doomed.created_at).toLocaleString()} from this browser.`;
+      return;
+    }
+    disarmDelete();
     const baseline = baselineRun();
     editingHistory = true;
     busy(true);
@@ -724,7 +924,7 @@ async function boot() {
             "p",
             {},
             h("a", { href: appUrl("", { challenge: r.config.challenge, drive: "manual" }) }, r.title),
-            ` · ${r.driver} · ${r.status} · ${r.qualified ? `${r.score}/100` : "practice"}${r.branched ? " · replay branch" : ""}${r.modified ? " · modified challenge" : ""}`,
+            ` · ${r.driver} · ${r.status} · ${r.qualified ? `${r.score}/100` : "practice"}${Number.isFinite(r.elapsed_s) ? ` · ${r.elapsed_s.toFixed(1)} s` : ""}${Number.isFinite(Date.parse(r.started_at)) ? ` · ${new Date(r.started_at).toLocaleString()}` : ""}${r.branched ? " · replay branch" : ""}${r.modified ? " · modified challenge" : ""}`,
           ),
         )
       : [h("p", {}, "Complete a challenge in the simulator to see your drive here.")]),
