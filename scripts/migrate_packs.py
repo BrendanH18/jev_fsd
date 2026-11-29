@@ -73,6 +73,8 @@ def migrate(pack: dict) -> dict:
     moved = {"signal": 0, "stop": 0}
 
     def move(edge_id: str, s_line: float, clearance: float, kind: str) -> float:
+        if edge_id not in edges:
+            raise ValueError("%s line refers to unknown edge %r" % (kind, str(edge_id)[:60]))
         e = edges[edge_id]
         if abs(s_line - line_s(e["length"], before[edge_id], clearance)) > MATCH_M:
             return s_line  # placed at the stop sign's own node, not by the crossing road

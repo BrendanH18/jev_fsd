@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import PRESET_BBOXES
+from .osm.cache import _finite_float, _unique_object
 from .osm.pack import PACK_VERSION, pack_path
 
 _META_CACHE: dict = {}  # str(path) -> (file stamp, metadata or None)
@@ -176,7 +177,15 @@ def _pack_metadata(path: Path) -> Optional[dict]:
             data = handle.read(MAX_PREVIEW_PACK_BYTES + 1)
         if len(data) > MAX_PREVIEW_PACK_BYTES:
             raise ValueError("pack exceeds the preview size limit")
-        meta = _preview_metadata(json.loads(data.decode("utf-8")))
+        # (the strict decoder the map itself uses: no repeated keys, no NaN or Infinity)
+        meta = _preview_metadata(
+            json.loads(
+                data.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_float=_finite_float,
+                parse_constant=_finite_float,
+            )
+        )
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         meta = None
     with _META_LOCK:

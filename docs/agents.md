@@ -299,6 +299,10 @@ Keys never go in that file. `api_key_env` names a variable in `.env` (or the env
 the server refuses an entry that contains an `api_key` field. An endpoint with a key must use
 `https://` unless it is on this machine or your local network. Restart the server after editing
 either file by hand (the dialog reloads by itself); the startup banner lists each endpoint and any configuration problems.
+An entry that loads can still carry a note there: a field the server does not read (a typo such as
+`max_token`; fields starting with `_` are comments) or a `timeout_s` outside 1-60 s, which is
+clamped. A field written twice in one object makes the whole file unreadable rather than letting the
+last copy win.
 
 **OpenAI**
 
@@ -480,7 +484,9 @@ node --experimental-default-type=module scripts/bench_node.mjs --port 8322 --rep
 On `/bench`, `await window.__bench.run({ brain: "llm:luna", record: true })` saves the
 recording under `data/recordings/` next to the run (`POST /api/recordings/save`, with the
 session token, as runs are saved), and `await window.__bench.run({ replay: "<name>" })` replays
-one listed by `GET /api/recordings`. Arena evaluations take the same tape:
+one listed by `GET /api/recordings` (`?name=` for one; a name that matches no recording, like a
+run name `GET /api/bench/runs?name=` does not find, answers HTTP 404, and a file that cannot be read
+answers 400). Arena evaluations take the same tape:
 `evaluateChallenge(map, challenge, { brain, tape })` (`lab/evaluation.js`). Recording and replay
 run only on the lockstep clock: in realtime a late answer lands at a different moment each run.
 

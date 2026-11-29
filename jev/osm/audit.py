@@ -12,11 +12,15 @@ from .cache import decode_json
 from .fetch import cache_key
 from .pack import PACK_VERSION, pack_path
 from .parks import is_water
+from .. import geometry as g
 
 
 LAYER_VERSIONS = {name: ("2", "1") if name == "crossings" else ("1",) for name in LAYER_SCHEMAS}
 OPTIONAL_LAYERS = {"rail"}
 EDGE_LENGTH_TOLERANCE = 0.051  # layer stations use decimetres and pack lengths use centimetres
+# A stored length and the length of the stored (centimetre-rounded) points may differ by rounding:
+# at most about 1.5 cm per segment, plus the length's own rounding.
+POLYLINE_TOLERANCE_PER_POINT = 0.015
 
 
 def valid_bbox(value):
@@ -166,6 +170,15 @@ def check_pack(artifact, pack, bbox, refs):
                     checks.station(refs, approach, f"{path}.approaches[{j}]", "s_line")
                 for j, vertex in enumerate(item["vertices"]):
                     checks.reference(refs.nodes, vertex, f"{path}.vertices[{j}]", "signal vertex")
+                members = set(item["vertices"])
+                for j, approach in enumerate(item["approaches"]):
+                    edge = refs.edges.get(approach["edge"])
+                    if edge is not None:
+                        checks.require(
+                            edge["to"] in members,
+                            f"{path}.approaches[{j}].edge",
+                            "approach edge does not end at one of the signal's vertices",
+                        )
             else:
                 edge = checks.station(refs, item, path, "s_line")
                 if edge is not None:
@@ -177,8 +190,18 @@ def check_pack(artifact, pack, bbox, refs):
     for key in ("nodes", "edges", "intersections", "stops", "yields", "roundabouts"):
         checks.unique((record["id"] for record in pack.get(key, [])), f"$.{key}")
     lane_counts = Counter(lane["edge"] for lane in pack["lanes"])
+    outside = _outside_main_network(pack["edges"])
     for i, edge in enumerate(pack["edges"]):
         path = f"$.edges[{i}]"
+        drawn = g.polyline_length(edge["pts"])
+        checks.require(
+            abs(drawn - edge["length"]) <= EDGE_LENGTH_TOLERANCE + POLYLINE_TOLERANCE_PER_POINT * len(edge["pts"]),
+            f"{path}.length",
+            f"length disagrees with the edge's points ({drawn:.2f} m)",
+        )
+        # The importer keeps only the largest strongly connected street network (graph.py), so a
+        # car can always drive on from, and back to, any edge.
+        checks.require(edge["id"] not in outside, path, "edge is outside the strongly connected street network")
         for key in ("from", "to"):
             checks.reference(refs.nodes, edge[key], f"{path}.{key}", "node")
         checks.require(edge["asphalt"][0] < edge["asphalt"][1], f"{path}.asphalt", "asphalt offsets must be ordered")
@@ -217,9 +240,58 @@ def check_pack(artifact, pack, bbox, refs):
             "expected island, lane and outer radii in increasing order",
         )
         for j, edge_id in enumerate(ring["edges"]):
-            checks.reference(refs.edges, edge_id, f"{path}.edges[{j}]", "roundabout edge")
+            edge = checks.reference(refs.edges, edge_id, f"{path}.edges[{j}]", "roundabout edge")
+            if edge is not None:
+                checks.require(
+                    edge.get("ring") == ring["id"],
+                    f"{path}.edges[{j}]",
+                    "roundabout edge does not name this roundabout as its ring",
+                )
         for j, vertex in enumerate(ring["vertices"]):
             checks.reference(refs.nodes, vertex, f"{path}.vertices[{j}]", "roundabout vertex")
+
+
+def _outside_main_network(edges):
+    """IDs of the edges outside the largest strongly connected component of the directed street
+    graph (Kosaraju's algorithm, iterative so a long street cannot exhaust the stack)."""
+    succ, pred = {}, {}
+    for edge in edges:
+        succ.setdefault(edge["from"], []).append(edge["to"])
+        pred.setdefault(edge["to"], []).append(edge["from"])
+        succ.setdefault(edge["to"], [])
+        pred.setdefault(edge["from"], [])
+    order, seen = [], set()
+    for root in succ:
+        if root in seen:
+            continue
+        seen.add(root)
+        stack = [(root, iter(succ[root]))]
+        while stack:
+            node, children = stack[-1]
+            child = next(children, None)
+            if child is None:
+                stack.pop()
+                order.append(node)
+            elif child not in seen:
+                seen.add(child)
+                stack.append((child, iter(succ[child])))
+    component, largest = {}, None
+    for root in reversed(order):
+        if root in component:
+            continue
+        members = [root]
+        component[root] = root
+        stack = [root]
+        while stack:
+            for parent in pred[stack.pop()]:
+                if parent not in component:
+                    component[parent] = root
+                    members.append(parent)
+                    stack.append(parent)
+        if largest is None or len(members) > len(largest):
+            largest = members
+    keep = set(largest or ())
+    return {edge["id"] for edge in edges if edge["from"] not in keep or edge["to"] not in keep}
 
 
 def check_layer(artifact, layer, refs):
