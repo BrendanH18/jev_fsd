@@ -14,6 +14,13 @@ Name the map, driver, seed, and route or challenge ID. For a free drive, include
 
 Describe the manoeuvre or verdict, where it happened, and what you expected. Include the time within the drive if you know it.
 
+**Reproduce**
+
+A challenge or road test replays the same drive under Node, with no browser:
+`node --experimental-default-type=module scripts/arena_node.mjs --only CHALLENGE_ID --brain rules`
+(start the server first with `uv run server.py`). For a benchmark route, give the map, seed and
+route ID, and the `bench_node.mjs` command you ran. Say whether it happens every time.
+
 **Saved run**
 
 Attach the benchmark JSON or arena export if available. Remove API keys or any other private information before attaching files.

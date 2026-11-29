@@ -454,3 +454,25 @@ def emit_findings(findings: list[Finding], output_format: str) -> int:
     else:
         print("All repository-relative documentation links resolve.")
     return int(bool(findings))
+
+
+def main(argv=None) -> int:
+    """Check documentation links on their own: `python3 scripts/demo_doc_links.py [PATH...]`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Check repository-relative links and anchors in Markdown, offline "
+        "(the same check as `scripts/build_demo.py --check-docs`).",
+    )
+    parser.add_argument("paths", nargs="*", type=Path, help="Markdown files or directories (default: every document)")
+    parser.add_argument("--format", choices=("text", "json", "github"), default="text", help="output format")
+    args = parser.parse_args(argv)
+    try:
+        findings = check_paths(ROOT, args.paths)
+    except ValueError as error:
+        parser.exit(2, f"{parser.prog}: {error}\n")
+    return emit_findings(findings, args.format)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

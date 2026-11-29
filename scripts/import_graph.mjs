@@ -323,9 +323,20 @@ export function parseModule(source) {
   const declRe = /(^|[^\w$.])export\s+(?:const|let|var)\s/g;
   while ((m = declRe.exec(code))) for (const name of declaredNames(code, m.index + m[0].length)) exports.add(name);
   if (/(^|[^\w$.])export\s+default\b/.test(code)) exports.add("default");
+  // new URL("../data/x.json", import.meta.url): a file the module reads or starts by URL
+  const urls = [];
+  const urlRe = /\bnew\s+URL\(\s*(["'`])/g;
+  while ((m = urlRe.exec(code))) {
+    const at = m.index + m[0].length - 1;
+    const spec = quoted(at);
+    if (spec === undefined) continue;
+    const close = code.indexOf(")", at + spec.length + 1);
+    if (close > 0 && /^\s*,\s*import\.meta\.url\s*$/.test(code.slice(at + spec.length + 2, close)))
+      urls.push({ specifier: spec, line: lineAt(code, at) });
+  }
   const localRe = /(^|[^\w$.])export\s*\{([^}]*)\}(?!\s*from\s*["'])/g;
   while ((m = localRe.exec(code))) for (const s of specifierList(m[2])) exports.add(s.local);
-  return { imports, exports, stars };
+  return { imports, exports, stars, urls };
 }
 
 function walk(dir, out) {
@@ -529,6 +540,23 @@ export function check(graph, { headless = HEADLESS_ROOTS, browserOnly = BROWSER_
     }
   }
   for (const finding of layerBreaks(graph, headless, browserOnly)) findings.push(finding);
+  // Files a script names by URL relative to itself (map packs, fixtures, workers) must exist. A
+  // browser module's URL is a served path, which the demo build can create (demo-data/), so only
+  // scripts/ is held to this.
+  for (const mod of graph.modules.values()) {
+    if (!mod.id.startsWith("scripts/")) continue;
+    for (const u of mod.urls ?? []) {
+      if (!/^\.{1,2}(?:\/|$)/.test(u.specifier)) continue;
+      const target = path.resolve(graph.root, path.dirname(mod.id), u.specifier);
+      if (!existsSync(target))
+        findings.push({
+          file: mod.id,
+          line: u.line,
+          rule: "missing-url",
+          message: `new URL("${u.specifier}", import.meta.url) names ${rel(graph.root, target)}, which does not exist`,
+        });
+    }
+  }
   // The server and the demo serve static/ alone, so a browser module cannot load scripts/ or data/.
   for (const mod of graph.modules.values()) {
     if (!mod.id.startsWith("static/")) continue;

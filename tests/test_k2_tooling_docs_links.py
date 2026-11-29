@@ -1,7 +1,9 @@
 """The doc link checker treats a link to a gitignored, uncommitted file as broken: the file exists
 on the computer that wrote the link but in no clone and not in CI."""
 
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +44,24 @@ class IgnoredTargetTests(unittest.TestCase):
             self.build(root)
             self.assertEqual(docs.check(root), [])
             self.assertEqual(docs.ignored_paths(root, ["data/runs/local.json"]), set())
+
+
+class StandaloneCliTests(unittest.TestCase):
+    def test_runs_on_its_own_like_check_docs(self):
+        script = docs.ROOT / "scripts/demo_doc_links.py"
+        ok = subprocess.run(
+            [sys.executable, str(script), "--format", "json", "docs/browser-demo.md"],
+            cwd=docs.ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(json.loads(ok.stdout), [])
+        bad = subprocess.run(
+            [sys.executable, str(script), "pyproject.toml"], cwd=docs.ROOT, capture_output=True, text=True
+        )
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("expected a Markdown file or directory", bad.stderr)
 
 
 if __name__ == "__main__":

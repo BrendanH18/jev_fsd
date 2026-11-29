@@ -421,6 +421,95 @@ await test("doc-url-flags: a URL parameter no browser code reads", async () => {
   });
 });
 
+await test("doc-options: a documented command that runs a script that is not there", async () => {
+  await fires(
+    "doc-options",
+    { "docs/x.md": "```sh\nnode scripts/renamed_tool.mjs --x\n```\n" },
+    /runs scripts\/renamed_tool.mjs, which does not exist/,
+  );
+});
+
+await test("executable-scripts: a shell script without its #! line or its executable bit", async () => {
+  const root = tree({ "scripts/a.sh": "#!/usr/bin/env bash\necho a\n", "scripts/b.sh": "echo b\n" });
+  try {
+    execFileSync("git", ["update-index", "--chmod=+x", "scripts/a.sh"], { cwd: root });
+    const found = (await RULES["executable-scripts"].fn(repo(root))).map((f) => `${f.file}: ${f.message}`);
+    assert.deepEqual(found, [
+      "scripts/b.sh: starts without a #! line",
+      "scripts/b.sh: is not executable (git mode 100644); git update-index --chmod=+x scripts/b.sh",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await test("browser-groups: a --group the browser check does not have", async () => {
+  const script = {
+    "scripts/test_browser_pages.py":
+      'GROUPS = ["pages", "practice"]\nparser.add_argument("--group", choices=(*GROUPS, "ui"), help="x")\n',
+  };
+  await fires(
+    "browser-groups",
+    { ...script, ".github/workflows/demo.yml": "script: scripts/test_browser_pages.py --group parking\n" },
+    /--group parking is not a group/,
+  );
+  await quiet("browser-groups", {
+    ...script,
+    ".github/workflows/demo.yml": "script: scripts/test_browser_pages.py --group pages\n",
+    "docs/x.md": "`scripts/test_browser_pages.py --group ui`\n",
+  });
+});
+
+await test("line-endings, large-files, no-secrets and gitignore-secrets", async () => {
+  await fires("line-endings", { "docs/x.md": "one\r\ntwo\r\n" }, /docs\/x.md:1: has CRLF/);
+  await quiet("line-endings", { "docs/x.md": "one\ntwo\n", "data/maps/x.json": "{}\r\n" });
+  await fires("large-files", { "scripts/blob.json": "x".repeat(5 * 1024 * 1024 + 1) }, /is 5.0 MiB/);
+  await quiet("large-files", { "data/maps/big.json": "x".repeat(5 * 1024 * 1024 + 1) });
+  // (the key shapes are put together here, so this file holds none for the rule to find)
+  const key = ["sk", "ant", "api03", "x".repeat(24)].join("-");
+  await fires("no-secrets", { "docs/x.md": `export ANTHROPIC_API_KEY=${key}\n` }, /looks like an Anthropic API key/);
+  await fires("no-secrets", { ".env": "TYPESAFE_API_KEY=x\n" }, /an environment file is committed/);
+  await quiet("no-secrets", {
+    ".env.example": "TYPESAFE_API_KEY=\n",
+    "docs/x.md": "Set `ANTHROPIC_API_KEY` in .env.\n",
+  });
+  await fires("gitignore-secrets", { ".gitignore": "*.pem\n" }, /\.env would be committable/);
+  await fires("gitignore-secrets", { ".gitignore": ".env\n.env.*\n*.pem\n*.key\n" }, /\.env\.example is ignored/);
+  await quiet("gitignore-secrets", { ".gitignore": ".env\n.env.*\n!.env.example\n*.pem\n*.key\n" });
+});
+
+await test("doc-titles: a page without its # title, or with two", async () => {
+  await fires("doc-titles", { "docs/x.md": "Some text\n# Late title\n" }, /does not open with/);
+  await quiet("doc-titles", {
+    "README.md": '<div align="center">\n\n# Project\n\n</div>\n',
+    "CLAUDE.md": "@AGENTS.md\n",
+  });
+  await fires("doc-titles", { "docs/x.md": "# One\n\n# Two\n" }, /has 2 level-1 headings/);
+  await quiet("doc-titles", { "docs/x.md": "<!-- note -->\n# Title\n\n```\n# not a heading\n```\n## Part\n" });
+});
+
+await test("challenge-count: a count of challenges, or of challenges and road tests, the registry does not have", async () => {
+  const registry = {
+    "static/js/lab/challenges.js": "export const CHALLENGES = Array.from({ length: 12 }, (_, i) => i);\n",
+    "static/js/lab/road-tests.js": "export const ROAD_TESTS = [1];\n",
+  };
+  await fires(
+    "challenge-count",
+    { ...registry, "docs/x.md": "Sixty challenges are in the lab.\n" },
+    /the registry has 12 challenges/,
+  );
+  await fires(
+    "challenge-count",
+    { ...registry, "docs/x.md": "the 12 challenges and road tests\n" },
+    /12 challenges and 1 road tests/,
+  );
+  await quiet("challenge-count", {
+    ...registry,
+    "docs/x.md":
+      "All 12 challenges, the 13 challenges and road tests, the 12 challenges and both road tests; Rules passed 11 challenges.\n",
+  });
+});
+
 await test("helpers: the feature table reader, Markdown fences and docs' abbreviated paths", () => {
   const rows = featureTable(
     "| Feature | Option | Flag | Module | Shared test | Benchmark metric | Seen |\n|---|---|---|---|---|---|---|\n| [Geese](x.md) | geese | geese | geese.js | geeseConflict | wildlife_conflicts | geeseSeen |\n",
@@ -443,6 +532,11 @@ await test("the CLI: --list, --rule selection, unknown rules, --github annotatio
   const list = cli("--list");
   assert.equal(list.status, 0);
   for (const name of Object.keys(RULES)) assert.ok(list.stdout.includes(name), `--list names ${name}`);
+  const pattern = cli("--rule", "doc-*,feature-table", "--json", "-");
+  assert.equal(pattern.status, 0, pattern.stderr);
+  const ran = Number(/(\d+) rules, no findings/.exec(pattern.stderr)?.[1]);
+  assert.equal(ran, Object.keys(RULES).filter((n) => n.startsWith("doc-")).length + 1, pattern.stderr);
+  assert.ok(!pattern.stderr.includes("MODULE_TYPELESS_PACKAGE_JSON"), "the registry import's type warning stays out");
   const unknown = cli("--rule", "nope");
   assert.equal(unknown.status, 2);
   assert.ok(unknown.stderr.includes("Unknown rule nope"));

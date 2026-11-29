@@ -38,6 +38,19 @@ class HelpTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
                 self.assertIn("usage:", proc.stdout.lower())
 
+    def test_every_python_cli_refuses_an_unknown_option(self):
+        for path in python_clis():
+            with self.subTest(script=path.name):
+                proc = subprocess.run(
+                    [sys.executable, str(path), "--no-such-option-k2"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(proc.returncode, 2, (proc.stdout + proc.stderr)[-500:])
+                self.assertIn("usage:", proc.stderr.lower())
+
     def test_render_tools_load_playwright_only_when_they_shoot(self):
         for name in ("render_looks.py", "render_profile.py"):
             source = (SCRIPTS / name).read_text(encoding="utf-8")

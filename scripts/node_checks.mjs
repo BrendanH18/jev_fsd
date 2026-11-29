@@ -1,6 +1,6 @@
 // Run Node checks locally, in Boat and in the CI shards.
 import { spawn } from "node:child_process";
-import { appendFileSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +21,10 @@ const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
   --show-output    include output from passing checks
   --fail-fast      stop starting files after the first failed check
   --rerun PATH     run failures from a saved report
-  --affected LIST  run the checks a comma-separated list of changed files can affect (scripts/import_graph.mjs)
+  --affected LIST  run the checks a comma-separated list of changed files can affect (scripts/import_graph.mjs);
+                   - reads the list from standard input, one file a line (git diff --name-only main)
   --since REF      run the checks the files changed since the merge base with REF can affect
+  --repeat N       run the selection N times and name the checks whose verdict changed (flaky)
   --include-skipped  also rerun queued checks skipped in that report
   --slowest N      show this many slowest checks (default: 8; 0 hides the section)
   --quiet          omit per-check success lines
@@ -50,6 +52,7 @@ const values = new Set([
   "rerun",
   "affected",
   "since",
+  "repeat",
   "slowest",
   "summary",
   "json",
@@ -98,6 +101,9 @@ function parseArgs(argv) {
   opts.grace = wholeNumber("kill-grace", opts["kill-grace"], 10, { max: MAX_TIMER_S });
   opts.keepBytes = wholeNumber("output-kib", opts["output-kib"], 256, { max: 16384 }) * 1024;
   opts.slowest = wholeNumber("slowest", opts.slowest, 8);
+  opts.repeat = wholeNumber("repeat", opts.repeat, 1, { min: 1, max: 100 });
+  if (opts.repeat > 1 && (opts.json || opts.summary || opts.list))
+    throw new Error("--repeat reports flaky checks itself; it cannot be combined with --json, --summary or --list.");
   opts.order ??= "measured";
   if (!["measured", "name", "input"].includes(opts.order)) throw new Error("--order must be measured, name or input.");
   if (opts["include-skipped"] && !opts.rerun) throw new Error("--include-skipped requires --rerun.");
@@ -347,6 +353,41 @@ export async function runChecks(opts, log = console.log, selected = queueChecks(
   return { results, failed, skipped, skippedPaths: queue.map(({ file }) => file), wall, busy, parallel, lowestFree };
 }
 
+// Runs the selection opts.repeat times. A check that passes in some rounds and fails in others is
+// flaky (it depends on timing, order or load, which lockstep checks must not); one that fails in
+// every round is simply failing. Exit 1 for either.
+export async function repeatChecks(opts, log, selected) {
+  const tally = new Map();
+  let rounds = 0;
+  for (let round = 1; round <= opts.repeat && !opts.signal?.aborted; round++) {
+    log(`node-checks: round ${round} of ${opts.repeat}`);
+    const run = await runChecks({ ...opts, slowest: 0 }, log, [...selected]);
+    rounds = round;
+    for (const r of run.results) {
+      const t = tally.get(r.label) ?? { pass: 0, fail: 0, seconds: [] };
+      if (r.ok) t.pass++;
+      else t.fail++;
+      t.seconds.push(r.seconds);
+      tally.set(r.label, t);
+    }
+  }
+  const rows = [...tally].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const flaky = rows.filter(([, t]) => t.pass && t.fail);
+  const failing = rows.filter(([, t]) => !t.pass);
+  const spread = (t) => `${Math.min(...t.seconds).toFixed(1)}-${Math.max(...t.seconds).toFixed(1)} s`;
+  log(`node-checks: ${rounds} round${rounds === 1 ? "" : "s"} of ${selected.length} files`);
+  if (flaky.length) {
+    log("node-checks: flaky (passed in some rounds, failed in others):");
+    for (const [label, t] of flaky) log(`  ${label}: ${t.pass} passed, ${t.fail} failed, ${spread(t)}`);
+  }
+  if (failing.length) {
+    log("node-checks: failed in every round:");
+    for (const [label, t] of failing) log(`  ${label}: ${t.fail} failed, ${spread(t)}`);
+  }
+  if (!flaky.length && !failing.length) log("node-checks: every check passed in every round");
+  return opts.signal?.reason ?? (flaky.length || failing.length ? 1 : 0);
+}
+
 function report({ results, skipped, skippedPaths, wall, busy, parallel, lowestFree }, opts) {
   const checks = [...results].sort(byLabel).map((r) => ({
     file: path.isAbsolute(r.label) ? reportPath(r.file) : r.label,
@@ -420,7 +461,7 @@ async function main() {
     const { affectedChecks, buildGraph, changedSince } = await import("./import_graph.mjs");
     const changed = opts.since
       ? changedSince(REPO, opts.since)
-      : opts.affected
+      : (opts.affected === "-" ? readFileSync(0, "utf8").replace(/\n/g, ",") : opts.affected)
           .split(",")
           .map((f) => f.trim())
           .filter(Boolean)
@@ -433,6 +474,8 @@ async function main() {
       return 0;
     }
     opts.files = affected.map((a) => path.relative(process.cwd(), path.join(REPO, a.file)) || a.file);
+    // Why each check was picked, beside the list (stderr, so stdout stays a list of files).
+    if (opts.list) for (const a of affected) console.error(`node-checks: ${a.file}: ${a.reason}`);
   }
   const selected = queueChecks(opts);
   if (opts.list) {
@@ -461,6 +504,7 @@ async function main() {
   opts.signal = cancellation.signal;
   const log = opts.json === "-" ? console.error : opts.github ? (line) => console.log(safeLog(line)) : console.log;
   try {
+    if (opts.repeat > 1) return await repeatChecks(opts, log, selected);
     const run = await runChecks(opts, log, selected);
     if (opts.github) {
       for (const r of run.failed) {

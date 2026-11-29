@@ -8,14 +8,14 @@
 //   node scripts/check_repo.mjs --github        # findings as GitHub Actions annotations
 //   node scripts/check_repo.mjs --json out.json # findings as JSON (- for standard output)
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMain, parseOptions, writeArtifact } from "./cli_tools.mjs";
 import { buildGraph, closure, REPO } from "./import_graph.mjs";
 
 const USAGE = `Usage: node scripts/check_repo.mjs [--rule NAME[,NAME...]] [--list] [--github] [--json PATH]
-  --rule LIST   run only these rules (see --list)
+  --rule LIST   run only these rules (see --list); * matches any run of characters, as in doc-*
   --list        print every rule with what it guards, and exit
   --github      print findings as GitHub Actions annotations
   --json PATH   also write the findings as JSON (- for standard output)
@@ -488,7 +488,15 @@ rule("doc-options", "options the docs pass to a repository script are ones that 
     for (const span of [...spans, ...blocks]) {
       for (const m of span.text.matchAll(cmd)) {
         const script = m[1];
-        if (!r.isTracked(script)) continue;
+        if (!r.isTracked(script)) {
+          if (!r.has(script))
+            out.push({
+              file,
+              line: lineOf(span.from, span.at + m.index),
+              message: `runs ${script}, which does not exist`,
+            });
+          continue;
+        }
         const source = r.read(script);
         let rest = m[2];
         const sep = rest.search(/\s--(?:\s|$)/);
@@ -772,6 +780,196 @@ rule("doc-url-flags", "URL parameters the docs give (`?geese=0`) are ones the ap
   return dedupe(out);
 });
 
+// File modes and contents git records, read once: `git ls-files -s` modes and the text files.
+function modes(r) {
+  if (!r._modes) {
+    r._modes = new Map();
+    try {
+      const out = execFileSync("git", ["ls-files", "-s", "-z"], { cwd: r.root, encoding: "utf8", maxBuffer: 64 << 20 });
+      for (const entry of out.split("\0").filter(Boolean)) {
+        const [meta, file] = entry.split("\t");
+        r._modes.set(file, meta.split(" ")[0]);
+      }
+    } catch {
+      // not a repository: no modes to check
+    }
+  }
+  return r._modes;
+}
+
+rule(
+  "executable-scripts",
+  "shell scripts the docs run directly (scripts/*.sh) start with a shebang and are executable",
+  (r) => {
+    const out = [];
+    for (const file of r.tracked().filter((f) => /^scripts\/[^/]+\.sh$/.test(f))) {
+      if (!r.read(file).startsWith("#!")) out.push({ file, line: 1, message: "starts without a #! line" });
+      const mode = modes(r).get(file);
+      if (mode && mode !== "100755")
+        out.push({
+          file,
+          line: 1,
+          message: `is not executable (git mode ${mode}); git update-index --chmod=+x ${file}`,
+        });
+    }
+    return out;
+  },
+);
+
+rule("browser-groups", "every --group a workflow or doc passes to scripts/test_browser_pages.py is one it has", (r) => {
+  const script = "scripts/test_browser_pages.py";
+  if (!r.has(script)) return [];
+  const source = r.read(script);
+  const groups = new Set(
+    [...(/^GROUPS\s*=\s*\[([^\]]*)\]/m.exec(source)?.[1] ?? "").matchAll(/"([\w-]+)"/g)].map((m) => m[1]),
+  );
+  for (const m of (/--group".*?choices=\(\*GROUPS,([^)]*)\)/.exec(source)?.[1] ?? "").matchAll(/"([\w-]+)"/g))
+    groups.add(m[1]);
+  const out = [];
+  const files = [...r.tracked().filter((f) => f.startsWith(".github/workflows/")), ...docFiles(r)];
+  for (const file of files) {
+    const text = r.read(file);
+    for (const m of text.matchAll(/test_browser_pages\.py[^\n`]*?--group[ =]([\w-]+)/g))
+      if (!groups.has(m[1]))
+        out.push({
+          file,
+          line: lineOf(text, m.index),
+          message: `--group ${m[1]} is not a group of ${script} (${[...groups].join(", ")})`,
+        });
+  }
+  return out;
+});
+
+const TEXT =
+  /\.(?:m?js|py|sh|md|json|ya?ml|toml|html|css|txt|svg|jsonc)$|(?:^|\/)(?:\.gitignore|\.env\.example|\.python-version)$/;
+const textFiles = (r) => r.tracked().filter((f) => TEXT.test(f) && !f.startsWith("static/vendor/"));
+
+rule(
+  "line-endings",
+  "tracked text files use LF line endings (a CRLF file breaks the Boat sync's tree check and shell scripts)",
+  (r) => {
+    const out = [];
+    for (const file of textFiles(r).filter((f) => !f.startsWith("data/"))) {
+      const at = r.read(file).indexOf("\r\n");
+      if (at >= 0) out.push({ file, line: lineOf(r.read(file), at), message: "has CRLF line endings" });
+    }
+    return out;
+  },
+);
+
+// Large files belong to the map packs, the recordings and the media the docs show.
+const LARGE_BYTES = 5 * 1024 * 1024;
+const LARGE_OK =
+  /^(?:data\/(?:maps|recordings|runs|results|submissions)\/|docs\/.*\.(?:mp4|gif|jpg|png)$|static\/vendor\/|static\/replays\/)/;
+rule(
+  "large-files",
+  "no tracked file over 5 MiB outside the map packs, recordings, runs, vendored code and doc media",
+  (r) => {
+    const out = [];
+    for (const file of r.tracked()) {
+      if (LARGE_OK.test(file)) continue;
+      let size;
+      try {
+        size = statSync(path.join(r.root, file)).size;
+      } catch {
+        continue;
+      }
+      if (size > LARGE_BYTES)
+        out.push({
+          file,
+          line: 1,
+          message: `is ${(size / 2 ** 20).toFixed(1)} MiB; keep generated or binary artifacts out of the tree, or say why here`,
+        });
+    }
+    return out;
+  },
+);
+
+// Provider keys look like these; a committed one is a leaked one.
+const KEY_PATTERNS = [
+  [/sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{20,}/, "an Anthropic API key"],
+  [/sk-or-v1-[0-9a-f]{40,}/, "an OpenRouter API key"],
+  [/sk-proj-[A-Za-z0-9_-]{20,}/, "an OpenAI project key"],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/, "a GitHub token"],
+  [/\bAKIA[0-9A-Z]{16}\b/, "an AWS access key id"],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/, "a Google API key"],
+  [/\bxai-[A-Za-z0-9]{40,}\b/, "an xAI API key"],
+  [/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/, "a private key"],
+];
+rule(
+  "no-secrets",
+  "no tracked file is a secrets file or holds something shaped like a provider key or private key",
+  (r) => {
+    const out = [];
+    for (const file of r.tracked()) {
+      if (/(?:^|\/)\.env(?:\.[^/]*)?$/.test(file) && !file.endsWith(".env.example"))
+        out.push({ file, line: 1, message: "an environment file is committed; keys belong in the untracked .env" });
+      if (/\.(?:pem|key)$/.test(file)) out.push({ file, line: 1, message: "a key file is committed" });
+    }
+    for (const file of textFiles(r)) {
+      const text = r.read(file);
+      for (const [re, what] of KEY_PATTERNS) {
+        const m = re.exec(text);
+        if (m) out.push({ file, line: lineOf(text, m.index), message: `holds what looks like ${what}` });
+      }
+    }
+    return out;
+  },
+);
+
+// The app refuses to save a key to .env unless git ignores it (jev/envfile.py); this keeps that true.
+rule("gitignore-secrets", ".gitignore keeps .env and key files out, and never the .env.example template", (r) => {
+  const out = [];
+  for (const local of [".env", ".env.local", "server.pem", "id.key"])
+    if (!r.ignored(local)) out.push({ file: ".gitignore", line: 1, message: `${local} would be committable` });
+  if (r.ignored(".env.example"))
+    out.push({ file: ".gitignore", line: 1, message: ".env.example is ignored, so the template cannot be committed" });
+  return out;
+});
+
+rule("doc-titles", "every Markdown page opens with one level-1 heading (after any front matter)", (r) => {
+  const out = [];
+  for (const file of docFiles(r).filter((f) => !f.startsWith(".github/") && path.basename(f) !== "CLAUDE.md")) {
+    const text = r.read(file).replace(/^---\n[\s\S]*?\n---\n/, "");
+    // (an HTML wrapper such as README's centred banner, or a comment, may come first)
+    const first = text.split("\n").find((l) => l.trim() && !/^\s*<[^>]*>\s*$/.test(l));
+    if (!first || !/^# \S/.test(first)) out.push({ file, line: 1, message: "does not open with a `# Title` heading" });
+    const { prose } = markdownParts(text);
+    const h1 = prose.split("\n").filter((l) => /^# \S/.test(l)).length;
+    if (h1 > 1) out.push({ file, line: 1, message: `has ${h1} level-1 headings` });
+  }
+  return out;
+});
+
+// "60 challenges", "sixty challenges", "Sixty hand-built scenarios" and "62 challenges and road
+// tests" must agree with the registry.
+const WORDS = { fifty: 50, sixty: 60, seventy: 70, eighty: 80 };
+rule("challenge-count", "the number of challenges the docs give is the registry's", async (r) => {
+  globalThis.document ??= { querySelector: () => null };
+  const { CHALLENGES } = await import(pathToFileURL(path.join(r.root, "static/js/lab/challenges.js")).href);
+  const { ROAD_TESTS } = await import(pathToFileURL(path.join(r.root, "static/js/lab/road-tests.js")).href);
+  const out = [];
+  // Only counts of the set itself ("the 60 challenges", "all 62 challenges and road tests", "Sixty
+  // hand-built scenarios"), not how many a driver passed.
+  const claim =
+    /(?:\b(?:the|all|existing)\s+(\d{2,3})|\b(fifty|sixty|seventy|eighty))\s+(?:hand-built\s+)?(?:challenges|scenarios)\b(\s+and\s+road\s+tests)?/gi;
+  for (const file of docFiles(r)) {
+    const { prose } = markdownParts(r.read(file));
+    for (const m of prose.matchAll(claim)) {
+      const n = m[1] ? Number(m[1]) : WORDS[m[2].toLowerCase()];
+      const both = Boolean(m[3]);
+      const want = both ? CHALLENGES.length + ROAD_TESTS.length : CHALLENGES.length;
+      if (n !== want)
+        out.push({
+          file,
+          line: lineOf(prose, m.index),
+          message: `"${m[0].trim()}": the registry has ${CHALLENGES.length} challenges${both ? ` and ${ROAD_TESTS.length} road tests` : ""}`,
+        });
+    }
+  }
+  return out;
+});
+
 // AGENTS.md's table of opt-in features against the registry's records.
 export function featureTable(text) {
   const rows = [];
@@ -859,7 +1057,35 @@ export async function run(root = REPO, names = Object.keys(RULES)) {
 
 const annotate = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
+// "doc-paths,doc-*": names, or patterns with * standing for any run of characters.
+export function selectRules(list) {
+  const picked = new Set();
+  for (const item of list
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    const re = new RegExp(`^${item.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+    const matches = Object.keys(RULES).filter((name) => re.test(name));
+    if (!matches.length) throw new Error(`Unknown rule ${item}; --list shows them.`);
+    for (const name of matches) picked.add(name);
+  }
+  return [...picked];
+}
+
+// The feature-table and challenge-count rules import the registry's .js modules, which Node
+// parses as ES modules only after warning that package.json gives no type; that warning is not a
+// finding, so the CLI keeps it out of its output (and out of CI's annotations).
+function quietTypelessWarning() {
+  const emitWarning = process.emitWarning.bind(process);
+  process.emitWarning = (warning, ...rest) => {
+    const code = typeof rest[0] === "object" ? rest[0]?.code : rest[1];
+    if (code === "MODULE_TYPELESS_PACKAGE_JSON") return;
+    return emitWarning(warning, ...rest);
+  };
+}
+
 async function main(argv) {
+  quietTypelessWarning();
   const { help, args } = parseOptions(argv, ["rule", "json"], ["list", "github"]);
   if (help) {
     console.log(USAGE);
@@ -869,14 +1095,7 @@ async function main(argv) {
     for (const r of Object.values(RULES)) console.log(`${r.name.padEnd(22)} ${r.about}`);
     return 0;
   }
-  const names = args.rule
-    ? args.rule
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : Object.keys(RULES);
-  const unknown = names.filter((n) => !RULES[n]);
-  if (unknown.length) throw new Error(`Unknown rule ${unknown.join(", ")}; --list shows them.`);
+  const names = args.rule ? selectRules(args.rule) : Object.keys(RULES);
   const findings = await run(REPO, names);
   for (const f of findings) {
     if (args.github) console.log(`::error file=${f.file},line=${f.line},title=${f.rule}::${annotate(f.message)}`);

@@ -61,6 +61,25 @@ simulation class, or that reaches more than 2,000 objects, before Node can print
 else is `node:assert/strict`. `node scripts/check_repo.mjs --rule sim-asserts` finds comparisons
 on a bare World, route or context World in the checks that still use `node:assert`.
 
+### Writing a Node check
+
+A Node check is a plain script, `scripts/test_<topic>.mjs`, that exits 0 when every assertion
+holds; CI's shards find it by that name, so it needs no registration.
+
+- Start with a comment that says what it checks and how to run it
+  (`// node --experimental-default-type=module scripts/test_<topic>.mjs`).
+- Load the simulation with `await import("../static/js/...")` after setting
+  `globalThis.document = { querySelector: () => null }` when a module reads the DOM's CSRF token,
+  and load map packs from `data/maps/` with the current `PACK_VERSION` in the name
+  (`node scripts/check_repo.mjs --rule pack-filenames` finds a stale one).
+- Listen on no port, read no wall-clock time and write only under `os.tmpdir()`: checks run in
+  parallel with each other, in CI and in `node scripts/node_checks.mjs`, and `--repeat N` finds
+  one that does not.
+- End with `process.exit(0)` after the assertions when it builds an `Autopilot` or reaches
+  `bench/runner.js`, whose `MessageChannel` keeps Node alive (`--rule node-check-exit`).
+- Keep it under a minute and add its measured seconds to `scripts/ci_test_times.json` (the run
+  summary lists a passing check missing from it); split a slower one rather than raise CI's limit.
+
 ## Boat checks
 
 Agents run these checks in a [Boat](https://boat.dev) sandbox, not on the owner's computers.
@@ -319,7 +338,9 @@ Preview the dispatch order with `node scripts/node_checks.mjs --list`.
 `--affected FILE,FILE` runs only the checks that a list of changed files can affect, and
 `--since REF` does the same for the files changed since the merge base with REF, uncommitted and
 untracked ones included (`node scripts/node_checks.mjs --since main`; add `--list` to see them
-first). A check is affected when it changed, when its imports reach a changed module, or when its
+first). Through Boat, list the changed files on this computer, where the branch is:
+`scripts/boat-check.sh -- node scripts/node_checks.mjs --affected "$(git diff --name-only main | paste -sd, -)"`
+(`--affected -` reads the list from standard input instead). A check is affected when it changed, when its imports reach a changed module, or when its
 source names a changed data file; the selection comes from `scripts/import_graph.mjs` and is a
 quick first pass, so CI still runs every check. `--rerun report.json` runs the failures of a
 saved `--json` report again (`--include-skipped` adds the checks it never started), and
@@ -327,6 +348,9 @@ saved `--json` report again (`--include-skipped` adds the checks it never starte
 `--timeout S` and `--kill-grace S` bound each check and the wait between SIGTERM and SIGKILL,
 `--output-kib N` caps the output kept per check, `--node-arg FLAG` passes a Node flag to every
 check, `--quiet` drops the success lines and `--github` annotates failures for GitHub Actions.
+`--repeat N` runs the selection N times and names the checks whose verdict changed between
+rounds: lockstep checks must not depend on timing, order or load, so a check that passes in one
+round and fails in another is a bug (`node scripts/node_checks.mjs --repeat 3 --jobs 8 FILE...`).
 `--match TEXT` and `--exclude TEXT` filter test basenames. `--show-output`
 prints passing checks' output. `--fail-fast` lets running checks finish and
 skips the rest. `--json report.json.gz` exports per-file outcomes and the
@@ -360,7 +384,10 @@ node scripts/import_graph.mjs --orphans               # modules nothing reaches
 `--check` fails on an import of a file that is not there, of a name the target does not export
 (through `export *` chains too, and for the names destructured from `await import(...)`), a
 default import from a module without one, a bare package name other than the import map's
-`three` and `three/addons/`, and a break of the headless layer: the simulation, brain, map,
+`three` and `three/addons/`, a path that matches a file only when case is ignored (macOS) and so
+fails on Linux, a browser module importing anything outside `static/` (which neither the server nor
+the demo serves), a `new URL("...", import.meta.url)` in a script naming a file that is not there,
+and a break of the headless layer: the simulation, brain, map,
 agents, benchmark runner, arena evaluation and challenge modules run in Node without a browser,
 so nothing they import statically may reach `three`, `static/js/render/` or `static/js/ui/`. A
 feature record's `view: () => import(...)` is dynamic, so it never counts. `--json PATH` writes
@@ -428,6 +455,10 @@ Copy a heading's fragment from the rendered GitHub page. If the title must chang
 pages still link to it, keep an explicit anchor with `<a id="old-title"></a>`. GitHub source links
 can use `#L25-L36`; the checker verifies both endpoints against the file. For a directory link
 with a fragment, the fragment resolves against the directory's `README.md`.
+
+`python3 scripts/demo_doc_links.py [PATH...] [--format text|json|github]` runs the same check on
+its own. A link to a file that exists on your computer but that `.gitignore` keeps out of commits
+(a local run under `data/runs/`, a saved snapshot) is reported too: no clone and no CI run has it.
 
 The checker works offline and skips external URLs and application paths such as `/bench`.
 It checks the destinations of inline links, images, reference definitions and supported HTML

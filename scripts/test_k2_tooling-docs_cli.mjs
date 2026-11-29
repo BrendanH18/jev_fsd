@@ -89,11 +89,26 @@ test("node_checks.mjs --affected lists the checks a change reaches, and nothing 
   const files = list.stdout.trim().split("\n");
   assert.ok(files.includes("scripts/test_vehicle_models.mjs"), list.stdout.slice(0, 400));
   assert.ok(!files.includes("scripts/test_ci_shard.mjs"));
-  const none = node(["scripts/node_checks.mjs", "--list", "--affected", "docs/challenges.md"]);
+  // (a name put together here, so no check's source names it)
+  const unread = `docs/${["zz", "unread.md"].join("-")}`;
+  const none = node(["scripts/node_checks.mjs", "--list", "--affected", unread]);
   assert.equal(none.status, 0);
   assert.ok(none.stdout.includes("no Node check reaches the 1 changed file"), none.stdout);
+  assert.ok(
+    list.stderr.includes("node-checks: scripts/test_vehicle_models.mjs: imports static/js/sim/vehicle.js"),
+    list.stderr.slice(0, 400),
+  );
   const own = node(["scripts/node_checks.mjs", "--list", "--affected", "scripts/test_ci_shard.mjs"]);
-  assert.deepEqual(own.stdout.trim().split("\n"), ["scripts/test_ci_shard.mjs"]);
+  assert.ok(own.stdout.trim().split("\n").includes("scripts/test_ci_shard.mjs"));
+  assert.ok(own.stderr.includes("scripts/test_ci_shard.mjs: changed"));
+  const piped = spawnSync(process.execPath, ["scripts/node_checks.mjs", "--list", "--affected", "-"], {
+    cwd: REPO,
+    encoding: "utf8",
+    input: "static/js/sim/vehicle.js\nscripts/test_ci_shard.mjs\n",
+  });
+  assert.equal(piped.status, 0, piped.stderr);
+  const pipedFiles = piped.stdout.trim().split("\n");
+  assert.ok(pipedFiles.includes("scripts/test_vehicle_models.mjs") && pipedFiles.includes("scripts/test_ci_shard.mjs"));
   const since = node(["scripts/node_checks.mjs", "--list", "--since", "HEAD"]);
   assert.equal(since.status, 0, since.stderr);
 });
@@ -107,6 +122,46 @@ test("node_checks.mjs refuses --affected or --since with --rerun or explicit fil
     const run = node(["scripts/node_checks.mjs", ...args]);
     assert.equal(run.status, 2, args.join(" "));
     assert.ok(/each choose the checks|cannot be combined/.test(run.stderr), run.stderr);
+  }
+});
+
+test("node_checks.mjs --repeat names a check whose verdict changes between rounds", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "k2-repeat-"));
+  try {
+    const counter = path.join(dir, "count");
+    writeFileSync(
+      path.join(dir, "flaky.mjs"),
+      `import fs from "node:fs";\nconst n = Number(fs.existsSync(process.env.K2_COUNTER) ? fs.readFileSync(process.env.K2_COUNTER, "utf8") : 0) + 1;\nfs.writeFileSync(process.env.K2_COUNTER, String(n));\nprocess.exit(n % 2 ? 0 : 1);\n`,
+    );
+    writeFileSync(path.join(dir, "steady.mjs"), "process.exit(0);\n");
+    const run = node(
+      [
+        "scripts/node_checks.mjs",
+        "--repeat",
+        "2",
+        "--jobs",
+        "1",
+        path.join(dir, "flaky.mjs"),
+        path.join(dir, "steady.mjs"),
+      ],
+      {
+        K2_COUNTER: counter,
+      },
+    );
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.ok(run.stdout.includes("round 2 of 2"));
+    assert.ok(
+      /flaky \(passed in some rounds, failed in others\):\n\s+\S*flaky\.mjs: 1 passed, 1 failed/.test(run.stdout),
+      run.stdout,
+    );
+    assert.ok(!/steady\.mjs: \d+ passed, \d+ failed/.test(run.stdout));
+    const steady = node(["scripts/node_checks.mjs", "--repeat", "2", path.join(dir, "steady.mjs")]);
+    assert.equal(steady.status, 0);
+    assert.ok(steady.stdout.includes("every check passed in every round"));
+    const bad = node(["scripts/node_checks.mjs", "--repeat", "2", "--list"]);
+    assert.equal(bad.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

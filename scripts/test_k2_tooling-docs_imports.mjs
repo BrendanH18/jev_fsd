@@ -224,6 +224,9 @@ test("check catches a case-only mismatch, suggests a missing extension and keeps
     "static/js/lib.js": "export const a = 1;\n",
     "static/js/other.js": "export const b = 1;\n",
     "data/cfg.json": "{}\n",
+    "scripts/test_urls.mjs":
+      'const a = new URL("../data/", import.meta.url);\nconst b = new URL("../data/gone.json", import.meta.url);\nconst c = new URL(`../data/$' +
+      '{x}`, import.meta.url);\nconst d = new URL("https://example.com/");\n',
   });
   try {
     const found = check(buildGraph(root)).map((f) => `${f.line}:${f.rule}:${f.message}`);
@@ -239,6 +242,9 @@ test("check catches a case-only mismatch, suggests a missing extension and keeps
       found.some((f) => f.startsWith("3:unserved:") && f.includes("data/cfg.json")),
       found.join("\n"),
     );
+    const urls = found.filter((f) => f.includes(":missing-url:"));
+    assert.equal(urls.length, 1, urls.join("\n"));
+    assert.ok(urls[0].startsWith("2:missing-url:") && urls[0].includes("data/gone.json"), urls[0]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -129,8 +129,10 @@ owner asks ([checking work](../AGENTS.md#checking-work)).
   fails with the feature's metric, and the feature stays off in every other challenge.
 - **`scripts/test_drive_lab.mjs`**: every challenge builds the same scenario twice, has a route over
   100 m, and completes cleanly with Rules and the cautious agent, with a `hazard` event and a result
-  that survives being saved to arena history. It takes about two minutes, close to CI's per-script
-  limit; split a slow check out rather than raise the limit.
+  that survives being saved to arena history. Its arena drives run on four worker threads
+  (`scripts/drive_lab_arena.mjs`), so it takes about 25 s in CI (`scripts/ci_test_times.json`) and
+  about 90 s in a busy four-job pool, well inside CI's 360 s per-script limit; split a slow check
+  out rather than raise the limit.
 - **Arena storage**: `test_drive_lab.mjs` prints the share of the history budget two arena runs take
   and fails over it, so CI enforces the cap ([figures](#arena-storage)).
 - **Jev fixtures**: `scripts/build_jev_fixtures.mjs --check`, after any change to sensing,
