@@ -5,6 +5,8 @@
 import * as THREE from "three";
 
 let maxAnisotropy = 8;
+// The anisotropic filtering every generated texture takes (setMaxAnisotropy sets it from the GPU).
+export const textureAnisotropy = () => maxAnisotropy;
 export function setMaxAnisotropy(n) {
   maxAnisotropy = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 1;
 }
@@ -1145,6 +1147,32 @@ export const stopSignTexture = (text = "STOP") =>
       ctx.font = `bold ${px}px Helvetica, Arial, sans-serif`;
     }
     ctx.fillText(text, size / 2, size / 2 + 4, size * 0.78);
+    return toTexture(c, { repeat: false });
+  });
+
+// A yield sign face: a red inverted triangle with a white inset, drawn on a red ground so filtering at
+// the face's edges stays red. YIELD_FACE places it: its circumcentre and circumradius in texture units.
+export const YIELD_FACE = { u: 0.5, v: 0.6, r: 0.56, inset: 2 / 3 };
+export const yieldSignTexture = () =>
+  once("yield", () => {
+    const size = 256,
+      c = canvas(size),
+      ctx = c.getContext("2d");
+    const tri = (r) => {
+      const x = YIELD_FACE.u * size,
+        y = (1 - YIELD_FACE.v) * size,
+        R = r * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y + R);
+      ctx.lineTo(x + 0.866 * R, y - R / 2);
+      ctx.lineTo(x - 0.866 * R, y - R / 2);
+      ctx.closePath();
+    };
+    ctx.fillStyle = "#c8102e";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#f2f2f2";
+    tri(YIELD_FACE.r * YIELD_FACE.inset);
+    ctx.fill();
     return toTexture(c, { repeat: false });
   });
 

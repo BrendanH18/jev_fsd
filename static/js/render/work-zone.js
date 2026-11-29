@@ -231,7 +231,9 @@ export function crewTruck() {
     emissiveIntensity: 0,
     roughness: 0.3,
   });
-  // (pointing left, for traffic behind it: toward -Z)
+  // (pointing left, for traffic behind it: toward -Z; the ten lamps flash together through their one
+  // material, so they are one mesh: a draw, not ten)
+  const chevron = [];
   for (const [y, z] of [
     [0, -0.75],
     [0, -0.45],
@@ -244,12 +246,11 @@ export function crewTruck() {
     [0.45, -0.3],
     [-0.45, -0.3],
   ]) {
-    const m = new THREE.Mesh(
-      new THREE.CircleGeometry(0.07, 10).rotateY(-Math.PI / 2).translate(xr - 0.22, 2.35 + y, z),
-      lampMaterial,
-    );
-    arrow.add(m);
+    chevron.push(new THREE.CircleGeometry(0.07, 10).rotateY(-Math.PI / 2).translate(xr - 0.22, 2.35 + y, z));
   }
+  const lamps = new THREE.Mesh(merge(chevron), lampMaterial);
+  lamps.name = "arrow-board-lamps";
+  arrow.add(lamps);
   g.add(arrow);
   const lenses = addLightBars(
     g,

@@ -9,6 +9,9 @@ Playwright and its Chromium browser (or --chromium /path/to/chromium).
 pages (the /tests page, renderer and HUD layout), practice (Pothole season finishes) and parking
 (Squeeze in finishes, debrief replay and simulation error recovery). Without it, all three run.
 Use --group ui to run just the driving app controls and startup recovery from the pages group.
+--group render-matrix (never part of the default run) runs the renderer assertions in each of Low, High
+and Ultra in dry weather, rain, fog and snow (the R1-R3 exit test's twelve cases) and fails on any
+WebGL error; --record PATH writes what each case ran and logged as JSON.
 """
 
 import argparse
@@ -831,6 +834,101 @@ def check_library_progress(page):
 
 
 GROUPS = ["pages", "practice", "parking"]
+MATRIX_QUALITIES = ("low", "high", "ultra")
+MATRIX_WEATHERS = ("dry", "rain", "fog", "snow")
+# The renderer tests on the live page, then whatever WebGL left in its error queue.
+RENDER_MATRIX_JS = """async () => {
+  const m = await import('/tests/render-tests.js');
+  const results = m.runRenderTests();
+  const app = window.__jev, gl = app.view.renderer.getContext();
+  const queued = [];
+  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  // (what the case costs: a frame's draw calls and triangles, and the GPU memory the scene holds)
+  const profile = await import('/tests/render-profile.js');
+  const frame = profile.profileRendering(app, { frames: 2, warmup: 1 });
+  const memory = await profile.profileMemory(app);
+  const cost = { draw_calls: frame.draw_calls, triangles: frame.triangles,
+    gpu_memory_mb: memory?.total_bytes == null ? null : Math.round(memory.total_bytes / 1048576) };
+  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  return { results, queued, cost, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
+    lost: gl.isContextLost(), renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+}"""
+
+
+def is_webgl_message(text):
+    return "WebGL" in text or "GL_" in text or "GL ERROR" in text
+
+
+def matrix_cases(only=None):
+    """The (quality, weather) cases to run: all twelve, or those named as QUALITY:WEATHER."""
+    every = [(q, w) for q in MATRIX_QUALITIES for w in MATRIX_WEATHERS]
+    if not only:
+        return every
+    wanted = [tuple(case.split(":", 1)) for case in only]
+    unknown = [":".join(case) for case in wanted if case not in every]
+    if unknown:
+        raise SystemExit(f"unknown render-matrix case(s): {', '.join(unknown)}")
+    return [case for case in every if case in wanted]
+
+
+def check_render_matrix(browser, url, record=None, only=None):
+    """The renderer assertions in every quality and weather, each in a fresh page, with no WebGL error."""
+    ok, cases = True, []
+    for quality, weather in matrix_cases(only):
+        messages, page_errors = [], []
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+        page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message, messages=messages: (
+                messages.append(message.text) if is_webgl_message(message.text) else None
+            ),
+        )
+        page.goto(
+            f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
+            wait_until="domcontentloaded",
+            timeout=TIMEOUT_MS,
+        )
+        page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+        page.evaluate("window.__jev.advance(1)")
+        run = page.evaluate(RENDER_MATRIX_JS)
+        page.close()
+        label = f"renderer tests, {quality}, {weather}"
+        passed = report(label, run["results"])
+        right_case = run["quality"] == quality and run["weather"] == weather
+        clean = not messages and not page_errors and not run["queued"] and not run["lost"]
+        if not right_case:
+            print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
+        if not clean:
+            print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
+        ok &= passed and right_case and clean
+        cases.append(
+            {
+                "quality": quality,
+                "weather": weather,
+                "assertions": len(run["results"]),
+                "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
+                "webgl_messages": messages[:20],
+                "gl_errors": run["queued"],
+                "page_errors": page_errors[:20],
+                "multi_draw": run["multiDraw"],
+                **run["cost"],
+                "renderer": run["renderer"],
+            }
+        )
+    print(
+        f"render matrix: {sum(not c['failed'] and not c['webgl_messages'] and not c['gl_errors'] for c in cases)}"
+        f"/{len(cases)} cases clean",
+        flush=True,
+    )
+    if record:
+        with open(record, "w", encoding="utf-8") as out:
+            json.dump({"cases": cases, "ok": bool(ok)}, out, indent=1)
+            out.write("\n")
+    return ok
+
+
 # Practice finish fixtures by the challenge they drive; the parking ones end in Squeeze in.
 PRACTICE_KINDS = ["early", "arrived", "rules", "modified", "branched", "resume"]
 PARKING_KINDS = ["parked", "wide-kerb", "outside-space", "simulation-error"]
@@ -1150,7 +1248,7 @@ def check_startup_preferences(page, url):
     return ok
 
 
-def check(url, chromium=None, groups=GROUPS):
+def check(url, chromium=None, groups=GROUPS, record=None, only=None):
     ok = True
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -1173,6 +1271,9 @@ def check(url, chromium=None, groups=GROUPS):
                 if not render:
                     page.evaluate("() => { window.__jev.view.render = () => {}; }")
             return page
+
+        if "render-matrix" in groups:
+            ok &= check_render_matrix(browser, url, record, only)
 
         if "pages" in groups:
             page = open_page(None)
@@ -1404,6 +1505,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--chromium")
-    parser.add_argument("--group", choices=(*GROUPS, "ui"), help="run only this part")
+    parser.add_argument("--group", choices=(*GROUPS, "ui", "render-matrix"), help="run only this part")
+    parser.add_argument("--record", help="with --group render-matrix: write each case's results here as JSON")
+    parser.add_argument(
+        "--case",
+        action="append",
+        metavar="QUALITY:WEATHER",
+        help="with --group render-matrix: run only this case (repeat for more), say to rerun one that failed",
+    )
     args = parser.parse_args()
-    sys.exit(0 if check(args.url, args.chromium, [args.group] if args.group else GROUPS) else 1)
+    groups = [args.group] if args.group else GROUPS
+    sys.exit(0 if check(args.url, args.chromium, groups, args.record, args.case) else 1)

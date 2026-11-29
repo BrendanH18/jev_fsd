@@ -749,6 +749,9 @@ function paint(hex = 0x2f7cff) {
         "car",
       ),
     );
+    // (every colour's paint is the same finish: the traffic batches draw them all with one material
+    // and the colour per instance)
+    paints.get(hex).userData.batchTint = "car-paint";
     shareActorResources([paints.get(hex)]);
   }
   return paints.get(hex);
@@ -1353,19 +1356,13 @@ const bikeShared = {
   rearLit: new THREE.MeshStandardMaterial({ color: 0xff3a2a, emissive: 0xff1a0a, emissiveIntensity: 5 }),
   helmet: new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }),
 };
-// One frame material per colour, shared by every bicycle painted it.
-const frames = new Map();
-function bikeFrame(color) {
-  if (!frames.has(color)) {
-    frames.set(color, new THREE.MeshStandardMaterial({ color, metalness: 0.5, roughness: 0.35 }));
-    shareActorResources([frames.get(color)]);
-  }
-  return frames.get(color);
-}
-// Helmets come in a few colours, seeded by the rider.
-const HELMETS = [0xf2f2f2, 0x1b1d21, 0xd8312a, 0x2a62c9, 0xf1c232, 0x3e8e4a].map(
-  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.4 }),
-);
+// Helmets come in a few colours, seeded by the rider. Like the frames they batch by tint: one white
+// material in the moving-traffic batches, with each helmet's colour in its instance colour.
+const HELMETS = [0xf2f2f2, 0x1b1d21, 0xd8312a, 0x2a62c9, 0xf1c232, 0x3e8e4a].map((color) => {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.4 });
+  material.userData.batchTint = "bicycle-helmet";
+  return material;
+});
 shareActorResources(HELMETS);
 export function helmetOf(look) {
   return HELMETS[Math.floor(hash01(String(look), 34) * HELMETS.length)];
@@ -1377,77 +1374,120 @@ const rod = (x0, y0, x1, y1, r = 0.022) => {
   g.rotateZ(Math.atan2(y1 - y0, x1 - x0) - Math.PI / 2);
   return g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0);
 };
+// Every bicycle is built from the same shapes: one copy of each, shared by every bike (and kept by
+// retireActor), so a hundred cyclists upload one tire, one frame and one helmet instead of a hundred,
+// and the moving-traffic batches (traffic-cars.js) see one shape per part.
+const BIKE_R = 0.34,
+  BIKE_CRANK = [0.45, 0.3],
+  BIKE_SEAT = [0.3, 0.85],
+  BIKE_HEAD = [0.92, 0.82];
+let bikeShapes = null;
+export function bikeGeometry() {
+  if (bikeShapes) return bikeShapes;
+  const R = BIKE_R,
+    wb = BIKE.wheelbase,
+    crank = BIKE_CRANK,
+    seat = BIKE_SEAT,
+    head = BIKE_HEAD;
+  const spokes = [];
+  for (let i = 0; i < 8; i++) {
+    const phi = (i * Math.PI) / 4;
+    spokes.push(rod(0, 0, R * Math.cos(phi), R * Math.sin(phi), 0.006));
+  }
+  bikeShapes = {
+    tire: new THREE.TorusGeometry(R, 0.025, 6, 24),
+    hub: mergeGeometries([...spokes, new THREE.CylinderGeometry(0.047, 0.047, 0.073, 12).rotateX(Math.PI / 2)]),
+    frame: mergeGeometries(
+      [
+        rod(0, R, crank[0], crank[1]),
+        rod(0, R, seat[0], seat[1]),
+        rod(crank[0], crank[1], seat[0], seat[1]),
+        rod(crank[0], crank[1], head[0], head[1] - 0.08),
+        rod(seat[0], seat[1] - 0.05, head[0], head[1]),
+        rod(head[0], head[1], wb, R),
+        rod(head[0], head[1], head[0] - 0.05, head[1] + 0.18),
+      ],
+      false,
+    ),
+    bars: new THREE.CylinderGeometry(0.018, 0.018, 0.55, 6)
+      .rotateX(Math.PI / 2)
+      .translate(head[0] - 0.05, head[1] + 0.18, 0),
+    helmet: new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.15, 0.9, 1),
+    saddle: new THREE.BoxGeometry(0.28, 0.054, 0.14),
+    lampFront: new THREE.SphereGeometry(0.045, 8, 6),
+    lampRear: new THREE.SphereGeometry(0.037, 8, 6),
+    blob: new THREE.PlaneGeometry(1.9, 0.6).rotateX(-Math.PI / 2),
+  };
+  for (const part of spokes) part.dispose();
+  shareActorResources(Object.values(bikeShapes));
+  return bikeShapes;
+}
+
+// The frame's paint: one material per colour, shared by the bikes of that colour. `batchTint` lets the
+// moving-traffic batches draw every frame with one white material and the paint in each instance's colour.
+const bikeFrames = new Map();
+function bikeFrameMaterial(color) {
+  const key = new THREE.Color(color).getHex();
+  let material = bikeFrames.get(key);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color: key, metalness: 0.5, roughness: 0.35 });
+    material.userData.batchTint = "bicycle-frame";
+    shareActorResources([material]);
+    bikeFrames.set(key, material);
+  }
+  return material;
+}
+
 export function createBikeMesh(color = 0x2b6cb0, look = 0) {
   const g = new THREE.Group();
-  const R = 0.34,
+  const R = BIKE_R,
     wb = BIKE.wheelbase;
-  const frameMat = bikeFrame(color);
+  const shapes = bikeGeometry();
+  const frameMat = bikeFrameMaterial(color);
   g.name = "bicycle";
   const wheels = [];
   for (const x of [0, wb]) {
     const pivot = new THREE.Group();
     pivot.position.set(x, R, 0);
     const wheel = new THREE.Group();
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(R, 0.025, 6, 24), bikeShared.tire);
+    const tire = new THREE.Mesh(shapes.tire, bikeShared.tire);
     tire.name = "tire";
     wheel.add(tire);
-    const spokes = [];
-    for (let i = 0; i < 8; i++) {
-      const phi = (i * Math.PI) / 4;
-      spokes.push(rod(0, 0, R * Math.cos(phi), R * Math.sin(phi), 0.006));
-    }
-    const metal = new THREE.Mesh(
-      mergeGeometries([...spokes, new THREE.CylinderGeometry(0.047, 0.047, 0.073, 12).rotateX(Math.PI / 2)]),
-      bikeShared.metal,
-    );
+    const metal = new THREE.Mesh(shapes.hub, bikeShared.metal);
     metal.name = "hub-and-spokes";
     wheel.add(metal);
     pivot.add(wheel);
     g.add(pivot);
     wheels.push({ pivot, wheel, steer: x === wb });
   }
-  const crank = [0.45, 0.3],
-    seat = [0.3, 0.85],
-    head = [0.92, 0.82];
-  const frame = mergeGeometries(
-    [
-      rod(0, R, crank[0], crank[1]),
-      rod(0, R, seat[0], seat[1]),
-      rod(crank[0], crank[1], seat[0], seat[1]),
-      rod(crank[0], crank[1], head[0], head[1] - 0.08),
-      rod(seat[0], seat[1] - 0.05, head[0], head[1]),
-      rod(head[0], head[1], wb, R),
-      rod(head[0], head[1], head[0] - 0.05, head[1] + 0.18),
-    ],
-    false,
-  );
-  g.add(new THREE.Mesh(frame, frameMat));
-  const bars = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.018, 0.55, 6).rotateX(Math.PI / 2).translate(head[0] - 0.05, head[1] + 0.18, 0),
-    bikeShared.metal,
-  );
+  const crank = BIKE_CRANK,
+    seat = BIKE_SEAT,
+    head = BIKE_HEAD;
+  const frame = new THREE.Mesh(shapes.frame, frameMat);
+  frame.name = "frame";
+  g.add(frame);
+  const bars = new THREE.Mesh(shapes.bars, bikeShared.metal);
+  bars.name = "handlebars";
   g.add(bars);
   // rider: a person in the saddle, leaning over the bars, pedaling
   const rider = createPersonMesh(look, { helmet: true });
   rider.position.set(seat[0] - 0.05, seat[1] + 0.02 - 0.92 * rider.scale.y, 0);
   rider.userData.seatY = rider.position.y;
   poseRider(rider, 0);
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.15, 0.9, 1),
-    helmetOf(look),
-  );
+  const helmet = new THREE.Mesh(shapes.helmet, helmetOf(look));
+  helmet.name = "helmet";
   helmet.position.set(0, 1.77 - 0.92, 0); // on the head, in the rider's hip frame
   rider.userData.body.add(helmet);
   g.add(rider);
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.054, 0.14), bikeShared.tire);
+  const saddle = new THREE.Mesh(shapes.saddle, bikeShared.tire);
   saddle.name = "saddle";
   saddle.position.set(seat[0] + 0.02, seat[1] + 0.005, 0);
   g.add(saddle);
-  const lampFront = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), shared.head);
+  const lampFront = new THREE.Mesh(shapes.lampFront, shared.head);
   lampFront.name = "bicycle-front-lamp";
   lampFront.position.set(head[0] + 0.03, head[1] + 0.08, 0);
   g.add(lampFront);
-  const lampRear = new THREE.Mesh(new THREE.SphereGeometry(0.037, 8, 6), bikeShared.rear);
+  const lampRear = new THREE.Mesh(shapes.lampRear, bikeShared.rear);
   lampRear.name = "bicycle-rear-reflector";
   lampRear.position.set(seat[0] - 0.16, seat[1] - 0.09, 0);
   g.add(lampRear);
@@ -1467,7 +1507,8 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
     fittings.name = "mudguards-and-rack";
     g.add(fittings);
   }
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.6).rotateX(-Math.PI / 2), shared.blob);
+  const blob = new THREE.Mesh(shapes.blob, shared.blob);
+  blob.name = "bicycle-contact-shadow";
   blob.position.set(wb / 2, 0.02, 0);
   g.add(blob);
   g.traverse((m) => {
@@ -1483,6 +1524,7 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
     spin: 0,
     crank: 0,
     crankset,
+    blob,
     rear: lampRear,
     pool,
     blinkOffset: hash01(String(look), 33) * 0.5,

@@ -46,6 +46,7 @@ import {
   createDoorMesh,
   syncDoor,
 } from "./cars.js";
+import { Vector3 } from "three";
 import { capturePose, interpolatePose } from "../sim/interpolate.js";
 import { FEATURE_VIEWS } from "../sim/features/index.js";
 
@@ -163,7 +164,10 @@ export function mountFeatureViews(view, world) {
   const handles = {},
     live = [];
   for (const mount of VIEWS.mount) {
+    const before = view.scene.children.length;
     const mounted = mount.run({ view, scene: view.scene, world, map: world.map }) ?? null;
+    // (what a feature adds to the scene unnamed takes its key, so render profiles can say whose it is)
+    for (const child of view.scene.children.slice(before)) if (!child.name) child.name = `feature ${mount.key}`;
     handles[mount.key] = mounted;
     if (mounted) live.push({ mount, mounted });
   }
@@ -204,6 +208,22 @@ function createParkedActor(car, world) {
   return mesh;
 }
 
+// People farther from the camera than this stop casting a shadow (and start again inside the nearer
+// distance): past it a person's shadow falls in the far cascade, a few texels wide, while each caster
+// costs a draw in every cascade that holds it.
+export const PEOPLE_SHADOW_M = [72, 80];
+const shadowDefaults = new WeakMap();
+export function setShadowCasting(root, on) {
+  if ((root.userData.castsShadow ?? true) === on) return false;
+  root.userData.castsShadow = on;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!shadowDefaults.has(o)) shadowDefaults.set(o, o.castShadow);
+    o.castShadow = on && shadowDefaults.get(o);
+  });
+  return true;
+}
+
 const lookKeys = ["kind", "color", "style", "ref", "headsign"];
 const vehicleLook = (vehicle) => lookKeys.map((key) => vehicle[key]);
 const sameVehicleLook = (look, vehicle) => lookKeys.every((key, i) => look[i] === vehicle[key]);
@@ -226,6 +246,7 @@ function actorPose(actor, previous, alpha, next, replayAlpha) {
   return interpolatePose(actor, previous.get(actor.id), alpha);
 }
 
+const cameraAt = new Vector3();
 export function mountActorViews(view, world, fleet) {
   // (a parked car a feature draws itself gets a mesh each, below)
   const batched = world.parked.list.filter((car) => !hasIndividualMesh(car));
@@ -382,12 +403,7 @@ export function mountActorViews(view, world, fleet) {
         if (car) for (const drawn of VIEWS.car) drawn.effect?.(world, mesh, n);
         if (visitRoadVehicle && adapter.roadEffects !== false && !adapter.onRails) visitRoadVehicle(pose);
       }
-      // Collect only after all fleet callbacks succeed, so an interrupted update leaves no pending parts.
-      for (const n of fleet.vehicles) {
-        const { mesh, adapter } = npcMeshes.get(n.id);
-        if (adapter === carView && (n.kind == null || n.kind === "car")) trafficBatches.add(mesh);
-      }
-      trafficBatches.flush();
+      const bikes = [];
       for (const { list, after } of VIEWS.traffic) {
         const next = indexReplay(replayNext && list(replayNext.world));
         for (const n of list(world) ?? []) {
@@ -396,20 +412,39 @@ export function mountActorViews(view, world, fleet) {
           if (!entry) continue;
           entry.adapter.sync(entry.mesh, pose, dt, t, lightsOn);
           after?.(entry.mesh, n);
+          if (entry.adapter === bikeView) bikes.push(entry.mesh);
+          // (a car kept beside the fleet draws its own parts, but its brake glows join the fleet's)
+          else if (entry.adapter === carView) trafficBatches.addBrakes(entry.mesh);
           if (visitRoadVehicle && entry.adapter.roadEffects !== false && !entry.adapter.onRails) visitRoadVehicle(pose);
         }
       }
+      // Collect only after every callback succeeds, so an interrupted update leaves no pending parts.
+      // (bicycles, in the fleet or kept beside it, share the batches too)
+      for (const n of fleet.vehicles) {
+        const { mesh, adapter } = npcMeshes.get(n.id);
+        if (adapter === carView && (n.kind == null || n.kind === "car")) trafficBatches.add(mesh);
+        else if (adapter === bikeView) trafficBatches.addBike(mesh);
+      }
+      for (const bike of bikes) trafficBatches.addBike(bike);
+      trafficBatches.flush();
       const frame = { dt, t, lightsOn, camera: view.camera };
       for (const { sync } of VIEWS.parked) sync?.(world, parkedMesh, frame);
     },
     updatePeople(alpha, replayNext, replayAlpha, weather = world.weather) {
       const here = new Set();
       const next = indexReplay(replayNext?.world.crowd.list);
+      const eye = view.camera.getWorldPosition(cameraAt);
+      const [inward, outward] = PEOPLE_SHADOW_M;
       for (const p of world.crowd.list) {
         here.add(p.id);
         const mesh = pedMesh(p);
         syncPerson(mesh, actorPose(p, previousPeople, alpha, next, replayAlpha), view.camera, weather, world.t);
         for (const carried of VIEWS.person) carried.sync(mesh, p);
+        // (someone too far to be drawn at all keeps the setting until they are drawn again)
+        if (!mesh.visible) continue;
+        const d2 = mesh.position.distanceToSquared(eye);
+        const casting = mesh.userData.castsShadow ?? true;
+        if (casting ? d2 > outward * outward : d2 < inward * inward) setShadowCasting(mesh, !casting);
       }
       for (const [id, m] of pedMeshes)
         if (!here.has(id)) {

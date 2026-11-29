@@ -160,6 +160,14 @@ browsers keep the instanced chunks. The wet-road mirror skips the ground layers 
 from it), whatever lies beyond the fog and props narrower than one of its texels, and in rain
 raindrop rings ripple the reflections in standing water near the camera.
 
+Bicycles' rigid parts, every car's paint (whatever its colour) and the driven car's wipers draw
+through the same moving-traffic batches, with paint in the instance colour; every braking car's glow
+is one instanced draw; and past 150 m a bicycle leaves out its spokes, cranks and mudguards. Street
+lights batch per material, every regulatory sign's posts, backs and printed faces (from one atlas)
+are a mesh each, turn-restriction signs draw from atlas pages, and a road closure's props merge by
+material. Ultra's depth prepass leaves out what lies deeper than the occlusion's 160 m fade and
+props smaller than half a prepass texel. See [rendering performance](../render-performance.md#bicycles-road-furniture-and-pass-culling-2026-11-29).
+
 ## Surfaces and buildings
 
 Ground and building surfaces carry procedural normal and roughness maps, generated at startup
