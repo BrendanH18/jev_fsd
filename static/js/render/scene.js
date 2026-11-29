@@ -37,6 +37,122 @@ if (NOISY_PCF.test(THREE.ShaderChunk.shadowmap_pars_fragment)) {
   console.warn("scene: PCF shadow chunk changed; keeping Three's default filter");
 }
 
+// Cascaded sun shadows. The sun is three directional lights that share one direction: the first
+// carries all of the light, and each casts a shadow map of its own around the car, from a crisp
+// near cascade to a coarse far one. Each pixel takes its shadow from the finest cascade that
+// covers it, blending across a band at each cascade's edge, and the far cascade fades out
+// rather than cutting off. The two helper lights add no light. Only a scene with exactly three
+// shadowed directional lights (the driving scene) takes this path.
+const DIR_SHADOW =
+  /(#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS \)\s*directionalLightShadow = directionalLightShadows\[ i \];\s*)(directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \],[^;]*;)(\s*#endif\s*)(RE_Direct\([^;]*;)/;
+export const CASCADE_SHADOW = `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 3
+	float sunCascadeEdge( const in vec4 coord ) {
+		vec2 uv = coord.xy / coord.w;
+		return min( min( uv.x, 1.0 - uv.x ), min( uv.y, 1.0 - uv.y ) );
+	}
+	float sunCascadeShadow() {
+		float shadow = 0.0, rest = 1.0, w;
+		w = smoothstep( 0.0, 0.05, sunCascadeEdge( vDirectionalShadowCoord[ 0 ] ) );
+		if ( w > 0.0 ) shadow += w * getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] );
+		rest -= w;
+		w = rest * smoothstep( 0.0, 0.05, sunCascadeEdge( vDirectionalShadowCoord[ 1 ] ) );
+		if ( w > 0.0 ) shadow += w * getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] );
+		rest -= w;
+		w = rest * smoothstep( 0.0, 0.18, sunCascadeEdge( vDirectionalShadowCoord[ 2 ] ) );
+		if ( w > 0.0 ) shadow += w * getShadow( directionalShadowMap[ 2 ], directionalLightShadows[ 2 ].shadowMapSize, directionalLightShadows[ 2 ].shadowIntensity, directionalLightShadows[ 2 ].shadowBias, directionalLightShadows[ 2 ].shadowRadius, vDirectionalShadowCoord[ 2 ] );
+		return shadow + rest - w;
+	}
+#endif
+`;
+function patchCascades() {
+  const chunks = THREE.ShaderChunk;
+  if (chunks.lights_fragment_begin.includes("sunCascadeShadow()")) return true;
+  if (!DIR_SHADOW.test(chunks.lights_fragment_begin)) {
+    console.warn("scene: directional light chunk changed; using a single sun shadow map");
+    return false;
+  }
+  chunks.lights_fragment_begin = chunks.lights_fragment_begin.replace(
+    DIR_SHADOW,
+    (_all, open, shade, close, direct) => `${open}#if NUM_DIR_LIGHT_SHADOWS == 3
+		#if UNROLLED_LOOP_INDEX == 0
+		directLight.color *= ( directLight.visible && receiveShadow ) ? sunCascadeShadow() : 1.0;
+		#endif
+		#else
+		${shade}
+		#endif${close}#if NUM_DIR_LIGHT_SHADOWS != 3 || UNROLLED_LOOP_INDEX == 0 || UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS
+		${direct}
+		#endif`,
+  );
+  chunks.shadowmap_pars_fragment += CASCADE_SHADOW;
+  return true;
+}
+export const CASCADES_PATCHED = patchCascades();
+
+// Cascade layout around the car: half-width of each square shadow map (m), how far ahead of the
+// car along the camera's view it is centred (m), and how many frames pass between its updates.
+// Fixed sizes keep the maps from shimmering as the camera turns; whole-texel snapping keeps them
+// still as the car moves.
+export const SUN_CASCADES = CASCADES_PATCHED
+  ? [
+      { half: 18, ahead: 6, every: 1 },
+      { half: 50, ahead: 40, every: 2 },
+      { half: 130, ahead: 110, every: 4 },
+    ]
+  : [{ half: 70, ahead: 0, every: 1 }];
+// Shadow map size per cascade for each quality preset (Ultra no longer needs one 4096² map).
+// Below this key-light intensity (moonlight behind cloud) shadows are invisible and are not drawn.
+export const FAINT_KEY = 0.06;
+// Seconds for the exposure to adapt most of the way to a new light.
+export const EXPOSURE_ADAPT_S = 0.6;
+export const CASCADE_MAP = { low: 1024, high: 2048, ultra: 2048 };
+
+// Aerial perspective. Exponential fog thins with height, so rooftops and towers rise out of a fog
+// bank (the denser the fog, the shallower its layer), and in lit materials the fog toward the key
+// light glows with its colour, as haze does toward a low sun.
+const FOG_PATCH = {
+  fog_pars_vertex: "\n#ifdef USE_FOG\n\tvarying vec3 vFogRay;\n#endif",
+  fog_vertex: "\n#ifdef USE_FOG\n\tvFogRay = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;\n#endif",
+  fog_pars_fragment: `
+#ifdef USE_FOG
+	varying vec3 vFogRay;
+	float fogHeightScale( float density ) {
+		float H = mix( 260.0, 28.0, smoothstep( 0.002, 0.02, density ) );
+		float a = abs( cameraPosition.y ) / H, b = abs( cameraPosition.y + vFogRay.y ) / H;
+		return abs( b - a ) < 1e-3 ? exp( - a ) : ( exp( - min( a, b ) ) - exp( - max( a, b ) ) ) / abs( b - a );
+	}
+#endif`,
+};
+export const FOG_SUN_SCATTER = 0.06;
+function patchFog() {
+  const chunks = THREE.ShaderChunk;
+  if (chunks.fog_fragment.includes("fogHeightScale")) return true;
+  const exp2 = "float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );";
+  const blend = "gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );";
+  if (!chunks.fog_fragment.includes(exp2) || !chunks.fog_fragment.includes(blend)) {
+    console.warn("scene: fog chunk changed; keeping Three's uniform fog");
+    return false;
+  }
+  for (const [name, text] of Object.entries(FOG_PATCH)) chunks[name] += text;
+  chunks.fog_fragment = chunks.fog_fragment
+    .replace(
+      exp2,
+      "float fogDepth = vFogDepth * fogHeightScale( fogDensity );\n\t\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * fogDepth * fogDepth );",
+    )
+    .replace(
+      blend,
+      `vec3 fogTint = fogColor;
+	#if defined( FOG_LIT ) && NUM_DIR_LIGHTS > 0
+		float fogSun = dot( normalize( - vViewPosition ), directionalLights[ 0 ].direction );
+		fogTint += directionalLights[ 0 ].color * ( ${FOG_SUN_SCATTER} * 0.0795775 * 0.51 / pow( 1.49 - 1.4 * fogSun, 1.5 ) );
+	#endif
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogTint, fogFactor );`,
+    );
+  chunks.lights_pars_begin = `#define FOG_LIT\n${chunks.lights_pars_begin}`;
+  return true;
+}
+export const FOG_PATCHED = patchFog();
+
 export const LAYER = {
   sky: -100,
   grass: -50,
@@ -72,9 +188,7 @@ export function groundLayer(mesh, order) {
 
 // A one-degree change moves the reflected sun enough to refresh the prefiltered sky.
 const ENVIRONMENT_SUN_DOT = Math.cos(THREE.MathUtils.degToRad(1));
-const SHADOW_HALF = 70; // meters of shadow coverage around the car
-
-function skyMaterial() {
+export function skyMaterial() {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -89,10 +203,17 @@ function skyMaterial() {
       sunGlow: { value: 1 },
       stars: { value: 0 },
       sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      moonDir: { value: new THREE.Vector3(0.35, 0.72, 0.6).normalize() },
       cloudCover: { value: 0 },
       cloudLit: { value: new THREE.Color() },
       cloudShade: { value: new THREE.Color() },
       cloudTime: { value: 0 },
+      physical: { value: 0 },
+      haze: { value: 1 },
+      twilight: { value: 0 },
+      hazeHeight: { value: 0.1 },
+      fogTint: { value: new THREE.Color() },
+      cityGlow: { value: new THREE.Color() },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -102,8 +223,8 @@ function skyMaterial() {
         gl_Position = p.xyww;
       }`,
     fragmentShader: `
-      uniform vec3 zenith, horizon, groundColor, glowColor, sunColor, sunDir, cloudLit, cloudShade;
-      uniform float sunGlow, stars, cloudCover, cloudTime;
+      uniform vec3 zenith, horizon, groundColor, glowColor, sunColor, sunDir, moonDir, cloudLit, cloudShade, fogTint, cityGlow;
+      uniform float sunGlow, stars, cloudCover, cloudTime, physical, haze, twilight, hazeHeight;
       varying vec3 vDir;
       float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
       float hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -124,6 +245,23 @@ function skyMaterial() {
         }
         return sum;
       }
+      float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+      // Relative air mass along a direction (Kasten and Young), 1 at the zenith, about 38 at the horizon.
+      float airMass(float c) {
+        c = clamp(c, 0.0, 1.0);
+        return 1.0 / (c + 0.50572 * pow(max(96.07995 - degrees(acos(c)), 1e-3), -1.6364));
+      }
+      // Sunlight scattered once toward the eye by air molecules (Rayleigh) and haze (Mie), after the
+      // sunlight has crossed its own air mass. Mirrored by skyScatter in atmosphere.js.
+      vec3 scatterSky(vec3 d, vec3 s) {
+        const vec3 betaR = vec3(5.8e-6, 13.5e-6, 33.1e-6);
+        float betaM = 8e-6 * haze;
+        vec3 tau = betaR * 8000.0 + betaM * 1200.0;
+        float c = dot(d, s);
+        float phaseR = 0.0596831 * (1.0 + c * c);
+        float phaseM = 0.0795775 * 0.4224 / pow(1.5776 - 1.52 * c, 1.5);
+        return exp(-tau * airMass(s.y)) * (betaR * phaseR + betaM * phaseM) / (betaR + betaM) * (1.0 - exp(-tau * airMass(d.y)));
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
@@ -132,17 +270,47 @@ function skyMaterial() {
         vec2 across = normalize(d.xz + 1e-5), sunFlat = normalize(sunDir.xz + 1e-5);
         float toward = max(dot(across, sunFlat), 0.0);
         col += glowColor * (0.25 + 0.75 * pow(toward, 4.0)) * exp(-max(h, 0.0) * 7.0);
+        // The clear daytime sky keeps the tuned brightness from horizon to zenith but takes its
+        // colour and its variation around the sky from single scattering: brighter and whiter
+        // toward the sun, deepest blue a quarter-turn away, reddened when the sun is low.
+        if (physical > 0.0) {
+          vec3 up = normalize(vec3(d.x, max(h, 0.02), d.z));
+          float level = sqrt(max(1.0 - up.y * up.y, 0.0));
+          vec3 side = vec3(-sunFlat.y * level, up.y, sunFlat.x * level);
+          vec3 lit = scatterSky(up, sunDir), ref = scatterSky(side, sunDir);
+          float angular = clamp(luma(lit) / max(luma(ref), 1e-6), 0.6, 6.0);
+          vec3 hue = mix(col / max(luma(col), 1e-5), lit / max(luma(lit), 1e-6), 0.6);
+          col = mix(col, luma(col) * angular * hue, physical);
+        }
+        // Twilight: the pink Belt of Venus above the Earth's blue shadow, opposite the sun.
+        if (twilight > 0.0) {
+          float anti = max(-dot(across, sunFlat), 0.0);
+          float belt = exp(-pow((h - 0.07) / 0.05, 2.0));
+          col += vec3(0.55, 0.3, 0.34) * belt * anti * twilight * luma(horizon);
+          col = mix(col, col * vec3(0.7, 0.76, 0.95), (1.0 - smoothstep(0.0, 0.05, h)) * anti * twilight * 0.6);
+        }
+        // the city's light reflected by a clear night sky, low over the rooftops
+        col += cityGlow * exp(-max(h, 0.0) * 9.0);
+        // aerial perspective: near the horizon the sky turns to the fog the ground fades into
+        col = mix(col, fogTint, exp(-max(h, 0.0) / hazeHeight));
         col = mix(col, groundColor, 1.0 - smoothstep(-0.08, 0.0, h));
-        float s = max(dot(d, sunDir), 0.0);
-        col += sunColor * sunGlow * (pow(s, 1400.0) * 40.0 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.12);
+        // The sun: a limb-darkened disk and its glow (the physical sky already brightens around it).
+        float c = dot(d, sunDir);
+        float s = max(c, 0.0);
+        float limb = clamp((1.0 - c) / 1.6e-5, 0.0, 1.0);
+        float disk = (1.0 - smoothstep(0.82, 1.0, limb)) * (0.4 + 0.6 * sqrt(1.0 - limb));
+        float glow = mix(pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.12, pow(s, 600.0) * 0.5, physical);
+        col += sunColor * sunGlow * (disk * 40.0 + glow);
         if (stars > 0.0 && h > 0.0) {
           vec3 cell = floor(d * 900.0);
           float r = hash3(cell);
-          float tw = 0.3 + 0.7 * hash3(cell + 7.0);
+          // each star scintillates at its own rate, more near the horizon where the air is thicker
+          float flicker = 0.5 + 0.5 * sin(cloudTime * (1.3 + 3.1 * hash3(cell + 13.0)) + 6.2832 * hash3(cell + 29.0));
+          float tw = (0.3 + 0.7 * hash3(cell + 7.0)) * mix(1.0, 0.55 + 0.45 * flicker, 0.35 + 0.5 * (1.0 - h));
           col += vec3(0.85, 0.9, 1.0) * step(0.9986, r) * tw * stars * smoothstep(0.0, 0.3, h) * 0.55;
-          // the moon, high in the south-east
-          float m = dot(d, normalize(vec3(0.35, 0.72, 0.6)));
-          col += vec3(0.75, 0.8, 0.9) * stars * (smoothstep(0.99985, 0.99992, m) * 1.6 + pow(max(m, 0.0), 400.0) * 0.12);
+          // the moon, with a soft corona through haze
+          float m = dot(d, moonDir);
+          col += vec3(0.75, 0.8, 0.9) * stars * (smoothstep(0.99985, 0.99992, m) * 1.6 + pow(max(m, 0.0), 400.0) * 0.12 + pow(max(m, 0.0), 40.0) * 0.025 * haze);
         }
         // A drifting cloud deck projected onto a flat ceiling, so cells shrink toward the horizon.
         // A second sample nudged toward the sun estimates self-shadowing: the sunward edges of each
@@ -160,6 +328,10 @@ function skyMaterial() {
           float lit = clamp(0.62 + (n - toSun) * 5.0 * (1.0 - 0.55 * sheet) - sheet * (0.55 - n), 0.0, 1.0);
           vec3 cloud = mix(cloudShade, cloudLit, lit);
           cloud += cloudLit * (pow(s, 10.0) * 0.9 + pow(s, 3.0) * 0.15) * (1.0 - cover * 0.6);
+          // on a clear night the clouds passing the moon catch a silver edge
+          cloud += vec3(0.5, 0.55, 0.65) * pow(max(dot(d, moonDir), 0.0), 12.0) * stars * 0.25 * (1.0 - cover * 0.5);
+          // distant clouds sink into the haze along the horizon instead of ending in sharp cells
+          cloud = mix(cloud, fogTint, (1.0 - smoothstep(0.0, 0.3, h)) * 0.5);
           col = mix(col, cloud, cover * smoothstep(0.0, 0.16, h) * 0.96);
         }
         gl_FragColor = vec4(col, 1.0);
@@ -167,6 +339,31 @@ function skyMaterial() {
         #include <colorspace_fragment>
       }`,
   });
+}
+
+// Copy one atmosphere (atmosphere.js) into the sky material's uniforms.
+export function setSkyUniforms(u, a) {
+  u.zenith.value.copy(a.sky.zenith);
+  u.horizon.value.copy(a.sky.horizon);
+  u.groundColor.value.copy(a.sky.ground);
+  u.glowColor.value.copy(a.sky.glow);
+  u.sunColor.value.copy(a.sky.sun);
+  u.sunDir.value.copy(a.sun.dir);
+  u.sunGlow.value = a.sunGlow;
+  u.stars.value = a.stars;
+  u.cloudCover.value = a.clouds.cover;
+  u.cloudLit.value.copy(a.clouds.lit);
+  u.cloudShade.value.copy(a.clouds.shade);
+  // (a sky material from before the scattering model has none of these)
+  if (a.scatter && u.physical) {
+    u.physical.value = a.scatter.physical;
+    u.haze.value = a.scatter.haze;
+    u.twilight.value = a.scatter.twilight;
+    u.hazeHeight.value = a.scatter.hazeHeight;
+    u.cityGlow.value.copy(a.scatter.cityGlow);
+    u.fogTint.value.copy(a.fogColor);
+    u.moonDir.value.copy(a.moon.dir);
+  }
 }
 
 export class SceneView {
@@ -213,23 +410,31 @@ export class SceneView {
 
     this.hemi = new THREE.HemisphereLight(0xcfe0f2, 0x6c7358, 0.55);
     this.scene.add(this.hemi);
-    const sun = new THREE.DirectionalLight(0xfff0dc, 3.0);
-    sun.castShadow = true;
-    Object.assign(sun.shadow.camera, {
-      left: -SHADOW_HALF,
-      right: SHADOW_HALF,
-      top: SHADOW_HALF,
-      bottom: -SHADOW_HALF,
-      near: 1,
-      far: 800,
+    // The sun (or moon) and its shadow cascades: the first light carries the light, the others
+    // only cast their cascade's shadow map (see SUN_CASCADES).
+    this.cascades = SUN_CASCADES.map((cascade, i) => {
+      const light = i === 0 ? new THREE.DirectionalLight(0xfff0dc, 3.0) : new THREE.DirectionalLight(0x000000, 0);
+      light.name = `sun-cascade-${i}`;
+      light.castShadow = true;
+      Object.assign(light.shadow.camera, {
+        left: -cascade.half,
+        right: cascade.half,
+        top: cascade.half,
+        bottom: -cascade.half,
+        near: 1,
+        far: 800,
+      });
+      light.shadow.camera.updateProjectionMatrix();
+      light.shadow.bias = -0.0004;
+      light.shadow.autoUpdate = false;
+      light.shadow.needsUpdate = true;
+      this.scene.add(light, light.target);
+      return light;
     });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    sun.shadow.radius = 2.5;
-    this.sun = sun;
+    this.sun = this.cascades[0];
+    this.shadowFrame = 0;
+    this.shadowLook = new THREE.Vector3();
     this.keyDir = new THREE.Vector3(-0.52, 0.6, 0.6).normalize();
-    this.scene.add(sun, sun.target);
 
     const [x0, y0, x1, y1] = extent;
     const size = Math.max(x1 - x0, y1 - y0) + 6000;
@@ -260,13 +465,16 @@ export class SceneView {
     const dpr = window.devicePixelRatio;
     const pixelRatio = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, q.pixelRatio) : 1;
     if (this.renderer.getPixelRatio() !== pixelRatio) this.renderer.setPixelRatio(pixelRatio);
-    if (this.sun.shadow.mapSize.x !== q.shadowMap) {
-      this.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
-      this.sun.shadow.dispose();
-      this.sun.shadow.map = null;
-      this.sun.shadow.mapPass = null;
-      this.sun.shadow.needsUpdate = true;
+    const shadowMap = CASCADE_MAP[this.quality];
+    for (const light of this.shadowLights()) {
+      if (light.shadow.mapSize.x === shadowMap) continue;
+      light.shadow.mapSize.set(shadowMap, shadowMap);
+      light.shadow.dispose();
+      light.shadow.map = null;
+      light.shadow.mapPass = null;
+      light.shadow.needsUpdate = true;
     }
+    this.tuneShadows();
     if (q.post) {
       if (this.post) this.post.setAO(q.ao);
       else this.post = new PostFX(this.renderer, this.scene, this.camera, { ao: q.ao });
@@ -290,21 +498,13 @@ export class SceneView {
   // and weather (see atmosphere.js).
   setAtmosphere(a) {
     this.atmosphere = a;
-    const u = this.sky.material.uniforms;
-    u.zenith.value.copy(a.sky.zenith);
-    u.horizon.value.copy(a.sky.horizon);
-    u.groundColor.value.copy(a.sky.ground);
-    u.glowColor.value.copy(a.sky.glow);
-    u.sunColor.value.copy(a.sky.sun);
-    u.sunDir.value.copy(a.sun.dir);
-    u.sunGlow.value = a.sunGlow;
-    u.stars.value = a.stars;
-    u.cloudCover.value = a.clouds.cover;
-    u.cloudLit.value.copy(a.clouds.lit);
-    u.cloudShade.value.copy(a.clouds.shade);
+    // the eye adapts to a change of light over a moment (render), starting from the first light
+    if (!Number.isFinite(this.exposure)) this.exposure = a.exposure;
+    setSkyUniforms(this.sky.material.uniforms, a);
     this.scene.background.copy(a.fogColor);
     this.scene.fog.color.copy(a.fogColor);
     this.scene.fog.density = a.fogDensity;
+    const turned = this.keyDir.angleTo(a.key.dir) > 1e-3;
     this.keyDir.copy(a.key.dir);
     this.sun.color.copy(a.key.color);
     this.sun.intensity = a.key.intensity;
@@ -317,7 +517,11 @@ export class SceneView {
     tintBackdrop(this.backdrop, a);
     lighting.night.value = a.night;
     lighting.wet.value = a.wet;
+    lighting.mist.value = a.mist ?? 0;
+    // drifting cloud shadows on the ground under a broken deck (a closed deck already dims the sun)
+    lighting.clouds.value = (a.cloud ?? 0) < 0.5 ? (a.clouds?.cover ?? 0) : 0;
     lighting.sunDir.value.copy(a.sun.dir);
+    this.tuneShadows(turned);
     updateNightMaterials();
     if (
       !this.environmentTarget ||
@@ -334,6 +538,16 @@ export class SceneView {
     this._basis = this.lightBasis();
   }
 
+  // Ease the exposure toward the atmosphere's over about a second, as eyes adjust, so a change of
+  // weather or a jump of the clock does not flash the whole frame.
+  adaptExposure(dt) {
+    const target = this.atmosphere?.exposure;
+    if (!Number.isFinite(target) || !Number.isFinite(this.exposure) || this.exposure === target) return;
+    const next = this.exposure + (target - this.exposure) * (1 - Math.exp(-dt / EXPOSURE_ADAPT_S));
+    this.exposure = Math.abs(next - target) < 1e-3 ? target : next;
+    this.applyLook();
+  }
+
   // Exposure in stops and grade offsets chosen in photo mode, layered on the current atmosphere.
   setLook(changes = {}) {
     for (const [key, value] of Object.entries(changes))
@@ -345,7 +559,8 @@ export class SceneView {
   applyLook() {
     const a = this.atmosphere;
     if (!a) return;
-    this.renderer.toneMappingExposure = a.exposure * 2 ** THREE.MathUtils.clamp(this.look.exposure, -16, 16);
+    const exposure = Number.isFinite(this.exposure) ? this.exposure : a.exposure;
+    this.renderer.toneMappingExposure = exposure * 2 ** THREE.MathUtils.clamp(this.look.exposure, -16, 16);
     if (this.post) {
       const g = a.grade;
       this.post.setGrade({
@@ -364,19 +579,73 @@ export class SceneView {
     return { fwd, right, up };
   }
 
-  // Keep the shadow map centered on the car, snapped to whole shadow texels so edges do not shimmer
-  // as it moves.
+  shadowLights() {
+    return this.cascades ?? [this.sun];
+  }
+
+  // Softer, paler sun shadows under cloud, with each cascade's filter radius and normal offset set
+  // from its texel size, so the penumbra is the same width in metres in every cascade and neither
+  // the near cascade's fine texels nor the far one's coarse ones show as acne or a visible seam.
+  tuneShadows(redraw = true) {
+    const cloud = this.atmosphere?.cloud ?? 0;
+    const penumbra = 0.035 * (1 + 2.5 * cloud);
+    this.shadowsFaint = (this.sun?.intensity ?? 1) < FAINT_KEY;
+    this.shadowLights().forEach((light, i) => {
+      const cascade = SUN_CASCADES[i] ?? SUN_CASCADES[0];
+      const texel = (2 * cascade.half) / light.shadow.mapSize.x;
+      light.shadow.normalBias = 0.6 * texel;
+      light.shadow.radius = THREE.MathUtils.clamp(penumbra / texel, 1, 4) * 2;
+      light.shadow.intensity = this.shadowsFaint ? 0 : 1 - 0.35 * cloud;
+      if (redraw) light.userData.stale = true;
+    });
+  }
+
+  // Keep each cascade centred on the car (moved ahead of it along the camera's view), snapped to
+  // whole shadow texels so edges do not shimmer as it moves. A cascade whose centre jumps (a camera
+  // change or a replay seek) is redrawn at once rather than waiting for its turn.
   followShadow(x, y) {
     const { fwd, right, up } = this._basis;
-    const texel = (2 * SHADOW_HALF) / this.sun.shadow.mapSize.x;
-    const c = this.shadowCenter.set(x, 0, -y);
-    const a = Math.round(c.dot(right) / texel) * texel;
-    const b = Math.round(c.dot(up) / texel) * texel;
-    const f = c.dot(fwd);
-    const snapped = this.shadowSnap.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(fwd, f);
-    this.sun.target.position.copy(snapped);
-    this.sun.position.copy(snapped).addScaledVector(this.keyDir, 400);
-    this.sun.target.updateMatrixWorld();
+    const look = this.camera?.getWorldDirection(this.shadowLook);
+    const flat = look ? Math.hypot(look.x, look.z) : 0;
+    const ax = flat > 0.2 ? look.x / flat : 0,
+      az = flat > 0.2 ? look.z / flat : 0;
+    this.shadowLights().forEach((light, i) => {
+      const cascade = SUN_CASCADES[i] ?? SUN_CASCADES[0];
+      const texel = (2 * cascade.half) / light.shadow.mapSize.x;
+      const c = this.shadowCenter.set(x + ax * cascade.ahead, 0, -y + az * cascade.ahead);
+      const a = Math.round(c.dot(right) / texel) * texel;
+      const b = Math.round(c.dot(up) / texel) * texel;
+      const f = c.dot(fwd);
+      const snapped = this.shadowSnap.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(fwd, f);
+      const last = light.userData.shadowCenter;
+      if (!last) light.userData.shadowCenter = snapped.clone();
+      else {
+        if (last.distanceToSquared(snapped) > (cascade.half * 0.15) ** 2) light.userData.stale = true;
+        last.copy(snapped);
+      }
+      light.target.position.copy(snapped);
+      light.position.copy(snapped).addScaledVector(this.keyDir, 400);
+      light.target.updateMatrixWorld();
+    });
+  }
+
+  // Refresh each cascade on its own cadence (the far ones change least from frame to frame), and
+  // any cascade that moved, resized or changed direction at once. A skipped cascade keeps both its
+  // map and the matrix it was drawn with, so its shadows stay put until it is redrawn.
+  scheduleShadows() {
+    const frame = this.shadowFrame++;
+    this.shadowLights().forEach((light, i) => {
+      const every = (SUN_CASCADES[i] ?? SUN_CASCADES[0]).every;
+      light.shadow.autoUpdate = false;
+      // a key light too faint to cast a visible shadow (a cloudy night) draws no shadow passes;
+      // the maps are redrawn as soon as it is bright enough again
+      if (this.shadowsFaint && light.shadow.map) {
+        light.userData.stale = true;
+        return;
+      }
+      if (light.userData.stale || (frame + i) % every === 0) light.shadow.needsUpdate = true;
+      light.userData.stale = false;
+    });
   }
 
   resize() {
@@ -487,7 +756,10 @@ export class SceneView {
   }
 
   render(dt = 0, photoMode = false) {
-    if (Number.isFinite(dt) && dt > 0) lighting.time.value += dt;
+    if (Number.isFinite(dt) && dt > 0) {
+      lighting.time.value += dt;
+      this.adaptExposure(dt);
+    }
     this.sky.material.uniforms.cloudTime.value = lighting.time.value;
     this.camera.updateMatrixWorld();
     // Select detail once from the viewing camera. A mirrored camera must not change the meshes
@@ -499,6 +771,7 @@ export class SceneView {
       else this.sceneryLODs.delete(lod);
     }
     const shadows = this.renderer.shadowMap.autoUpdate;
+    if (this.shadowLights) this.scheduleShadows();
     try {
       // Wet frames update shadows in the first scene pass (the reflection), then reuse those same
       // fresh maps in the main pass. Dry frames update them in the main pass as usual.
