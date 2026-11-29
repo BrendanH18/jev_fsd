@@ -162,6 +162,7 @@ export function withoutPointLights(chunk) {
 export class HeadlightBeams {
   constructor(uniforms = nightLights) {
     this.uniforms = uniforms;
+    this.egoBeam = uniforms.nightEgoBeam ?? { value: -1 };
     this.count = 0;
     this.on = 0;
     this.camera = new THREE.Vector3();
@@ -171,7 +172,7 @@ export class HeadlightBeams {
   begin(camera, lightsOn) {
     this.on = Number.isFinite(lightsOn) ? Math.max(0, Math.min(1, lightsOn)) : 0;
     this.count = 0;
-    this.uniforms.nightEgoBeam.value = -1;
+    this.egoBeam.value = -1;
     camera?.getWorldPosition(this.camera);
   }
 
@@ -191,8 +192,8 @@ export class HeadlightBeams {
       for (let j = 1; j < BEAM_SLOTS; j++) if (this.distances[j] > this.distances[slot]) slot = j;
       if (distance >= this.distances[slot]) return;
     } else this.count++;
-    if (ego) this.uniforms.nightEgoBeam.value = slot;
-    else if (slot === this.uniforms.nightEgoBeam.value) this.uniforms.nightEgoBeam.value = -1;
+    if (ego) this.egoBeam.value = slot;
+    else if (slot === this.egoBeam.value) this.egoBeam.value = -1;
     this.distances[slot] = distance;
     const beam = pose.highBeam ? BEAM.high : BEAM.low;
     const fade = Math.min(1, (BEAM_SEEN_M - distance) / BEAM_FADE_M);

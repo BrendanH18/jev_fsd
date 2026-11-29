@@ -223,7 +223,6 @@ test("lamp warmth is a fixed value in [-1, 1] per lamp", () => {
 
 test("headlight beams keep the nearest vehicles, fade at the edge of range and skip when lights are off", () => {
   const uniforms = {
-    nightEgoBeam: { value: -1 },
     nightBeamCount: { value: 0 },
     nightBeams: { value: new Float32Array(BEAM_SLOTS * 4) },
     nightBeamAims: { value: new Float32Array(BEAM_SLOTS * 4) },
@@ -239,13 +238,13 @@ test("headlight beams keep the nearest vehicles, fade at the edge of range and s
   assert.equal(uniforms.nightBeamCount.value, 0, "no beams in daylight");
   beams.begin(camera, 1);
   beams.add(car(85), true);
-  assert.equal(uniforms.nightEgoBeam.value, 0);
+  assert.equal(beams.egoBeam.value, 0);
   for (let x = 20; x < 200; x += 10) beams.add(car(x));
   beams.add(car(5, { highBeam: true })); // visited last, but nearest
   beams.add({ x: NaN, y: 0 });
   beams.end();
   assert.equal(uniforms.nightBeamCount.value, BEAM_SLOTS);
-  assert.equal(uniforms.nightEgoBeam.value, -1, "a nearer traffic beam can take the ego slot");
+  assert.equal(beams.egoBeam.value, -1, "a nearer traffic beam can take the ego slot");
   const xs = Array.from({ length: BEAM_SLOTS }, (_, i) => uniforms.nightBeams.value[i * 4]);
   assert.equal(
     xs.every((x) => x < 90),
