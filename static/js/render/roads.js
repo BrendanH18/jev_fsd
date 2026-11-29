@@ -377,7 +377,8 @@ function roadWear(material) {
         // tyres polish two bands in every lane, about 1.8 m apart
         float laneIn = step( - vLane.y - 0.001, vLane.x ) * step( vLane.x, vLane.z + 0.001 );
         float lanePos = fract( vLane.x );
-        float wheelPath = laneIn * ( exp( - pow( ( lanePos - 0.27 ) / 0.075, 2.0 ) ) + exp( - pow( ( lanePos - 0.73 ) / 0.075, 2.0 ) ) );
+        float wheelLeft = ( lanePos - 0.27 ) / 0.075, wheelRight = ( lanePos - 0.73 ) / 0.075;
+        float wheelPath = laneIn * ( exp( - wheelLeft * wheelLeft ) + exp( - wheelRight * wheelRight ) );
         float crackSeal = texture2D( crackMap, vMapUv * ${(ASPHALT_TILE / CRACK_TILE).toFixed(5)} ).r;
         float gutterGrime = 1.0 - smoothstep( 0.05, 0.6, min( vCurb.x, vCurb.y ) );
         diffuseColor.rgb *= ( 1.0 - 0.08 * wheelPath ) * ( 1.0 - 0.55 * crackSeal ) * ( 1.0 - 0.16 * gutterGrime );`,

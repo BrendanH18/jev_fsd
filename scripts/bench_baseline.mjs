@@ -32,7 +32,7 @@ function usable(run) {
   );
 }
 
-// The newest saved run (by its timestamped name) with the same conditions, or null.
+// The newest complete saved run (by its timestamped name) with the same conditions, or null.
 export function findBaseline(config, { directory = RUNS } = {}) {
   let files;
   try {
@@ -50,7 +50,9 @@ export function findBaseline(config, { directory = RUNS } = {}) {
     } catch {
       continue;
     }
-    if (usable(run) && !conditionDifferences(run.config, config).length) return { path: join(directory, file), run };
+    // (a partial run, `--only` and the like, is never the newest full baseline)
+    if (usable(run) && !run.manifest?.suite?.only && !conditionDifferences(run.config, config).length)
+      return { path: join(directory, file), run };
   }
   return null;
 }

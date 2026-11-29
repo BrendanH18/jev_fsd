@@ -250,7 +250,8 @@ try {
   save("20261104-000000-rules.json", { config, results: [] });
   writeFileSync(join(runs, "20261105-000000-rules.json"), "{");
   save("notes.json", { config, results: [route("s1-1")] });
-  assert.equal(findBaseline(config, { directory: runs }).path, older);
+  save("20261106-000000-rules.json", { config, manifest: { suite: { only: true } }, results: [route("s1-1")] });
+  assert.equal(findBaseline(config, { directory: runs }).path, older, "a partial run is not picked as the newest");
   assert.equal(findBaseline(config, { directory: join(temp, "absent") }), null);
   assert.throws(() => readBaseline(join(runs, "20261102-000000-rules.json"), config), /other conditions \(weather\)/);
   assert.throws(() => readBaseline(join(runs, "20261103-000000-rules.json"), config), /not a complete saved/);

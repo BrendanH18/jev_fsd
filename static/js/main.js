@@ -436,9 +436,10 @@ export async function boot() {
       hud.badge("Stop the car, then choose the new vehicle.", "safety", 1800);
       return false;
     }
-    // A drive scored in one car does not continue in another.
-    if (drive && !drive.finished && drive.distance > 1) {
-      saveDrive(withDecidedBy(drive.finish("vehicle changed")));
+    // A drive scored in one car does not continue in another (one barely begun is not saved).
+    if (drive && !drive.finished) {
+      const report = withDecidedBy(drive.finish("vehicle changed"));
+      if (drive.distance > 1) saveDrive(report);
       driveReport.lastUpdate = -Infinity;
       driveReport.update(drive);
     }

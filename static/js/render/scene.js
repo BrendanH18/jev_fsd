@@ -289,7 +289,8 @@ export function skyMaterial() {
         // Twilight: the pink Belt of Venus above the Earth's blue shadow, opposite the sun.
         if (twilight > 0.0) {
           float anti = max(-dot(across, sunFlat), 0.0);
-          float belt = exp(-pow((h - 0.07) / 0.05, 2.0));
+          float beltAt = (h - 0.07) / 0.05;
+          float belt = exp(-beltAt * beltAt);
           col += vec3(0.55, 0.3, 0.34) * belt * anti * twilight * luma(horizon);
           col = mix(col, col * vec3(0.7, 0.76, 0.95), (1.0 - smoothstep(0.0, 0.05, h)) * anti * twilight * 0.6);
         }
