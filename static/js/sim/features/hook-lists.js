@@ -25,3 +25,11 @@ export function fillHookLists(fillHooks) {
   for (const [out, name, slot] of pending) fillHooks(out, name, slot);
   pending.length = 0;
 }
+
+// Every hook list the loaded code has asked for so far, as [name, slot] pairs in the order first asked:
+// what sim/registry-report.js compares with the records, to find a hook that nothing runs.
+export function requestedHookLists() {
+  const out = [];
+  for (const [name, slots] of byName) for (const slot of slots.keys()) out.push([name, slot]);
+  return out;
+}

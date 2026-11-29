@@ -52,7 +52,8 @@ export const unflagged = (eligible) => eligible.filter((c) => !c.flagged);
 
 // What each road-rule check means, for a driver reading a flagged manoeuvre: what the prediction found,
 // in the words the situation clauses use. A check without an entry reads by its id.
-export const FLAG_TEXT = {
+// (the core's own: a feature that words one of these replaces it, which sim/registry-report.js reports)
+export const CORE_FLAG_TEXT = Object.freeze({
   lane_change_gap: "the gap in the next lane is too small for this lane change",
   lane_change_too_late: "it changes lanes too late, too close to the turn or junction",
   must_return_to_route_lane: "it leaves no room to get back to the route's lane before that lane ends",
@@ -80,6 +81,9 @@ export const FLAG_TEXT = {
   hits_pothole_too_fast: "it hits a pothole too fast",
   drives_into_geese: "it drives into geese crossing the road",
   enters_closed_road: "it drives onto a road closed by barricades",
+});
+export const FLAG_TEXT = {
+  ...CORE_FLAG_TEXT,
   ...FEATURE_FLAG_TEXT,
 };
 export const flagText = (reject) => {

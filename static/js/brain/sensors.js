@@ -699,6 +699,7 @@ function senseSurroundings(snap, ego, visible, visibleNpcs) {
 
 // Enable validation when diagnosing a snapshot producer or testing a new map.
 export function buildSnapshot(world, executing = null, { validate = false } = {}) {
+  if (!world?.ego?.spec) throw new TypeError("Snapshot needs a World with a driven car.");
   const { ego, route } = world;
   if (!Number.isFinite(ego.psi)) throw new TypeError("Snapshot needs a finite ego heading.");
   const FRONT = ego.spec.length - ego.spec.rearOverhang;

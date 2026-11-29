@@ -1569,7 +1569,11 @@ export async function boot() {
         actors.capture();
         let road;
         try {
-          road = stepWorld({ world, fleet, autopilot, input }, FIXED_DT, world.t * 1000);
+          road = stepWorld(
+            { world, fleet, autopilot, input, profiler: window.__jev?.profiler ?? null },
+            FIXED_DT,
+            world.t * 1000,
+          );
           input.stepped();
         } catch (error) {
           simulationError = String(error?.message || error || "Unknown simulation error").slice(0, 240);

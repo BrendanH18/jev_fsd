@@ -821,8 +821,7 @@ export { hooks };
 function fillHooks(out, name, slot) {
   if (name === "metric" || name === "prompt" || name === "notice")
     throw new Error(`Feature registry: ${name} is data. use recordsAt().`);
-  if (!Object.hasOwn(SLOTS, name) || !SLOTS[name].includes(slot))
-    throw new Error(`Feature registry: no slot "${slot}" for ${name}.`);
+  if (!Object.hasOwn(SLOTS, name) || !SLOTS[name].includes(slot)) throw new Error(noSlot(name, slot));
   for (const record of FEATURES)
     for (const hook of hookEntries(record[name]))
       if (slotOf(hook) === slot) {
@@ -832,6 +831,36 @@ function fillHooks(out, name, slot) {
         out.push(bound);
       }
   Object.freeze(out);
+}
+
+// What a misspelt hook or slot should have been: the slots a hook has, or the hook names nearest the one asked
+// for, so the error says what to write instead.
+function noSlot(name, slot) {
+  const asked = `Feature registry: no slot "${String(slot)}" for ${String(name)}`;
+  if (Object.hasOwn(SLOTS, name)) return `${asked}; its slots are ${SLOTS[name].join(", ")}.`;
+  const near = nearest(String(name), Object.keys(SLOTS));
+  return `${asked}; no hook has that name${near.length ? ` (did you mean ${near.join(" or ")}?)` : ""}.`;
+}
+
+// The candidates within a third of a word's length in edits of `word`, the closest first (at most two).
+function nearest(word, candidates) {
+  const limit = Math.max(1, Math.floor(word.length / 3));
+  return candidates
+    .map((c) => [c, editDistance(word.toLowerCase(), c.toLowerCase())])
+    .filter(([, d]) => d <= limit)
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 2)
+    .map(([c]) => c);
+}
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
 }
 
 // The keys of the features whose hooks run at a slot, in the order they run there: a check on the
@@ -899,8 +928,7 @@ export const alternateSignal = (world, id) => firstHookResult(SIGNAL_OVERRIDES, 
 
 // The records with field `name` at `slot` (for data fields such as `metric` and `prompt`).
 export function recordsAt(name, slot) {
-  if (!Object.hasOwn(SLOTS, name) || !SLOTS[name].includes(slot))
-    throw new Error(`Feature registry: no slot "${String(slot)}" for ${String(name)}.`);
+  if (!Object.hasOwn(SLOTS, name) || !SLOTS[name].includes(slot)) throw new Error(noSlot(name, slot));
   return FEATURES.filter((f) => f[name] && slotOf(f[name]) === slot);
 }
 
@@ -918,7 +946,8 @@ const EVENT_BADGES = Object.assign(Object.create(null), ...FEATURES.map((f) => f
 const PERCEPTION_REJECTIONS = Object.assign(Object.create(null), ...FEATURES.map((f) => f.perceptionRejections));
 
 export function announceFeatureNotices(slot, world, autopilot, views, announced, hud, fleet = null) {
-  if (!Object.hasOwn(NOTICES, slot)) throw new Error(`Feature registry: no notice slot "${slot}".`);
+  if (!Object.hasOwn(NOTICES, slot))
+    throw new Error(`Feature registry: no notice slot "${String(slot)}"; notice slots: ${SLOTS.notice.join(", ")}.`);
   for (const { key, notice } of NOTICES[slot]) {
     const previous = announced.get(key);
     const line = notice.read(world, autopilot, views, previous, fleet);
@@ -1079,7 +1108,10 @@ const FEATURES_BY_POSITION = new Map(
 
 export function buildFeatures(world, options, seed, map, position) {
   const records = FEATURES_BY_POSITION.get(position);
-  if (!records) throw new Error(`Feature registry: unknown build position "${position}".`);
+  if (!records)
+    throw new Error(
+      `Feature registry: unknown build position "${String(position)}"; positions: "early", "afterSpawn" or none.`,
+    );
   for (const f of records) {
     const value = Object.hasOwn(options, f.key) ? options[f.key] : undefined;
     const enabled = value ?? (f.defaultCount === undefined ? false : 0);
