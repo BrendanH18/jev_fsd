@@ -21,7 +21,10 @@ import {
 } from "./sim/features/index.js";
 import { buildRoads } from "./render/roads.js";
 import { buildBuildings } from "./render/buildings.js";
-import { buildTrees } from "./render/trees.js";
+import { buildTreeGround, buildTrees } from "./render/trees.js";
+import { buildParks } from "./render/parks.js";
+import { buildStreetFurniture } from "./render/furniture.js";
+import { buildBridges } from "./render/bridges.js";
 import { batchStaticMeshes, mergeInstancedChunks } from "./render/batching.js";
 import { FrameStats } from "./render/frame-stats.js";
 import { boxNotice } from "./sim/junction-box.js";
@@ -170,7 +173,10 @@ export async function boot() {
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
   view.scene.add(batchStaticMeshes(buildings));
   view.addScenery(buildTrees(map));
+  view.scene.add(buildTreeGround(map));
   mountFeatureScenery(view, map);
+  view.scene.add(buildParks(map));
+  view.scene.add(batchStaticMeshes(buildStreetFurniture(map)), buildBridges(map));
   view.scene.add(buildSurroundings(map));
   view.scene.add(buildCityIdentity(map, status.map.id));
   view.backdrop.visible = inVancouver(pack.origin); // the North Shore mountains

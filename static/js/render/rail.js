@@ -15,9 +15,9 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HERITAGE_STREETCAR } from "../sim/vehicle.js";
 import { RAIL_HALF_M, alongStreet, railIndex } from "../sim/rail.js";
 import { pointAt, headingAt } from "../map/mapdata.js";
-import { GeoBuilder } from "./geo.js";
+import { GeoBuilder, hash01 } from "./geo.js";
 import { LAYER, groundLayer } from "./scene.js";
-import { blobTexture } from "./textures.js";
+import { asphaltSurface, blobTexture, concreteTexture } from "./textures.js";
 import { snowable } from "./weather.js";
 
 const GAUGE_M = 1.435;
@@ -28,6 +28,9 @@ const WIRE_Y = 5.6;
 const POLE_EVERY_M = 32;
 const POLE_SIDE_M = 3.2;
 const SIGN_BACK_M = 4; // a crossbuck stands this far short of the nearest rail
+const RAIL_HEAD = new THREE.Color(0xc2c6ca),
+  RAIL_RUST = new THREE.Color(0x6e4a34),
+  TIE = new THREE.Color(0xffffff);
 const BALLAST_LAYER = LAYER.water + 1; // (above the grass, under every street surface)
 const box = (sx, sy, sz, x, y, z) => new THREE.BoxGeometry(sx, sy, sz).translate(x, y, z);
 const merge = (parts) =>
@@ -65,9 +68,21 @@ const shared = {
     color: 0x000000,
     opacity: 0.6,
   }),
-  rail: new THREE.MeshStandardMaterial({ color: 0x8c8f93, metalness: 0.85, roughness: 0.35 }),
-  ballast: new THREE.MeshStandardMaterial({ color: 0x7d746a, roughness: 1 }),
-  tie: new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.95 }),
+  // the rail's head polished bright by the wheels, its sides rust brown (vertex colours)
+  rail: snowable(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.38 }), "paint"),
+  // crushed stone: the sidewalk's concrete grain under the asphalt's aggregate relief
+  ballast: snowable(
+    new THREE.MeshStandardMaterial({
+      map: concreteTexture(),
+      normalMap: asphaltSurface().normalMap,
+      normalScale: new THREE.Vector2(3, 3),
+      color: 0x9a9084,
+      roughness: 1,
+    }),
+    "concrete",
+  ),
+  // each tie weathered to its own shade
+  tie: snowable(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x5a4636, roughness: 0.95 }), "roof"),
   wire: new THREE.MeshBasicMaterial({ color: 0x1c1c1c, side: THREE.DoubleSide }),
   pole: new THREE.MeshStandardMaterial({ color: 0x5b4a3a, roughness: 0.9 }),
   white: new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.5 }),
@@ -224,9 +239,9 @@ export function buildRail(map) {
   root.name = "rail";
   const index = railIndex(map);
   if (!index.tracks.size) return root;
-  const rails = new GeoBuilder(),
+  const rails = new GeoBuilder({ colors: true }),
     ballast = new GeoBuilder(),
-    ties = new GeoBuilder(),
+    ties = new GeoBuilder({ colors: true }),
     wire = new GeoBuilder(),
     poles = [],
     boards = [],
@@ -235,14 +250,18 @@ export function buildRail(map) {
   for (const t of index.tracks.values()) {
     for (const side of [-1, 1]) {
       const inner = (side * GAUGE_M) / 2,
+        head = inner + side * RAIL_M * 0.55,
         outer = inner + side * RAIL_M;
-      rails.ribbon(t.pts, Math.min(inner, outer), Math.max(inner, outer), 0, { uv: "along" });
+      rails.ribbon(t.pts, Math.min(inner, head), Math.max(inner, head), 0, { uv: "along", color: RAIL_HEAD });
+      rails.ribbon(t.pts, Math.min(head, outer), Math.max(head, outer), 0, { uv: "along", color: RAIL_RUST });
     }
-    ballast.ribbon(t.pts, -BALLAST_M, BALLAST_M, 0);
-    for (let s = 0.3; s < t.length; s += TIE_EVERY_M) {
+    ballast.ribbon(t.pts, -BALLAST_M, BALLAST_M, 0, { scale: 2.5 });
+    let k = 0;
+    for (let s = 0.3; s < t.length; s += TIE_EVERY_M, k++) {
       const p = pointAt(t.pts, t.cum, s),
         h = headingAt(t.pts, t.cum, s);
-      ties.rect(p[0], p[1], h + Math.PI / 2, 2.4, 0.22, 0);
+      const shade = 0.75 + 0.5 * hash01(`${t.id}:${k}`, 7);
+      ties.rect(p[0], p[1], h + Math.PI / 2, 2.4, 0.22, 0, TIE.clone().multiplyScalar(shade));
     }
     if (t.kind === "tram") {
       wire.ribbon(t.pts, -0.012, 0.012, WIRE_Y, { uv: "along" });
