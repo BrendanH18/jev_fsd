@@ -8,7 +8,15 @@ import {
   REFLECT_AMBER,
   REFLECT_WHITE,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, followAnimation, syncBrakeMaterial, syncHeadMaterial } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  followAnimation,
+  syncBrakeMaterial,
+  syncCabinLights,
+  CABIN_LIGHT,
+  syncHeadMaterial,
+} from "./actor-motion.js";
 // Buses (sim/bus.js) and their stops. A 12 m low-floor city bus built from boxes at its simulated
 // size: a white body over a blue skirt, a band of windows, two doors on the curb side that open at a
 // stop, a lit destination sign with the route number, indicators, brake lights and headlamps.
@@ -35,8 +43,11 @@ const shared = {
   ),
   skirt: new THREE.MeshStandardMaterial({ color: 0x1d4f9a, roughness: 0.45, metalness: 0.2 }),
   stripe: new THREE.MeshStandardMaterial({ color: 0xf2b21b, roughness: 0.5 }),
+  // (the window band glows warm from the cabin lights after dark: syncCabinLights)
   glass: new THREE.MeshPhysicalMaterial({
     color: 0x111820,
+    emissive: CABIN_LIGHT,
+    emissiveIntensity: 0,
     metalness: 0.2,
     roughness: 0.08,
     clearcoat: 1,
@@ -267,6 +278,7 @@ export function syncBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
   syncHeadMaterial(u.head, lightsOn);
+  syncCabinLights(shared.glass, lightsOn);
   rollWheels(u, vehicle, dt, u.tire);
   // the doors slide open outward and along, over about a second
   u.open = followAnimation(u.open, Number(!!vehicle.doors), dt, 3);

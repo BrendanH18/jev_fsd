@@ -1659,7 +1659,7 @@ export async function boot() {
         manualSignal = null;
       }
     }
-    const lightsOn = syncCarLights(lighting.night.value, weatherView.name !== "dry");
+    const lightsOn = syncCarLights(lighting.night.value, weatherView.name !== "dry", weatherView.name);
     const actorDt = (world.paused || photo.active) && !lab.playing ? 0 : dt;
     const renderTime = actorTime(world.t, replayNext?.world.t, replayAlpha);
     const drawnEgo = actors.updateEgo(egoMesh, renderEgo, actorDt, lightsOn, renderTime);
@@ -1725,7 +1725,7 @@ export async function boot() {
       hud.badge(`${ZONE_NAMES[zone.kind].toUpperCase()} · ${Math.round(world._road.limit * 3.6)} KM/H`, "", 2500);
     announcedZone = zone?.id ?? null;
     actors.updatePeople(alpha, replayNext, replayAlpha, weatherView.name);
-    overlays.tick(world.t);
+    overlays.tick(world.t, view.camera);
     lab.showPerception(perception.update(world, now, autopilot.lastDecision, autopilot.executing));
     weatherView.update(dt);
     featureViews.update(fleet, actors.people, actorDt, lightsOn);

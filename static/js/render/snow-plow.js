@@ -1,4 +1,7 @@
 import {
+  addBeaconSpill,
+  litLensColor,
+  syncBeaconSpill,
   addActorDetails,
   boxDetail as detail,
   mirroredDetails as sides,
@@ -196,6 +199,7 @@ export function createPlowMesh(vehicle) {
     amber,
     blue,
     phase: hash01(vehicle.id, 11) * FLASH_S,
+    spill: addBeaconSpill(g, SNOW_PLOW.length + 5, SNOW_PLOW.width + 6, SNOW_PLOW.length / 2 - SNOW_PLOW.rearOverhang),
   };
   g.position.set(vehicle.x, 0, -vehicle.y);
   g.rotation.y = vehicle.psi;
@@ -214,6 +218,7 @@ export function syncPlow(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
     on = !!vehicle.beacons;
   for (const m of u.amber) m.material.emissiveIntensity = on && phase < 0.5 ? 7 : 0;
   for (const m of u.blue) m.material.emissiveIntensity = on && phase >= 0.5 ? 9 : 0;
+  if (u.spill) syncBeaconSpill(u.spill, litLensColor(t, u.amber, u.blue), lightsOn);
 }
 
 export const view = { vehicles: { snow_plow: { create: createPlowMesh, sync: syncPlow } } };

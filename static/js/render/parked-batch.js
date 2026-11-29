@@ -14,12 +14,24 @@ import { BatchCells, BatchLOD, splitGroups } from "./batching.js";
 export const PARKED_DETAIL_M = [180, 200];
 export const PARKED_WHEEL_M = [12, 16];
 
-// Four copies of a wheel part at the axle positions, in the car's frame.
-function wheelSet(part, offsets, tire) {
-  return mergeGeometries(offsets.map(([lx, lz]) => part.clone().translate(lx, tire, lz)));
+// Four copies of a wheel part at the axle positions, in the car's frame, the front pair turned by
+// `steer` radians (a car left with its wheels toward the kerb: cars.js parkedSteer).
+function wheelSet(part, offsets, tire, steer = 0) {
+  const front = Math.max(...offsets.map(([lx]) => lx));
+  return mergeGeometries(
+    offsets.map(([lx, lz]) => {
+      const wheel = part.clone();
+      if (steer && lx === front) wheel.rotateY(steer);
+      return wheel.translate(lx, tire, lz);
+    }),
+  );
 }
 
-// `kit`: { styleOf(car), style(name) -> { near, distant, wheels, tire }, wheelOffsets, materials }
+// Parked steer is drawn in steps of this many radians, so cars share a few wheel sets per style.
+const STEER_STEP = 0.04;
+
+// `kit`: { styleOf(car), steerOf(car)?, style(name) -> { near, distant, wheels, tire }, wheelOffsets,
+//   materials }
 //   near: { paint, glass, trim, chrome, plate, head, tail }, distant: { paint, glass, trim, wheels }
 //   wheels: the detailed wheel (tire and rim groups); materials: { paint, glass, trim, chrome, plate,
 //   head, tail, tire, rim }.
@@ -34,11 +46,15 @@ export function buildBatchedParkedCars(cars, kit) {
   const lod = new BatchLOD([PARKED_WHEEL_M, PARKED_DETAIL_M]);
   lod.name = "Parked car detail";
   const styles = new Map();
-  const styleParts = (name) => {
-    if (styles.has(name)) return styles.get(name);
+  const styleParts = (name, steerStep = 0) => {
+    const key = `${name}|${steerStep}`;
+    if (styles.has(key)) return styles.get(key);
     const { near, distant, wheels, tire } = kit.style(name);
-    const [detailedTire, detailedRim] = splitGroups(wheels).map((g) => wheelSet(g, kit.wheelOffsets, tire));
-    const [plainTire, plainRim] = splitGroups(distant.wheels).map((g) => wheelSet(g, kit.wheelOffsets, tire));
+    const steer = steerStep * STEER_STEP;
+    const [detailedTire, detailedRim] = splitGroups(wheels).map((g) => wheelSet(g, kit.wheelOffsets, tire, steer));
+    const [plainTire, plainRim] = splitGroups(distant.wheels).map((g) =>
+      wheelSet(g, kit.wheelOffsets, tire, steer),
+    );
     // Each part's shape at levels 0, 1 and 2 (null: not drawn at that level).
     const parts = {
       paint: [near.paint, near.paint, distant.paint],
@@ -51,7 +67,7 @@ export function buildBatchedParkedCars(cars, kit) {
       tire: [detailedTire, plainTire, plainTire],
       rim: [detailedRim, plainRim, plainRim],
     };
-    styles.set(name, parts);
+    styles.set(key, parts);
     return parts;
   };
   const shadows = new Set(["paint", "glass"]);
@@ -59,7 +75,7 @@ export function buildBatchedParkedCars(cars, kit) {
     one = new THREE.Vector3(1, 1, 1);
   const pending = [];
   for (const car of cars) {
-    const parts = styleParts(kit.styleOf(car));
+    const parts = styleParts(kit.styleOf(car), Math.round((kit.steerOf?.(car) ?? 0) / STEER_STEP));
     const matrix = new THREE.Matrix4().compose(
       new THREE.Vector3(car.x, 0, -car.y),
       new THREE.Quaternion().setFromAxisAngle(Y, car.psi),

@@ -16,6 +16,7 @@ import { buildBackdrop, tintBackdrop } from "./backdrop.js";
 import { OrbitCamera } from "./orbit-camera.js";
 import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
+import { ChaseCamera } from "./chase-camera.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
@@ -392,6 +393,7 @@ export class SceneView {
     this.mode = "chase";
     this.orbit = new OrbitCamera();
     this.cinematic = new CinematicCamera();
+    this.chase = new ChaseCamera();
     // Photo-mode adjustments on top of the atmosphere's own exposure and grade (0 = as lit).
     this.look = { exposure: 0, contrast: 0, saturation: 0, vignette: 0 };
     this.camPos = new THREE.Vector3();
@@ -682,6 +684,7 @@ export class SceneView {
     this.cameraPitch = 0;
     this.cameraRoll = 0;
     if (this.mode === "cinematic") this.cinematic.reset();
+    this.chase?.reset();
     return this.mode;
   }
 
@@ -702,7 +705,7 @@ export class SceneView {
       if (shot.cut) this.snapCamera = true;
       lerp = 1 - shot.lag ** dt;
     } else if (this.mode === "orbit") {
-      const pose = this.orbit.pose(ego, this.vehicleHeight);
+      const pose = this.orbit.pose(ego, this.vehicleHeight, dt);
       target.set(pose.x, pose.z, -pose.y);
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
       lerp = 1; // Direct manipulation: no spring lag while dragging, still follows the car.
@@ -739,13 +742,11 @@ export class SceneView {
       }
       lerp = 1;
     } else {
-      const extra = Math.max(0, (ego.spec?.length || 4.5) - 4.5);
-      target.set(
-        ego.x - fx * (8 + extra),
-        3.1 + Math.max(0, (this.vehicleHeight || 1.45) - 1.45),
-        fy * (8 + extra) - ego.y,
-      );
-      look.set(ego.x + fx * 8, 1.1, -ego.y - fy * 8);
+      this.chase ??= new ChaseCamera();
+      const pose = this.chase.pose(ego, dt, this.vehicleHeight || 1.45, this.cameraMotion !== false);
+      target.set(pose.position[0], pose.position[2], -pose.position[1]);
+      look.set(pose.look[0], pose.look[2], -pose.look[1]);
+      fov = pose.fov;
     }
     if (this.snapCamera !== false) {
       this.snapCamera = false;
