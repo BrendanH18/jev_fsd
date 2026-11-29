@@ -36,10 +36,10 @@ export function runRenderTests() {
 
   for (const [id, style] of Object.entries(CITY_STYLES).filter(([, s]) => s.skyline)) {
     const group = buildCityIdentity({ extent: [-500, -400, 500, 400] }, id);
-    const finite = group.children.every((m) => [m.position.x, m.position.y, m.position.z].every(Number.isFinite));
+    const finite = group.children.every((m) => m.geometry.attributes.position.array.every(Number.isFinite));
     check(
-      `${style.city} silhouette builds finite decorative geometry`,
-      group.children.length >= 14 && finite && group.userData.decorative,
+      `${style.city} silhouette builds finite decorative geometry in a few merged draws`,
+      group.userData.parts >= 14 && group.children.length <= 8 && finite && group.userData.decorative,
     );
   }
 
