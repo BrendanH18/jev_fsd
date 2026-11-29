@@ -8,6 +8,8 @@ Requires Playwright and its Chromium browser (or --chromium /path/to/chromium).
 """
 
 import argparse
+import json
+import re
 import sys
 from urllib.parse import parse_qs
 
@@ -221,11 +223,293 @@ def check_results(page, url):
     print("✓ results: gallery links from the open track, loop, keys and speed links", flush=True)
 
 
+# ---- Second-thousand batch (lab-arena): the arena, library, history and leaderboard additions ----
+
+
+def check_k2_arena(page, url, errors):
+    page.goto(url + "/arena")
+    # (a saved manual drive of a challenge the run below includes, for Your challenge drives)
+    page.evaluate(
+        """() => localStorage.setItem('jev-fsd-drives-v1', JSON.stringify([{
+      model_version: 1, title: 'Four-way stop', map: 'Toronto', driver: 'manual', status: 'arrived', qualified: true,
+      score: 84, grade: 'B', tips: [], incidents: [], elapsed_s: 41, started_at: '2026-11-26T09:12:00Z',
+      off_road_s: 0, collisions: 1, red_lights: 0, stop_signs: 0, failed_to_yield: 0, resets: 0,
+      categories: { safety: 50, legality: 85, comfort: 80, control: 88 }, config: { challenge: 'four-way-stop' } }]))"""
+    )
+    page.reload()
+    expect(page.locator("#arena-status")).to_contain_text("Ready", timeout=TIMEOUT_MS)
+    expect(page.locator("#manual-attempts")).to_contain_text("failed: collision")
+    # The plan line counts drives × agents before anything runs.
+    expect(page.locator("#arena-plan")).to_contain_text("× 2 agents")
+    expect(page.locator("#arena-plan")).to_contain_text("no model calls")
+    page.locator("#arena-subset").select_option("custom")
+    page.locator("#arena-custom").select_option(["four-way-stop", "right-on-red"])
+    expect(page.locator("#arena-plan")).to_have_text("2 drives × 2 agents = 4 attempts · no model calls")
+    page.locator("#arena-run").click()
+    expect(page.locator("#arena-status")).to_contain_text("Complete", timeout=TIMEOUT_MS)
+    expect(page).to_have_title("Agent arena · Jev Drive Lab")
+    expect(page.locator("#arena-status")).to_contain_text("Rules ")
+    expect(page.locator("#arena-run-description")).to_contain_text("2 agents (Rules")
+    expect(page.locator("#arena-run-description")).to_contain_text("2 drives · lockstep clock · guarded track")
+    expect(page.locator("#arena-results tr")).to_have_count(4)
+    expect(page.locator("#arena-totals")).to_contain_text("4 attempts shown")
+    expect(page.locator("#manual-attempts")).to_contain_text("In the evaluation shown: Rules ")
+    page.get_by_role("button", name="Copy link to this view").click()
+    expect(page.locator("#arena-copy-status")).not_to_have_text("")
+    # The map facet lists the places in the run and is kept in the address.
+    page.locator("#arena-filter-map").select_option("calgary")
+    expect(page.locator("#arena-results tr")).to_have_count(2)
+    assert parse_qs(page.evaluate("location.search").lstrip("?")).get("map") == ["calgary"]
+    page.locator("#arena-filter-split").check()
+    assert parse_qs(page.evaluate("location.search").lstrip("?")).get("split") == ["1"]
+    page.get_by_role("button", name="Clear filters").click()
+    expect(page.locator("#arena-results tr")).to_have_count(4)
+    assert page.evaluate("location.search") == ""
+    # A summary card narrows the table to its agent.
+    page.locator(".agent-summary").first.get_by_role("button", name="Show only its attempts").click()
+    expect(page.locator("#arena-filter-agent")).to_have_value("rules")
+    expect(page.locator("#arena-results tr")).to_have_count(2)
+    page.get_by_role("button", name="Clear filters").click()
+    # / focuses the search from outside a field.
+    page.locator("h1").click()
+    page.keyboard.press("/")
+    expect(page.locator("#arena-search")).to_be_focused()
+    # The open attempt is marked in the table; ← and → step through it.
+    page.locator(".result-button").first.click()
+    expect(page.locator("#arena-results tr.current")).to_have_count(1)
+    page.locator("#details-heading").focus()
+    page.keyboard.press("ArrowRight")
+    expect(page.locator(".details-position")).to_have_text("2 of 4 in the table")
+    page.get_by_role("button", name="Copy summary").click()
+    expect(page.locator(".details-copy-status")).not_to_have_text("")
+    expect(page.locator("#details-content")).to_contain_text("The lesson:")
+    # (the second attempt is the cautious starter's: its own agent can be watched too)
+    expect(page.get_by_role("link", name="Watch Cautious starter drive it")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(page.locator(".result-button").first).to_be_focused()
+    expect(page.locator("#arena-results tr.current")).to_have_count(0)
+    # The summary exports one row per agent.
+    with page.expect_download() as summary:
+        page.locator("#arena-summary-csv").click()
+    lines = summary.value.path().read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0].startswith("Agent,Agent ID,Attempts,Passes") and len(lines) == 3, lines
+    # Export, then drop the file on the saved-evaluations panel to import it.
+    with page.expect_download() as exported:
+        page.locator("#arena-export").click()
+    text = exported.value.path().read_text(encoding="utf-8")
+    page.evaluate(
+        """(text) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], 'evaluation.json', { type: 'application/json' }));
+      const panel = document.querySelector('.arena-history');
+      panel.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true }));
+      panel.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    }""",
+        text,
+    )
+    expect(page.locator("#arena-status")).to_contain_text("Imported 4 attempts", timeout=60_000)
+    # Against the first run as the baseline nothing changed, and the CSV adds the baseline columns.
+    baseline = page.locator("#arena-baseline")
+    expect(baseline.locator("option").nth(2)).to_contain_text("2 shared drives")
+    baseline.select_option("1")
+    expect(page.locator("#comparison-status")).to_contain_text(
+        re.compile(r"\d+ now pass(es)?, \d+ now fails?, \d+ unchanged\.")
+    )
+    # (Rules against its own identical run: no outcome changed)
+    page.locator("#arena-filter-agent").select_option("rules")
+    page.locator("#arena-filter-changed").check()
+    expect(page.locator("#arena-results")).to_contain_text("No matching drives.")
+    page.get_by_role("button", name="Clear filters").click()
+    with page.expect_download() as table:
+        page.locator("#arena-csv").click()
+    header = table.value.path().read_text(encoding="utf-8-sig").splitlines()[0]
+    assert header.endswith("Baseline outcome,Baseline time s,Time delta s,Incident delta"), header
+    # Set up again selects the run's drives and agents.
+    page.locator("#arena-repeat").click()
+    expect(page.locator("#arena-custom-count")).to_contain_text("2 of ")
+    expect(page.locator("#arena-status")).to_contain_text("Set up again: 2 drives with 2 agents selected")
+    expect(page.locator("#arena-run")).to_be_focused()
+    page.reload()
+    expect(page.locator("#arena-status")).to_contain_text("Ready", timeout=TIMEOUT_MS)
+    # The subset and its drives are remembered.
+    expect(page.locator("#arena-subset")).to_have_value("custom")
+    expect(page.locator("#arena-custom-count")).to_contain_text("2 of ")
+    # At phone width the controls stack and the page does not scroll sideways.
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 391
+    page.set_viewport_size({"width": 1440, "height": 900})
+    print("✓ k2 arena: plan, facets, totals, details, summary CSV, drop import, baseline, set up again", flush=True)
+
+
+def check_k2_app(page, url):
+    page.goto(url + "/?quality=low", wait_until="domcontentloaded")
+    page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
+    page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
+    page.evaluate(
+        """async () => {
+      const { challengeById } = await import('/js/lab/challenges.js');
+      const now = new Date().toISOString(), version = challengeById('flagger').version || 1;
+      localStorage.setItem('jev-fsd-practice-v1', JSON.stringify({
+        flagger: { version, attempts: 2, completed: true, best_score: 82, last_at: now },
+      }));
+      window.__jev.lab.challenges();
+    }"""
+    )
+    library = page.locator(".lab-dialog")
+    expect(library.locator(".library-progress-text")).to_contain_text("1 of 60 challenges completed cleanly")
+    expect(library.locator(".library-progress-text")).to_contain_text("road tests passed")
+    expect(library.locator('[data-challenge="flagger"] .challenge-last-tried')).to_have_text("Last tried today")
+    city = library.get_by_role("combobox", name="Filter by city")
+    assert any("(" in text for text in city.locator("option").all_text_contents())
+    library.get_by_role("combobox", name="Sort challenges").select_option("recent")
+    expect(library.locator(".challenge-grid [data-challenge]").first).to_have_attribute("data-challenge", "flagger")
+    models = library.get_by_role("combobox", name="Filter by published model results")
+    models.select_option("model-failed")
+    expect(library.locator('[data-challenge="flagger"]')).to_be_visible(timeout=30_000)
+    models.select_option("beaten")
+    expect(library.locator(".challenge-grid [data-challenge]")).to_have_count(1, timeout=30_000)
+    expect(library.locator(".library-progress-text")).to_contain_text("you beat a published model on 1 of")
+    chip = library.locator(".challenge-chip")
+    expect(chip).to_have_count(1)
+    chip.click()
+    expect(models).to_have_value("")
+    expect(library.locator(".challenge-chip")).to_have_count(0)
+    with page.expect_download() as progress:
+        library.get_by_role("button", name="Export CSV").click()
+    rows = progress.value.path().read_text(encoding="utf-8-sig").splitlines()
+    assert rows[0] == "Type,ID,Title,City,Status,Attempts,Passes,Best,Last tried", rows[0]
+    assert len(rows) == 1 + 60 + 2 and any(",flagger," in row and ",completed," in row for row in rows), rows[:3]
+    page.evaluate("() => window.__jev.lab.dialog.close()")
+
+    # Drive history: verdicts, personal bests, day headings, trend, undo, filters and the report.
+    page.evaluate(
+        """() => {
+      const now = Date.now(), at = (h) => new Date(now - h * 3600_000).toISOString();
+      const base = { model_version: 1, map: 'Toronto', driver: 'manual', status: 'arrived', qualified: true, grade: 'B',
+        tips: ['x'], categories: { safety: 90, legality: 85, comfort: 80, control: 88 }, max_kmh: 40, distance_m: 400,
+        off_road_s: 0, collisions: 0, red_lights: 0, stop_signs: 0, failed_to_yield: 0, resets: 0,
+        title: 'Four-way stop', config: { challenge: 'four-way-stop' } };
+      localStorage.setItem('jev-fsd-drives-v1', JSON.stringify([
+        { ...base, score: 88, elapsed_s: 40, incidents: [], started_at: at(0.1) },
+        { ...base, score: 61, elapsed_s: 44, collisions: 1, incidents: [{ at_s: 3, at_m: 20, message: 'Collision' }],
+          started_at: at(0.2) },
+      ]));
+      window.__jev.driveReport.showHistory();
+    }"""
+    )
+    dialog = page.get_by_role("dialog", name="Drive report")
+    entries = dialog.locator(".history-entry")
+    expect(entries).to_have_count(2)
+    expect(dialog.locator(".history-day")).to_have_text(["Today"])
+    expect(dialog.locator(".history-verdict")).to_have_text(["Passed", "Failed"])
+    expect(dialog.locator(".history-best")).to_have_count(1)
+    expect(dialog.locator(".history-sparkline polyline")).to_have_count(1)
+    expect(dialog.locator(".history-trend")).to_contain_text("Event-free: 1")
+    assert "drive=manual" in dialog.locator(".history-retry").first.get_attribute("href")
+    dialog.get_by_role("combobox", name="Filter by challenge verdict").select_option("fail")
+    expect(entries).to_have_count(1)
+    dialog.get_by_role("combobox", name="Filter by challenge verdict").select_option("")
+    dialog.locator(".history-delete").last.click()
+    expect(entries).to_have_count(1)
+    dialog.get_by_role("button", name="Undo").click()
+    expect(entries).to_have_count(2)
+    dialog.get_by_role("combobox", name="Filter by when the drive started").select_option("today")
+    expect(entries).to_have_count(2)
+    with page.expect_download() as history_json:
+        dialog.get_by_role("button", name="Export JSON").click()
+    saved = json.loads(history_json.value.path().read_text(encoding="utf-8"))
+    assert [r["score"] for r in saved] == [88, 61], saved
+    with page.expect_download() as history_csv:
+        dialog.get_by_role("button", name="Export CSV").click()
+    lines = history_csv.value.path().read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0].endswith(",Verdict") and lines[1].endswith(",pass") and "fail: collision" in lines[2], lines
+    entries.first.click()
+    expect(dialog.locator(".report-previous")).to_contain_text("Since your last try")
+    expect(dialog.locator(".report-previous")).to_contain_text("27 points higher")
+    expect(dialog.locator(".report-position")).to_have_text("1 of 2")
+    dialog.get_by_role("button", name="Next drive in the list").click()
+    expect(dialog.locator(".report-position")).to_have_text("2 of 2")
+    print("✓ k2 app: library progress, filters, chips, CSV; history verdicts, bests, undo; report", flush=True)
+
+
+def check_k2_results(page, url):
+    page.goto(url + "/results")
+    page.evaluate(
+        """async () => {
+      const { challengeById } = await import('/js/lab/challenges.js');
+      const version = challengeById('flagger').version || 1;
+      localStorage.setItem('jev-fsd-practice-v1', JSON.stringify({
+        flagger: { version, attempts: 1, completed: true, best_score: 80, last_at: new Date().toISOString() },
+      }));
+    }"""
+    )
+    page.reload()
+    expect(page.locator("#results-status")).to_contain_text("committed", timeout=TIMEOUT_MS)
+    expect(page.locator("#results-summary")).to_contain_text("%")
+    challenges = page.locator("#results-challenges")
+    expect(challenges.get_by_role("columnheader", name="You")).to_have_count(1)
+    expect(challenges.locator("tfoot")).to_contain_text("shown")
+    assert challenges.locator("tbody th").first.get_attribute("title")
+    assert challenges.locator(".row-agreement").count() > 0
+    challenges.get_by_role("searchbox").fill("flagger")
+    expect(challenges.locator("tbody tr").first.locator(".you-cell")).to_have_text("✓ completed")
+    challenges.get_by_role("button", name="Reset filters").click()
+    hardest = challenges.locator(".results-hardest-link").first
+    expect(hardest).to_be_visible()
+    name = hardest.inner_text()
+    hardest.click()
+    expect(challenges.locator("tbody tr").first.locator("th")).to_contain_text(name)
+    challenges.get_by_role("button", name="Copy link to this view").click()
+    expect(challenges.locator(".results-copy-status")).not_to_have_text("")
+    challenges.get_by_role("button", name="Reset filters").click()
+    expect(page.locator("#results-city tfoot")).to_contain_text("shown")
+    page.locator("h1").click()
+    page.keyboard.press("/")
+    assert page.evaluate("document.activeElement?.type") == "search"
+    # The player: speed keys, digit jumps, the distance readout, the flagged-only log and next drive.
+    page.goto(url + "/results?replay=jev-flagger&at=0#replay-heading")
+    player = page.locator(".published-replay-player")
+    expect(player).to_be_visible(timeout=60_000)
+    player.focus()
+    page.keyboard.press("]")
+    expect(page.get_by_role("combobox", name="Playback speed")).to_have_value("1.5")
+    page.keyboard.press("[")
+    page.keyboard.press("[")
+    expect(page.get_by_role("combobox", name="Playback speed")).to_have_value("0.5")
+    page.keyboard.press("5")
+    half = page.evaluate(
+        "() => { const s = document.querySelector('.published-replay-track input'); return Number(s.value) / Number(s.max); }"
+    )
+    assert abs(half - 0.5) < 1e-3, half
+    expect(page.locator(".published-replay-readout")).to_contain_text("m driven")
+    flagged = page.get_by_role("checkbox", name="Flagged decisions only")
+    if flagged.is_enabled():
+        flagged.check()
+        hidden = page.evaluate(
+            "() => [...document.querySelectorAll('.published-replay-log li')].every((li) => li.hidden !== li.classList.contains('flagged'))"
+        )
+        assert hidden, "the flagged-only log hides every unflagged decision and only those"
+    expect(page.get_by_role("button", name="Save frame")).to_be_visible()
+    # A moment copied with Loop on opens with it on.
+    page.goto(url + "/results?replay=jev-flagger&at=2&loop=1#replay-heading")
+    expect(page.get_by_role("checkbox", name="Loop playback")).to_be_checked(timeout=60_000)
+    page.get_by_role("button", name="Next published drive").click()
+    expect(page.get_by_role("combobox", name="Published drive")).to_have_value("jev-unprotected-left")
+    print("✓ k2 results: percentages, You column, totals, hardest drives, copy link, player keys", flush=True)
+
+
 def check(url, chromium=None):
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=chromium, args=["--no-sandbox"])
-        for name, run in (("arena", check_arena), ("app", check_app), ("results", check_results)):
+        for name, run in (
+            ("arena", check_arena),
+            ("app", check_app),
+            ("results", check_results),
+            ("arena", check_k2_arena),
+            ("app", check_k2_app),
+            ("results", check_k2_results),
+        ):
             # (the app's content security policy forbids the eval Playwright's helpers use)
             context = browser.new_context(
                 viewport={"width": 1440, "height": 900}, accept_downloads=True, bypass_csp=True
