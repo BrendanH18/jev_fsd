@@ -7,11 +7,11 @@ const steps = {
 
 // Keep the keyboard marker in the map's own coordinates so it scales with the map on phones. `size` gives
 // that coordinate space when it differs from the canvas's backing store (a HiDPI minimap); `onZoom`
-// receives -1 for + and 1 for − while the map is focused.
+// receives -1 for + and 1 for − while the map is focused; `onMove` hears each marker position.
 export function bindMapPicker(
   canvas,
   cursor,
-  { fromCar, onSelect, bounds = null, openOverview = null, size = null, onZoom = null },
+  { fromCar, onSelect, bounds = null, openOverview = null, size = null, onZoom = null, onMove = null },
 ) {
   let x, y;
   const extent = () => size?.() ?? [canvas.width, canvas.height];
@@ -25,6 +25,7 @@ export function bindMapPicker(
     cursor.style.left = `${(100 * x) / width}%`;
     cursor.style.top = `${(100 * y) / height}%`;
     cursor.hidden = false;
+    onMove?.(x, y); // (the overview names the street under the marker)
   }
   canvas.addEventListener("blur", () => (cursor.hidden = true));
   canvas.addEventListener("pointerdown", () => (cursor.hidden = true));

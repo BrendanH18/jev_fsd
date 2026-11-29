@@ -15,7 +15,7 @@ export const HUD_DEFAULTS = Object.freeze({
 });
 
 export const SETTINGS_TABS = Object.freeze(["world", "garage", "controls", "agents", "features"]);
-export const INSIGHTS_TABS = Object.freeze(["pilot", "incidents", "coach", "eyes"]);
+export const INSIGHTS_TABS = Object.freeze(["pilot", "incidents", "coach", "eyes", "log"]);
 
 // A store with get, set and subscribe. set() merges a patch (or the result of patch(state)), notifies
 // subscribers only when a value changed, and freezes every state so a subscriber cannot edit it.
@@ -91,14 +91,23 @@ export function tabAfter(tabs, current, key) {
 
 // One line for the collapsed insights drawer: what went wrong so far, and the drive score once it counts.
 export function insightsSummary(violations = {}, score = null) {
-  const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
-  const incidents =
-    count(violations.collisions) +
-    count(violations.red_lights_run) +
-    count(violations.stop_signs_run) +
-    count(violations.failed_to_yield);
+  const incidents = incidentCount(violations);
   const text = incidents ? `${incidents} incident${incidents === 1 ? "" : "s"}` : "No incidents";
-  return Number.isFinite(score) ? `${text} · score ${Math.round(score)}` : text;
+  // (time off the road is not an incident, but it is worth knowing at a glance)
+  const off = Number.isFinite(violations?.off_road_s) ? Math.round(violations.off_road_s) : 0;
+  const parts = [text, ...(off > 0 ? [`${off} s off-road`] : [])];
+  return Number.isFinite(score) ? `${parts.join(" · ")} · score ${Math.round(score)}` : parts.join(" · ");
+}
+
+// Collisions, red lights, missed stops and missed yields: the incidents the drawer counts.
+export function incidentCount(violations = {}) {
+  const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
+  return (
+    count(violations?.collisions) +
+    count(violations?.red_lights_run) +
+    count(violations?.stop_signs_run) +
+    count(violations?.failed_to_yield)
+  );
 }
 
 // Route progress for the instrument cluster, in whole percent, or null without a route to measure.

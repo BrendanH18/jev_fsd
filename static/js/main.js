@@ -76,6 +76,7 @@ import { freeDriveOptions } from "./sim/free-drive.js";
 import { getVehicleModel, vehicleOptions, PAINT_COLORS } from "./sim/vehicle-models.js";
 import { OrbitControls } from "./ui/orbit-controls.js";
 import { bindMapPicker } from "./ui/map-picker.js";
+import { bindGaragePreview } from "./ui/garage.js";
 import { preference } from "./ui/preferences.js";
 import { describeClock } from "./ui/readouts.js";
 import { readWatchReplay } from "./ui/replay-link.js";
@@ -114,7 +115,10 @@ export async function boot() {
   const query = mapQuery ? `?bbox=${encodeURIComponent(mapQuery)}` : "";
   const status = await api(`/api/status${query}`);
   if (!Array.isArray(status?.map?.bbox)) throw new Error("The simulator returned incomplete map settings.");
-  loadingText.textContent = "Loading streets and traffic controls…";
+  // (the loading page names the city it is fetching)
+  loadingText.textContent = status.map.label
+    ? `Loading streets and traffic controls for ${status.map.label}…`
+    : "Loading streets and traffic controls…";
   // The three pillars: Rules, decision models (Jev plus decision:<name>) and LLMs (llm:<name>).
   registerDecisionAgents(status.decision, { demo: !!status.demo });
   registerLlmAgents(status.llm);
@@ -371,6 +375,9 @@ export async function boot() {
   $("#world-seed").value = String(replay ? replay.scenario.traffic_seed : options.seed);
   // Start new world lights up, and says what it will change, once traffic or the seed differ from this world.
   const runningWorld = { traffic: trafficSelect.value, seed: $("#world-seed").value };
+  hud.setSettingsSubtitle(
+    `${challenge?.title || (pack.synthetic ? "Practice grid" : status.map.label)} · seed ${runningWorld.seed} · ${trafficCount} traffic car${trafficCount === 1 ? "" : "s"}`,
+  );
   const worldNote = $("#world-settings-note"),
     worldNoteText = worldNote.textContent;
   function showPendingWorld() {
@@ -398,10 +405,16 @@ export async function boot() {
     document.querySelectorAll("[data-paint]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.paint === selectedPaint));
     });
-    const spec = selectedVehicle.spec;
-    $("#vehicle-spec").textContent =
-      `${selectedVehicle.name} · ${spec.length.toFixed(2)} × ${spec.width.toFixed(2)} m · ${spec.mass.toLocaleString()} kg · ${Math.round(spec.power / 1000)} kW at wheels · ${selectedVehicle.drive}`;
+    restoreGarageSpec();
   }
+  // (hovering or focusing a vehicle previews its spec against the car in use; a paint, its colour)
+  const restoreGarageSpec = bindGaragePreview({
+    vehicles: $("#vehicle-options"),
+    paints: $("#paint-options"),
+    spec: $("#vehicle-spec"),
+    current: () => ({ model: selectedVehicle, paint: selectedPaint }),
+    modelFor: getVehicleModel,
+  });
   $("#garage-mode").textContent = vehicleLocked
     ? `${challenge ? "This challenge" : "This replay"} keeps its car. Paint changes straight away.`
     : "Changes apply to the car you are driving";
@@ -523,9 +536,19 @@ export async function boot() {
     onClearRoute: challenge || replay ? null : () => clearDestination(),
     onModeChange: (expanded) => layout.set({ mapOverview: expanded }),
     onZoom: (span) => minimapSpan.write(span),
+    northButton: $("#map-north-up"),
+    onNorthUp: (on) => minimapNorth.write(on),
+    collapseButton: $("#map-collapse"),
+    onCollapse: (hidden) => minimapHidden.write(hidden),
+    hoverLabel: $("#map-hover"),
+    minIntervalMs: 33,
   });
   const minimapSpan = preference("minimap-span", 175, undefined, { valid: (v) => FOLLOW_SPANS_M.includes(v) });
+  const minimapNorth = preference("minimap-north", false);
+  const minimapHidden = preference("minimap-hidden", false);
   minimap.setFollowSpan(minimapSpan.read());
+  minimap.setNorthUp(minimapNorth.read());
+  minimap.setCollapsed(minimapHidden.read());
   bindMapPicker($("#minimap"), $("#minimap-cursor"), {
     openOverview: () => minimap.setExpanded(true),
     fromCar: () => minimap.toPx(world.ego.x, world.ego.y),
@@ -533,6 +556,7 @@ export async function boot() {
     onSelect: (x, y) => minimap.pickKeyboard(x, y),
     size: () => minimap.logicalSize(),
     onZoom: (step) => minimap.zoomBy(step),
+    onMove: (x, y) => minimap.describe([x, y]),
   });
   $("#feature-switches").hidden = Boolean(challenge || replay);
   $("#feature-switches-locked").hidden = !(challenge || replay);
@@ -1058,6 +1082,8 @@ export async function boot() {
     insights.close();
     panel.selectTab("state");
     minimap.resetZoom();
+    minimap.setNorthUp(false);
+    minimap.setCollapsed(false);
     hud.badge("HUD layout reset", "", 900);
   });
   const insightsFinish = $("#insights-finish");
@@ -1484,8 +1510,10 @@ export async function boot() {
   }
   showPillars();
   checkEndpoints();
+  hud.noticeTime = () => world.t; // (the insights log stamps notices in drive time)
   window.__jev = {
     world,
+    hud,
     map,
     view,
     autopilot,
@@ -1817,19 +1845,26 @@ export async function boot() {
     indicatorLit = blink;
     leftIndicator.classList.toggle("active", !!blink && world.ego.signal === "left");
     rightIndicator.classList.toggle("active", !!blink && world.ego.signal === "right");
+    const snap = autopilot.enabled ? autopilot.snap : null;
+    const nav = snap?.nav || routeNav(now);
+    // (the minimap fades the route already driven and rings the next turn)
+    const progress =
+      world.route && nav && Number.isFinite(nav.remaining_m) ? world.route.length - nav.remaining_m : null;
     minimap.draw({
       ego: world.ego,
       npcs: actors.minimapVehicles(),
       marks: actors.minimapMarks,
       route: world.route,
       destination: world.destination,
+      progress,
+      turnAt: progress !== null && nav.next_turn && nav.next_turn !== "none" ? progress + nav.turn_in_m : null,
+      remaining: nav?.remaining_m ?? null,
     });
-    const snap = autopilot.enabled ? autopilot.snap : null;
     hud.update(
       {
         ego: world.ego,
         road: world._road,
-        nav: snap?.nav || routeNav(now),
+        nav,
         violations: world.violations,
         decision: autopilot.lastDecision,
         totals: autopilot.totals,
@@ -1838,6 +1873,9 @@ export async function boot() {
         hasRoute: !!world.route,
         routeLength: world.route?.length ?? null,
         score: driveReport.current?.qualified ? driveReport.current.score : null,
+        target: snap?.target?.v ?? null,
+        clockHour: clock.hour,
+        turns: world.route?.turns ?? null,
       },
       now,
     );
