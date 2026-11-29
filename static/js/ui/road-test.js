@@ -1,10 +1,11 @@
 // Road test UI (lab/road-tests.js): the examiner's directions in the HUD while the test is driven, and
 // the examiner's sheet in the drive report (ui/drive-report.js), which reuses the report's incident rows
 // and their rewind links.
-import { h } from "../common.js";
+import { copyText, h } from "../common.js";
 import { projectPoint } from "../map/mapdata.js";
 import { examine, examinerScript, instructionAt, instructionDistance } from "../lab/examiner.js";
 import { readRoadTests, roadTestRecord } from "../lab/practice.js";
+import { bestComparison, cleanCategories, demeritShare, scriptProgress, sheetText } from "../lab/road-test-sheet.js";
 
 const DONE = "That's the end of the test. Select Finish & review, or wait for the report, to see the examiner's sheet.";
 
@@ -26,6 +27,9 @@ export class ExaminerPrompt {
       )),
       // (the distance changes every update, so it stays out of the announced status text)
       (this.distance = h("span", { class: "examiner-distance", "aria-hidden": "true", hidden: true })),
+      // (where the car is in the directions, and the one that follows: lab/road-test-sheet.js)
+      (this.progress = h("span", { class: "examiner-progress", hidden: true })),
+      (this.then = h("span", { class: "examiner-then", hidden: true })),
     );
   }
 
@@ -33,13 +37,15 @@ export class ExaminerPrompt {
     if (now - this.lastUpdate < 250 || !this.route) return;
     this.lastUpdate = now;
     let text,
-      metres = null;
+      metres = null,
+      shown = null;
     if (drive?.finished) text = DONE;
     else {
       const p = projectPoint(this.route.pts, this.route.cum, [world.ego.x, world.ego.y], this.hint);
       this.hint = p && p.distance < 15 ? p.index : null;
       const line = p && p.distance < 15 ? instructionAt(this.script, p.s) : null;
       metres = line ? instructionDistance(line, p.s) : null;
+      shown = line;
       text =
         !p || p.distance >= 15
           ? "Return to the route: follow the highlighted line."
@@ -49,6 +55,13 @@ export class ExaminerPrompt {
     const distance = metres === null ? "" : `In ${metres} m`;
     if (this.distance.textContent !== distance) this.distance.textContent = distance;
     this.distance.hidden = metres === null;
+    const where = scriptProgress(this.script, shown);
+    const progress = where ? `Direction ${where.position} of ${where.total}` : "";
+    if (this.progress.textContent !== progress) this.progress.textContent = progress;
+    this.progress.hidden = !where;
+    const then = where?.next ? `Then: ${where.next}` : "";
+    if (this.then.textContent !== then) this.then.textContent = then;
+    this.then.hidden = !then;
   }
 }
 
@@ -68,6 +81,20 @@ export function examinerSheet(test, report, incidentRow) {
     );
   const disqualifications = sheet.fails.filter(({ reason }) => reason !== "demerits").length;
   const summary = `${plural(disqualifications, "automatic failure")} · ${sheet.demerits} of ${sheet.max_demerits} demerits allowed`;
+  const share = demeritShare(sheet);
+  const clean = cleanCategories(sheet);
+  // (this attempt beside your recorded best: only for an eligible manual attempt that was recorded)
+  const record = report.practice?.outcome ? roadTestRecord(test, readRoadTests().records) : null;
+  const best = record?.best;
+  const versusBest = !best
+    ? null
+    : Date.parse(best.at) === Date.parse(report.started_at)
+      ? record.attempts > 1
+        ? "Your best attempt at this test so far."
+        : null
+      : bestComparison(sheet, best);
+  const copyStatus = h("span", { class: "examiner-copy-status", role: "status" });
+  const when = Number.isFinite(Date.parse(report.started_at)) ? new Date(report.started_at).toLocaleString() : null;
   return h(
     "section",
     {
@@ -82,6 +109,31 @@ export function examinerSheet(test, report, incidentRow) {
       sheet.pass ? "Pass" : "Fail",
     ),
     h("p", { class: "examiner-summary" }, summary),
+    share === null
+      ? null
+      : h(
+          "div",
+          { class: "examiner-allowance" },
+          h("meter", {
+            class: "examiner-meter",
+            min: 0,
+            max: sheet.max_demerits,
+            low: Math.max(0, sheet.max_demerits - 0.5),
+            high: sheet.max_demerits,
+            optimum: 0,
+            value: Math.min(sheet.demerits, sheet.max_demerits),
+            "aria-label": `${sheet.demerits} of ${sheet.max_demerits} demerits used`,
+          }),
+          h(
+            "span",
+            { class: "muted" },
+            share > 1
+              ? `${sheet.demerits - sheet.max_demerits} over the allowance`
+              : `${sheet.max_demerits - sheet.demerits} demerit${sheet.max_demerits - sheet.demerits === 1 ? "" : "s"} to spare`,
+          ),
+        ),
+    versusBest ? h("p", { class: "examiner-best" }, versusBest) : null,
+    clean.length ? h("p", { class: "examiner-clean muted" }, `Clean: ${clean.join(", ")}`) : null,
     h(
       "p",
       { class: "muted" },
@@ -128,6 +180,43 @@ export function examinerSheet(test, report, incidentRow) {
     ),
     h("h3", {}, "The examiner's advice"),
     h("p", { class: "challenge-lesson" }, test.lesson),
+    h(
+      "div",
+      { class: "examiner-actions" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip-button",
+          onclick: async () => {
+            copyStatus.textContent = (await copyText(sheetText(test, sheet, when)))
+              ? "Sheet copied."
+              : "Could not copy the sheet.";
+          },
+        },
+        "Copy sheet",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip-button",
+          onclick: () => {
+            // (lab.css prints the sheet alone while this class is set)
+            document.body.classList.add("print-examiner-sheet");
+            const done = () => {
+              document.body.classList.remove("print-examiner-sheet");
+              window.removeEventListener("afterprint", done);
+            };
+            window.addEventListener("afterprint", done);
+            window.print();
+            setTimeout(done, 1000);
+          },
+        },
+        "Print sheet",
+      ),
+      copyStatus,
+    ),
     report.config?.version !== (test.version || 1)
       ? h(
           "p",
