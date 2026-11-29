@@ -50,6 +50,7 @@ const { buildStreetSigns } = await import("../static/js/render/signs.js");
 const { buildBackdrop, tintBackdrop, farRidge } = await import("../static/js/render/backdrop.js");
 const { CITY_STYLES, buildCityIdentity } = await import("../static/js/render/city-identity.js");
 const { lighting, updateNightMaterials } = await import("../static/js/render/atmosphere.js");
+const { nightLights } = await import("../static/js/render/night-lights.js");
 const { LAYER } = await import("../static/js/render/scene.js");
 
 // Run a material's shader hook on the standard shader and return the patched source.
@@ -120,6 +121,10 @@ for (const mesh of facades.slice(0, 1)) {
   for (const added of ["facadeAtlas", "roomColor", "textureGrad", "uNight", "inUse", "wallPlane", "roomAverage"])
     assert.equal(fragmentShader.includes(added), true, `facade shader has ${added}`);
   assert.equal(vertexShader.includes("vFacade = aFacade"), true);
+  assert.equal(uniforms.nightLamps, nightLights.nightLamps);
+  assert.equal(uniforms.nightEgoBeam, nightLights.nightEgoBeam);
+  assert.match(fragmentShader, /#define FACADE_SPOTLIGHTS/);
+  assert.match(fragmentShader, /if \( i == nightEgoBeam \) continue/);
   assert.equal(uniforms.uNight, lighting.night);
   assert.equal(uniforms.uTime, lighting.time);
   assert.equal(mesh.material.normalMap?.isDataTexture, true, "facades carry a normal map");

@@ -53,14 +53,15 @@ exactly three shadowed directional lights, and leaves other scenes on Three's ow
 ## Night lighting and weather
 
 After dark the nearest street lamps (up to 20) and the headlights of the 8 road vehicles nearest
-the camera (the driven car's among them) are evaluated per pixel in the road, sidewalk, curb, paint, lawn, roof, foliage and car-paint
+the camera (the driven car's among them) are evaluated per pixel in the road, sidewalk, curb, paint, lawn, roof, facade, foliage and car-paint
 materials (`static/js/render/night-lights.js`), through each material's own BRDF, so wet asphalt
 shows real highlights instead of being washed out by flat additive decals. A lamp throws its light
 down and out over the street; a dipped beam spreads wide below the horizon and a high beam reaches
 further, and the road takes a beam at no less than half its head-on strength so the lit road ahead
 reads as it does from a driver's seat. Lamps fade into and out of this set as the camera moves (`citylights.js`); further lamps
 keep a cheap pool of light on the ground that fades in only where the per-pixel light fades out.
-The six nearest lamps are also real point lights for walls, trees and people, and each fades out
+Facades keep the driven car’s shadow-casting spotlights and skip its matching analytic beam.
+The six nearest lamps are also real point lights for other scenery and people, and each fades out
 before it moves to another lamp. Lamps differ a little in colour temperature. A power cut puts all
 of it out at once.
 

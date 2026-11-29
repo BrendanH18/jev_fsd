@@ -32,6 +32,7 @@ export const nightLights = {
   // street-ward throw direction x, z; reach (m); warmth (-1 to 1)
   nightLampAims: { value: new Float32Array(LAMP_SLOTS * 4) },
   nightLampColor: { value: new THREE.Color(LAMP_COLOR) },
+  nightEgoBeam: { value: -1 },
   nightBeamCount: { value: 0 },
   // lamp position x, height, z; intensity
   nightBeams: { value: new Float32Array(BEAM_SLOTS * 4) },
@@ -127,6 +128,9 @@ export const NIGHT_LIGHT_FRAGMENT = `
 		}
 		for ( int i = 0; i < ${BEAM_SLOTS}; i ++ ) {
 			if ( i >= nightBeamCount ) break;
+			#ifdef FACADE_SPOTLIGHTS
+				if ( i == nightEgoBeam ) continue;
+			#endif
 			vec4 beam = nightBeams[ i ];
 			vec4 aim = nightBeamAims[ i ];
 			vec3 L = beam.xyz - nightWorld;
@@ -167,10 +171,11 @@ export class HeadlightBeams {
   begin(camera, lightsOn) {
     this.on = Number.isFinite(lightsOn) ? Math.max(0, Math.min(1, lightsOn)) : 0;
     this.count = 0;
+    this.uniforms.nightEgoBeam.value = -1;
     camera?.getWorldPosition(this.camera);
   }
 
-  add = (pose) => {
+  add = (pose, ego = false) => {
     if (this.on <= 0.02 || !pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y)) return;
     const psi = Number.isFinite(pose.psi) ? pose.psi : 0;
     const length = pose.spec?.length > 0 ? pose.spec.length : 4.5;
@@ -186,6 +191,8 @@ export class HeadlightBeams {
       for (let j = 1; j < BEAM_SLOTS; j++) if (this.distances[j] > this.distances[slot]) slot = j;
       if (distance >= this.distances[slot]) return;
     } else this.count++;
+    if (ego) this.uniforms.nightEgoBeam.value = slot;
+    else if (slot === this.uniforms.nightEgoBeam.value) this.uniforms.nightEgoBeam.value = -1;
     this.distances[slot] = distance;
     const beam = pose.highBeam ? BEAM.high : BEAM.low;
     const fade = Math.min(1, (BEAM_SEEN_M - distance) / BEAM_FADE_M);
