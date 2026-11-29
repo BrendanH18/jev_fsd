@@ -1,12 +1,15 @@
 // The North Shore mountains on the northern horizon, as they rise behind Kitsilano: a ridge of
 // forested peaks from the north-west round to the north-east (bare in late September, white when
-// it snows), and the haze of the distance between. It is a curtain a few kilometers out (inside the camera's far
+// it snows), a paler range behind it, and the haze of the distance between. After dark the lit
+// streets of the North Shore climb the foot of the slopes; at sunrise and sunset the high ground
+// catches the warm light. It is a curtain a few kilometers out (inside the camera's far
 // plane), sized to subtend what the real mountains do from twelve kilometers away, shaded by the
 // sky it sits under and hidden when the weather closes in.
 
 import * as THREE from "three";
 
 const RADIUS = 5200;
+const FAR_RADIUS = 6600; // the second range, behind the first
 const ARC = [-78, 72]; // degrees from north, clockwise (west is negative)
 const SEGMENTS = 360;
 
@@ -31,26 +34,44 @@ function ridge(az) {
   return Math.max(0, h * 1.75 * Math.max(0, t));
 }
 
+// The range behind: lower and smoother, its peaks offset from the front ridge's so they show in
+// the saddles between them.
+export function farRidge(az) {
+  const h = 0.62 * ridge(az * 0.93 + 7) + 30 * Math.sin(az * 0.37 + 2.2);
+  const t = Math.min(1, (az - ARC[0]) / 20, (ARC[1] - az) / 20);
+  return Math.max(0, h * Math.max(0, t));
+}
+
 export function buildBackdrop(center) {
   const pos = [],
     uv = [],
+    layer = [],
     idx = [];
-  for (let i = 0; i <= SEGMENTS; i++) {
-    const az = ARC[0] + (ARC[1] - ARC[0]) * (i / SEGMENTS);
-    const a = (az * Math.PI) / 180;
-    const x = center.x + Math.sin(a) * RADIUS,
-      z = center.z - Math.cos(a) * RADIUS;
-    const h = ridge(az);
-    pos.push(x, -30, z, x, h, z);
-    uv.push(i / SEGMENTS, 0, i / SEGMENTS, 1);
-    if (i < SEGMENTS) {
-      const k = i * 2;
-      idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+  // the far range first, so the near one draws over it
+  for (const [far, radius, height] of [
+    [1, FAR_RADIUS, farRidge],
+    [0, RADIUS, ridge],
+  ]) {
+    const first = pos.length / 3;
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const az = ARC[0] + (ARC[1] - ARC[0]) * (i / SEGMENTS);
+      const a = (az * Math.PI) / 180;
+      const x = center.x + Math.sin(a) * radius,
+        z = center.z - Math.cos(a) * radius;
+      const h = height(az);
+      pos.push(x, -30, z, x, h, z);
+      uv.push(i / SEGMENTS, 0, i / SEGMENTS, 1);
+      layer.push(far, far);
+      if (i < SEGMENTS) {
+        const k = first + i * 2;
+        idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+      }
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute("ridgeLayer", new THREE.Float32BufferAttribute(layer, 1));
   geo.setIndex(idx);
   const mat = new THREE.ShaderMaterial({
     fog: false,
@@ -63,28 +84,40 @@ export function buildBackdrop(center) {
       haze: { value: 0.55 },
       light: { value: 1 },
       visible: { value: 1 },
+      night: { value: 0 },
+      glow: { value: new THREE.Color(0, 0, 0) },
     },
     vertexShader: `
-      varying vec2 vUv; varying float vH;
-      void main() { vUv = uv; vH = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      attribute float ridgeLayer;
+      varying vec2 vUv; varying float vH; varying float vFar;
+      void main() { vUv = uv; vH = position.y; vFar = ridgeLayer; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform vec3 horizon, rock, snow; uniform float haze, light, visible, snowCover;
-      varying vec2 vUv; varying float vH;
+      uniform vec3 horizon, rock, snow, glow; uniform float haze, light, visible, snowCover, night;
+      varying vec2 vUv; varying float vH; varying float vFar;
       float n1(float x) { return fract(sin(mod(x, 289.0) * 12.9898) * 43758.5453); }
+      float h2(vec2 p) { return fract(sin(dot(mod(p, 289.0), vec2(12.9898, 78.233))) * 43758.5453); }
       float noise(float x) { float i = floor(x), f = fract(x); return mix(n1(i), n1(i + 1.0), f * f * (3.0 - 2.0 * f)); }
       void main() {
         // spurs and gullies running down the slopes (streaks that lean with the height), forest
         // below, bare rock toward the tops, snow on the high ground when it has snowed
-        float x = vUv.x * 140.0 + vH * 0.012;
+        float x = vUv.x * 140.0 + vH * 0.012 + vFar * 37.0;
         float spur = noise(x) * 0.6 + noise(x * 2.7 + 5.0) * 0.3 + noise(x * 7.1 + 9.0) * 0.1;
         vec3 forest = vec3(0.13, 0.19, 0.17), bare = rock;
         vec3 c = mix(forest, bare, smoothstep(380.0, 620.0, vH + spur * 90.0)) * (0.7 + 0.6 * spur);
         float snowLine = mix(640.0, 300.0, snowCover) + 90.0 * noise(vUv.x * 40.0);
         c = mix(c, snow, smoothstep(snowLine - 40.0, snowLine + 60.0, vH + spur * 80.0) * mix(0.5, 0.95, snowCover));
         c *= light;
-        // more haze toward the foot of the range, where there is more air in the way
-        float h = clamp(haze + 0.2 * (1.0 - smoothstep(0.0, 450.0, vH)), 0.0, 1.0);
+        // the last (or first) sun warms the high slopes
+        c += glow * 0.35 * smoothstep(220.0, 700.0, vH + spur * 60.0);
+        // more haze toward the foot of the range, where there is more air in the way, and more again
+        // on the range behind
+        float h = clamp(haze + 0.2 * (1.0 - smoothstep(0.0, 450.0, vH)) + 0.22 * vFar, 0.0, 1.0);
         c = mix(c, horizon, h);
+        // the North Shore's lit streets at night, thinning out up the slopes (cells about a pixel wide)
+        vec2 cell = floor(vec2(vUv.x * 2400.0, vH / 6.0));
+        float town = (1.0 - vFar) * (1.0 - smoothstep(40.0, 170.0, vH)) * step(4.0, vH);
+        float lamp = step(0.955 + 0.03 * smoothstep(0.0, 170.0, vH), h2(cell)) * town;
+        c += mix(vec3(1.0, 0.62, 0.28), vec3(0.95, 0.92, 0.85), step(0.5, h2(cell + 17.0))) * lamp * night * 1.6;
         gl_FragColor = vec4(mix(horizon, c, visible), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -107,4 +140,6 @@ export function tintBackdrop(mesh, a) {
   const hidden = a.weather === "fog" ? 1 : a.weather === "rain" ? 0.85 : a.weather === "snow" ? 0.8 : 0;
   u.visible.value = 1 - hidden;
   u.snowCover.value = a.weather === "snow" ? 1 : 0.12;
+  u.night.value = Number.isFinite(a.night) ? a.night : 0;
+  if (a.sky?.glow) u.glow.value.copy(a.sky.glow).multiplyScalar(Number.isFinite(a.sunGlow) ? a.sunGlow : 0);
 }

@@ -1,7 +1,9 @@
 // Street-name and speed-limit plates share paged texture atlases. Boards and posts are batched into
-// spatial chunks, so hundreds of readable signs add only a few visible draw calls.
+// spatial chunks, so hundreds of readable signs add only a few visible draw calls. The sheeting is
+// retroreflective: after dark the plates shine back in their own colours, so they stay legible.
 import * as THREE from "three";
 import { sceneryFor } from "../map/scenery.js";
+import { glowsAtNight } from "./atmosphere.js";
 
 const TILE_W = 256,
   TILE_H = 128,
@@ -65,8 +67,13 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
     labels.set(key, tile);
     return tile;
   }
+  let count = 0;
   for (const plate of signs) {
-    const { page, uv } = label(plate.text, plate.speed);
+    // a damaged placement (no text, a non-finite pose or size) is left out rather than drawn at NaN
+    const pose = [plate.x, plate.y, plate.z, plate.heading, plate.width, plate.height];
+    if (!plate.text || !pose.every(Number.isFinite) || !(plate.width > 0 && plate.height > 0 && plate.z > 0)) continue;
+    count++;
+    const { page, uv } = label(String(plate.text), plate.speed);
     const key = `${Math.floor(plate.x / CHUNK)},${Math.floor(plate.y / CHUNK)}`;
     if (!page.chunks.has(key)) page.chunks.set(key, []);
     page.chunks.get(key).push({ ...plate, uv });
@@ -89,9 +96,11 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
         plates.setMatrixAt(i, transform.matrix);
         uv.set(item.uv, i * 4);
         speed[i] = item.speed ? 1 : 0;
-        transform.position.y = item.z / 2;
+        // the post runs up behind the plate to just short of its top edge
+        const post = item.z + item.height * 0.4;
+        transform.position.y = post / 2;
         transform.rotation.set(0, 0, 0);
-        transform.scale.set(1, item.z, 1);
+        transform.scale.set(1, post, 1);
         transform.updateMatrix();
         posts.setMatrixAt(i, transform.matrix);
       });
@@ -104,7 +113,8 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
         root.add(mesh);
       }
     }
-  root.userData.signCount = signs.length;
+  root.userData.signCount = count;
+  if (!pages.length) return root;
   root.userData.atlas = pages[0].texture;
   root.userData.atlasPages = pages.length;
   return root;
@@ -123,7 +133,9 @@ function makePage(anisotropy) {
     roughness: 0.65,
     metalness: 0.1,
     side: THREE.DoubleSide,
+    emissive: 0xffffff,
   });
+  glowsAtNight(plateMaterial, 0, 0.4);
   plateMaterial.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -147,8 +159,13 @@ function makePage(anisotropy) {
             "vec2(gl_FrontFacing ? vMapUv.x : 2.0 * vSignUv.x + vSignUv.z - vMapUv.x, vMapUv.y)",
           )}
         }`,
+      )
+      // the retroreflected glow takes the printed colour (white letters, green or white board)
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= diffuseColor.rgb;",
       );
   };
-  plateMaterial.customProgramCacheKey = () => "street-sign-atlas-v3";
+  plateMaterial.customProgramCacheKey = () => "street-sign-atlas-v4";
   return { canvas, ctx, texture, material: plateMaterial, chunks: new Map() };
 }
