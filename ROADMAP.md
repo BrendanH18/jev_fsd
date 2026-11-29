@@ -129,7 +129,7 @@ drop by more than 60% in each of the two matched profiles, and the default HUD m
 
 After the five-hundred batch (28 November) two parts of that test are met: draw calls dropped 68%
 (dry) and 73% (rain) in the matched High profiles, and the default HUD leaves 84% of the viewport.
-Still open: R1.3's building walls, R2.1's under-300 target, and a recorded pass of the suites
+Still open: R2.1's under-300 target and a recorded pass of the suites
 with zero WebGL errors across Low, High and Ultra in all four weathers (the batch profiled Low,
 High and Ultra dry and High in rain, snow and fog with none).
 

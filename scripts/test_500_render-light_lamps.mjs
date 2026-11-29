@@ -228,6 +228,7 @@ test("headlight beams keep the nearest vehicles, fade at the edge of range and s
     nightBeamAims: { value: new Float32Array(BEAM_SLOTS * 4) },
   };
   const beams = new HeadlightBeams(uniforms);
+  assert.equal(new HeadlightBeams().egoBeam, nightLights.nightEgoBeam, "the renderer writes the facade shader uniform");
   const camera = new THREE.PerspectiveCamera();
   camera.position.set(0, 3, 0);
   camera.updateMatrixWorld();
