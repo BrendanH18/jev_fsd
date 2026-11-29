@@ -1454,6 +1454,8 @@ export async function boot() {
     world,
     map,
     view,
+    // (with `?stats=1`, the live readout's latest numbers for scripts: render/frame-stats.js snapshot)
+    frameStats: () => frameStats?.snapshot() ?? null,
     autopilot,
     fleet,
     setDestination,

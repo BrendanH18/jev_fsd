@@ -10,6 +10,10 @@ const IDLE_FLUSHES = 120;
 // distant parked cars do (a few pixels each, but every instance is vertex work and culling).
 export const TRAFFIC_DETAIL_M = 150;
 const DETAIL_PARTS = new Set(["plates", "brightwork"]);
+// A bicycle past the same distance leaves out its spokes and hubs, cranks and mudguards (a few pixels
+// at most), and its rider stops casting a shadow of their own.
+const BIKE_DETAIL_PARTS = new Set(["hub-and-spokes", "mudguards-and-rack"]);
+const bikeDetail = (part) => BIKE_DETAIL_PARTS.has(part.name) || part.parent?.name === "crankset";
 
 export class TrafficCarBatches {
   constructor(scene, { multiDraw = multiDrawAvailable(), camera = null } = {}) {
@@ -40,6 +44,7 @@ export class TrafficCarBatches {
     for (const part of body.children)
       if (part.isMesh && part.material !== tail && !part.material.transparent) this.addPart(cell, part);
     for (const { wheel } of wheels) this.addPart(cell, wheel);
+    for (const arm of car.userData.wipers ?? []) this.addPart(cell, arm);
   }
 
   addPart(cell, part) {
@@ -263,6 +268,8 @@ class MultiDrawTraffic {
       }
       wheel.geometry.groups.forEach((group, k) => this.addPart(wheel, materials[group.materialIndex ?? k], pieces[k]));
     }
+    // (the driven car's wiper blades sweep on their own mounts, outside the body's own parts)
+    for (const arm of car.userData.wipers ?? []) this.addPart(arm, arm.material, arm.geometry);
     // The soft contact shadow under each car: one transparent decal, the same for a body style.
     const { blob } = car.userData;
     if (blob?.isMesh)
@@ -271,8 +278,16 @@ class MultiDrawTraffic {
 
   addBike(bike) {
     bike.updateMatrixWorld();
+    const far = !!this.camera && bike.position.distanceToSquared(this.camera.position) > TRAFFIC_DETAIL_M ** 2;
+    const { rider } = bike.userData;
+    if (rider) rider.traverse((o) => o.isSkinnedMesh && (o.castShadow = !far));
     for (const part of bikeParts(bike)) {
       if (part.material.transparent) continue;
+      if (far && bikeDetail(part)) {
+        this.restore(part);
+        this.hide(part); // drawn by neither the batch nor itself this frame
+        continue;
+      }
       if (part.material.userData.batchTint) this.addTinted(part);
       else this.addPart(part, part.material, part.geometry);
     }
@@ -425,7 +440,7 @@ class MultiDrawTraffic {
       for (let i = 0; i < count; i++) {
         const geometry = ids.get(shapes[i]);
         if (batch.getGeometryIdAt(i) !== geometry) batch.setGeometryIdAt(i, geometry);
-        batch.setMatrixAt(i, parts[i].matrixWorld);
+        setMatrixIfChanged(batch, i, parts[i].matrixWorld);
         if (entry.glows) setColorIfChanged(batch, i, this.glow.set(1, 1, 1, entry.glows[i]));
         else if (entry.colors)
           setColorIfChanged(batch, i, this.glow.set(entry.colors[i].r, entry.colors[i].g, entry.colors[i].b, 1));
@@ -447,6 +462,21 @@ class MultiDrawTraffic {
     // The source car factory owns the materials; the batch owns its copied geometry.
     batch.dispose();
   }
+}
+
+// An instance's matrix is uploaded with the whole matrix texture, so write it only when it moved: a
+// fleet waiting at a light (and every parked bicycle) then uploads no matrices that frame.
+export function setMatrixIfChanged(batch, index, matrix) {
+  const data = batch._matricesTexture?.image.data;
+  const e = matrix.elements,
+    k = index * 16;
+  if (data) {
+    let same = true;
+    for (let i = 0; i < 16 && same; i++) same = data[k + i] === Math.fround(e[i]);
+    if (same) return false;
+  }
+  batch.setMatrixAt(index, matrix);
+  return true;
 }
 
 // An instance colour is uploaded with the whole colour texture, so set it only when it differs: a

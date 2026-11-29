@@ -7,6 +7,7 @@
 
 import * as THREE from "three";
 import { coneMaterial, bandMaterial, cone, place, postMaterial, texture } from "./work-zone.js";
+import { mergeByMaterial } from "./batching.js";
 
 const RAILS = [0.45, 0.85, 1.25]; // rail heights (m)
 const RAIL_H = 0.22,
@@ -143,6 +144,9 @@ function endMesh(closure, end) {
     s.position.set(-1.2, 0, z);
     g.add(c, s);
   }
+  // (rails, legs, lamps, posts, signs and cones: a mesh per material for the whole end, not per box;
+  // the lamps still flash together through their one material)
+  mergeByMaterial(g);
   g.position.set(end.x, 0, -end.y);
   g.rotation.y = end.psi;
   return g;
@@ -162,7 +166,7 @@ function tentMesh(k) {
   ])
     g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.1, 5).translate(x, 1.05, z), legMaterial));
   g.add(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.75, 0.7).translate(0, 0.375, -1.0), legMaterial));
-  return g;
+  return mergeByMaterial(g);
 }
 
 export function createRoadClosureMesh(closure, map) {

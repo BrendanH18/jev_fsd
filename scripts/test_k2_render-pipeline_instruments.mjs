@@ -79,7 +79,9 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
     setAttribute() {},
     remove() {},
   });
-  const { FrameStats, HITCH_MS, percentile } = await import("../static/js/render/frame-stats.js");
+  const { FrameStats, HITCH_MS, DRAW_BUDGET, percentile, GPUTimer } = await import(
+    "../static/js/render/frame-stats.js"
+  );
   assert.equal(percentile([5, 1, 3, 2, 4], 0.5), 3);
   assert.equal(percentile([], 0.95), 0);
   const info = {
@@ -104,19 +106,37 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
     return stats.end(now);
   };
   frame(0, 100);
+  assert.equal(stats.snapshot(), null, "nothing before the first refresh");
   let t = 0;
   for (let i = 0; i < 20; i++) frame((t += 16), 300, 80);
   assert.equal(frame((t += 80), 300, 80), null, "a hitch, inside the half-second window");
   const text = frame((t += 400), 300, 80); // and a long one that closes it
   assert.ok(HITCH_MS < 80);
   const lines = text.split("\n");
-  assert.equal(lines.length, 5, text);
+  assert.equal(lines.length, 6, text);
   assert.match(lines[0], /^\d+ fps {2}\d+\.\d ms$/);
-  assert.equal(lines[1], "300 draws  0.00 M tris");
+  assert.equal(lines[1], "300 draws  0.00 M tris", "at the budget, not over it");
   assert.match(lines[2], /^p95 80\.0 ms {2}worst 400\.0 ms {2}2 hitches$/);
-  assert.equal(lines[3], "mirror 80  view 220 draws");
-  assert.match(lines[4], /^GPU 0 MB {2}12 geo {2}7 tex {2}3 prog$/);
+  assert.match(lines[3], /^render CPU \d+\.\d ms$/, "no GPU timer or long-task support here");
+  assert.equal(lines[4], "mirror 80  view 220 draws");
+  assert.match(lines[5], /^GPU 0 MB {2}12 geo {2}7 tex {2}3 prog$/);
   assert.equal(stats.memory.geometries, 1, "the estimate counts the scene's geometries");
+  const snap = stats.snapshot();
+  assert.equal(snap.draw_calls, 300);
+  assert.equal(snap.hitches, 2);
+  assert.equal(snap.worst_ms, 400);
+  assert.equal(snap.mirror_draws, 80);
+  assert.equal(snap.over_budget, false);
+  assert.equal(snap.gpu_ms, null);
+  assert.equal(typeof snap.gpu_memory_bytes, "number");
+  snap.draw_calls = 0;
+  assert.equal(stats.snapshot().draw_calls, 300, "a copy, not the readout's own");
+  // Over the budget, the draw line says so.
+  for (let i = 0; i < 40; i++) frame((t += 16), DRAW_BUDGET + 1, 0);
+  assert.match(
+    stats.el.textContent.split("\n")[1],
+    new RegExp(`^${DRAW_BUDGET + 1} draws {2}0.00 M tris {2}over ${DRAW_BUDGET}$`),
+  );
   // Memory refreshes on its own slower clock.
   const sampled = stats.memoryAt;
   for (let i = 0; i < 40; i++) frame((t += 16), 300, 0);
@@ -124,6 +144,41 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.ok(!stats.el.textContent.includes("mirror"), "no mirror line in a dry frame");
   stats.dispose();
   assert.equal("passDraws" in view, false);
+  // The GPU timer: one query at a time, results as they arrive, disjoint samples dropped.
+  const queries = [];
+  let available = false,
+    disjoint = false;
+  const ext = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 };
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 3,
+    QUERY_RESULT: 4,
+    getExtension: (name) => (name === "EXT_disjoint_timer_query_webgl2" ? ext : null),
+    createQuery: () => queries.push({ deleted: false }) && queries.at(-1),
+    beginQuery() {},
+    endQuery() {},
+    deleteQuery: (q) => (q.deleted = true),
+    getQueryParameter: (_q, what) => (what === 3 ? available : 4e6),
+    getParameter: () => disjoint,
+  };
+  const timer = new GPUTimer(gl);
+  timer.begin();
+  timer.end();
+  assert.equal(timer.take(), null, "the result is not back yet");
+  timer.begin();
+  timer.end();
+  assert.equal(queries.length, 2, "a new query while the last waits");
+  available = true;
+  timer.end();
+  assert.equal(timer.take(), 4, "4 ms, each query read once");
+  assert.equal(
+    queries.every((q) => q.deleted),
+    true,
+  );
+  disjoint = true;
+  timer.begin();
+  timer.end();
+  assert.equal(timer.take(), null, "a disjoint clock's sample is dropped");
+  assert.equal(new GPUTimer(null).ext, null);
   assert.equal(info.autoReset, true);
   globalThis.document.createElement = realCreate;
 }
@@ -155,12 +210,13 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
     mirrorRT = { name: "mirror" },
     shadowRT = { name: "shadow" };
   let target = null;
-  const info = { render: { calls: 0 } };
+  const info = { render: { calls: 0, triangles: 0 } };
   const renderer = {
     info,
     getRenderTarget: () => target,
-    renderBufferDirect() {
+    renderBufferDirect(_camera, _scene, geometry) {
       info.render.calls++;
+      info.render.triangles += geometry.index ? geometry.index.count / 3 : 0;
     },
   };
   const camera = new THREE.PerspectiveCamera();
@@ -191,6 +247,10 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.equal(breakdown.passes.main.draws, 3);
   assert.equal(breakdown.passes.post.draws, 1);
   assert.equal(breakdown.draw_calls, 9);
+  // Triangles by pass and by label: the box has 12, the cylinder 96 and the plane 2.
+  assert.equal(breakdown.passes.shadow.triangles, 36);
+  assert.equal(breakdown.passes.main.triangles, 12 + new THREE.CylinderGeometry().index.count / 3 + 2);
+  assert.equal(breakdown.top.find((row) => row.label === "Sign posts").triangles, 12 * 6);
   const labels = breakdown.top.map((row) => row.label);
   assert.ok(labels.includes("Sign posts"));
   assert.ok(labels.includes("PlaneGeometry SpriteMaterial < car-sedan"), labels.join(" | "));

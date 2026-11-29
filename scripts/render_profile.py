@@ -81,7 +81,7 @@ def parse_size(text):
     return width, height
 
 
-def profile_case(browser, source, name, url, case, args):
+def profile_case(browser, source, name, url, case, args, pose="spawn"):
     quality, weather = case
     gl_messages, page_errors = [], []
     page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
@@ -103,14 +103,14 @@ def profile_case(browser, source, name, url, case, args):
         page.wait_for_function("!!window.__jev?.advance", polling=250, timeout=TIMEOUT_MS)
     except Exception as error:
         raise RuntimeError(f"{name} {quality}:{weather} never loaded: {page_errors or gl_messages}") from error
-    record = page.evaluate(RUN_PROFILE, [source, args.pose, args.frames, args.warmup])
-    record.update(server=name, quality=quality, weather=weather, pose=args.pose)
+    record = page.evaluate(RUN_PROFILE, [source, pose, args.frames, args.warmup])
+    record.update(server=name, quality=quality, weather=weather, pose=pose)
     if args.shots:
         width, height = args.shot_size
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("() => { window.dispatchEvent(new Event('resize')); window.__jev.view.resize(); }")
         page.evaluate("() => window.__jev.view.render(0)")
-        path = Path(args.shots) / f"{name}-{quality}-{weather}-{args.pose}.png"
+        path = Path(args.shots) / f"{name}-{quality}-{weather}-{pose}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             # Software WebGL can take a while to draw a rainy frame at this size.
@@ -153,6 +153,7 @@ def summary(record):
 def markdown_table(records):
     """One row per case and server: draw calls by pass, triangles, GPU memory and WebGL errors."""
     passes = sorted({p for record in records for p in record["breakdown"]["passes"]})
+    poses = len({record.get("pose") for record in records}) > 1  # (name the pose when there are several)
     head = ["Server", "Case", "Draw calls", *passes, "Triangles", "GPU MB", "WebGL errors"]
     rows = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * 2 + ["---:"] * (len(head) - 3) + ["---"]) + "|"]
     for record in records:
@@ -163,7 +164,7 @@ def markdown_table(records):
             + " | ".join(
                 [
                     record["server"],
-                    f"{record['quality'].capitalize()}, {record['weather']}",
+                    f"{record['quality'].capitalize()}, {record['weather']}" + (f", {record['pose']}" if poses else ""),
                     f"{record['profile']['draw_calls']:,}",
                     *(f"{by_pass[p]['draws']:,}" if p in by_pass else "0" for p in passes),
                     f"{record['profile']['triangles']:,}",
@@ -186,7 +187,12 @@ def main():
         help="every quality in every weather (Low, High, Ultra by dry, rain, fog, snow)",
     )
     parser.add_argument("--table", help="also write the records as a Markdown table here")
-    parser.add_argument("--pose", choices=("spawn", "pedestrian", "traffic"), default="spawn")
+    parser.add_argument(
+        "--pose",
+        action="append",
+        choices=("spawn", "pedestrian", "traffic"),
+        help="the matched pose (default spawn); repeat it to profile several poses in one run",
+    )
     parser.add_argument("--time", default="afternoon")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--frames", type=int, default=2)
@@ -200,6 +206,12 @@ def main():
         type=int,
         metavar="DRAWS",
         help="fail when a case on the last --url server submits more draw calls than this",
+    )
+    parser.add_argument(
+        "--fail-memory-above",
+        type=float,
+        metavar="MB",
+        help="fail when a case on the last --url server holds more estimated GPU memory than this",
     )
     parser.add_argument("--chromium")
     parser.add_argument(
@@ -221,18 +233,21 @@ def main():
             if args.gpu
             else ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         )
-        for case in cases or [("high", "dry")]:
+        for case, pose in [(case, pose) for case in cases or [("high", "dry")] for pose in args.pose or ["spawn"]]:
             for name, url in args.url:
                 try:
-                    record = profile_case(browser, source, name, url, case, args)
+                    record = profile_case(browser, source, name, url, case, args, pose)
                 except Exception as error:
                     ok = False
-                    print(f"{name} {case[0]}:{case[1]} failed: {str(error).splitlines()[0]}", flush=True)
+                    print(f"{name} {case[0]}:{case[1]} {pose} failed: {str(error).splitlines()[0]}", flush=True)
                     continue
                 records.append(record)
                 print(summary(record), flush=True)
                 for row in record["breakdown"]["top"][: args.show]:
-                    print(f"    {row['draws']:>5}  {row['label']}  {row['passes']}", flush=True)
+                    print(
+                        f"    {row['draws']:>5} {row.get('triangles', 0):>10,}  {row['label']}  {row['passes']}",
+                        flush=True,
+                    )
                 roots = record["breakdown"]["roots"][:10]
                 print("    roots: " + ", ".join(f"{r['root']} {r['draws']}" for r in roots), flush=True)
                 if args.out:  # written after every case, so a later failure keeps what was measured
@@ -253,14 +268,29 @@ def main():
                     f"{record['server']} {record['quality']}:{record['weather']} submits "
                     f"{record['profile']['draw_calls']} draw calls, over the budget of {args.fail_above}"
                 )
+    if args.fail_memory_above is not None:
+        ok &= within_memory(records, args.url[-1][0], args.fail_memory_above)
     return 0 if ok else 1
+
+
+def within_memory(records, server, budget_mb):
+    """False (and says which) when a case on `server` holds more estimated GPU memory than the budget."""
+    ok = True
+    for record in records:
+        mb = megabytes(record)
+        if record["server"] == server and mb is not None and mb > budget_mb:
+            ok = False
+            print(
+                f"{server} {record['quality']}:{record['weather']} holds {mb:.0f} MB, over the budget of {budget_mb:.0f} MB"
+            )
+    return ok
 
 
 def print_deltas(records):
     """Each later server's draw calls and triangles against the first server's, case by case."""
     first = {}
     for record in records:
-        case = (record["quality"], record["weather"])
+        case = (record["quality"], record["weather"], record.get("pose"))
         first.setdefault(case, record)
         base = first[case]
         if base is record:

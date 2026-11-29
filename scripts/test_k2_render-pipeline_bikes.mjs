@@ -1,7 +1,8 @@
 // Bicycles in the moving-traffic batches: shared shapes and paint materials, every rigid part (the
 // rider's helmet included) drawn by the fleet's multi-draw batches with the paint in the instance
 // colour, the contact shadow in the decal batch, the instanced fallback, bicycles kept beside the
-// fleet, and colours that upload only when they change. Also the fleet's batched brake glows.
+// fleet, and colours that upload only when they change. Also the fleet's batched brake glows and the
+// driven car's wipers.
 import "./render_actor_test_support.mjs";
 import assert from "node:assert/strict";
 
@@ -9,9 +10,8 @@ const THREE = await import("three");
 const { setMultiDraw } = await import("../static/js/render/batching.js");
 const { bikeGeometry, createBikeMesh, createCarMesh, syncBike, syncCar } = await import("../static/js/render/cars.js");
 const { retireActor } = await import("../static/js/render/actor-resources.js");
-const { TrafficCarBatches, setColorIfChanged, BrakeGlows, BRAKE_GLOW_ORDER } = await import(
-  "../static/js/render/traffic-cars.js"
-);
+const { TrafficCarBatches, setColorIfChanged, setMatrixIfChanged, BrakeGlows, BRAKE_GLOW_ORDER, TRAFFIC_DETAIL_M } =
+  await import("../static/js/render/traffic-cars.js");
 const { CAR } = await import("../static/js/sim/vehicle.js");
 
 const pose = (x, values = {}) => ({ x, y: 0, psi: 0, v: 4, latAccel: 0, ...values });
@@ -239,6 +239,84 @@ const shown = (batch) => {
   assert.ok(frame, "bicycle frames batch through the adapter");
   assert.equal(shown(frame), 2, "the fleet's bicycle and the one kept beside the fleet");
   setMultiDraw(false);
+}
+
+// 7. The driven car's wiper blades join the batches too.
+{
+  const { addWipers } = await import("../static/js/render/cars.js");
+  const scene = new THREE.Scene();
+  const batches = new TrafficCarBatches(scene, { multiDraw: true });
+  const ego = createCarMesh(0x2f7cff, "ego");
+  addWipers(ego);
+  scene.add(ego);
+  syncCar(ego, { x: 0, y: 0, psi: 0, v: 3, ax: 0, spec: CAR }, 0.1, 0, 0);
+  batches.add(ego);
+  batches.flush();
+  assert.equal(
+    ego.userData.wipers.every((arm) => arm.layers.mask === 0),
+    true,
+    "the blades are drawn by a batch",
+  );
+  const blades = batchesIn(scene).filter((b) => b.userData.geometryIds.has(ego.userData.wipers[0].geometry));
+  assert.equal(blades.length, 1);
+  const id = blades[0].userData.geometryIds.get(ego.userData.wipers[0].geometry);
+  let n = 0;
+  for (let i = 0; i < blades[0].maxInstanceCount; i++)
+    if (blades[0].getVisibleAt(i) && blades[0].getGeometryIdAt(i) === id) n++;
+  assert.equal(n, 2);
+}
+
+// 8. A distant bicycle leaves out its spokes, cranks and mudguards, and its rider casts no shadow.
+{
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const batches = new TrafficCarBatches(scene, { multiDraw: true, camera });
+  const bike = createBikeMesh(0x2b6cb0, "rider_9");
+  scene.add(bike);
+  const place = (x) => {
+    syncBike(bike, pose(x), 0.1);
+    batches.addBike(bike);
+    batches.flush();
+  };
+  const hubs = () => {
+    const out = [];
+    bike.traverse((o) => o.name === "hub-and-spokes" && out.push(o));
+    return out;
+  };
+  const rider = () => {
+    let skinned = null;
+    bike.userData.rider.traverse((o) => o.isSkinnedMesh && (skinned = o));
+    return skinned;
+  };
+  place(20);
+  const hubBatch = byName(scene, "moving traffic hub-and-spokes");
+  const near = shown(hubBatch);
+  assert.ok(near >= 3, "hubs, bars and cranks near the camera");
+  assert.equal(rider().castShadow, true);
+  place(TRAFFIC_DETAIL_M + 30);
+  assert.equal(shown(hubBatch), 1, "only the bars are left far away");
+  assert.equal(
+    hubs().every((o) => o.layers.mask === 0),
+    true,
+    "the far hubs are drawn by nothing",
+  );
+  assert.equal(rider().castShadow, false);
+  place(20);
+  assert.equal(shown(hubBatch), near, "they come back as the bike comes close");
+  assert.equal(rider().castShadow, true);
+}
+
+// 9. setMatrixIfChanged: a part that did not move uploads nothing.
+{
+  const batch = new THREE.BatchedMesh(2, 8, 8, new THREE.MeshBasicMaterial());
+  batch.addInstance(batch.addGeometry(new THREE.PlaneGeometry()));
+  const m = new THREE.Matrix4().makeRotationY(0.3).setPosition(1.1, 0, -2.2);
+  assert.equal(setMatrixIfChanged(batch, 0, m), true);
+  const version = batch._matricesTexture.version;
+  assert.equal(setMatrixIfChanged(batch, 0, m), false, "the same pose, in 32-bit floats");
+  assert.equal(batch._matricesTexture.version, version);
+  assert.equal(setMatrixIfChanged(batch, 0, m.setPosition(1.2, 0, -2.2)), true);
+  batch.dispose();
 }
 
 console.log("Bicycle batching checks passed.");

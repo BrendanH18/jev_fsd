@@ -13,12 +13,14 @@ export function profileRendering(app = window.__jev, { frames = 60, warmup = 12 
   info.autoReset = false;
   try {
     for (let i = 0; i < warmup; i++) view.render(0);
-    const times = [];
+    const times = [],
+      draws = [];
     for (let i = 0; i < frames; i++) {
       info.reset();
       const start = performance.now();
       view.render(0);
       times.push(performance.now() - start);
+      draws.push(info.render.calls);
     }
     const sorted = [...times].sort((a, b) => a - b);
     return {
@@ -28,6 +30,8 @@ export function profileRendering(app = window.__jev, { frames = 60, warmup = 12 
       frames,
       viewport: [view.canvas.width, view.canvas.height],
       draw_calls: info.render.calls,
+      // (frames of one frozen pose differ when the far cascades take turns refreshing)
+      draw_calls_range: [Math.min(...draws), Math.max(...draws)],
       triangles: info.render.triangles,
       cpu_ms: {
         mean: times.reduce((a, b) => a + b, 0) / frames,
@@ -145,16 +149,20 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
     const pass = passOf(camera);
     // Count what reaches the GPU: a batch whose every instance is culled submits nothing.
-    const calls = info.calls;
+    const calls = info.calls,
+      triangles = info.triangles;
     const result = original.call(this, camera, scene, geometry, material, object, group);
     if (info.calls === calls) {
       skipped++;
       return result;
     }
-    const instances = object.isInstancedMesh ? object.count : 1;
-    const entry = (passes[pass] ??= { draws: 0, instances: 0 });
+    const drawn = (info.triangles ?? 0) - (triangles ?? 0);
+    // (a batch's instances that survived its per-instance culling for this camera)
+    const instances = object.isInstancedMesh ? object.count : object.isBatchedMesh ? (object._multiDrawCount ?? 1) : 1;
+    const entry = (passes[pass] ??= { draws: 0, instances: 0, triangles: 0 });
     entry.draws++;
     entry.instances += instances;
+    entry.triangles += drawn;
     const names = [];
     for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
     // Unnamed meshes are told apart by their shape and material, and the object they hang from.
@@ -164,9 +172,10 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
       : names.length
         ? `${kind} < ${names.join(" < ")}`
         : `${object.type} ${kind} in ${rootOf(object)}`;
-    const row = labels.get(label) ?? { label, draws: 0, instances: 0, passes: {} };
+    const row = labels.get(label) ?? { label, draws: 0, instances: 0, triangles: 0, passes: {} };
     row.draws++;
     row.instances += instances;
+    row.triangles += drawn;
     row.passes[pass] = (row.passes[pass] ?? 0) + 1;
     labels.set(label, row);
     const root = rootOf(object);
@@ -225,7 +234,8 @@ export function setProfilePose(app = window.__jev, pose = "spawn") {
 export function profileScene(app = window.__jev) {
   if (!app) throw new Error("Open the simulator and wait for it to load first");
   const { view } = app;
-  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0 };
+  // `batch_sources`: meshes kept only as animation targets while a batch draws them (no layer left).
+  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0, batch_sources: 0 };
   let instances = 0,
     batchedInstances = 0;
   const materials = new Set(),
@@ -234,8 +244,10 @@ export function profileScene(app = window.__jev) {
     counts.objects++;
     if (o.isLight) counts.lights++;
     if (o.isLOD) counts.lods++;
+    if (o.isSprite && o.layers.mask === 0) counts.batch_sources++;
     if (!o.isMesh) return;
     counts.meshes++;
+    if (o.layers.mask === 0) counts.batch_sources++;
     geometries.add(o.geometry);
     for (const m of [o.material].flat()) if (m) materials.add(m);
     if (o.isInstancedMesh) {
@@ -247,8 +259,14 @@ export function profileScene(app = window.__jev) {
     } else if (o.isSkinnedMesh) counts.skinned++;
   });
   const info = view.renderer.info;
+  // The shader programs most materials share (Three's cache name and how many materials use each).
+  const programs = (info.programs ?? [])
+    .map((program) => ({ name: program.name, used: program.usedTimes }))
+    .sort((a, b) => b.used - a.used)
+    .slice(0, 10);
   return {
     ...counts,
+    top_programs: programs,
     instances,
     batched_instances: batchedInstances,
     materials: materials.size,
@@ -268,7 +286,7 @@ export async function profileMemory(app = window.__jev) {
     const { estimateGPUMemory, viewTargets } = await import(new URL("/js/render/gpu-memory.js", location.origin).href);
     const info = app.view.renderer.info;
     return {
-      ...estimateGPUMemory(app.view.scene, { targets: viewTargets(app.view) }),
+      ...estimateGPUMemory(app.view.scene, { targets: viewTargets(app.view), largest: 8 }),
       renderer: { ...info.memory, programs: info.programs?.length ?? null },
     };
   } catch {

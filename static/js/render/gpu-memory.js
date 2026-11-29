@@ -79,7 +79,8 @@ function materialTextures(material, out) {
 }
 
 // `targets`: render targets kept outside the scene (the view's post-processing and mirror).
-export function estimateGPUMemory(scene, { targets = [] } = {}) {
+// `largest`: how many of the biggest textures to list by size (name, dimensions, bytes).
+export function estimateGPUMemory(scene, { targets = [], largest = 0 } = {}) {
   const geometries = new Set(),
     textures = new Set(),
     shadowTargets = new Set();
@@ -107,7 +108,16 @@ export function estimateGPUMemory(scene, { targets = [] } = {}) {
   for (const target of [...renderTargets, ...shadowTargets])
     for (const texture of target.textures ?? [target.texture]) attached.add(texture);
   let texture = 0;
-  for (const t of textures) if (!attached.has(t)) texture += textureBytes(t);
+  const sized = [];
+  for (const t of textures) {
+    if (attached.has(t)) continue;
+    const bytes = textureBytes(t);
+    texture += bytes;
+    if (largest > 0) {
+      const [w, h] = imageSize(t);
+      sized.push({ name: t.name || t.uuid.slice(0, 8), width: w, height: h, bytes });
+    }
+  }
   let target = 0;
   for (const t of renderTargets) target += targetBytes(t);
   let shadow = 0;
@@ -120,6 +130,7 @@ export function estimateGPUMemory(scene, { targets = [] } = {}) {
     total_bytes: geometry + texture + target + shadow,
     geometries: geometries.size,
     textures: textures.size,
+    ...(largest > 0 ? { largest_textures: sized.sort((a, b) => b.bytes - a.bytes).slice(0, largest) } : {}),
   };
 }
 

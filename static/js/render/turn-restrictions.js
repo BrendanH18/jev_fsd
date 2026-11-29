@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { pointAt, headingAt } from "../map/mapdata.js";
+import { textureAnisotropy } from "./textures.js";
 // Render-only regulatory signs, raised above the ground. A ban that applies only at certain times has a
 // plate under it with its hours and days, as on the street ("7:00-9:00 MON-FRI").
 const STEP = 1.3; // (signs on one approach stack this far apart, room for an hours plate under each)
@@ -189,8 +190,8 @@ export function buildRestrictions(map, records = map.restrictions) {
   packer.pages.forEach((page, index) => {
     const canvas = document.createElement("canvas");
     canvas.width = ATLAS_W;
-    // (a power-of-two height, so the atlas keeps its mipmaps on every device)
-    canvas.height = THREE.MathUtils.ceilPowerOfTwo(Math.max(1, page.y + page.row));
+    // (just as tall as its shelves: WebGL 2 mipmaps any size, so rounding up would only waste texels)
+    canvas.height = Math.max(1, page.y + page.row);
     const c = canvas.getContext("2d");
     c.fillStyle = "white";
     c.fillRect(0, 0, canvas.width, canvas.height);
@@ -209,9 +210,12 @@ export function buildRestrictions(map, records = map.restrictions) {
       for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
       geometries.push(g.applyMatrix4(face.matrix));
     }
+    // (filtered like the street-name plates, so a sign seen at a slant stays legible)
+    const atlas = new THREE.CanvasTexture(canvas);
+    atlas.anisotropy = Math.min(8, textureAnisotropy());
     const mesh = new THREE.Mesh(
       mergeGeometries(geometries),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: atlas, side: THREE.DoubleSide }),
     );
     for (const g of geometries) g.dispose();
     mesh.name = "turn-restriction-faces";

@@ -7,6 +7,8 @@ before-and-after comparison are checked here on plain records.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import sys
 import unittest
 
@@ -97,6 +99,33 @@ class ProfileHelpers(unittest.TestCase):
         self.assertEqual(lines[3], "high:dry GPU memory 100.0 -> 90.0 MB (-10.0)")
         # Unchanged passes and missing memory print nothing extra.
         self.assertEqual(len(rp.delta_lines(base, record("head", draws=353))), 2)
+
+
+class SeveralPoses(unittest.TestCase):
+    def test_poses_pair_and_show_in_the_table(self):
+        rows = [
+            record("base", pose="spawn", draws=300),
+            record("base", pose="pedestrian", draws=350),
+            record("head", pose="spawn", draws=250),
+            record("head", pose="pedestrian", draws=280),
+        ]
+        table = rp.markdown_table(rows).splitlines()
+        self.assertIn("| base | High, dry, pedestrian | 350 |", table[3])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rp.print_deltas(rows)
+        draws = [line for line in out.getvalue().splitlines() if "draw calls" in line]
+        self.assertEqual(draws, ["high:dry draw calls base 300 -> head 250 (-16.7%)", "high:dry draw calls base 350 -> head 280 (-20.0%)"])
+
+
+class MemoryBudget(unittest.TestCase):
+    def test_only_the_last_server_counts(self):
+        rows = [record("base", total_bytes=900 * 1024 * 1024), record("head", total_bytes=400 * 1024 * 1024)]
+        self.assertTrue(rp.within_memory(rows, "head", 500))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(rp.within_memory(rows, "head", 300))
+        self.assertIn("head high:dry holds 400 MB, over the budget of 300 MB", out.getvalue())
+        self.assertTrue(rp.within_memory([record("head")], "head", 1), "an unmeasured case passes")
 
 
 if __name__ == "__main__":

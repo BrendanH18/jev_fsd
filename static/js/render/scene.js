@@ -503,6 +503,9 @@ export class SceneView {
       this.post?.setBloom(this.atmosphere.bloom.strength, this.atmosphere.bloom.threshold);
       this.applyLook();
     }
+    // (the programs the new preset needs, its sample counts and coverage among them, compile in
+    // parallel now where the browser can, rather than one by one in the next frame)
+    if (this.renderer.extensions?.has?.("KHR_parallel_shader_compile")) this.precompile();
     return this.quality;
   }
 

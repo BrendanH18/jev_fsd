@@ -7,6 +7,7 @@
 // calls than the instanced chunks it replaces. SceneView records whether the extension exists
 // (setMultiDraw) before the scenery is built, and builders keep their instanced layout without it.
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 let multiDraw = false;
 
@@ -385,4 +386,66 @@ export function mergeInstancedChunks(group) {
     group.children.splice(Math.min(at, group.children.length), 0, merged);
   }
   return group;
+}
+
+// Merge a static prop's meshes (a barricade's rails, legs, signs and cones, say) into one
+// mesh per material and render state, baked into the root's own frame: a prop built from dozens of
+// boxes then costs a draw per material instead of one per box. Only plain meshes merge: one material,
+// no children, no per-object render hooks or morphs, visible all the way up to the root, and not
+// kept by `keep(mesh)` (a part something animates); everything else stays as it was. Call it before
+// the prop is first drawn: the sources' geometry (which may be shared with other props) is left alone
+// and, never drawn, never reaches the GPU. Works with or without multi-draw. Returns the root.
+export function mergeByMaterial(root, { keep = () => false } = {}) {
+  root.updateMatrixWorld(true);
+  const inverse = root.matrixWorld.clone().invert();
+  const sets = new Map();
+  root.traverse((mesh) => {
+    if (mesh === root || !mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || mesh.isBatchedMesh) return;
+    if (Array.isArray(mesh.material) || mesh.children.length || keep(mesh)) return;
+    if (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || mesh.morphTargetInfluences) return;
+    for (let o = mesh; o && o !== root; o = o.parent) if (!o.visible) return;
+    const key = [
+      mesh.material.id,
+      mesh.castShadow,
+      mesh.receiveShadow,
+      mesh.renderOrder,
+      mesh.layers.mask,
+      mesh.frustumCulled,
+    ].join("|");
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(mesh);
+  });
+  const m = new THREE.Matrix4();
+  for (const meshes of sets.values()) {
+    if (meshes.length < 2) continue;
+    const [first] = meshes;
+    const placed = meshes.map((mesh) =>
+      mesh.geometry.clone().applyMatrix4(m.multiplyMatrices(inverse, mesh.matrixWorld)),
+    );
+    // (every piece needs the same attributes and indexing to merge)
+    const names = Object.keys(placed[0].attributes).filter((name) =>
+      placed.every((g) => g.getAttribute(name)?.itemSize === placed[0].getAttribute(name).itemSize),
+    );
+    const indexed = placed.every((g) => g.getIndex());
+    const pieces = placed.map((g) => {
+      const piece = indexed ? g : g.getIndex() ? g.toNonIndexed() : g;
+      for (const name of Object.keys(piece.attributes)) if (!names.includes(name)) piece.deleteAttribute(name);
+      piece.clearGroups();
+      return piece;
+    });
+    const merged = mergeGeometries(pieces);
+    for (const g of new Set([...placed, ...pieces])) g.dispose();
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, first.material);
+    mesh.name = first.name;
+    mesh.castShadow = first.castShadow;
+    mesh.receiveShadow = first.receiveShadow;
+    mesh.renderOrder = first.renderOrder;
+    mesh.layers.mask = first.layers.mask;
+    mesh.frustumCulled = first.frustumCulled;
+    mesh.userData.sources = meshes.length;
+    for (const source of meshes) source.removeFromParent();
+    root.add(mesh);
+  }
+  return root;
 }

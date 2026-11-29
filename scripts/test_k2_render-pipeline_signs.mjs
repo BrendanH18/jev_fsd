@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const THREE = await import("three");
 const { buildRestrictions, ATLAS_W, ATLAS_H_MAX } = await import("../static/js/render/turn-restrictions.js");
-const { buildRoads } = await import("../static/js/render/roads.js");
+const { buildRoads, signFaceAtlas, SIGN_CELL } = await import("../static/js/render/roads.js");
 const { sceneryFor } = await import("../static/js/map/scenery.js");
 
 const straight = (id, x0, y0, x1, y1) => {
@@ -46,7 +46,10 @@ const straight = (id, x0, y0, x1, y1) => {
   assert.equal(faces.material.side, THREE.DoubleSide);
   const atlas = faces.material.map;
   assert.equal(atlas.image.width, ATLAS_W);
-  assert.equal(THREE.MathUtils.isPowerOfTwo(atlas.image.height), true, "the atlas keeps its mipmaps");
+  assert.equal(atlas.anisotropy, 8, "filtered like the street-name plates");
+  // One shelf holds them all (cells of 128 or 256 texels plus 4 of padding each side), and the page
+  // is as tall as its tallest cell, the on-red sign's 180 + 8.
+  assert.equal(atlas.image.height, 188, "exactly as tall as its shelves");
   const uv = faces.geometry.getAttribute("uv");
   for (let i = 0; i < uv.count; i++) assert.ok(uv.getX(i) > 0 && uv.getX(i) < 1 && uv.getY(i) > 0 && uv.getY(i) < 1);
   // The first sign stands where the per-sign meshes stood: 0.8 m beyond the asphalt, 2.6 m up,
@@ -64,11 +67,19 @@ const straight = (id, x0, y0, x1, y1) => {
   for (let i = 4; i < 8; i++) second.add(new THREE.Vector3().fromBufferAttribute(p, i));
   assert.ok(Math.abs(second.multiplyScalar(1 / 4).y - 3.9) < 1e-4);
   // Posts: one cylinder per sign, merged.
-  assert.equal(posts.geometry.getAttribute("position").count, 4 * new THREE.CylinderGeometry(0.035, 0.035, 1, 6).getAttribute("position").count);
+  assert.equal(
+    posts.geometry.getAttribute("position").count,
+    4 * new THREE.CylinderGeometry(0.035, 0.035, 1, 6).getAttribute("position").count,
+  );
   assert.equal(posts.matrixAutoUpdate, false);
   // Many signs open more pages, each one draw.
   const many = [];
-  for (let i = 0; i < 400; i++) many.push({ from: ["a", "b", "c"][i % 3], kind: i % 2 ? "no_left_turn" : "no_right_turn", condition: { start: i, end: i + 60, days: [i % 7] } });
+  for (let i = 0; i < 400; i++)
+    many.push({
+      from: ["a", "b", "c"][i % 3],
+      kind: i % 2 ? "no_left_turn" : "no_right_turn",
+      condition: { start: i, end: i + 60, days: [i % 7] },
+    });
   const big = buildRestrictions(map, many);
   assert.ok(big.userData.pages > 1, `pages: ${big.userData.pages}`);
   const bigFaces = big.children.filter((o) => o.name === "turn-restriction-faces");
@@ -95,13 +106,65 @@ const straight = (id, x0, y0, x1, y1) => {
   assert.equal(posts[0].geometry.getAttribute("position").count, 5 * cylinder, "five posts");
   assert.equal(posts[0].material.color.getHex(), 0x9aa0a6);
   assert.equal(backs[0].material.color.getHex(), 0x8d9298);
+  // Every printed face in one atlas mesh: stop, crosswalk and the zone kind.
+  const faces = group.children.filter((o) => o.name === "Sign faces");
+  assert.equal(faces.length, 1);
   for (const name of ["Stop sign faces", "Crosswalk sign faces", "Zone sign faces"])
-    assert.equal(group.children.filter((o) => o.name === name).length, 1, name);
+    assert.equal(group.children.filter((o) => o.name === name).length, 0, name);
+  const atlas = faces[0].material.map;
+  assert.equal(atlas.image.width, 4 * SIGN_CELL, "three kinds in one row of four cells");
+  assert.equal(atlas.image.height, SIGN_CELL);
+  assert.equal(faces[0].material.alphaTest, 0.5, "a cut-out, not a sorted transparent");
+  assert.equal(faces[0].material.transparent, false);
+  assert.equal(faces[0].material.emissiveMap === atlas, true, "the faces still shine back at night");
+  const uv = faces[0].geometry.getAttribute("uv");
+  const cells = new Set();
+  for (let i = 0; i < uv.count; i++) {
+    assert.ok(uv.getX(i) > 0 && uv.getX(i) < 0.75 && uv.getY(i) > 0 && uv.getY(i) < 1);
+    cells.add(Math.floor(uv.getX(i) * 4));
+  }
+  assert.deepEqual([...cells].sort(), [0, 1, 2], "each kind reads its own cell");
+  // The atlas's cell rectangles: half a texel inside each cell.
+  const one = signFaceAtlas([new THREE.Texture({ width: 256, height: 256 })]);
+  assert.equal(one.texture.image.width, SIGN_CELL);
+  assert.deepEqual([...one.rects.values()][0], [0.5 / 256, 0.5 / 256, 255.5 / 256, 255.5 / 256]);
+  const five = signFaceAtlas([1, 2, 3, 4, 5].map(() => new THREE.Texture({ width: 128, height: 128 })));
+  assert.deepEqual([five.texture.image.width, five.texture.image.height], [1024, 512]);
   // No two meshes share a material that could have merged them (posts and backs of different kinds
   // were separate meshes with identical materials).
   const signature = (m) => `${m.type}:${m.color?.getHex()}:${m.roughness}:${m.metalness}:${m.map?.uuid ?? ""}`;
   const plain = group.children.filter((o) => o.isMesh && !o.material.map && o.material.color);
   assert.equal(new Set(plain.map((o) => signature(o.material))).size, plain.length);
+}
+
+// 3. Street-name atlas pages: the last page keeps only the rows its labels use, and the plates'
+// texture coordinates follow its final height.
+{
+  const { buildStreetSigns, trimPage } = await import("../static/js/render/signs.js");
+  const plateMap = {};
+  const plates = sceneryFor(plateMap).streetSigns;
+  for (let i = 0; i < 10; i++)
+    plates.push({ x: i * 30, y: 0, z: 2.7, heading: 0, text: `Street ${i}`, width: 2, height: 0.4 });
+  const root = buildStreetSigns(plateMap);
+  const atlas = root.userData.atlas;
+  assert.equal(atlas.image.width, 2048);
+  assert.equal(atlas.image.height, 2 * 128, "ten labels fill two rows of eight, not sixteen rows");
+  const board = root.children.find((o) => o.geometry.getAttribute("signUv"));
+  const uv = board.geometry.getAttribute("signUv");
+  for (let i = 0; i < board.count; i++) {
+    assert.ok(uv.getY(i) > 0 && uv.getY(i) + uv.getW(i) < 1, "inside the trimmed page");
+    // (a street board is 46 texels tall, less the half-texel insets)
+    assert.ok(Math.abs(uv.getW(i) * atlas.image.height - 45) < 1e-6);
+  }
+  // A full page stays as it is; a canvas without drawImage keeps the whole page.
+  const full = { used: 128, canvas: { width: 2048, height: 2048 } };
+  assert.equal(trimPage(full), false);
+  const realCreate = globalThis.document.createElement;
+  globalThis.document.createElement = () => ({ width: 0, height: 0, getContext: () => ({}) });
+  const page = { used: 3, canvas: { width: 2048, height: 2048 }, texture: { image: null } };
+  assert.equal(trimPage(page), false);
+  assert.equal(page.canvas.height, 2048);
+  globalThis.document.createElement = realCreate;
 }
 
 console.log("Road furniture batching checks passed.");
