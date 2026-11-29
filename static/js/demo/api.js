@@ -1,5 +1,5 @@
 import { MapData } from "../map/mapdata.js";
-import { CUSTOM_SUITE } from "../bench/suite-version.js";
+import { CUSTOM_SUITE, LEGACY_SUITE } from "../bench/suite-version.js";
 import { browserRoute, browserDrives } from "./routing.js";
 
 const root = new URL("../../demo-data/", import.meta.url);
@@ -108,6 +108,35 @@ function saveRun(body, storage, now = Date.now()) {
     }
   }
   throw new Error("This benchmark exceeds available demo storage.");
+}
+
+const demoVersion = () => globalThis.document?.querySelector('meta[name="jev-version"]')?.content || "browser";
+
+// The list filters of the local server's /api/bench/runs, refused as it refuses them.
+const RUN_LIST_LIMIT = 30;
+function runFilters(params) {
+  const one = (field) => {
+    const values = params.getAll(field);
+    if (values.length > 1) throw new Error(`Specify one ${field} filter`);
+    return values.length ? values[0] : null;
+  };
+  const driver = one("driver"),
+    suite = one("suite_version"),
+    before = one("before"),
+    limitText = one("limit");
+  if (driver != null && (!driver || driver.length > 128))
+    throw new Error("driver must be a printable driver ID up to 128 characters");
+  if (suite != null && !/^(?:legacy|custom|v[1-9]\d*)$/.test(suite))
+    throw new Error("suite_version must be legacy, custom, or a numbered version");
+  if (before != null && !/^[\p{L}\p{N}_-]{1,200}$/u.test(before))
+    throw new Error("before must be a valid artifact name");
+  let limit = RUN_LIST_LIMIT;
+  if (limitText != null) {
+    limit = /^\d{1,2}$/.test(limitText) ? Number(limitText) : 0;
+    if (!(limit >= 1 && limit <= RUN_LIST_LIMIT))
+      throw new Error(`limit must be an integer from 1 to ${RUN_LIST_LIMIT}`);
+  }
+  return { driver, suite, before, limit };
 }
 
 function throwIfAborted(signal) {
@@ -340,6 +369,8 @@ export async function demoApi(path, body, { signal } = {}) {
   if (url.origin !== API_ORIGIN) throw new Error("Demo requests require a local API path.");
 
   const api = url.pathname;
+  // (the local server's liveness check, answered without loading a map)
+  if (api === "/api/health") return { ok: true, version: `${demoVersion()}-demo`, demo: true };
   if (api === "/api/maps") return { maps: structuredClone(await loadCatalog(signal)) };
   if (api === "/api/results") return json("results.json", { signal, validate: resultsIssue });
   if (api === "/api/bench/runs") {
@@ -351,9 +382,17 @@ export async function demoApi(path, body, { signal } = {}) {
       if (!run) throw new Error(`No saved run named ${name} on this browser.`);
       return run;
     }
-    // (the local server's driver filter, so a filtered list means the same thing on the demo)
-    const driver = url.searchParams.get("driver");
-    const runs = driver ? all.filter((run) => run.config.brain === driver) : all;
+    // (the local server's driver, suite_version, before and limit filters, so a filtered list means the
+    // same thing on the demo: server.py api_bench_runs)
+    const { driver, suite, before, limit } = runFilters(url.searchParams);
+    const runs = all
+      .filter(
+        (run) =>
+          (driver == null || run.config.brain === driver) &&
+          (suite == null || (run.suite_version ?? LEGACY_SUITE) === suite) &&
+          (before == null || run.name < before),
+      )
+      .slice(0, limit);
     return {
       runs:
         url.searchParams.get("summary") === "1"
@@ -377,7 +416,7 @@ export async function demoApi(path, body, { signal } = {}) {
   const { pack } = entry;
   if (api === "/api/status")
     return {
-      version: `${globalThis.document?.querySelector('meta[name="jev-version"]')?.content || "browser"}-demo`,
+      version: `${demoVersion()}-demo`,
       configured: false,
       demo: true,
       npcs: 16,
