@@ -23,7 +23,7 @@ const vehicle = { id: "actor", x: 0, y: 0, psi: 0 };
 const details = [
   [
     createBusMesh,
-    "boarding-edge cab-mirror-stalk cab-mirror rear-mudflap rear-reflector side-marker radiator-grille rear-plate driver-wiper",
+    "boarding-edge cab-mirror-stalk cab-mirror rear-mudflap rear-reflector side-marker radiator-grille rear-plate driver-wiper bike-rack-tray bike-rack-arm bike-rack-mount",
   ],
   [
     createSchoolBusMesh,

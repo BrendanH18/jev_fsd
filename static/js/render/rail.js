@@ -1,5 +1,12 @@
-import { addActorDetails, boxDetail as detail, mirroredDetails as sides, RUBBER, STEEL } from "./actor-details.js";
-import { syncBrakeMaterial, syncHeadMaterial } from "./actor-motion.js";
+import {
+  addActorDetails,
+  boxDetail as detail,
+  mirroredDetails as sides,
+  RUBBER,
+  STEEL,
+  addBeaconSpill,
+} from "./actor-details.js";
+import { flashPhase, syncBrakeMaterial, syncHeadMaterial } from "./actor-motion.js";
 // Railway tracks and level crossings (sim/rail.js), and the heritage streetcars that run on them.
 // A track is a pair of rails on ties and ballast (drawn under the road surface, so where it crosses a
 // street only the rails show, set in the asphalt), with its trolley wire 5.6 m over it on poles beside
@@ -13,11 +20,11 @@ import * as THREE from "three";
 import { shareActorResources } from "./actor-resources.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HERITAGE_STREETCAR } from "../sim/vehicle.js";
-import { RAIL_HALF_M, alongStreet, railIndex } from "../sim/rail.js";
+import { GONG_M, RAIL_HALF_M, alongStreet, railIndex } from "../sim/rail.js";
 import { pointAt, headingAt } from "../map/mapdata.js";
 import { GeoBuilder, hash01 } from "./geo.js";
 import { LAYER, groundLayer } from "./scene.js";
-import { asphaltSurface, blobTexture, concreteTexture } from "./textures.js";
+import { asphaltSurface, blobTexture, concreteTexture, glowTexture } from "./textures.js";
 import { snowable } from "./weather.js";
 
 const GAUGE_M = 1.435;
@@ -54,6 +61,8 @@ const shared = {
     clearcoat: 1,
     envMapIntensity: 1.4,
   }),
+  lampOff: new THREE.MeshStandardMaterial({ color: 0x3a0808, roughness: 0.25, metalness: 0.2, emissiveIntensity: 0 }),
+  lampOn: new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1a0a, emissiveIntensity: 7 }),
   head: new THREE.MeshStandardMaterial({
     color: 0xf2efe6,
     emissive: 0xfff1d0,
@@ -220,16 +229,56 @@ export function createTrainMesh(id = "train") {
   blob.position.set(mid, 0.02, 0);
   blob.renderOrder = 1;
   g.add(blob);
-  g.userData = { head, train: true, brake, prevV: null, brakeLevel: 0 };
+  // After dark, the trolley shoe arcs against the wire now and then: a brief blue-white flash.
+  const arc = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: 0xbfd8ff,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+    }),
+  );
+  arc.name = "trolley-arc";
+  arc.position.set(tip[0], tip[1] + 0.06, 0);
+  arc.scale.setScalar(0.9);
+  arc.visible = false;
+  g.add(arc);
+  // (its headlamp lights the track ahead after dark: rail vehicles get no road beam of their own)
+  const pool = addHeadlampPool(g, xf + 7);
+  g.userData = { head, train: true, brake, prevV: null, brakeLevel: 0, arc, arcSeed: id, pool };
   return g;
 }
 
-export function syncTrain(mesh, vehicle, dt = 0, _t = 0, lightsOn = 0) {
+// A pool of headlamp light on the road `x` ahead of a rail vehicle's rear axle, lit after dark.
+export function addHeadlampPool(parent, x) {
+  const pool = addBeaconSpill(parent, 11, 3.6, x);
+  pool.name = "headlamp-pool";
+  pool.material.color.setHex(0xfff0d4);
+  return pool;
+}
+export function syncHeadlampPool(pool, lightsOn) {
+  if (!pool) return;
+  const level = Math.max(0, Math.min(1, Number(lightsOn) || 0));
+  pool.visible = level > 0.05;
+  pool.material.opacity = 0.42 * level;
+}
+
+// Whether the trolley shoe (or a pantograph) is arcing at time t: moving, after dark, in about one tenth-second slot in
+// twenty-five, the slots seeded by the car so no two flash together.
+export function trolleyArcing(t, seed, speed, lightsOn) {
+  if (!(lightsOn > 0.3) || !(Math.abs(speed) > 1) || !Number.isFinite(t)) return false;
+  return hash01(`${seed}:${Math.floor(t * 10)}`, 3) < 0.04;
+}
+
+export function syncTrain(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.position.set(vehicle.x, 0, -vehicle.y);
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
   syncHeadMaterial(u.head, lightsOn);
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn, 0.4);
+  if (u.arc) u.arc.visible = trolleyArcing(t, u.arcSeed, vehicle.v, lightsOn);
+  syncHeadlampPool(u.pool, lightsOn);
 }
 
 // The map's tracks (rails, ties and ballast, the trolley wire on its poles where the line has one)
@@ -246,7 +295,9 @@ export function buildRail(map) {
     poles = [],
     boards = [],
     borders = [],
-    posts = [];
+    posts = [],
+    hoods = [],
+    lamps = [];
   for (const t of index.tracks.values()) {
     for (const side of [-1, 1]) {
       const inner = (side * GAUGE_M) / 2,
@@ -298,6 +349,25 @@ export function buildRail(map) {
         y = p[1] - Math.cos(h) * right,
         face = h + Math.PI;
       posts.push(new THREE.CylinderGeometry(0.045, 0.045, 3.2, 8).translate(x, 1.6, -y));
+      // Under the crossbuck, a pair of red lamps on a crossarm, each in a black backboard, facing the
+      // approach: they flash in turn while a train comes (crossingLampsFrame).
+      const across = [Math.sin(face), -Math.cos(face)],
+        out = [x + Math.cos(face) * 0.09, y + Math.sin(face) * 0.09];
+      hoods.push(box(0.06, 0.08, 1.05, 0, 0, 0).rotateY(face).translate(out[0], LAMP_Y, -out[1]));
+      for (const side of [-1, 1]) {
+        const lx = out[0] + across[0] * side * LAMP_SPREAD_M,
+          ly = out[1] + across[1] * side * LAMP_SPREAD_M;
+        hoods.push(new THREE.CircleGeometry(0.27, 16).rotateY(face + Math.PI / 2).translate(lx, LAMP_Y, -ly));
+        const lens = new THREE.Mesh(
+          new THREE.CircleGeometry(0.12, 16)
+            .rotateY(face + Math.PI / 2)
+            .translate(lx + Math.cos(face) * 0.02, LAMP_Y, -(ly + Math.sin(face) * 0.02)),
+          shared.lampOff,
+        );
+        lens.name = "crossing-lamp";
+        lens.userData = { crossing: [c.x, c.y], side };
+        lamps.push(lens);
+      }
       for (const tilt of [Math.PI / 4, -Math.PI / 4]) {
         const place = (geometry, ahead) =>
           geometry
@@ -320,6 +390,12 @@ export function buildRail(map) {
     root.add(mesh);
   }
   if (!wire.empty) root.add(new THREE.Mesh(wire.toGeometry(), shared.wire));
+  if (hoods.length) {
+    const mesh = new THREE.Mesh(merge(hoods), shared.black);
+    mesh.name = "crossing-lamp-boards";
+    mesh.castShadow = true;
+    root.add(mesh);
+  }
   for (const [parts, material, name] of [
     [poles, shared.pole, "rail-poles"],
     [posts, shared.post, "crossbuck-posts"],
@@ -333,12 +409,55 @@ export function buildRail(map) {
     mesh.receiveShadow = true;
     root.add(mesh);
   }
+  if (lamps.length) {
+    const group = new THREE.Group();
+    group.name = "crossing-lamps";
+    group.add(...lamps);
+    root.add(group);
+  }
   root.userData.crossings = index.crossings.length;
   return root;
 }
 
+// A crossing's lamps flash while a train ringing its gong is within this distance of it.
+export const LAMP_ACTIVE_M = GONG_M + 40;
+export const LAMP_FLASH_S = 1;
+const LAMP_Y = 2.05,
+  LAMP_SPREAD_M = 0.4;
+
+// Whether a crossing at (x, y) has a train coming: one ringing its gong (sim/rail.js) near it.
+export function crossingActive(x, y, trains) {
+  for (const train of trains ?? [])
+    if (train?.rail?.gong && Math.hypot(train.x - x, train.y - y) < LAMP_ACTIVE_M) return true;
+  return false;
+}
+
+// Flash each active crossing's lamps, left and right in turn, once a second; the rest stay dark.
+export function crossingLampsFrame(lamps, trains, t) {
+  const left = flashPhase(t, LAMP_FLASH_S) < 0.5;
+  const active = new Map();
+  for (const lamp of lamps) {
+    const [x, y] = lamp.userData.crossing,
+      key = `${x},${y}`;
+    if (!active.has(key)) active.set(key, crossingActive(x, y, trains));
+    lamp.material = active.get(key) && left === lamp.userData.side < 0 ? shared.lampOn : shared.lampOff;
+  }
+}
+
 export const view = {
   scenery: { order: 3, build: buildRail },
+  // (the crossing lamps are scenery; whether they flash depends on the trains running)
+  mount: {
+    order: 18,
+    run({ scene }) {
+      const lamps = [];
+      scene.getObjectByName("crossing-lamps")?.traverse((o) => o.isMesh && lamps.push(o));
+      return lamps.length ? lamps : null;
+    },
+    frame(lamps, { world, fleet }) {
+      crossingLampsFrame(lamps, fleet?.trains?.list, world.t);
+    },
+  },
   vehicles: {
     train: { create: (v) => createTrainMesh(v.id), sync: syncTrain, roadEffects: false, minimap: "transit" },
   },

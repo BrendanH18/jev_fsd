@@ -1,8 +1,9 @@
 // The chase camera. It trails the car along a heading that follows the car's own with a little lag,
 // so a turn swings the view round behind the car instead of dragging it sideways; it pulls back,
 // rises and widens a touch with speed; and it looks a little way into the curve the car is driving.
-// With camera motion off (reduced motion) it keeps a fixed distance, height and lens, and looks
-// straight ahead. Pure geometry in sim coordinates (x east, y north, z up); it never touches the car.
+// Braking, it closes in a little on the car, and lags back accelerating; backing up, it rises and
+// looks down past the car at the road behind. With camera motion off (reduced motion) it keeps a
+// fixed distance, height and lens, and looks straight ahead (backing up, it moves up at once). Pure geometry in sim coordinates (x east, y north, z up); it never touches the car.
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const finite = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
@@ -22,6 +23,13 @@ export const CHASE = Object.freeze({
   maxWiden: 6,
   maxLook: 2.4, // how far into a curve the aim may move, metres
   jumpM: 15, // a car that moved further than this between frames was placed, not driven
+  surge: 0.075, // metres the camera closes in per m/s^2 of braking (falls back accelerating)
+  maxSurge: 0.6,
+  surgeRate: 3, // 1/s
+  reverseRise: 1.3, // backing up, the camera rises this much and closes in by `reverseIn`,
+  reverseIn: 1.6, //   looking down past the car at the road it is backing into
+  reverseRate: 2.5, // 1/s
+  aimRise: 0.6, // the aim rises by this share of the vehicle's height over a car's
 });
 
 export class ChaseCamera {
@@ -33,6 +41,8 @@ export class ChaseCamera {
     this.heading = null;
     this.speed = 0;
     this.look = 0;
+    this.surge = 0;
+    this.reverse = 0;
     this.last = null;
   }
 
@@ -49,6 +59,8 @@ export class ChaseCamera {
       this.heading = psi;
       this.speed = 0;
       this.look = 0;
+      this.surge = 0;
+      this.reverse = finite(ego.v) < -0.5 ? 1 : 0;
     } else {
       this.heading = wrap(this.heading + wrap(psi - this.heading) * (1 - Math.exp(-CHASE.headingRate * dt)));
       this.speed += (Math.abs(finite(ego.v)) - this.speed) * (1 - Math.exp(-CHASE.speedRate * dt));
@@ -57,13 +69,29 @@ export class ChaseCamera {
         drift = ((CHASE.ahead * CHASE.ahead) / 2) * (finite(ego.r) / v);
       const aim = Math.max(-CHASE.maxLook, Math.min(CHASE.maxLook, drift));
       this.look += (aim - this.look) * (1 - Math.exp(-CHASE.speedRate * dt));
+      // braking, the camera's own inertia carries it a little toward the car; accelerating, it lags
+      const surge = Math.max(-CHASE.maxSurge, Math.min(CHASE.maxSurge, -finite(ego.ax) * CHASE.surge));
+      this.surge += (surge - this.surge) * (1 - Math.exp(-CHASE.surgeRate * dt));
+      // backing up (faster than a crawl), it rises and looks down past the car
+      const reversing = finite(ego.v) < -0.5 ? 1 : 0;
+      this.reverse += (reversing - this.reverse) * (1 - Math.exp(-CHASE.reverseRate * dt));
     }
     this.last = [x, y];
     const length = finite(ego.spec?.length, 4.5),
       tall = Math.max(0, finite(height, 1.45) - 1.45);
     const speed = motion ? this.speed : 0;
-    const back = CHASE.back + Math.max(0, length - 4.5) + Math.min(CHASE.maxPullBack, speed * CHASE.pullBack);
-    const up = CHASE.up + tall + Math.min(CHASE.maxRise, speed * CHASE.rise);
+    const surge = motion ? this.surge : 0,
+      reverse = this.reverse;
+    const back =
+      CHASE.back +
+      Math.max(0, length - 4.5) +
+      Math.min(CHASE.maxPullBack, speed * CHASE.pullBack) -
+      surge -
+      reverse * CHASE.reverseIn;
+    const up = CHASE.up + tall + Math.min(CHASE.maxRise, speed * CHASE.rise) + reverse * CHASE.reverseRise;
+    // (a taller vehicle's camera aims higher, at its own roof line rather than a car's)
+    const aimZ = 1.1 + tall * CHASE.aimRise - reverse * 0.6;
+    const aimAhead = CHASE.ahead * (1 - 0.75 * reverse);
     const fx = Math.cos(this.heading),
       fy = Math.sin(this.heading);
     // (left of the car's own heading is positive, as the yaw rate is)
@@ -72,7 +100,7 @@ export class ChaseCamera {
     const look = motion ? this.look : 0;
     return {
       position: [x - fx * back, y - fy * back, up],
-      look: [x + Math.cos(psi) * CHASE.ahead + lx * look, y + Math.sin(psi) * CHASE.ahead + ly * look, 1.1],
+      look: [x + Math.cos(psi) * aimAhead + lx * look, y + Math.sin(psi) * aimAhead + ly * look, aimZ],
       fov: CHASE.fov + Math.min(CHASE.maxWiden, speed * CHASE.widen),
     };
   }

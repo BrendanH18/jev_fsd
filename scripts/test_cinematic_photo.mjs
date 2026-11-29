@@ -49,11 +49,11 @@ const finite = (pose) => [...pose.position, ...pose.look, pose.fov, pose.lag].ev
   assert(ego.x - first.position[0] >= 21, "the shot holds until the car is well past");
 }
 
-// A stopped car never reaches the trackside camera; the shot still ends at its maximum length.
+// A car that stops never reaches the trackside camera; the shot still ends at its maximum length.
 {
   const rig = new CinematicCamera();
+  rig.pose({ x: 0, y: 0, psi: 1, v: 6 }, 0);
   const ego = { x: 0, y: 0, psi: 1, v: 0 };
-  rig.pose(ego, 0);
   let t = 0,
     pose;
   do {
@@ -64,10 +64,16 @@ const finite = (pose) => [...pose.position, ...pose.look, pose.fov, pose.lag].ev
   assert.equal(pose.shot, "bumper");
 }
 
+// A car already standing still is not filmed from the trackside at all: that shot is passed over.
+{
+  const rig = new CinematicCamera();
+  assert.equal(rig.pose({ x: 0, y: 0, psi: 1, v: 0 }, 0).shot, "bumper");
+}
+
 // Consecutive trackside shots stand on opposite kerbs; reset restarts the sequence.
 {
   const rig = new CinematicCamera();
-  const ego = { x: 0, y: 0, psi: 0, v: 0 };
+  const ego = { x: 0, y: 0, psi: 0, v: 8 };
   rig.pose(ego, 0);
   const firstSide = Math.sign(rig.anchor[1]);
   for (let i = 0; i < 3; i++) rig.cut(ego);

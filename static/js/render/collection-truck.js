@@ -9,7 +9,14 @@ import {
   STEEL,
   REFLECT_RED,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, syncHeadMaterial, syncBrakeMaterial, syncAmberLenses } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  syncHeadMaterial,
+  syncBrakeMaterial,
+  syncBodySway,
+  syncAmberLenses,
+} from "./actor-motion.js";
 // The garbage truck (sim/collection-truck.js): a rear-loader built from boxes at its simulated size, a
 // white cab ahead of a packer body in the city's colour, the hopper and its tailgate at the back with a
 // riding step and a grab handle each side for the crew, amber beacons on the cab roof turning while it
@@ -202,6 +209,8 @@ export function createTruckMesh(vehicle) {
   g.userData = {
     head,
     brake,
+    body,
+    wheelbase: wb,
     prevV: null,
     brakeLevel: 0,
     truck: true,
@@ -230,6 +239,7 @@ export function syncTruck(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   syncHeadMaterial(u.head, lightsOn);
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
   rollWheels(u, vehicle, dt, TIRE);
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.0025, rollPer: 0.0055, pivot: [u.wheelbase / 2, 1.1] });
   // (the beacons turn in pairs, the hazards blink together)
   const phase = flashPhase(t, BEACON_S, u.phase);
   u.beacons.forEach((m, i) => {

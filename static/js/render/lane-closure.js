@@ -108,7 +108,7 @@ export function createLaneClosureMesh(zone, map) {
     [2, 18, co + 0.6, -1.3],
   ]) {
     const p = place(e, zone.r + ds, lat),
-      mesh = createPersonMesh(`${zone.id}:${k}`, { worker: true });
+      mesh = createPersonMesh(`${zone.id}:${k}`, { worker: true, hardHat: true });
     g.add(mesh);
     people.push({ mesh, pose: { x: p.x, y: p.y, psi: p.psi + turn, v: 0, phase: 0, frozen: 0 } });
   }

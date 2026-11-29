@@ -1,4 +1,12 @@
-import { rollWheels, advanceRotation, animationTime, readBrakeLevel, flashPhase } from "./actor-motion.js";
+import {
+  rollWheels,
+  advanceRotation,
+  animationTime,
+  readBrakeLevel,
+  flashPhase,
+  followAnimation,
+  springToward,
+} from "./actor-motion.js";
 // Car meshes: a body and a greenhouse lofted through rounded sections along the side profile
 // (car-loft.js), a painted roof and pillars on the glass, lights, plates, and wheels with rims. Six silhouettes use the driven
 // model's dimensions; numeric traffic styles share CAR. Local +X is forward, +Z is right, rear axle at origin.
@@ -28,6 +36,8 @@ import { chunkLOD } from "./lod.js";
 import { multiDrawAvailable } from "./batching.js";
 import { buildBatchedParkedCars } from "./parked-batch.js";
 import { skipInMirror } from "./reflection.js";
+import { addEgoEffects, syncEgoEffects, syncRearGlow } from "./ego-effects.js";
+import { addBeaconSpill } from "./actor-details.js";
 
 const XR = -CAR.rearOverhang,
   W = CAR.width;
@@ -505,6 +515,22 @@ function styleGeometry(name, spec = CAR, height = STYLE_HEIGHT[name]) {
       ),
     );
   }
+  // A tow hitch receiver under the rear bumper of the pickup and the SUV, and mud flaps behind the
+  // pickup's wheels; running boards along the SUV's sills; a roof spoiler over the hatchback's glass.
+  if (utility) trim.push(...tag("tow-hitch", [box(0.22, 0.06, 0.06, xr - 0.08, st.sill - 0.04, 0)]));
+  if (name === "pickup")
+    for (const [x, z] of wheelsAt(spec))
+      trim.push(
+        ...tag("mud-flap", [box(0.012, 0.3, 0.26, x - st.tire - 0.12, st.tire * 0.55, Math.sign(z) * (w / 2 - 0.17))]),
+      );
+  if (name === "suv")
+    trim.push(
+      ...tag(
+        "running-board",
+        side((sign) => box(1.3, 0.05, 0.16, st.pillar - 0.05, st.sill - 0.06, sign * (w / 2 - 0.02))),
+      ),
+    );
+  if (name === "hatch") bodyParts.push(...tag("roof-spoiler", [box(0.14, 0.04, w * 0.68, xr + 0.29, roof + 0.012, 0)]));
   if (name === "pickup") {
     const bedFront = st.glass[0][0] - 0.05,
       bedRear = xr + 0.11,
@@ -526,11 +552,60 @@ function styleGeometry(name, spec = CAR, height = STYLE_HEIGHT[name]) {
   const rearLampWidth = name === "pickup" ? 0.15 : name === "hatch" ? 0.2 : 0.43;
   const rearLampZ = Math.min(w / 2 - rearLampWidth / 2 - 0.08, surface.half(xr + 0.05) - rearLampWidth / 2 - 0.02);
   const tails = side((sign) => pill(0.06, rearLampHeight, rearLampWidth, xr - 0.01, tailY, sign * rearLampZ, 0.025));
+  // North American rear side markers: small red lenses low on each rear quarter, lit with the tails.
+  tails.push(
+    ...tag(
+      "side-marker",
+      side((sign) => {
+        const x = xr + 0.22,
+          y = st.sill + 0.2;
+        return box(0.14, 0.045, 0.02, x, y, sign * (surface.sideZ(x, y) + 0.004));
+      }),
+    ),
+  );
   if (name === "sedan" || name === "sport") tails.push(box(0.04, 0.028, w * 0.46, xr - 0.025, tailY + 0.018, 0));
   // The high-mounted stop lamp, at the top of the rear glass (on the coupe's ducktail).
   const chmslY = coupe ? st.belt + 0.1 : roof - 0.04;
   const chmslX = coupe ? xr + 0.045 : (outlineRow(surface.glassPoly, chmslY)?.[0] ?? xr) - 0.012;
   tails.push(...tag("high-mount-stop-lamp", [pill(0.04, 0.035, coupe ? 0.4 : 0.32, chmslX, chmslY, 0, 0.012)]));
+  // A shark-fin antenna at the back of the roof (a pyramid stretched along the car), and a rear wiper
+  // parked at the foot of the tailgate glass on the hatch, wagon and SUV.
+  // (standing on the painted roof's crown, the highest point of its skin near the fin)
+  const finX = st.glass[3][0] + 0.12;
+  let finY = roof;
+  const skin = surface.roofSkin.attributes.position;
+  for (let i = 0; i < skin.count; i++)
+    if (Math.abs(skin.getX(i) - finX) < 0.12 && Math.abs(skin.getZ(i)) < 0.15) finY = Math.max(finY, skin.getY(i));
+  trim.push(
+    ...tag("antenna", [
+      new THREE.CylinderGeometry(0, 0.03, 0.065, 4, 1)
+        .rotateY(Math.PI / 4)
+        .scale(2.4, 1, 0.8)
+        .translate(finX, finY + 0.03, 0)
+        .toNonIndexed(),
+    ]),
+  );
+  if (name === "hatch" || name === "wagon" || name === "suv") {
+    const foot = st.glass[0];
+    trim.push(...tag("rear-wiper", [box(0.02, 0.016, 0.42, foot[0] - 0.016, foot[1] + 0.07, 0.08)]));
+  }
+  // Mirror glass on the rear face of each door mirror.
+  chrome.push(
+    ...tag(
+      "mirror-glass",
+      side((sign) => box(0.006, 0.07, 0.12, st.mirrorX - 0.118, st.belt + 0.085, sign * (w / 2 + 0.045))),
+    ),
+  );
+  // Reversing lamps in the rear bumper, and fog lamps low in the front fascia, kept inside the
+  // rounded plan view. Unlit, their lenses are part of the plates' pale draw (so parked cars have
+  // them too); lit, a lens just proud of each shows (createCarMesh).
+  const reverseLens = (proud) =>
+    side((sign) => box(0.012, 0.042, 0.13, xr - 0.058 - proud, st.sill + 0.06, sign * w * 0.2));
+  const fogZ = w * (utility ? 0.38 : 0.34);
+  let fogX = xf - 0.06;
+  while (fogX > xf - 0.6 && surface.half(fogX) < fogZ + 0.07) fogX -= 0.01;
+  const fogLens = (proud) =>
+    side((sign) => pill(0.04, 0.05, 0.12, fogX + 0.01 + proud, st.sill + 0.1, sign * fogZ, 0.02));
   const blinkZ = Math.min(w / 2 - 0.12, surface.half(xf - 0.05) - 0.08);
   // (side repeaters on the mirror caps blink with each side's indicators)
   const repeater = (sign) =>
@@ -549,6 +624,8 @@ function styleGeometry(name, spec = CAR, height = STYLE_HEIGHT[name]) {
     plate: merge([
       box(0.025, 0.11, 0.43, xf + 0.048, st.sill + 0.13, 0),
       box(0.025, 0.11, 0.43, xr - 0.044, st.sill + 0.22, 0),
+      ...tag("reverse-lamp", reverseLens(0)),
+      ...tag("fog-lamp", fogLens(0)),
     ]),
     head: merge(side((sign) => pill(0.06, st.lampHeight, st.lampWidth, xf + 0.006, noseY, sign * zLamp, 0.025))),
     drl: merge(
@@ -556,6 +633,11 @@ function styleGeometry(name, spec = CAR, height = STYLE_HEIGHT[name]) {
       side((sign) => box(0.063, 0.023, st.lampWidth * 0.9, xf + 0.027, noseY + st.lampHeight * 0.3, sign * zLamp)),
     ),
     tail: merge(tails),
+    reverse: merge(tag("reverse-lamp", reverseLens(0.003))),
+    // (where the driven car's own effects attach: render/ego-effects.js)
+    exhaust: { x: xr - 0.1, y: st.sill + 0.02, z: tips.map((f) => f * w) },
+    seat: { x: seatX - 0.13, y: seatY, z: -w * 0.23, wheel: [seatX + 0.21, st.belt - 0.1] },
+    fog: merge(tag("fog-lamp", fogLens(0.003))),
     blinkL: merge([
       box(0.065, 0.07, 0.13, xf + 0.025, noseY - 0.1, -blinkZ),
       box(0.065, 0.07, 0.11, xr - 0.035, tailY - 0.12, -rearLampZ),
@@ -623,6 +705,15 @@ const shared = {
   }),
   drl: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4f8ff, emissiveIntensity: 2.2, roughness: 0.2 }),
   blink: new THREE.MeshStandardMaterial({ color: 0xffa31a, emissive: 0xff8c00, emissiveIntensity: 4, roughness: 0.3 }),
+  // Lit lenses, shown over the pale unlit ones in the plates' draw; shared, so batches stay batched.
+  reverseOn: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf6f8ff, emissiveIntensity: 5 }),
+  cabin: new THREE.MeshStandardMaterial({
+    color: 0x4a3a28,
+    emissive: 0xffd9a0,
+    emissiveIntensity: 0.9,
+    roughness: 0.8,
+  }),
+  fogOn: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d2, emissiveIntensity: 6 }),
   blob: new THREE.MeshBasicMaterial({
     map: blobTexture(),
     transparent: true,
@@ -694,6 +785,8 @@ function wheelGeometry(r, style = "sedan") {
     parts.push(spoke, spoke.clone().translate(0, 0, -0.21));
   }
   parts.push(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 10).rotateX(Math.PI / 2)); // hub
+  // the brake disc, seen between the spokes
+  parts.push(new THREE.CylinderGeometry(inner * 0.78, inner * 0.78, 0.028, 20).rotateX(Math.PI / 2));
   const rim = mergeParts(parts);
   const g = mergeGeometries([tire.index ? tire.toNonIndexed() : tire, rim.toNonIndexed()], true);
   shareActorResources([g]);
@@ -765,6 +858,9 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
   const blinkers = { left: new THREE.Mesh(geo.blinkL, shared.blink), right: new THREE.Mesh(geo.blinkR, shared.blink) };
   blinkers.left.visible = blinkers.right.visible = false;
   body.add(blinkers.left, blinkers.right);
+  const reverse = add(geo.reverse, shared.reverseOn, false, "reverse-lamps");
+  const fog = add(geo.fog, shared.fogOn, false, "fog-lamps");
+  reverse.visible = fog.visible = false;
 
   // Brake glows sit on this body's own rear lamps.
   const brake = [];
@@ -816,6 +912,8 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
     head,
     brake,
     blinkers,
+    reverse,
+    fog,
     prevV: null,
     brakeLevel: 0,
     pivot,
@@ -828,6 +926,9 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
     modelId: model?.id || null,
     height,
     headlampPosition: { x: xf + 0.02, y: geo.noseY, z: geo.lampZ },
+    exhaust: geo.exhaust,
+    seat: geo.seat,
+    rimRadius: st.tire * st.rimFraction,
     windshield: { base: st.glass[1], top: st.glass[2], width: w },
     hoodCamera: { x: st.glass[1][0] + 0.28, y: st.belt + 0.2 },
   };
@@ -871,6 +972,7 @@ export function wiperSweep(t, period = wipePeriod) {
 // The driven car gets two real spot lights at its actual lamp lenses, and its wipers.
 export function addHeadlights(mesh) {
   addWipers(mesh);
+  addEgoEffects(mesh);
   if (mesh.userData.headlights) return;
   const lights = [],
     lamp = mesh.userData.headlampPosition;
@@ -892,11 +994,19 @@ export function addHeadlights(mesh) {
 // Lights that follow the time of day: every car's headlamps and running lights, the ground they
 // light, and the driven car's real spot lights.
 // `weather` (dry, rain, snow, fog) also sets the driven car's wipers going.
+// (how dark it is, for a parked car's cabin light when its door opens: syncDoor)
+let lightLevel = 0;
+// The daytime running lights dim to position lamps once the headlamps are on. `weather` is also
+// remembered for the driven car's fog lamps and exhaust.
+let lightWeather = null;
 export function syncCarLights(night, poorWeather = false, weather = null) {
   wipePeriod = WIPE_PERIOD_S[weather] ?? 0;
+  lightWeather = weather;
   const on = Math.max(night, poorWeather ? 0.6 : 0);
   shared.head.emissiveIntensity = 0.35 + on * 7;
   shared.pool.opacity = on * 0.55;
+  shared.drl.emissiveIntensity = 2.2 - 1.4 * Math.min(1, on);
+  lightLevel = Math.max(0, Math.min(1, night));
   return on;
 }
 
@@ -907,20 +1017,25 @@ export function syncCar(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   rollWheels(u, vehicle, dt, u.tire);
   // pitch and roll follow the car's accelerations through a soft suspension
   if (animationTime(dt)) {
-    const k = Math.min(1, dt * 8);
-    u.pitch += ((vehicle.ax || 0) * PITCH_PER_MS2 - u.pitch) * k;
-    u.roll += ((vehicle.latAccel || 0) * ROLL_PER_MS2 - u.roll) * k;
+    const ax = Number.isFinite(vehicle.ax) ? vehicle.ax : 0,
+      lat = Number.isFinite(vehicle.latAccel) ? vehicle.latAccel : 0;
+    springToward(u, "pitch", ax * PITCH_PER_MS2, dt);
+    springToward(u, "roll", lat * ROLL_PER_MS2, dt);
     u.pivot.rotation.set(u.roll, 0, u.pitch);
   }
-  // indicators blink at about 75 per minute
+  // indicators blink at about 75 per minute; hazard lights flash both sides together
   const on = flashPhase(t, 0.8) < 0.45 / 0.8;
-  u.blinkers.left.visible = on && vehicle.signal === "left";
-  u.blinkers.right.visible = on && vehicle.signal === "right";
+  u.blinkers.left.visible = on && (vehicle.signal === "left" || !!vehicle.hazards);
+  u.blinkers.right.visible = on && (vehicle.signal === "right" || !!vehicle.hazards);
+  // reversing lamps whenever the car backs up; the driven car's fog lamps in fog
+  if (u.reverse) u.reverse.visible = vehicle.v < -0.2;
+  if (u.fog) u.fog.visible = !!u.headlights && lightWeather === "fog";
   if (u.wipers) {
     const sweep = wiperSweep(t),
       angle = sweep > 0 ? -WIPE_ANGLE * sweep : 0;
     for (const arm of u.wipers) arm.rotation.y = angle;
   }
+  if (u.egoEffects) syncEgoEffects(mesh, vehicle, dt, lightWeather, lightsOn);
   // (the road lit by headlights is drawn analytically in the road's shader: night-lights.js)
   u.pool.visible = lightsOn > 0.02 && !analyticHeadlights.enabled;
   const high = !!vehicle.highBeam;
@@ -942,12 +1057,20 @@ export function syncCar(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
       l.target.position.y = high ? 0.2 : -0.6;
     }
   // brake lights: on while decelerating or held stopped; the tail lamps glow dimly at night
-  const brake = readBrakeLevel(u, vehicle.v, dt);
+  const brake = readBrakeLevel(u, vehicle.v, dt) * (emergencyStop(vehicle, t) ? 0 : 1);
   u.tail.emissiveIntensity = 0.3 + lightsOn * 1.5 + brake * (2.2 + lightsOn * 2);
+  if (u.egoEffects) syncRearGlow(u.egoEffects, brake, vehicle.v < -0.2, lightsOn);
   for (const sprite of u.brake) {
     sprite.material.opacity = brake * 0.5 + lightsOn * 0.25;
     sprite.visible = sprite.material.opacity > 0.02;
   }
+}
+
+// The emergency stop signal: braking harder than 6 m/s^2 from above 50 km/h, the brake lamps flash
+// four times a second instead of shining steadily (this is whether they are off at time t).
+export function emergencyStop(vehicle, t) {
+  const hard = Number(vehicle?.ax) < -6 && Math.abs(Number(vehicle?.v)) > 13.9;
+  return hard && flashPhase(t, 0.25) >= 0.5;
 }
 
 // Distant parked cars keep the lofted silhouette, glass and wheel colors, through coarser sections
@@ -1195,9 +1318,11 @@ export function createDoorMesh(car, door = null) {
   // Parked bodies are batched geometry. Cover the closed panel with a recessed dark cabin
   // opening while its separate door swings, without rebuilding thousands of instances.
   const opening = new THREE.Mesh(new THREE.BoxGeometry(length - 0.02, roof - bottom - 0.05, 0.025), shared.trim);
+  opening.name = "door-opening";
   opening.position.set(1.55, (roof + bottom) / 2 - 0.02, (car.curb === "right" ? -1 : 1) * (carWidth / 2 + 0.015));
   group.add(opening, swing);
   group.userData.swing = swing;
+  group.userData.opening = opening;
   panel.castShadow = window.castShadow = true;
   return group;
 }
@@ -1215,6 +1340,8 @@ export function syncDoor(mesh, door) {
     dx * Math.sin(car.psi) - dy * Math.cos(car.psi),
   );
   swing.rotation.y = door.psi - car.psi;
+  // After dark the cabin light comes on with the door open, and shows in the opening.
+  if (mesh.userData.opening) mesh.userData.opening.material = lightLevel > 0.4 ? shared.cabin : shared.trim;
 }
 
 // A cyclist: a bicycle (two wheels, a diamond frame, bars, saddle) and a rider whose legs pedal
@@ -1223,8 +1350,26 @@ const bikeShared = {
   tire: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 }),
   metal: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.8, roughness: 0.35 }),
   rear: new THREE.MeshStandardMaterial({ color: 0xa82022, emissive: 0x75170f, emissiveIntensity: 0.8 }),
+  rearLit: new THREE.MeshStandardMaterial({ color: 0xff3a2a, emissive: 0xff1a0a, emissiveIntensity: 5 }),
   helmet: new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }),
 };
+// One frame material per colour, shared by every bicycle painted it.
+const frames = new Map();
+function bikeFrame(color) {
+  if (!frames.has(color)) {
+    frames.set(color, new THREE.MeshStandardMaterial({ color, metalness: 0.5, roughness: 0.35 }));
+    shareActorResources([frames.get(color)]);
+  }
+  return frames.get(color);
+}
+// Helmets come in a few colours, seeded by the rider.
+const HELMETS = [0xf2f2f2, 0x1b1d21, 0xd8312a, 0x2a62c9, 0xf1c232, 0x3e8e4a].map(
+  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.4 }),
+);
+shareActorResources(HELMETS);
+export function helmetOf(look) {
+  return HELMETS[Math.floor(hash01(String(look), 34) * HELMETS.length)];
+}
 shareActorResources(Object.values(bikeShared));
 const rod = (x0, y0, x1, y1, r = 0.022) => {
   const len = Math.hypot(x1 - x0, y1 - y0);
@@ -1236,7 +1381,7 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
   const g = new THREE.Group();
   const R = 0.34,
     wb = BIKE.wheelbase;
-  const frameMat = new THREE.MeshStandardMaterial({ color, metalness: 0.5, roughness: 0.35 });
+  const frameMat = bikeFrame(color);
   g.name = "bicycle";
   const wheels = [];
   for (const x of [0, wb]) {
@@ -1285,10 +1430,11 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
   // rider: a person in the saddle, leaning over the bars, pedaling
   const rider = createPersonMesh(look, { helmet: true });
   rider.position.set(seat[0] - 0.05, seat[1] + 0.02 - 0.92 * rider.scale.y, 0);
+  rider.userData.seatY = rider.position.y;
   poseRider(rider, 0);
   const helmet = new THREE.Mesh(
     new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.15, 0.9, 1),
-    bikeShared.helmet,
+    helmetOf(look),
   );
   helmet.position.set(0, 1.77 - 0.92, 0); // on the head, in the rider's hip frame
   rider.userData.body.add(helmet);
@@ -1305,6 +1451,10 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
   lampRear.name = "bicycle-rear-reflector";
   lampRear.position.set(seat[0] - 0.16, seat[1] - 0.09, 0);
   g.add(lampRear);
+  // the front lamp's small pool of light on the road ahead, after dark
+  const pool = addBeaconSpill(g, 3.2, 1.6, wb + 2.1);
+  pool.name = "bicycle-lamp-pool";
+  pool.material.color.setHex(0xfff2d6);
   // The cranks turn with the rider's legs: two arms, a pedal on each, and the chainring.
   const crankset = new THREE.Group();
   crankset.name = "crankset";
@@ -1326,7 +1476,18 @@ export function createBikeMesh(color = 0x2b6cb0, look = 0) {
       m.receiveShadow = true;
     }
   });
-  g.userData = { bike: true, wheels, rider, spin: 0, crank: 0, crankset };
+  g.userData = {
+    bike: true,
+    wheels,
+    rider,
+    spin: 0,
+    crank: 0,
+    crankset,
+    rear: lampRear,
+    pool,
+    blinkOffset: hash01(String(look), 33) * 0.5,
+    prevV: null,
+  };
   return g;
 }
 
@@ -1378,14 +1539,56 @@ function fittingsGeometry(R, wb, seat, rack) {
   return g;
 }
 
-export function syncBike(mesh, vehicle, dt = 0) {
+// The rider's pedalling rate (rad/s of the cranks, signed with the speed): riders change gear, so it
+// rises quickly to about 75 rpm and settles near 90 however fast they go.
+export function cadence(speed) {
+  const v = Number(speed);
+  if (!Number.isFinite(v)) return 0;
+  return Math.sign(v) * 9.4 * (1 - Math.exp(-Math.abs(v) / 2.5));
+}
+
+// How a rider rides at this moment: `stopped` (a foot down on the road), `coasting` (slowing, the
+// cranks still), `standing` (out of the saddle, pulling away), or `pedalling`.
+export function riderState(speed, accel) {
+  const v = Math.abs(Number(speed) || 0),
+    a = Number.isFinite(accel) ? accel : 0;
+  if (v < 0.3) return "stopped";
+  if (a < -0.15) return "coasting";
+  if (a > 0.5 && v < 4) return "standing";
+  return "pedalling";
+}
+
+// `t` and `lightsOn`: after dark the rear lamp blinks (about twice a second, each bicycle on its own
+// phase) and the front lamp shines with the cars' headlamps.
+export function syncBike(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.position.set(vehicle.x, 0, -vehicle.y);
   mesh.rotation.y = vehicle.psi;
-  // lean into turns: tan(lean) = v^2 * curvature / g
-  mesh.rotation.x = Math.atan((vehicle.latAccel || 0) / 9.81) * -0.9;
   const u = mesh.userData;
+  // (how fast the bicycle is gaining or losing speed, from the speeds it was drawn at)
+  const step = animationTime(dt);
+  if (step && Number.isFinite(vehicle.v) && Number.isFinite(u.prevV))
+    u.accel =
+      (u.accel ?? 0) + ((Math.abs(vehicle.v) - Math.abs(u.prevV)) / step - (u.accel ?? 0)) * Math.min(1, step * 6);
+  if (Number.isFinite(vehicle.v) && (step || !Number.isFinite(u.prevV))) u.prevV = vehicle.v;
+  const state = riderState(vehicle.v, u.accel);
+  // lean into turns: tan(lean) = v^2 * curvature / g; stopped, it leans onto the rider's left foot
+  const lean = Math.atan((vehicle.latAccel || 0) / 9.81) * -0.9;
+  u.lean = followAnimation(u.lean, state === "stopped" ? -0.11 : lean, dt, 5);
+  mesh.rotation.x = step ? u.lean : state === "stopped" ? -0.11 : lean;
   rollWheels(u, vehicle, dt, 0.34);
-  u.crank = advanceRotation(u.crank, vehicle.v, dt, 0.34 / 0.55);
-  poseRider(u.rider, u.crank);
+  // the cranks turn only under power: coasting or stopped, they hold where they are
+  if (state !== "coasting" && state !== "stopped") u.crank = advanceRotation(u.crank, cadence(vehicle.v), dt, 1);
+  // (a rider about to turn holds that arm out: render/people.js poseRider)
+  const signal = vehicle.signal === "left" || vehicle.signal === "right" ? vehicle.signal : null;
+  poseRider(u.rider, u.crank, state, signal);
   if (u.crankset) u.crankset.rotation.z = -u.crank;
+  if (u.pool) {
+    u.pool.visible = lightsOn > 0.2;
+    u.pool.material.opacity = 0.35 * Math.min(1, lightsOn);
+  }
+  if (u.rear) {
+    const blink = lightsOn > 0.1 && flashPhase(t, 0.5, u.blinkOffset ?? 0) < 0.5;
+    u.rear.material = blink ? bikeShared.rearLit : bikeShared.rear;
+  }
+  u.state = state;
 }
