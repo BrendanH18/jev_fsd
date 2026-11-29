@@ -102,7 +102,13 @@ saves, `H` hides the panel, `G` changes the guide, the arrows orbit and `+` / `â
 moves through the panel and `B` leaves. **Save photo** downloads the rendered frame as a PNG at the
 canvas resolution and names the file; **Copy** puts it on the clipboard where the browser allows
 images there. The controls and guides are never included. Leaving photo mode restores the previous
-camera, field of view, the default look and the previous pause state.
+camera, field of view, look and pause state, and shows the car again if **Show the car** hid it.
+Photo mode also has a 3 or 10 s self-timer, 2Ã— saves (screen size past 8,192 px), **Crop to guide**
+(square, 4:5 or the 2.39:1 cinema guide), **Stamp place and time**, buttons that jump to dawn,
+noon, golden hour, dusk or night, `[` / `]` for the look presets, comma and full stop for a quarter
+hour and `R` to reset the look, a strip of the session's last six photos, **Share** where the
+browser shares files, and a shutter sound. It remembers the last look and the saving options
+(`static/js/ui/photo-mode.js`).
 
 Car bodies are lofted (`static/js/render/car-loft.js`): each of the six styles is a run of rounded
 cross-sections along its side profile, as tall as the profile and as wide as a plan view with rounded
