@@ -17,6 +17,8 @@
     "test_500_render-pipeline_reflection.mjs": 0.2,
     "test_500_render-pipeline_stats.mjs": 0.1,
     "test_500_render-pipeline_traffic.mjs": 0.5,
+    "test_500_render-surface_maps.mjs": 0.6,
+    "test_500_render-surface_world.mjs": 1.4,
     "test_500_sim-brain_geometry.mjs": 0.2,
     "test_500_sim-brain_inspection.mjs": 8.7,
     "test_500_sim-brain_invariants.mjs": 0.1,
