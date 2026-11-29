@@ -15,8 +15,8 @@ function hash(x, y, seed) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-// Tileable value noise; x, y in cells, wraps every `period` cells.
-function valueNoise(x, y, period, seed) {
+// Tileable value noise; x, y in cells, wraps every `period` cells (across) and `periodY` (down).
+function valueNoise(x, y, period, seed, periodY = period) {
   const xi = Math.floor(x),
     yi = Math.floor(y);
   const xf = x - xi,
@@ -24,10 +24,11 @@ function valueNoise(x, y, period, seed) {
   const u = xf * xf * (3 - 2 * xf),
     v = yf * yf * (3 - 2 * yf);
   const w = (a) => ((a % period) + period) % period;
-  const a = hash(w(xi), w(yi), seed),
-    b = hash(w(xi + 1), w(yi), seed);
-  const c = hash(w(xi), w(yi + 1), seed),
-    d = hash(w(xi + 1), w(yi + 1), seed);
+  const wy = (a) => ((a % periodY) + periodY) % periodY;
+  const a = hash(w(xi), wy(yi), seed),
+    b = hash(w(xi + 1), wy(yi), seed);
+  const c = hash(w(xi), wy(yi + 1), seed),
+    d = hash(w(xi + 1), wy(yi + 1), seed);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
@@ -150,11 +151,12 @@ export const concreteTexture = () =>
     return toTexture(c);
   });
 
+// Curb concrete over a CURB_TILE (3 m) length, with a darker control joint at u = 0.
 export const curbTexture = () =>
   once("curb", () =>
     toTexture(
       paint(128, (x, y) => {
-        const v = 196 + (fbm(x, y, 128, 4, 3, 17) - 0.5) * 24;
+        const v = (196 + (fbm(x, y, 128, 4, 3, 17) - 0.5) * 24) * (x < 2 ? 0.62 : 1);
         return [v, v, v - 3];
       }),
     ),
@@ -195,100 +197,537 @@ export const flatRoofTexture = () =>
     ),
   );
 
-// Facades: one tile is 12 m x 12 m (4 bays x 4 floors of 3 m). Returns { map, mask } where the
-// mask's red channel is 1 where the building's tint applies (wall) and its green channel is 1 on
-// window glass (which can light up at night).
+// ---- Micro-surface maps (ROADMAP R1.1) ----
+// Every surface below has a height field in meters and roughness and occlusion fields, worked out
+// per pixel in canvas order (row 0 at the top, as the colour canvases are painted). The normal map
+// is derived from the height with wrap-around central differences, so it tiles exactly like the
+// colour map it sits on. Maps are DataTextures (no canvas), linear, mipmapped and repeating.
+
+const smoothstep = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+// Tangent-space normals (OpenGL convention: +y runs up the texture) as RGBA bytes in upload order
+// (row 0 at v = 0) from a height field in canvas rows. `scale` converts a height unit into pixels
+// (pixels per meter for heights in meters), so slopes come out physically right.
+export function normalMapData(height, width, rows, scale = 1) {
+  if (!(width > 0 && rows > 0) || height?.length !== width * rows) throw new Error("normalMapData: size mismatch");
+  const k = Number.isFinite(scale) ? scale : 1;
+  const out = new Uint8Array(width * rows * 4);
+  const at = (x, y) => height[((y + rows) % rows) * width + ((x + width) % width)];
+  for (let r = 0; r < rows; r++) {
+    const y = rows - 1 - r; // upload row r is canvas row y
+    for (let x = 0; x < width; x++) {
+      const du = (at(x + 1, y) - at(x - 1, y)) * 0.5 * k;
+      const dv = (at(x, y - 1) - at(x, y + 1)) * 0.5 * k; // canvas y runs down, v runs up
+      const l = Math.hypot(du, dv, 1) || 1;
+      const i = (r * width + x) * 4;
+      out[i] = Math.round((-du / l) * 127.5 + 127.5);
+      out[i + 1] = Math.round((-dv / l) * 127.5 + 127.5);
+      out[i + 2] = Math.round((1 / l) * 127.5 + 127.5);
+      out[i + 3] = 255;
+    }
+  }
+  return out;
+}
+
+// Pack per-pixel occlusion (red, as Three reads aoMap) and roughness (green, as it reads
+// roughnessMap) into one RGBA buffer in upload order; fn(x, y) works in canvas rows.
+export function packedSurfaceData(width, rows, fn) {
+  const out = new Uint8Array(width * rows * 4);
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < width; x++) {
+      const [ao, rough] = fn(x, y);
+      const i = ((rows - 1 - y) * width + x) * 4;
+      out[i] = Math.round(Math.max(0, Math.min(1, ao)) * 255);
+      out[i + 1] = Math.round(Math.max(0, Math.min(1, rough)) * 255);
+      out[i + 3] = 255;
+    }
+  return out;
+}
+
+export function dataTexture(data, width, rows, { srgb = false, repeat = true } = {}) {
+  const t = new THREE.DataTexture(data, width, rows);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = maxAnisotropy;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+// A surface's normal map and its packed occlusion/roughness map, from height(x, y) in meters and
+// detail(x, y) -> [ao, roughness factor], at `size` pixels over `meters`.
+function surfaceMaps(size, meters, height, detail) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) h[y * size + x] = height(x, y);
+  return {
+    normalMap: dataTexture(normalMapData(h, size, size, size / meters), size, size),
+    roughnessMap: dataTexture(packedSurfaceData(size, size, detail), size, size),
+  };
+}
+
+// Asphalt (512 px over the 7 m tile the colour map uses): the coarse aggregate stands proud of the
+// binder, light stones polished smooth on top, dark pits rough and shadowed. Pixels match the
+// colour map's grain, so the stones that catch the light are the pale ones.
+const ASPHALT_PX = 512,
+  ASPHALT_TILE = 7;
+export const asphaltSurface = () =>
+  once("asphaltSurface", () =>
+    surfaceMaps(
+      ASPHALT_PX,
+      ASPHALT_TILE,
+      (x, y) => {
+        const g = hash(x, y, 9);
+        let h = (fbm(x, y, ASPHALT_PX, 96, 2, 101) - 0.5) * 0.004 + (g - 0.5) * 0.0018;
+        if (g > 0.985) h += 0.003;
+        else if (g < 0.01) h -= 0.0035;
+        return h;
+      },
+      (x, y) => {
+        const g = hash(x, y, 9);
+        const ao = g < 0.01 ? 0.55 : 0.92 + 0.08 * fbm(x, y, ASPHALT_PX, 96, 2, 101);
+        return [ao, g > 0.985 ? 0.72 : g < 0.01 ? 1 : 0.94 + 0.06 * g];
+      },
+    ),
+  );
+
+// Crack sealing over a 48 m tile, sampled by the road shader at world scale: thin meandering bands
+// of shiny black sealant, one or two per lane width, periodic so the tile repeats seamlessly.
+export const CRACK_TILE = 48;
+const CRACKS = [
+  { across: false, at: 0.17, a: 22, k: 1, p: 0.7, a2: 7, k2: 5, p2: 2.1 },
+  { across: false, at: 0.64, a: 15, k: 2, p: 4.1, a2: 5, k2: 7, p2: 0.3 },
+  { across: true, at: 0.41, a: 26, k: 1, p: 1.9, a2: 9, k2: 4, p2: 5.2 },
+  { across: true, at: 0.88, a: 12, k: 3, p: 3.3, a2: 4, k2: 9, p2: 1.2 },
+];
+export function crackSealMask(size = 1024) {
+  const out = new Uint8Array(size * size * 4);
+  const s = size / 1024;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let m = 0;
+      for (const c of CRACKS) {
+        const t = c.across ? y : x,
+          q = c.across ? x : y;
+        const mid =
+          c.at * size +
+          s * c.a * Math.sin((2 * Math.PI * c.k * t) / size + c.p) +
+          s * c.a2 * Math.sin((2 * Math.PI * c.k2 * t) / size + c.p2);
+        let d = Math.abs(q - mid) % size;
+        d = Math.min(d, size - d);
+        // the band breaks off now and then, as sealing crews only follow the open cracks
+        const open = smoothstep(0.35, 0.5, valueNoise((t / size) * 9, c.at * 7, 9, 211 + c.k));
+        m = Math.max(m, (1 - smoothstep(0.6 * s, 1.6 * s, d)) * open);
+      }
+      const i = ((size - 1 - y) * size + x) * 4;
+      out[i] = out[i + 1] = out[i + 2] = Math.round(m * 255);
+      out[i + 3] = 255;
+    }
+  return out;
+}
+export const crackSealTexture = () => once("cracks", () => dataTexture(crackSealMask(1024), 1024, 1024));
+
+// Sidewalk concrete (256 px over one 1.5 m slab, u along the walk): a recessed tooled joint at
+// u = 0, the broom finish dragged across the walk, and a rougher, darker joint.
+export const concreteSurface = () =>
+  once("concreteSurface", () =>
+    surfaceMaps(
+      256,
+      1.5,
+      (x, y) => {
+        const joint = x < 3 ? -0.006 : x === 3 || x === 255 ? -0.0025 : 0;
+        const broom = (valueNoise((x / 256) * 128, (y / 256) * 6, 128, 23, 6) - 0.5) * 0.0007;
+        return joint + broom + (hash(x, y, 4) - 0.5) * 0.0004;
+      },
+      (x, y) => [x < 3 ? 0.6 : x === 3 || x === 255 ? 0.85 : 1, x < 3 ? 1 : 0.9 + 0.1 * hash(x, y, 4)],
+    ),
+  );
+
+// Curbs: one tile is 3 m of curb with a control joint at u = 0 and pitted, weathered concrete.
+export const CURB_TILE = 3;
+export const curbSurface = () =>
+  once("curbSurface", () =>
+    surfaceMaps(
+      128,
+      CURB_TILE,
+      (x, y) => (x < 2 ? -0.008 : 0) + (fbm(x, y, 128, 16, 3, 17) - 0.5) * 0.003 + (hash(x, y, 18) < 0.03 ? -0.002 : 0),
+      (x, y) => [x < 2 ? 0.55 : hash(x, y, 18) < 0.03 ? 0.8 : 1, 0.9 + 0.1 * hash(x, y, 19)],
+    ),
+  );
+
+// Shingle courses (the colour map's layout): each course thickens toward its butt edge, which
+// drops onto the course below; the slots between tabs are recessed and shadowed.
+function shingleAt(x, y, size = 512) {
+  const rows = 16,
+    tabs = 8,
+    rowH = size / rows,
+    tabW = size / tabs;
+  const row = Math.floor(y / rowH);
+  const off = ((row % 2) * tabW) / 2;
+  return {
+    row,
+    tab: Math.floor(((x + off) % size) / tabW),
+    inRow: (y % rowH) / rowH,
+    gap: (x + off) % tabW < 2,
+  };
+}
+export const shingleSurface = () =>
+  once("shingleSurface", () =>
+    surfaceMaps(
+      512,
+      4,
+      (x, y) => {
+        const s = shingleAt(x, y);
+        return s.inRow * 0.006 + (hash(s.tab, s.row, 5) - 0.5) * 0.0015 - (s.gap ? 0.004 : 0);
+      },
+      (x, y) => {
+        const s = shingleAt(x, y);
+        return [s.gap || s.inRow < 0.08 ? 0.55 : 0.8 + 0.2 * s.inRow, 0.9 + 0.1 * hash(x, y, 8)];
+      },
+    ),
+  );
+
+// Flat roofs (256 px over 9 m): torch-on membrane laid in 1 m rolls, each lap a raised seam,
+// with mineral granules.
+export const flatRoofSurface = () =>
+  once("flatRoofSurface", () =>
+    surfaceMaps(
+      256,
+      9,
+      (x, y) => {
+        const t = ((x * 9) / 256) % 1;
+        return (t < 0.05 ? 0.004 : 0) + (fbm(x, y, 256, 32, 2, 29) - 0.5) * 0.004 + (hash(x, y, 2) - 0.5) * 0.001;
+      },
+      (x, y) => {
+        const t = ((x * 9) / 256) % 1;
+        return [t > 0.05 && t < 0.09 ? 0.7 : 1, 0.92 + 0.08 * hash(x, y, 2)];
+      },
+    ),
+  );
+
+// ---- Facades (ROADMAP R1.5) ----
+// One facade tile is 12 m x 12 m: 4 bays x 4 floors of 3 m. Each kind of building has three styles,
+// laid side by side in one atlas so a whole chunk of buildings stays one draw: the building's style
+// picks its column per vertex. Houses: lap siding, cedar shakes or stucco. Apartment and shop
+// blocks: painted render, brick with stone lintels, or a glass curtain wall.
+export const FACADE_TILE = 12;
+export const FACADE_STYLES = Object.freeze({
+  house: Object.freeze(["siding", "shakes", "stucco"]),
+  block: Object.freeze(["render", "brick", "curtain"]),
+});
+const FACADE_PX = 512;
+
+// The windows of one facade tile, in meters from its bottom-left corner. Ground-floor shop fronts
+// (`store`) run the width of the bay.
+export function facadeLayout(kind, style) {
+  const styles = FACADE_STYLES[kind] ?? FACADE_STYLES.block;
+  const si = Math.max(0, styles.indexOf(style));
+  const name = styles[si];
+  const house = kind === "house";
+  const windows = [];
+  for (let floor = 0; floor < 4; floor++)
+    for (let bay = 0; bay < 4; bay++) {
+      const r = hash(bay, floor, (house ? 41 : 43) + si * 7);
+      if (house && r < (name === "stucco" ? 0.1 : 0.18)) continue; // blank wall
+      const store = !house && floor === 0;
+      let w = 1.8,
+        h = 1.6,
+        sill = 0.95;
+      if (store) [w, h, sill] = [name === "curtain" ? 2.84 : 2.6, 2.4, 0.25];
+      else if (name === "siding") [w, h, sill] = [r > 0.8 ? 1.9 : 1.1, 1.35, 0.95];
+      else if (name === "shakes") [w, h, sill] = [r > 0.75 ? 1.6 : 0.95, 1.4, 0.9];
+      else if (name === "stucco") [w, h, sill] = [r > 0.6 ? 2.2 : 1.5, 1.25, 1.0];
+      else if (name === "brick") [w, h, sill] = [1.2, 1.8, 0.8];
+      else if (name === "curtain") [w, h, sill] = [2.84, 2.1, 0.6];
+      windows.push({
+        bay,
+        floor,
+        x: bay * 3 + (3 - w) / 2,
+        y: floor * 3 + sill,
+        w,
+        h,
+        store,
+        lite: hash(bay, floor, 77),
+      });
+    }
+  return windows;
+}
+
+// Rasterise a rectangle given in meters (y up from the tile's foot) into a canvas-row field.
+function fillRect(field, size, m, x, y, w, h, value, add = false) {
+  const x0 = Math.max(0, Math.round(x * m)),
+    x1 = Math.min(size, Math.round((x + w) * m));
+  const y0 = Math.max(0, Math.round(size - (y + h) * m)),
+    y1 = Math.min(size, Math.round(size - y * m));
+  for (let py = y0; py < y1; py++)
+    for (let px = x0; px < x1; px++) field[py * size + px] = add ? field[py * size + px] + value : value;
+}
+
+const FACADE_LOOKS = {
+  siding: { wall: "#f4f2ee", trim: "#fbfbf8", mullion: "#fbfbf8", sill: "#e9e7e1", grid: false },
+  shakes: { wall: "#efe9df", trim: "#f6f3ec", mullion: "#f6f3ec", sill: "#e4ded2", grid: true },
+  stucco: { wall: "#f1eee8", trim: "#3d3a36", mullion: "#3d3a36", sill: "#d9d4ca", grid: false },
+  render: { wall: "#efece6", trim: "#6b6e72", mullion: "#50545a", sill: null, grid: false },
+  brick: { wall: "#efe9e4", trim: "#2f3236", mullion: "#2f3236", sill: "#d8d2c4", grid: false },
+  curtain: { wall: "#c9d2d8", trim: "#5d666d", mullion: "#4b545b", sill: null, grid: false },
+};
+
+// Paint one style's tile into the atlas canvas at column offset `ox`, and return its tint/glass
+// mask and relief fields.
+function facadeTile(kind, style, c, ox) {
+  const size = FACADE_PX,
+    m = size / FACADE_TILE;
+  const look = FACADE_LOOKS[style];
+  const Y = (h) => size - h * m; // canvas y of a height (v = 0 is the ground)
+  // mask channels: red where the building's tint applies (wall), green on glass, blue on shop glass
+  const tint = new Float32Array(size * size).fill(1),
+    glass = new Float32Array(size * size),
+    shop = new Float32Array(size * size),
+    relief = new Float32Array(size * size);
+  c.save();
+  c.translate(ox, 0);
+  c.fillStyle = look.wall;
+  c.fillRect(0, 0, size, size);
+  if (style === "render") {
+    const img = c.getImageData(ox, 0, size, size);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const d = (hash(i >> 2, 0, 55) - 0.5) * 14;
+      img.data[i] += d;
+      img.data[i + 1] += d;
+      img.data[i + 2] += d;
+    }
+    c.putImageData(img, ox, 0); // (putImageData ignores the transform)
+  }
+  if (kind === "block" && style !== "curtain")
+    for (let f = 1; f < 4; f++) {
+      // floor slabs: a shadowed band (render) or a soldier course of brick
+      c.fillStyle = style === "brick" ? "rgba(0,0,0,0.18)" : "rgba(0,0,0,0.12)";
+      c.fillRect(0, Y(f * 3) - 3, size, style === "brick" ? 5 : 3);
+      fillRect(relief, size, m, 0, f * 3 - 0.06, FACADE_TILE, 0.06, -0.012);
+    }
+  if (style === "curtain")
+    for (let f = 0; f < 4; f++) {
+      // spandrel panels between the ribbon windows, and the mullion at every bay line
+      c.fillStyle = "rgba(40,52,62,0.35)";
+      c.fillRect(0, Y(f * 3 + 3), size, 0.6 * m);
+      for (let b = 0; b <= 4; b++) {
+        c.fillStyle = look.mullion;
+        // (the outer mullions are halved at the tile edges, where the next tile completes them)
+        c.fillRect(Math.max(0, b * 3 * m - 3), Y(f * 3 + 3), b === 0 || b === 4 ? 3 : 6, 3 * m);
+        fillRect(relief, size, m, b * 3 - 0.07, f * 3, 0.14, 3, 0.05);
+        fillRect(tint, size, m, b * 3 - 0.07, f * 3, 0.14, 3, 0);
+      }
+    }
+  for (const win of facadeLayout(kind, style)) {
+    const { x, y, w, h, store, lite } = win;
+    const x0 = x * m,
+      y0 = Y(y + h),
+      pw = w * m,
+      ph = h * m;
+    const trim = (style === "curtain" ? 0.05 : 0.09) * m;
+    c.fillStyle = look.trim;
+    c.fillRect(x0 - trim, y0 - trim, pw + 2 * trim, ph + 2 * trim);
+    fillRect(relief, size, m, x - trim / m, y - trim / m, w + (2 * trim) / m, h + (2 * trim) / m, 0.02);
+    if (look.sill && !store) {
+      // a sill under the window, and over it a stone lintel on brick
+      c.fillStyle = look.sill;
+      c.fillRect(x0 - trim * 1.6, y0 + ph + trim, pw + trim * 3.2, trim * 1.4);
+      fillRect(
+        relief,
+        size,
+        m,
+        x - (trim * 1.6) / m,
+        y - (trim * 2.4) / m,
+        w + (trim * 3.2) / m,
+        (trim * 1.4) / m,
+        0.04,
+      );
+      if (style === "brick") {
+        c.fillRect(x0 - trim * 2, y0 - trim * 3, pw + trim * 4, trim * 2);
+        fillRect(relief, size, m, x - (trim * 2) / m, y + h + trim / m, w + (trim * 4) / m, (trim * 2) / m, 0.025);
+        fillRect(tint, size, m, x - (trim * 2) / m, y + h + trim / m, w + (trim * 4) / m, (trim * 2) / m, 0);
+      }
+    }
+    const g = c.createLinearGradient(0, y0, 0, y0 + ph);
+    g.addColorStop(0, lite > 0.5 ? "#8fa4b8" : "#7890a6");
+    g.addColorStop(0.45, "#3b4a58");
+    g.addColorStop(1, "#1f2a33");
+    c.fillStyle = g;
+    c.fillRect(x0, y0, pw, ph);
+    if (lite > 0.7 && !store) {
+      c.fillStyle = "rgba(226,214,188,0.55)";
+      c.fillRect(x0 + pw * 0.06, y0 + ph * 0.1, pw * 0.26, ph * 0.85);
+    }
+    // sky reflection streak
+    c.fillStyle = "rgba(255,255,255,0.10)";
+    c.beginPath();
+    c.moveTo(x0 + pw * 0.55, y0);
+    c.lineTo(x0 + pw * 0.8, y0);
+    c.lineTo(x0 + pw * 0.4, y0 + ph);
+    c.lineTo(x0 + pw * 0.15, y0 + ph);
+    c.fill();
+    // mullions, and on shakes a divided-light grid
+    c.fillStyle = look.mullion;
+    c.fillRect(x0 + pw / 2 - 1.5, y0, 3, ph);
+    if (!store) c.fillRect(x0, y0 + ph * 0.42, pw, 3);
+    if (look.grid && !store)
+      for (const k of [0.25, 0.75]) {
+        c.fillRect(x0 + pw * k - 1, y0, 2, ph * 0.42);
+        c.fillRect(x0, y0 + ph * 0.21, pw, 2);
+      }
+    const pane = 2 / m;
+    fillRect(tint, size, m, x - (trim * 1.6) / m, y - (trim * 2.4) / m, w + (trim * 3.2) / m, h + (trim * 3.4) / m, 0);
+    fillRect(glass, size, m, x + pane, y + pane, w - 2 * pane, h - 2 * pane, 1);
+    if (store) fillRect(shop, size, m, x + pane, y + pane, w - 2 * pane, h - 2 * pane, 1);
+    // the glass sits back in its opening
+    fillRect(relief, size, m, x, y, w, h, style === "curtain" ? -0.005 : -0.03);
+  }
+  // a darker foundation band at the foot of each tile
+  c.fillStyle = "rgba(40,36,32,0.35)";
+  c.fillRect(0, Y(0.35), size, 0.35 * m);
+  fillRect(tint, size, m, 0, 0, FACADE_TILE, 0.35, 0);
+  fillRect(relief, size, m, 0, 0, FACADE_TILE, 0.35, 0.03);
+  c.restore();
+  return { tint, glass, shop, relief };
+}
+
+// The atlas for one kind: { map, mask, normalMap, detailMap, columns, styles }.
 export function facadeTextures(kind) {
   return once(`facade:${kind}`, () => {
-    const size = 512,
-      m = size / 12; // pixels per meter
-    const map = canvas(size),
-      mask = canvas(size);
-    const c = map.getContext("2d"),
-      k = mask.getContext("2d");
-    const Y = (h) => size - h * m; // canvas y of a height (v = 0 is the ground)
-    k.fillStyle = "#f00";
-    k.fillRect(0, 0, size, size);
-    if (kind === "house") {
-      c.fillStyle = "#f4f2ee";
-      c.fillRect(0, 0, size, size);
-      // lap siding: a shadow line every 0.2 m
-      for (let h = 0; h < 12; h += 0.2) {
-        c.fillStyle = "rgba(0,0,0,0.10)";
-        c.fillRect(0, Y(h) - 2, size, 2);
-        c.fillStyle = "rgba(255,255,255,0.10)";
-        c.fillRect(0, Y(h), size, 1);
-      }
-    } else {
-      c.fillStyle = "#efece6";
-      c.fillRect(0, 0, size, size);
-      const img = c.getImageData(0, 0, size, size);
-      for (let i = 0; i < img.data.length; i += 4) {
-        const d = (hash(i >> 2, 0, 55) - 0.5) * 14;
-        img.data[i] += d;
-        img.data[i + 1] += d;
-        img.data[i + 2] += d;
-      }
-      c.putImageData(img, 0, 0);
-      for (let f = 1; f < 4; f++) {
-        c.fillStyle = "rgba(0,0,0,0.12)";
-        c.fillRect(0, Y(f * 3) - 3, size, 3);
+    const styles = FACADE_STYLES[kind] ?? FACADE_STYLES.block;
+    const n = styles.length,
+      size = FACADE_PX;
+    const atlas = canvas(size * n);
+    atlas.height = size; // a row of square tiles, not a square
+    const ctx = atlas.getContext("2d");
+    const mask = new Uint8Array(size * n * size * 4),
+      normal = new Uint8Array(size * n * size * 4);
+    styles.forEach((style, col) => {
+      const tile = facadeTile(kind, style, ctx, col * size);
+      const nrm = normalMapData(tile.relief, size, size, size / FACADE_TILE);
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          const src = y * size + x,
+            dst = ((size - 1 - y) * size * n + col * size + x) * 4;
+          mask[dst] = Math.round(tile.tint[src] * 255);
+          mask[dst + 1] = Math.round(tile.glass[src] * 255);
+          mask[dst + 2] = Math.round(tile.shop[src] * 255);
+          mask[dst + 3] = 255;
+          const from = ((size - 1 - y) * size + x) * 4;
+          for (let k = 0; k < 4; k++) normal[dst + k] = nrm[from + k];
+        }
+    });
+    return {
+      map: toTexture(atlas),
+      mask: dataTexture(mask, size * n, size),
+      normalMap: dataTexture(normal, size * n, size),
+      detailMap: facadeDetailTexture(kind),
+      columns: n,
+      styles,
+    };
+  });
+}
+
+// The fine wall finish for each style, tiled every 1.2 m and sampled ten times per facade tile:
+// RGBA = normal x, normal y, colour multiplier / 2, roughness. Lap siding boards thicken to a
+// shadowed lower edge; cedar shakes of random widths; stucco; render; running-bond brick with
+// recessed mortar and odd darker bricks; smooth spandrel glass on a curtain wall.
+export const DETAIL_TILE = 1.2;
+export function facadeDetailData(style, size = 256) {
+  const m = size / DETAIL_TILE;
+  const height = new Float32Array(size * size),
+    shade = new Float32Array(size * size).fill(1),
+    rough = new Float32Array(size * size).fill(0.9);
+  for (let y = 0; y < size; y++) {
+    const vm = ((size - 1 - y + 0.5) / size) * DETAIL_TILE; // meters up the tile
+    for (let x = 0; x < size; x++) {
+      const um = ((x + 0.5) / size) * DETAIL_TILE,
+        i = y * size + x;
+      if (style === "siding") {
+        const t = (vm / 0.2) % 1;
+        height[i] = (1 - t) * 0.018 + (valueNoise((x / size) * 64, (y / size) * 4, 64, 91, 4) - 0.5) * 0.0006;
+        shade[i] = (t > 0.9 ? 0.8 : 1) * (0.97 + 0.06 * valueNoise((x / size) * 24, (y / size) * 6, 24, 92, 6));
+        rough[i] = 0.82;
+      } else if (style === "shakes") {
+        const row = Math.floor(vm / 0.3),
+          t = (vm / 0.3) % 1;
+        // six shakes of random width per row, starting at a random point so the joints stagger
+        const w = Array.from({ length: 6 }, (_, k) => 0.5 + hash(k, row, 93));
+        const total = w.reduce((a, b) => a + b);
+        let edge = hash(row, 0, 94) * DETAIL_TILE,
+          shake = -1,
+          joint = Infinity;
+        for (let k = 0; k < 6; k++) {
+          const span = (w[k] / total) * DETAIL_TILE,
+            rel = (((um - edge) % DETAIL_TILE) + DETAIL_TILE) % DETAIL_TILE;
+          joint = Math.min(joint, rel, DETAIL_TILE - rel);
+          if (rel < span && shake < 0) shake = k;
+          edge += span;
+        }
+        const tone = hash(shake, row, 95);
+        height[i] = (1 - t) * 0.012 + (tone - 0.5) * 0.003 - (joint * m < 1.2 ? 0.004 : 0);
+        shade[i] =
+          (0.82 + 0.3 * tone) *
+          (joint * m < 1.2 ? 0.55 : 1) *
+          (t > 0.92 ? 0.8 : 1) *
+          (0.94 + 0.12 * valueNoise((x / size) * 48, (y / size) * 3, 48, 96 + row, 3));
+        rough[i] = 0.95;
+      } else if (style === "stucco") {
+        const n = fbm(x, y, size, 24, 4, 97);
+        height[i] = (n - 0.5) * 0.004 + (hash(x, y, 98) - 0.5) * 0.0008;
+        shade[i] = 0.95 + 0.1 * n;
+        rough[i] = 1;
+      } else if (style === "brick") {
+        const course = Math.floor(vm / 0.075),
+          tv = vm % 0.075;
+        const along = um + (course % 2) * 0.1;
+        const brick = Math.floor(along / 0.2) % 6,
+          tu = along % 0.2;
+        const mortar = tu < 0.01 || tv < 0.01;
+        const tone = hash(brick, course, 99);
+        const edge = Math.min(tu - 0.01, 0.2 - tu, tv - 0.01, 0.075 - tv);
+        height[i] = mortar ? -0.006 : -0.0015 * (1 - smoothstep(0, 0.02, edge));
+        shade[i] = mortar ? 1.35 : (tone < 0.08 ? 0.62 : 0.78 + 0.37 * tone) * (0.95 + 0.1 * hash(x, y, 100));
+        rough[i] = mortar ? 1 : 0.88;
+      } else if (style === "curtain") {
+        height[i] = 0;
+        shade[i] = 1;
+        rough[i] = 0.3;
+      } else {
+        const n = fbm(x, y, size, 32, 3, 101);
+        height[i] = (n - 0.5) * 0.0015;
+        shade[i] = 0.97 + 0.06 * n;
+        rough[i] = 0.92;
       }
     }
-    for (let floor = 0; floor < 4; floor++) {
-      for (let bay = 0; bay < 4; bay++) {
-        const r = hash(bay, floor, kind === "house" ? 41 : 43);
-        if (kind === "house" && r < 0.18) continue; // blank wall
-        const store = kind === "block" && floor === 0;
-        const w = store ? 2.6 : kind === "house" ? (r > 0.8 ? 1.9 : 1.1) : 1.8;
-        const hgt = store ? 2.4 : kind === "house" ? 1.35 : 1.6;
-        const sill = store ? 0.25 : 0.95;
-        const x0 = (bay * 3 + (3 - w) / 2) * m,
-          y0 = Y(floor * 3 + sill + hgt);
-        const pw = w * m,
-          ph = hgt * m;
-        const trim = 0.09 * m;
-        c.fillStyle = kind === "house" ? "#fbfbf8" : "#6b6e72";
-        c.fillRect(x0 - trim, y0 - trim, pw + 2 * trim, ph + 2 * trim);
-        if (kind === "house") {
-          c.fillStyle = "#e9e7e1";
-          c.fillRect(x0 - trim * 1.6, y0 + ph + trim, pw + trim * 3.2, trim * 1.4);
-        }
-        const g = c.createLinearGradient(0, y0, 0, y0 + ph);
-        const lit = hash(bay, floor, 77);
-        g.addColorStop(0, lit > 0.5 ? "#8fa4b8" : "#7890a6");
-        g.addColorStop(0.45, "#3b4a58");
-        g.addColorStop(1, "#1f2a33");
-        c.fillStyle = g;
-        c.fillRect(x0, y0, pw, ph);
-        if (lit > 0.7 && !store) {
-          c.fillStyle = "rgba(226,214,188,0.55)";
-          c.fillRect(x0 + pw * 0.06, y0 + ph * 0.1, pw * 0.26, ph * 0.85);
-        }
-        // sky reflection streak
-        c.fillStyle = "rgba(255,255,255,0.10)";
-        c.beginPath();
-        c.moveTo(x0 + pw * 0.55, y0);
-        c.lineTo(x0 + pw * 0.8, y0);
-        c.lineTo(x0 + pw * 0.4, y0 + ph);
-        c.lineTo(x0 + pw * 0.15, y0 + ph);
-        c.fill();
-        // mullions
-        c.fillStyle = kind === "house" ? "#fbfbf8" : "#50545a";
-        c.fillRect(x0 + pw / 2 - 1.5, y0, 3, ph);
-        if (!store) c.fillRect(x0, y0 + ph * 0.42, pw, 3);
-        k.fillStyle = "#000";
-        k.fillRect(x0 - trim * 1.6, y0 - trim, pw + trim * 3.2, ph + trim * 2.4);
-        k.fillStyle = "#0f0";
-        k.fillRect(x0 + 2, y0 + 2, pw - 4, ph - 4);
-      }
+  }
+  const out = normalMapData(height, size, size, m);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const src = y * size + x,
+        dst = ((size - 1 - y) * size + x) * 4;
+      out[dst + 2] = Math.round(Math.max(0, Math.min(2, shade[src])) * 127.5);
+      out[dst + 3] = Math.round(Math.max(0, Math.min(1, rough[src])) * 255);
     }
-    // a darker foundation band at the bottom of each tile
-    c.fillStyle = "rgba(40,36,32,0.35)";
-    c.fillRect(0, Y(0.35), size, 0.35 * m);
-    k.fillStyle = "#000";
-    k.fillRect(0, Y(0.35), size, 0.35 * m);
-    return { map: toTexture(map), mask: toTexture(mask, { srgb: false }) };
+  return out;
+}
+
+function facadeDetailTexture(kind) {
+  return once(`facadeDetail:${kind}`, () => {
+    const styles = FACADE_STYLES[kind] ?? FACADE_STYLES.block,
+      size = 256,
+      n = styles.length;
+    const data = new Uint8Array(size * n * size * 4);
+    styles.forEach((style, col) => {
+      const tile = facadeDetailData(style, size);
+      for (let r = 0; r < size; r++)
+        data.set(tile.subarray(r * size * 4, (r + 1) * size * 4), (r * size * n + col * size) * 4);
+    });
+    return dataTexture(data, size * n, size);
   });
 }
 
@@ -674,8 +1113,9 @@ export const zoneSignTexture = (kind, end = false) =>
     return toTexture(c, { repeat: false });
   });
 
-export const stopSignTexture = () =>
-  once("stop", () => {
+// A stop sign face. Québec's signs read ARRÊT; the legend shrinks to fit inside the white border.
+export const stopSignTexture = (text = "STOP") =>
+  once(`stop:${text}`, () => {
     const size = 256,
       c = canvas(size),
       ctx = c.getContext("2d");
@@ -696,10 +1136,59 @@ export const stopSignTexture = () =>
     oct(size / 2 - 12);
     ctx.fill();
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 78px Helvetica, Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("STOP", size / 2, size / 2 + 4);
+    let px = 78;
+    ctx.font = `bold ${px}px Helvetica, Arial, sans-serif`;
+    while (px > 40 && ctx.measureText(text).width > size * 0.8) {
+      px -= 2;
+      ctx.font = `bold ${px}px Helvetica, Arial, sans-serif`;
+    }
+    ctx.fillText(text, size / 2, size / 2 + 4, size * 0.78);
+    return toTexture(c, { repeat: false });
+  });
+
+// Cast-iron street furniture set in the road: a storm-drain grate on the left half (bars across the
+// flow, in a frame) and a manhole lid on the right half (concentric rings and a cross-hatch).
+export const utilityCoverTexture = () =>
+  once("utility", () => {
+    const c = canvas(256),
+      ctx = c.getContext("2d");
+    c.height = 128;
+    ctx.fillStyle = "#3a3c3e";
+    ctx.fillRect(0, 0, 256, 128);
+    // grate: frame, then dark slots between iron bars
+    ctx.fillStyle = "#55595c";
+    ctx.fillRect(4, 6, 120, 116);
+    ctx.fillStyle = "#0d0e0f";
+    for (let x = 14; x < 116; x += 11) ctx.fillRect(x, 16, 6, 96);
+    ctx.fillStyle = "#4a4e51";
+    ctx.fillRect(8, 62, 112, 4);
+    // lid
+    ctx.fillStyle = "#4c5053";
+    ctx.beginPath();
+    ctx.arc(192, 64, 58, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#2b2d2f";
+    ctx.lineWidth = 3;
+    for (const r of [56, 44, 30]) {
+      ctx.beginPath();
+      ctx.arc(192, 64, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2;
+    for (let k = -40; k <= 40; k += 10) {
+      ctx.beginPath();
+      ctx.moveTo(192 + k, 30);
+      ctx.lineTo(192 + k, 98);
+      ctx.moveTo(158, 64 + k);
+      ctx.lineTo(226, 64 + k);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#5c6064";
+    ctx.beginPath();
+    ctx.arc(192, 64, 10, 0, Math.PI * 2);
+    ctx.fill();
     return toTexture(c, { repeat: false });
   });
 

@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { glowsAtNight } from "./atmosphere.js";
 
 export const CITY_STYLES = {
   kitsilano: { city: "Vancouver", accent: "#6ec7a1", houses: [0xc6d3c0, 0xddd2b7, 0xa6bdbe, 0xe5e1d1] },
@@ -10,6 +12,7 @@ export const CITY_STYLES = {
     accent: "#c29be2",
     houses: [0xb7aea7, 0xb99583, 0xd7cbbd, 0x9b9390],
     skyline: "terraces",
+    stopText: "ARRÊT", // Québec's stop signs
   },
   calgary: { city: "Calgary", accent: "#dc927d", houses: [0xc6b89e, 0xd5cbbb, 0xb6aca3, 0xc9a18a], skyline: "towers" },
   ottawa: { city: "Ottawa", accent: "#8ebbc0", houses: [0xb69f86, 0xb1b8a4, 0xd2c4af, 0xc1a089], skyline: "spire" },
@@ -18,6 +21,7 @@ export const CITY_STYLES = {
     accent: "#c4b27f",
     houses: [0xd9cda9, 0xbfc1b3, 0xc8a98c, 0xe1d9c4],
     skyline: "roofs",
+    stopText: "ARRÊT",
   },
   halifax: { city: "Halifax", accent: "#e3928a", houses: [0xc79a8e, 0xd8c79c, 0x9fb3bf, 0xe2dccd], skyline: "citadel" },
   winnipeg: {
@@ -50,23 +54,84 @@ function blockHeight(skyline, i) {
   return 30 + ((i * 31) % 100);
 }
 
+// Lit windows for the skyline's blocks: 8 x 8 window cells, about a third lit, on a dark wall
+// (the emissive map of the windowed blocks; one cell is 4 m wide and 3.5 m tall).
+let windowsTexture = null;
+function skylineWindows() {
+  if (windowsTexture) return windowsTexture;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, 128, 128);
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++) {
+      const r = rnd();
+      if (r > 0.36) continue;
+      const k = 0.55 + r;
+      ctx.fillStyle = `rgb(${Math.round(255 * k)},${Math.round(190 * k)},${Math.round(120 * k)})`;
+      ctx.fillRect(x * 16 + 4, y * 16 + 5, 8, 7);
+    }
+  windowsTexture = new THREE.CanvasTexture(c);
+  windowsTexture.colorSpace = THREE.SRGBColorSpace;
+  windowsTexture.wrapS = windowsTexture.wrapT = THREE.RepeatWrapping;
+  return windowsTexture;
+}
+
+// A box whose side faces map the window texture at one cell per 4 m x 3.5 m (lids map to the
+// unlit corner of the texture).
+function windowedBox(w, h, d) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const uv = g.attributes.uv;
+  const across = [d, d, 0, 0, w, w]; // BoxGeometry faces: +x, -x, +y, -y, +z, -z
+  for (let face = 0; face < 6; face++)
+    for (let k = 0; k < 4; k++) {
+      const i = face * 4 + k;
+      if (!across[face]) uv.setXY(i, 0, 0);
+      else uv.setXY(i, (uv.getX(i) * across[face]) / 32, (uv.getY(i) * h) / 28);
+    }
+  return g;
+}
+
 // Decorative city silhouettes outside the playable map. Stylized cues, not surveyed landmarks.
+// The parts are merged into one mesh per material, so a skyline costs a handful of draws.
 export function buildCityIdentity(map, id) {
   const profile = Object.hasOwn(CITY_STYLES, id) ? CITY_STYLES[id] : null,
     group = new THREE.Group();
   group.name = "stylized-city-silhouette";
+  group.userData.parts = 0;
   if (!profile?.skyline) return group;
-  const [x0, , x1, y1] = map.extent;
+  const extent = map?.extent;
+  if (!Array.isArray(extent) || extent.length < 4 || ![extent[0], extent[2], extent[3]].every(Number.isFinite))
+    return group;
+  const [x0, , x1, y1] = extent;
   const material = new THREE.MeshStandardMaterial({ color: 0x6c838c, roughness: 0.82 });
   const stone = new THREE.MeshStandardMaterial({ color: 0xb2ac9b, roughness: 0.92 });
   const roof = new THREE.MeshStandardMaterial({ color: 0x55786e, roughness: 0.85 });
   const grass = new THREE.MeshStandardMaterial({ color: 0x6f8a5a, roughness: 0.95 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x9fb4c0, roughness: 0.25, metalness: 0.4 });
   const steel = new THREE.MeshStandardMaterial({ color: 0x4d5559, roughness: 0.7, metalness: 0.3 });
+  const lit = (base) => {
+    const m = base.clone();
+    m.emissive.setRGB(1, 1, 1);
+    m.emissiveMap = skylineWindows();
+    return glowsAtNight(m, 0, 0.9);
+  };
+  const towers = lit(material),
+    terraces = lit(stone);
+  const parts = new Map(); // material -> placed geometries
+  // A part placed at (x, y, z); the returned stand-in takes a rotation or scale before merging.
   const mesh = (geometry, x, y, z, mat = material) => {
-    const m = new THREE.Mesh(geometry, mat);
+    const m = new THREE.Object3D();
     m.position.set(x, y, z);
-    group.add(m);
+    if (!parts.has(mat)) parts.set(mat, []);
+    parts.get(mat).push({ geometry, object: m });
+    group.userData.parts++;
     return m;
   };
   const cx = (x0 + x1) / 2,
@@ -75,13 +140,7 @@ export function buildCityIdentity(map, id) {
     const h = blockHeight(profile.skyline, i);
     const x = cx + (i - 8.5) * 62;
     if (profile.skyline === "citadel" && Math.abs(i - 8.5) < 3) continue; // the hill stands clear of the town
-    mesh(
-      new THREE.BoxGeometry(35, h, 32),
-      x,
-      h / 2,
-      z - Math.sin(i) * 60,
-      profile.skyline === "terraces" ? stone : material,
-    );
+    mesh(windowedBox(35, h, 32), x, h / 2, z - Math.sin(i) * 60, profile.skyline === "terraces" ? terraces : towers);
     if (profile.skyline === "roofs")
       mesh(new THREE.ConeGeometry(26, 22, 4), x, h + 11, z - Math.sin(i) * 60, roof).rotation.y = Math.PI / 4;
   }
@@ -128,10 +187,21 @@ export function buildCityIdentity(map, id) {
     mesh(new THREE.BoxGeometry(5 * 80 + 20, 3, 12), cx + 120, 22, z + 20, stone);
     for (let k = -2; k <= 2; k++) mesh(arch, cx + 120 + k * 80, -18, z + 20, stone);
   }
-  for (const child of group.children) {
-    child.updateMatrix();
-    child.matrixAutoUpdate = false;
+  for (const [mat, list] of parts) {
+    const geometries = list.map(({ geometry, object }) => {
+      object.updateMatrix();
+      return geometry.clone().applyMatrix4(object.matrix);
+    });
+    const merged = mergeGeometries(geometries);
+    for (const g of geometries) g.dispose();
+    for (const g of new Set(list.map((p) => p.geometry))) g.dispose();
+    const m = new THREE.Mesh(merged, mat);
+    m.name = `silhouette-${group.children.length}`;
+    m.updateMatrix();
+    m.matrixAutoUpdate = false;
+    group.add(m);
   }
+  for (const mat of [material, stone, roof, grass, glass, steel, towers, terraces]) if (!parts.has(mat)) mat.dispose();
   group.userData.decorative = true;
   return group;
 }

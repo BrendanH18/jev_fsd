@@ -492,19 +492,20 @@ assert.equal(
 );
 assert.equal(direct.pos.every(Number.isFinite), true);
 
+// Silhouette parts merge into one mesh per material (test_500_render-surface_world.mjs covers more).
 const identity = buildCityIdentity({ extent: [-700, -700, 300, 800] }, "saskatoon");
-const arches = identity.children.filter((mesh) => mesh.geometry.type === "TorusGeometry");
-assert.equal(arches.length, 5);
-assert.equal(new Set(arches.map((mesh) => mesh.geometry)).size, 1);
-assert.equal(
-  arches.every((mesh) => mesh.position.z === -1280),
-  true,
-);
+const bounds = (group) => {
+  const box = new THREE.Box3();
+  for (const mesh of group.children) {
+    mesh.geometry.computeBoundingBox();
+    box.union(mesh.geometry.boundingBox);
+  }
+  return box;
+};
+assert.equal(identity.userData.parts > 20, true, "the five river arches are among the parts");
+assert.equal(Math.abs(bounds(identity).max.z + 1280 - 60) < 80, true);
 const toronto = buildCityIdentity({ extent: [-100, -100, 100, 100] }, "toronto");
-assert.equal(
-  toronto.children.some((mesh) => mesh.position.y > 190),
-  true,
-);
+assert.equal(bounds(toronto).max.y > 190, true, "the needle still tops the skyline");
 assert.equal(toronto.userData.decorative, true);
 const house = buildBuildings({ pack: { buildings: [{ h: 8, pts: ring }] } });
 const roofs = house.children.filter((mesh) => mesh.material.userData.surface === "roof");

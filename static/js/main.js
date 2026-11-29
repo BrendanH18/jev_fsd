@@ -157,7 +157,8 @@ export async function boot() {
   );
   document.body.append(graphicsNotice);
   hud.setQuality(view.quality);
-  const roads = buildRoads(map);
+  const cityStyle = Object.hasOwn(CITY_STYLES, status.map.id) ? CITY_STYLES[status.map.id] : undefined;
+  const roads = buildRoads(map, { stopText: cityStyle?.stopText });
   // (one multi-draw per road surface and building material where the browser has multi-draw)
   view.scene.add(batchStaticMeshes(roads.group));
   // (the plates and posts of every chunk share a draw per atlas page: they are a few triangles each)
@@ -165,7 +166,6 @@ export async function boot() {
     buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() }),
   );
   view.addScenery(signs);
-  const cityStyle = CITY_STYLES[status.map.id];
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
   view.scene.add(batchStaticMeshes(buildings));
   view.addScenery(buildTrees(map));
