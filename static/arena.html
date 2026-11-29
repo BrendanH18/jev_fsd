@@ -22,7 +22,8 @@
       <label><input type="checkbox" id="arena-road-tests" aria-describedby="arena-road-tests-help"> Include road tests (longer drives)</label>
       <label>Challenge subset <select id="arena-subset" aria-controls="arena-custom-wrap"><option value="">All challenges</option><option value="road-tests">Road tests only</option><option value="custom">Choose individual drives</option></select></label>
       <div id="arena-custom-wrap" class="arena-custom" hidden><label>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help arena-custom-count"></select></label><button id="arena-custom-all" class="toggle" type="button">Select all</button><button id="arena-custom-none" class="toggle" type="button">Clear selection</button><span id="arena-custom-count" role="status"></span></div>
-      <button id="arena-run" class="toggle on" aria-controls="arena-progress arena-results-section">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
+      <p id="arena-plan" class="arena-plan" role="status" aria-live="polite"></p>
+      <button id="arena-run" class="toggle on" aria-controls="arena-progress arena-results-section" aria-describedby="arena-plan">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
       <p id="arena-status" role="status">Loading the arena…</p>
       <progress id="arena-progress" aria-label="Evaluation progress" hidden aria-describedby="arena-status"></progress>
       <details><summary>Add a trusted local agent</summary><label>Module path <input id="agent-module" placeholder="./js/agents/my-agent.js" aria-describedby="agent-module-help" autocapitalize="none" spellcheck="false" autocomplete="off"></label><button id="arena-load" class="toggle">Load agent</button><p>Export a default definition with id, label and create(). JavaScript runs in this browser. See <a href="https://github.com/BrendanH18/jev_fsd/blob/main/docs/agents.md">the adapter guide</a>.</p></details>
@@ -33,14 +34,20 @@
         <label>View <select id="arena-history"><option value="current">Current evaluation</option></select></label>
         <label class="import-button toggle">Import JSON<input id="arena-import" type="file" accept=".json,application/json" aria-describedby="arena-import-help"></label>
         <button id="arena-delete" class="toggle" disabled aria-describedby="arena-delete-help">Delete saved run</button>
+        <button id="arena-repeat" class="toggle" type="button" disabled aria-describedby="arena-repeat-help">Set up this evaluation again</button>
+        <button id="arena-rerun-failed" class="toggle" type="button" disabled aria-describedby="arena-rerun-failed-help">Set up its failed drives</button>
+        <button id="arena-unfinished" class="toggle" type="button" hidden aria-describedby="arena-unfinished-help">Set up the drives it did not finish</button>
       </div>
+      <p id="arena-drop-hint" class="arena-drop-hint">Or drop an exported evaluation JSON file on this panel to import it.</p>
       <p id="history-status" role="status">The latest evaluations are saved on this browser. Export a run to keep a permanent copy.</p>
       <div class="history-controls">
         <label>Compare against <select id="arena-baseline" aria-describedby="arena-baseline-help"><option value="">No baseline</option></select></label>
         <label>Baseline driver <select id="arena-baseline-agent" disabled aria-describedby="arena-baseline-agent-help"></select></label>
       </div>
       <p id="comparison-status" role="status">Choose a saved baseline to compare matching challenge conditions.</p>
+      <p id="arena-run-description" class="arena-run-description"></p>
       <div id="arena-summary" class="summary-grid"></div>
+      <button id="arena-summary-csv" class="toggle" type="button" disabled>Export summary CSV</button>
     </section>
     <section id="arena-results-section" aria-label="Evaluation results" tabindex="-1">
       <div class="arena-table-tools">
@@ -48,11 +55,18 @@
         <label>Agent <select id="arena-filter-agent"><option value="">All agents</option></select></label>
         <label>Outcome <select id="arena-filter-outcome"><option value="">All outcomes</option><option value="pass">Pass</option><option value="fail">Fail</option><option value="stopped">Stopped</option><option value="error">Simulation error</option></select></label>
         <label>Track <select id="arena-filter-track"><option value="">Both tracks</option><option value="guarded">Guarded</option><option value="open">Open</option></select></label>
+        <label>Map <select id="arena-filter-map"><option value="">All maps</option></select></label>
+        <label>Failure <select id="arena-filter-failure"><option value="">Any failure</option></select></label>
+        <label title="Drives on which one agent passed and another did not"><input type="checkbox" id="arena-filter-split"> Split verdicts only</label>
+        <label title="Attempts whose outcome differs from the matching attempt in the chosen baseline"><input type="checkbox" id="arena-filter-changed" disabled> Changed against the baseline</label>
         <span id="arena-match-count" role="status" aria-atomic="true"></span>
         <button id="arena-clear-filters" class="toggle" disabled aria-controls="arena-results-section">Clear filters</button>
         <button id="arena-csv" class="toggle" disabled aria-describedby="arena-csv-help">Export CSV</button>
+        <button id="arena-copy-view" class="toggle" type="button">Copy link to this view</button>
+        <span id="arena-copy-status" class="arena-copy-status" role="status"></span>
       </div>
-      <div id="arena-table-wrap" class="table-wrap panel" tabindex="0" role="region" aria-label="Scrollable evaluation table"><table id="arena-result-table" aria-label="Evaluation attempts"><thead id="arena-columns"></thead><tbody id="arena-results"><tr><td colspan="11">Run an evaluation to see measured results.</td></tr></tbody></table></div>
+      <p class="arena-keys">Press / to search the table. With the run details open, ← and → step between attempts and Escape closes them.</p>
+      <div id="arena-table-wrap" class="table-wrap panel" tabindex="0" role="region" aria-label="Scrollable evaluation table"><table id="arena-result-table" aria-label="Evaluation attempts"><thead id="arena-columns"></thead><tbody id="arena-results"><tr><td colspan="11">Run an evaluation to see measured results.</td></tr></tbody><tfoot id="arena-totals"></tfoot></table></div>
     </section>
     <p class="arena-note">These are local simulator results, not a verified public leaderboard. A pass requires arrival with no collision, red light, missed stop or failed yield, and less than one second off-road. The coaching score is a separate measure. Exported runs include challenge, map-pack and clock versions.</p>
     <section id="arena-details" class="panel run-details" aria-labelledby="details-heading" hidden>
@@ -73,5 +87,8 @@
   <span id="arena-delete-help" hidden>Deletes the selected saved evaluation from this browser.</span>
   <span id="arena-baseline-help" hidden>Compares drives with matching challenge conditions from a saved evaluation.</span>
   <span id="arena-baseline-agent-help" hidden>Choose a driver from the saved baseline above.</span>
-  <span id="arena-csv-help" hidden>Exports the matching rows from the table, with each attempt's agent, challenge, map, seed and conditions.</span>
+  <span id="arena-repeat-help" hidden>Selects the agents, decision clock, track and drives of the evaluation shown, ready to run again.</span>
+  <span id="arena-rerun-failed-help" hidden>Selects the agents of the evaluation shown and only the drives that one of them did not pass.</span>
+  <span id="arena-unfinished-help" hidden>Selects the agents of a stopped evaluation and the drives that one of them had not finished.</span>
+  <span id="arena-csv-help" hidden>Exports the matching rows from the table, with each attempt's agent, challenge, map, seed and conditions, and the baseline's outcome and deltas when one is chosen.</span>
 </body></html>

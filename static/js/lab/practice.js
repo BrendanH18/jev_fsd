@@ -77,9 +77,16 @@ export function practiceStatus(challenge, records = {}) {
   return record.completed ? "completed" : "attempted";
 }
 
-export function filterChallenges(challenges, filters = {}, records = {}) {
+// `aiFailures` (lab/results.js modelFailures) maps a challenge to the published models that failed it,
+// for the "Published models" filter: "model-failed" keeps those, "beaten" those you then completed cleanly.
+export function filterChallenges(challenges, filters = {}, records = {}, aiFailures = null) {
   const terms = normalize(filters.query).trim().split(/\s+/).filter(Boolean);
   return challenges.filter((c) => {
+    if (
+      (filters.ai === "model-failed" && !aiFailures?.has(c.id)) ||
+      (filters.ai === "beaten" && !(aiFailures?.has(c.id) && practiceStatus(c, records) === "completed"))
+    )
+      return false;
     if (
       (filters.city && challengeCity(c) !== filters.city) ||
       (filters.province && challengeProvince(c) !== filters.province) ||
@@ -435,7 +442,7 @@ export function surpriseChallenge(challenges, records = {}, random = Math.random
 // The challenge library's filters, kept for the browser tab (sessionStorage) so they survive the page
 // reload that starting a challenge causes. Only the known keys, as bounded strings.
 export const LIBRARY_FILTERS_KEY = "jev-fsd-library-filters-v1";
-export const LIBRARY_FILTER_KEYS = ["query", "city", "province", "skill", "weather", "time", "progress", "sort"];
+export const LIBRARY_FILTER_KEYS = ["query", "city", "province", "skill", "weather", "time", "progress", "ai", "sort"];
 export function readLibraryFilters(storage) {
   let raw;
   try {
@@ -458,4 +465,153 @@ export function writeLibraryFilters(filters, storage) {
   } catch {
     return false;
   }
+}
+
+// ---- Second-thousand batch (lab-arena): library progress, option counts, recency and streaks ----
+
+// How many challenges are untried, attempted and completed cleanly.
+export function libraryProgress(challenges, records = {}) {
+  const out = { total: challenges.length, untried: 0, attempted: 0, completed: 0 };
+  for (const c of challenges) out[practiceStatus(c, records)]++;
+  return out;
+}
+
+// For a library filter (city, province or skill), each option's challenge count and clean completions.
+const FACETS = { city: challengeCity, province: challengeProvince, skill: (c) => c.difficulty };
+export function optionCounts(challenges, key, records = {}) {
+  const value = FACETS[key];
+  const counts = new Map();
+  if (!value) return counts;
+  for (const c of challenges) {
+    const v = value(c);
+    if (!v) continue;
+    const entry = counts.get(v) ?? { total: 0, completed: 0 };
+    entry.total++;
+    if (practiceStatus(c, records) === "completed") entry.completed++;
+    counts.set(v, entry);
+  }
+  return counts;
+}
+export const optionCountText = (name, entry) =>
+  entry ? `${name} (${entry.completed ? `${entry.completed}/${entry.total}` : entry.total})` : name;
+
+// Calendar days between two times, in the viewer's time zone.
+const dayNumber = (t) => {
+  const d = new Date(t);
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+};
+
+// When a challenge was last tried: "today", "yesterday", "3 days ago", or the date after a fortnight.
+export function lastTriedText(lastAt, now = Date.now()) {
+  const t = Date.parse(lastAt);
+  if (!Number.isFinite(t)) return null;
+  const days = dayNumber(now) - dayNumber(t);
+  if (days <= 0) return "Last tried today";
+  if (days === 1) return "Last tried yesterday";
+  if (days < 14) return `Last tried ${days} days ago`;
+  return `Last tried ${new Date(t).toLocaleDateString()}`;
+}
+
+// The challenges a published model failed that you have since completed cleanly.
+export const beatenChallenges = (challenges, records = {}, aiFailures = new Map()) =>
+  challenges.filter((c) => aiFailures.has(c.id) && practiceStatus(c, records) === "completed");
+
+// Library order "Recently tried": newest attempt first, untried last, then by title.
+export function sortRecentlyTried(challenges, records = {}) {
+  const at = (c) => {
+    if (practiceStatus(c, records) === "untried") return null;
+    const t = Date.parse(records[c.id].last_at);
+    return Number.isFinite(t) ? t : null;
+  };
+  return [...challenges].sort((a, b) => {
+    const x = at(a),
+      y = at(b);
+    if (x == null || y == null) return Number(x == null) - Number(y == null) || a.title.localeCompare(b.title);
+    return y - x || a.title.localeCompare(b.title);
+  });
+}
+
+// Days in a row, ending today or yesterday, with at least one manual challenge drive (from the saved
+// drive reports' start times). Zero when the last one was longer ago.
+export function practiceStreak(times, now = Date.now()) {
+  const days = new Set(
+    times
+      .map((t) => Date.parse(t))
+      .filter(Number.isFinite)
+      .map(dayNumber),
+  );
+  let day = dayNumber(now);
+  if (!days.has(day)) day--;
+  let streak = 0;
+  while (days.has(day)) {
+    streak++;
+    day--;
+  }
+  return streak;
+}
+
+// The library filters in use, as removable chips: every key but the sort order, with its shown name.
+export function activeFilters(filters, name = (_key, value) => value) {
+  return LIBRARY_FILTER_KEYS.filter((key) => key !== "sort" && filters[key]).map((key) => ({
+    key,
+    label: key === "query" ? `“${filters.query}”` : name(key, filters[key]),
+  }));
+}
+
+// Your progress as CSV rows: every challenge and road test with its status, attempts, best and last try.
+export const PROGRESS_CSV_HEADERS = [
+  "Type",
+  "ID",
+  "Title",
+  "City",
+  "Status",
+  "Attempts",
+  "Passes",
+  "Best",
+  "Last tried",
+];
+export function progressCsvRows(challenges, records = {}, tests = [], testRecords = {}) {
+  const rows = challenges.map((c) => {
+    const status = practiceStatus(c, records);
+    const r = status === "untried" ? null : records[c.id];
+    return [
+      "challenge",
+      c.id,
+      c.title,
+      challengeCity(c),
+      status,
+      r?.attempts ?? 0,
+      r ? (r.completed ? "yes" : "no") : null,
+      r?.best_score ?? null,
+      r?.last_at ?? null,
+    ];
+  });
+  for (const t of tests) {
+    const r = roadTestRecord(t, testRecords);
+    rows.push([
+      "road-test",
+      t.id,
+      t.title,
+      challengeCity(t),
+      roadTestStatus(t, testRecords),
+      r?.attempts ?? 0,
+      r?.passes ?? null,
+      r?.best ? `${r.best.pass ? "pass" : "fail"}, ${r.best.demerits} demerits` : null,
+      r?.last_at ?? null,
+    ]);
+  }
+  return rows;
+}
+
+// The report's "Practise next": another challenge you attempted and have not completed, else one you
+// have not tried; in each, one in the same city as `current` first, then the library's order.
+export function nextChallenge(challenges, current, records = {}) {
+  const others = challenges.filter((c) => c.id !== current?.id);
+  const city = current ? challengeCity(current) : null;
+  for (const status of ["attempted", "untried"]) {
+    const pool = others.filter((c) => practiceStatus(c, records) === status);
+    const near = pool.find((c) => challengeCity(c) === city);
+    if (near || pool.length) return near ?? pool[0];
+  }
+  return null;
 }

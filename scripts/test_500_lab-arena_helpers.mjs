@@ -161,13 +161,23 @@ test("Arena subsets name the place, and saved preferences keep only valid choice
   const storage = memory();
   assert.equal(readArenaPrefs(storage), null);
   assert.equal(writeArenaPrefs({ agents: ["rules"], mode: "realtime", track: "open", roadTests: true }, storage), true);
-  assert.deepEqual(readArenaPrefs(storage), { agents: ["rules"], mode: "realtime", track: "open", roadTests: true });
+  // (the subset and drives were added in the second-thousand batch: scripts/test_k2_lab-arena_arena.mjs)
+  assert.deepEqual(readArenaPrefs(storage), {
+    agents: ["rules"],
+    mode: "realtime",
+    track: "open",
+    roadTests: true,
+    subset: "",
+    drives: [],
+  });
   storage.setItem(ARENA_PREFS_KEY, JSON.stringify({ agents: ["rules", 7], mode: "warp", track: 1, roadTests: "yes" }));
   assert.deepEqual(readArenaPrefs(storage), {
     agents: ["rules"],
     mode: "lockstep",
     track: "guarded",
     roadTests: false,
+    subset: "",
+    drives: [],
   });
   storage.setItem(ARENA_PREFS_KEY, "{");
   assert.equal(readArenaPrefs(storage), null);
@@ -242,7 +252,7 @@ test("The library footer counts the bundled places, and Surprise me prefers untr
 
 test("The library's filters survive a reload in the same tab and ignore unknown keys", () => {
   const storage = memory();
-  assert.deepEqual(Object.values(readLibraryFilters(storage)), ["", "", "", "", "", "", "", ""]);
+  assert.deepEqual(Object.values(readLibraryFilters(storage)), ["", "", "", "", "", "", "", "", ""]);
   assert.equal(writeLibraryFilters({ query: "rain", city: "Ottawa", sort: "score", extra: "x" }, storage), true);
   const back = readLibraryFilters(storage);
   assert.deepEqual([back.query, back.city, back.sort, back.extra], ["rain", "Ottawa", "score", undefined]);
@@ -315,6 +325,8 @@ test("Drive history filters road tests apart, sorts and exports every saved driv
     2,
     "no",
     "no",
+    // (the verdict column, added in the second-thousand batch, is empty without a verdict function)
+    null,
   ]);
   assert.deepEqual(rows[0].slice(7, 13), [null, null, null, null, null, null]);
   assert.equal(rows[2][13], "yes");
@@ -350,7 +362,9 @@ test("Gallery replays are found by challenge and leaderboard driver, and links k
   assert.equal(publishedReplayOf("flagger", "rules"), null);
   const url = (query) => new URL(`https://example.test/results?${query}`);
   assert.equal(replaySelection(url("replay=jev-flagger&speed=0.5")).speed, 0.5);
-  assert.equal(replaySelection(url("replay=jev-flagger&speed=3")).speed, 1);
+  // (3× and 4× joined the offered speeds in the second-thousand batch)
+  assert.equal(replaySelection(url("replay=jev-flagger&speed=3")).speed, 3);
+  assert.equal(replaySelection(url("replay=jev-flagger&speed=5")).speed, 1);
   assert.equal(replaySelection(url("replay=unknown&speed=2")).speed, 1);
 });
 

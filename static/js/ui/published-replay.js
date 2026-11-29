@@ -2,7 +2,7 @@ import { copyText, h } from "../common.js";
 import { REPORT_INCIDENT_TIME_TOLERANCE_S } from "../lab/playback.js";
 import { interpolatePose } from "../sim/interpolate.js";
 
-import { downloadJson } from "./export.js";
+import { downloadBlob, downloadJson } from "./export.js";
 import { repositoryArtifact, suiteLabel } from "../lab/results.js";
 
 const SIZE = [1100, 600];
@@ -228,7 +228,39 @@ export function publishedReplayOf(challenge, driver) {
 }
 
 // The playback rates the player offers; a shared link may name one of them.
-export const REPLAY_SPEEDS = ["0.25", "0.5", "1", "1.5", "2"];
+export const REPLAY_SPEEDS = ["0.25", "0.5", "1", "1.5", "2", "3", "4"];
+
+// The next slower or faster offered speed ([ and ] in the player), staying at the ends.
+export function stepReplaySpeed(current, direction) {
+  const speeds = REPLAY_SPEEDS.map(Number);
+  const index = speeds.findIndex((s) => s >= current - 1e-9);
+  const at = index < 0 ? speeds.length - 1 : index;
+  const exact = Math.abs(speeds[at] - current) < 1e-9;
+  const next = direction > 0 ? (exact ? at + 1 : at) : at - 1;
+  return speeds[Math.max(0, Math.min(speeds.length - 1, next))];
+}
+
+// The time a digit key jumps to: 0 is the start, 5 halfway, 9 nine tenths of the drive.
+export const digitReplayTime = (digit, duration) =>
+  Number.isInteger(digit) && digit >= 0 && digit <= 9 && duration > 0 ? (duration * digit) / 10 : null;
+
+// Distance driven up to each frame, in metres, from the recorded poses.
+export function pathDistances(frames) {
+  const out = new Float64Array(frames.length);
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1].ego,
+      b = frames[i].ego;
+    out[i] = out[i - 1] + Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  return out;
+}
+
+// The gallery drive before or after `id`, wrapping at the ends.
+export function neighbourReplay(id, direction) {
+  const index = drives.findIndex(([value]) => value === id);
+  if (index < 0) return drives[0][0];
+  return drives[(index + direction + drives.length) % drives.length][0];
+}
 
 const triggerLabels = {
   "right-on-red": "Cross traffic released",
@@ -345,6 +377,8 @@ export function replaySelection(url) {
     id: valid ? id : drives[0][0],
     time: valid && /^(?:\d+(?:\.\d+)?)$/.test(time ?? "") && Number.isFinite(Number(time)) ? Number(time) : 0,
     speed: valid && REPLAY_SPEEDS.includes(speed) ? Number(speed) : 1,
+    // (a link copied with Loop on plays the moment on repeat)
+    loop: valid && url.searchParams.get("loop") === "1",
   };
 }
 
@@ -376,10 +410,25 @@ export function mountPublishedReplay(root) {
   );
   const player = h("div");
   const actions = h("div", { class: "published-replay-bar" });
-  const toolbar = h("div", { class: "published-replay-bar" }, select, actions);
+  // (the gallery's previous and next drives, wrapping, as choosing one in the list does)
+  const neighbour = (direction) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "chip-button",
+        "aria-label": direction < 0 ? "Previous published drive" : "Next published drive",
+        onclick: () => {
+          select.value = neighbourReplay(select.value, direction);
+          select.onchange();
+        },
+      },
+      direction < 0 ? "← Previous drive" : "Next drive →",
+    );
+  const toolbar = h("div", { class: "published-replay-bar" }, neighbour(-1), select, neighbour(1), actions);
   root.replaceChildren(toolbar, player);
   let request;
-  async function load(time = 0, focus = false, speed = 1) {
+  async function load(time = 0, focus = false, speed = 1, looping = false) {
     request?.abort();
     request = new AbortController();
     const { signal } = request;
@@ -390,7 +439,7 @@ export function mountPublishedReplay(root) {
     try {
       const replay = await loadPublishedDrive(id, signal);
       if (signal.aborted || !root.isConnected) return;
-      const controls = showDrive(player, replay, undefined, time, speed);
+      const controls = showDrive(player, replay, undefined, time, speed, looping);
       signal.addEventListener("abort", controls.pause, { once: true });
       const fallback = h("textarea", { readonly: true, hidden: true, "aria-label": "Link to replay moment" });
       const feedback = h("span", { "aria-live": "polite" });
@@ -407,6 +456,8 @@ export function mountPublishedReplay(root) {
               url.searchParams.set("at", controls.time().toFixed(3));
               if (controls.speed() !== 1) url.searchParams.set("speed", String(controls.speed()));
               else url.searchParams.delete("speed");
+              if (controls.looping()) url.searchParams.set("loop", "1");
+              else url.searchParams.delete("loop");
               const copied = await copyText(url.href);
               if (signal.aborted) return;
               fallback.hidden = copied;
@@ -433,7 +484,7 @@ export function mountPublishedReplay(root) {
       if (!signal.aborted) {
         const retry = h(
           "button",
-          { type: "button", class: "chip-button", onclick: () => load(time, true, speed) },
+          { type: "button", class: "chip-button", onclick: () => load(time, true, speed, looping) },
           "Retry replay",
         );
         player.replaceChildren(
@@ -451,24 +502,26 @@ export function mountPublishedReplay(root) {
     url.searchParams.set("replay", select.value);
     url.searchParams.delete("at");
     url.searchParams.delete("speed");
+    url.searchParams.delete("loop");
     history.replaceState(history.state, "", url);
     load();
   };
   const fromUrl = () => {
-    const { id, time, speed } = current();
+    const { id, time, speed, loop } = current();
     select.value = id;
-    return load(time, false, speed);
+    return load(time, false, speed, loop);
   };
   window.addEventListener("popstate", fromUrl);
   return fromUrl();
 }
 
-export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpeed = 1) {
+export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpeed = 1, initialLoop = false) {
   const { frames } = replay,
     duration = frames.at(-1).t,
     interactive = alignedTime === undefined;
   const flaggedChoices = replay.choices.filter((c) => c.flag);
   const flaggedTimes = flaggedChoices.map((c) => c.t);
+  const driven = pathDistances(frames);
 
   const canvas = h("canvas", {
     class: "published-replay-stage",
@@ -492,7 +545,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     { "aria-label": "Playback speed" },
     REPLAY_SPEEDS.map((value) => h("option", { value, selected: Number(value) === initialSpeed || null }, `${value}×`)),
   );
-  const loop = h("input", { type: "checkbox", "aria-label": "Loop playback" });
+  const loop = h("input", { type: "checkbox", "aria-label": "Loop playback", checked: initialLoop === true });
   const readout = h("span", { class: "published-replay-readout" });
   const event = h("p", { class: "results-note", role: "status" });
   const choice = h("p", { class: "results-note" });
@@ -536,6 +589,27 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
       })
     : [];
   const logList = interactive && logItems.length ? h("ol", { class: "published-replay-log" }, ...logItems) : null;
+  // (the decision log can show the flagged choices alone)
+  // (aria-live rather than a status role: the player's one status is the event line)
+  const logCount = h("span", { class: "results-note", "aria-live": "polite" });
+  const flaggedOnly = h("input", {
+    type: "checkbox",
+    disabled: !flaggedChoices.length,
+    onchange: () => {
+      for (const li of logItems) li.hidden = flaggedOnly.checked && !li.classList.contains("flagged");
+      logCount.textContent = flaggedOnly.checked
+        ? `Showing ${flaggedChoices.length} of ${replay.choices.length} decisions`
+        : "";
+    },
+  });
+  const logFilter = logList
+    ? h(
+        "div",
+        { class: "published-replay-bar published-replay-log-filter" },
+        h("label", {}, flaggedOnly, " Flagged decisions only"),
+        logCount,
+      )
+    : null;
 
   function egoCues(index, selected) {
     const frame = frames[index];
@@ -567,9 +641,10 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     scrub.value = time;
     scrub.setAttribute("aria-valuetext", `${time.toFixed(1)} of ${duration.toFixed(1)} seconds`);
     const speed = Math.round(frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha);
-    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(speed)} km/h${speed < 0 ? " reversing" : ""}${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}`;
+    const metres = Math.round(driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha);
+    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(speed)} km/h${speed < 0 ? " reversing" : ""} · ${metres} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}`;
     choice.textContent = selected
-      ? `Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
+      ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
       : "Awaiting first decision";
     const latest =
       replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
@@ -636,6 +711,20 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     pause();
   }
   const stepDecision = (dir) => seek(replayMoment(replay.choices, time, dir));
+  const changeSpeed = (dir) => {
+    speedRate = stepReplaySpeed(speedRate, dir);
+    speedSelect.value = String(speedRate);
+    if (animation !== null) startedAt = performance.now() - (time * 1000) / speedRate;
+  };
+  // (the frame as drawn, as a PNG named for the drive and moment)
+  const saveFrame = () =>
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(`${replay.challenge}-${replay.model}-${time.toFixed(1)}s.png`, blob);
+    }, "image/png");
+  const fullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else canvas.requestFullscreen?.()?.catch?.(() => {});
+  };
   const stepFlag = (dir) => seek(replayMoment(flaggedChoices, time, dir, true));
   const stepEvent = (dir) => seek(replayMoment(replay.events, time, dir));
 
@@ -748,6 +837,10 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           { class: "published-replay-bar" },
           readout,
           h("label", { class: "published-replay-loop" }, loop, "Loop"),
+          h("button", { class: "chip-button", type: "button", onclick: saveFrame }, "Save frame"),
+          document.fullscreenEnabled
+            ? h("button", { class: "chip-button", type: "button", onclick: fullscreen }, "Full screen")
+            : null,
         ),
       )
     : readout;
@@ -783,6 +876,12 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
               // (the previous or next logged decision, as the Prev and Next decision buttons do)
               ev.preventDefault();
               stepDecision(ev.key === "," ? -1 : 1);
+            } else if (ev.key === "[" || ev.key === "]") {
+              ev.preventDefault();
+              changeSpeed(ev.key === "[" ? -1 : 1);
+            } else if (/^[0-9]$/.test(ev.key) && !ev.shiftKey) {
+              ev.preventDefault();
+              seek(digitReplayTime(Number(ev.key), duration));
             }
           }
         : null,
@@ -809,18 +908,26 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
       ? h(
           "p",
           { class: "published-replay-keys results-note" },
-          "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, Home and End jump to the ends.",
+          "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, [ and ] change the speed, 0 to 9 jump to that tenth of the drive, Home and End jump to the ends.",
         )
       : null,
     controls,
     chart ? sparkline : null,
     choice,
     event,
+    logFilter,
     logList,
   );
 
   root.replaceChildren(wrapper);
   render(alignedTime ?? initialTime);
   pause();
-  return { pause, render, time: () => time, speed: () => speedRate, focus: () => play.focus() };
+  return {
+    pause,
+    render,
+    time: () => time,
+    speed: () => speedRate,
+    looping: () => loop.checked,
+    focus: () => play.focus(),
+  };
 }
