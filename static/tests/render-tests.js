@@ -14,10 +14,16 @@ import { atmosphereFor, lighting, sunPosition } from "../js/render/atmosphere.js
 import { PostFX } from "../js/render/post.js";
 import { buildStreetSigns } from "../js/render/signs.js";
 import { CITY_STYLES, buildCityIdentity } from "../js/render/city-identity.js";
+import { multiDrawAvailable, setMultiDraw } from "../js/render/batching.js";
+import { runRenderPipelineTests } from "./render-pipeline-tests.js";
 
 export function runRenderTests() {
   const results = [];
   const check = (name, ok) => results.push({ name, ok: !!ok });
+  // The fixtures below check the instanced chunk layout; render-pipeline-tests.js covers the
+  // multi-draw batches the live scene uses where the browser supports them.
+  const multiDraw = multiDrawAvailable();
+  setMultiDraw(false);
   const camera = new THREE.PerspectiveCamera();
   const at = (x, y, z) => {
     camera.position.set(x, y, z);
@@ -441,22 +447,32 @@ export function runRenderTests() {
     post.setAO(true);
     post.setSize(100, 50);
     check(
-      "enabling AO after a resize uses the scene depth and half-size buffers",
-      post.ao.depthTexture === post.sceneRT.depthTexture && post.ao.width === 50 && post.ao.height === 25,
+      "enabling AO after a resize reads a half-size depth prepass",
+      post.ao.depthTexture === post.depthRT.depthTexture &&
+        post.ao.width === 50 &&
+        post.ao.height === 25 &&
+        post.depthRT.width === 50 &&
+        post.depthRT.height === 25,
     );
     post.setAO(false);
-    check("disabling AO releases its extra render targets", post.ao === null && post.blendRT === null);
+    check(
+      "disabling AO releases its extra render targets",
+      post.ao === null && post.blendRT === null && post.depthRT === null,
+    );
     post.setAO(true);
     post.setAO(false);
-    check("repeated quality transitions release AO cleanly", post.ao === null && post.blendRT === null);
+    check(
+      "repeated quality transitions release AO cleanly",
+      post.ao === null && post.blendRT === null && post.depthRT === null,
+    );
     check(
       "without AO the scene target is multisampled",
       post.sceneRT.samples === 4 && !post.sceneRT.depthTexture && post.sceneRT.width === 100,
     );
     post.setAO(true);
     check(
-      "with AO the scene target keeps a single-sample depth texture",
-      post.sceneRT.samples === 0 && post.ao.depthTexture === post.sceneRT.depthTexture,
+      "with AO the scene target stays multisampled beside the depth prepass",
+      post.sceneRT.samples === 4 && !post.sceneRT.depthTexture && post.ao.depthTexture === post.depthRT.depthTexture,
     );
   } finally {
     post.dispose();
@@ -623,17 +639,19 @@ export function runRenderTests() {
       live.setQuality(quality);
       lighting.wet.value = wet;
     }
-    // Alpha to coverage on Ultra's single-sample target turned leaf edges into sparkling specks. The
-    // wet-road mirror pass draws the same leaves, so it must be multisampled exactly when they use it.
+    // Alpha to coverage on a single-sample target turns leaf edges into sparkling specks. Ultra's
+    // depth prepass lets its colour pass stay multisampled like High's. The wet-road mirror pass
+    // draws the same leaves, so it must be multisampled exactly when they use it.
     check(
-      "leaf edges use alpha to coverage only on multisampled targets, mirror pass included",
+      "leaf edges use alpha to coverage only on multisampled targets, Ultra and the mirror pass included",
       coverageEdges.length > 0 &&
         coverage.high.every(Boolean) &&
-        coverage.ultra.every((on) => !on) &&
+        coverage.ultra.every(Boolean) &&
         coverage.low.every((on) => on === !!gl.getContextAttributes().antialias) &&
         mirrorSamples.high > 0 &&
         mirrorSamples.high === sceneSamples.high &&
-        mirrorSamples.ultra === 0,
+        mirrorSamples.ultra === sceneSamples.ultra &&
+        sceneSamples.ultra > 0,
     );
     checkWeatherDraws(live.renderer, check);
     runRenderLightTests(check, live.renderer);
@@ -658,6 +676,8 @@ export function runRenderTests() {
   ground.geometry.dispose();
   ground.material.dispose();
   paint.material.dispose();
+  setMultiDraw(multiDraw);
   runRendererRegressions(check);
+  runRenderPipelineTests(check);
   return results;
 }

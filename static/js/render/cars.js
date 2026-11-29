@@ -15,6 +15,9 @@ import { hash01 } from "./geo.js";
 import { snowable } from "./weather.js";
 import { createPersonMesh, poseRider } from "./people.js";
 import { chunkLOD } from "./lod.js";
+import { multiDrawAvailable } from "./batching.js";
+import { buildBatchedParkedCars } from "./parked-batch.js";
+import { skipInMirror } from "./reflection.js";
 
 const XR = -CAR.rearOverhang,
   XF = CAR.length - CAR.rearOverhang,
@@ -598,12 +601,12 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(spec.length + 0.5, w + 0.5).rotateX(-Math.PI / 2), shared.blob);
   blob.position.set((xr + xf) / 2, 0.02, 0);
   blob.renderOrder = 1;
-  g.add(blob);
+  g.add(skipInMirror(blob)); // (it faces up, away from the wet-road mirror: one draw less per car)
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(16, 7).rotateX(-Math.PI / 2), shared.pool.clone());
   pool.position.set(xf + 8, 0.03, 0);
   pool.renderOrder = 2;
   pool.visible = false;
-  g.add(pool);
+  g.add(skipInMirror(pool));
 
   const wg = wheelGeometry(st.tire, style);
   const wheels = [];
@@ -618,6 +621,7 @@ export function createCarMesh(color = 0x2f7cff, id = "ego", styleIndex = null) {
   }
   g.userData = {
     wheels,
+    blob,
     spin: 0,
     tire: st.tire,
     tail,
@@ -654,6 +658,7 @@ export function addHeadlights(mesh) {
     light.shadow.mapSize.set(1024, 1024);
     light.shadow.bias = -0.0006;
     light.shadow.camera.near = 0.5;
+    light.visible = false; // dark until syncCar turns the lamps on
     mesh.userData.body.add(light, light.target);
     lights.push(light);
   }
@@ -699,6 +704,9 @@ export function syncCar(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   if (u.headlights)
     for (const l of u.headlights) {
       l.intensity = lightsOn * (high ? 180 : 60);
+      // An unlit lamp still costs every lit fragment a light, and the shadowed one a whole shadow
+      // pass over the nearby scene (about 90 draws a frame). Leave dark lamps out of the frame.
+      l.visible = l.intensity > 0;
       l.distance = high ? 125 : 70;
       l.target.position.y = high ? 0.2 : -0.6;
     }
@@ -786,24 +794,15 @@ class ParkedCarLOD extends THREE.LOD {
 }
 
 export function buildParkedCars(cars) {
+  // With multi-draw every parked car in a wide cell shares one draw per material (parked-batch.js).
+  if (multiDrawAvailable()) return buildBatchedParkedCars(cars, batchKit());
   const group = new THREE.Group();
   const instances = (group.userData.instances = new WeakMap());
   if (!cars.length) {
     group.userData.count = 0;
     return group;
   }
-  const white = snowable(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      metalness: 0.5,
-      roughness: 0.32,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-    }),
-    "car",
-  );
-  const tailOff = new THREE.MeshStandardMaterial({ color: 0x4a0606, roughness: 0.25 });
-  const headOff = new THREE.MeshStandardMaterial({ color: 0xc9d0d8, roughness: 0.15, metalness: 0.3 });
+  const { white, tailOff, headOff } = parkedMaterials();
   const chunks = new Map();
   for (const car of cars) {
     const style = streetCarStyle(car.id, car.style);
@@ -868,11 +867,58 @@ export function buildParkedCars(cars) {
   return group;
 }
 
+function parkedMaterials() {
+  const white = snowable(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      metalness: 0.5,
+      roughness: 0.32,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+    }),
+    "car",
+  );
+  const tailOff = new THREE.MeshStandardMaterial({ color: 0x4a0606, roughness: 0.25 });
+  const headOff = new THREE.MeshStandardMaterial({ color: 0xc9d0d8, roughness: 0.15, metalness: 0.3 });
+  return { white, tailOff, headOff };
+}
+
+// The shapes and materials the batched parked cars draw: the same ones as the chunks above.
+function batchKit() {
+  const { white, tailOff, headOff } = parkedMaterials();
+  return {
+    styleOf: (car) => streetCarStyle(car.id, car.style),
+    style(name) {
+      const st = STYLES[name];
+      return {
+        near: styleGeometry(name),
+        distant: distantCarGeometry(name),
+        wheels: wheelGeometry(st.tire, name),
+        tire: st.tire,
+      };
+    },
+    wheelOffsets: wheelsAt(CAR),
+    materials: {
+      paint: white,
+      glass: shared.glass,
+      trim: shared.trim,
+      chrome: shared.chrome,
+      plate: shared.plate,
+      head: headOff,
+      tail: tailOff,
+      tire: shared.tire,
+      rim: shared.rim,
+    },
+  };
+}
+
 // A parked car has pulled out: collapse its instances (it is drawn as traffic from now on).
+// Batched parked cars hide through their detail controller, which keeps them hidden at any level.
 const hiddenParked = new WeakSet();
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 export function hideParkedCar(instances) {
   hiddenParked.add(instances);
+  if (instances.lod) return instances.lod.setHidden(instances.index, true);
   for (const { mesh, i } of instances) {
     mesh.setMatrixAt(i, HIDDEN);
     mesh.instanceMatrix.needsUpdate = true;
@@ -881,6 +927,7 @@ export function hideParkedCar(instances) {
 
 export function restoreParkedCar(instances) {
   hiddenParked.delete(instances);
+  if (instances.lod) return instances.lod.setHidden(instances.index, false);
   for (const { mesh, i, matrix } of instances) {
     mesh.setMatrixAt(i, matrix);
     mesh.instanceMatrix.needsUpdate = true;

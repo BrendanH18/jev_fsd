@@ -250,7 +250,7 @@ export function mountActorViews(view, world, fleet) {
   };
   world.crowd.list.forEach(pedMesh);
   const npcMeshes = new Map();
-  const trafficBatches = new TrafficCarBatches(view.scene);
+  const trafficBatches = new TrafficCarBatches(view.scene, { camera: view.camera });
   const parkedMeshes = new Map();
   const parkedMesh = (car) => parkedMeshes.get(car.id)?.mesh;
   let lastVehicleTime = world.t;
@@ -364,6 +364,8 @@ export function mountActorViews(view, world, fleet) {
       for (const { pose } of VIEWS.ego) renderEgo = pose(world, renderEgo);
       syncCar(egoMesh, renderEgo, dt, t, lightsOn);
       updateRoadEffects(world, egoMesh, renderEgo, dt);
+      // (the driven car's parts join the traffic batches, flushed with the fleet in updateVehicles)
+      if (egoMesh.userData.body && egoMesh.userData.wheels) trafficBatches.add(egoMesh);
       return renderEgo;
     },
     updateVehicles(dt, lightsOn, alpha, replayNext, replayAlpha, visitRoadVehicle) {

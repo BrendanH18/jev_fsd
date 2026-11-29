@@ -7,6 +7,10 @@
 //   node --experimental-default-type=module scripts/render_parity.mjs detail ID      (per-object hashes of one scene)
 //   node --experimental-default-type=module scripts/render_parity.mjs notices [--only ID,...]
 //
+// `--multi-draw` (with capture or detail) builds the scenes as a browser with WEBGL_multi_draw draws
+// them: parked cars and moving traffic in BatchedMesh batches (render/batching.js), whose instance
+// matrices, colours, shapes and visibility the digest then covers. Compare captures made the same way.
+//
 // `notices` drives the same scenes for 25 seconds and checks, ten times a second, that the HUD notices
 // the records announce (emergency vehicles, buses, school buses, streetcars, level crossings, parking,
 // hidden hazards) are the badges the app's frame loop showed while it worded them itself, in the same
@@ -62,6 +66,7 @@ if (mode !== "capture" && mode !== "detail" && mode !== "notices") {
 }
 
 const THREE = await import("three");
+if (args.includes("--multi-draw")) (await import("../static/js/render/batching.js")).setMultiDraw(true);
 const views = await import("../static/js/render/feature-views.js");
 const { mountActorViews, mountFeatureViews } = views;
 // (the scenery entry point was renamed when the views moved to their features)
@@ -113,6 +118,22 @@ function objectDigest(object, hash) {
   }
   if (object.instanceMatrix) hash.update(Buffer.from(object.instanceMatrix.array.buffer));
   if (object.instanceColor) hash.update(Buffer.from(object.instanceColor.array.buffer));
+  if (object.isBatchedMesh) {
+    // Each instance's pose, colour, shape and visibility (a batch's buffers hold every shape).
+    const matrix = new THREE.Matrix4(),
+      color = new THREE.Color();
+    const instances = [];
+    for (let i = 0; i < object.instanceCount; i++) {
+      const visible = object.getVisibleAt(i);
+      instances.push([
+        visible,
+        visible ? object.getGeometryIdAt(i) : -1,
+        visible ? object.getMatrixAt(i, matrix).toArray() : null,
+        visible && object._colorsTexture ? object.getColorAt(i, color).getHex() : null,
+      ]);
+    }
+    add(instances);
+  }
   for (const material of [object.material].flat().filter(Boolean)) {
     add([
       material.type,

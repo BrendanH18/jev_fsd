@@ -118,8 +118,21 @@ export class SignalBatch {
     return mesh;
   }
 
+  // Upload only the lamps that changed since the last draw: one range grows to cover every index
+  // touched before the next upload (Three clears the ranges once it has uploaded them).
   setStrength(index, strength) {
-    this.strengths.setX(index, strength);
-    this.strengths.needsUpdate = true;
+    const strengths = this.strengths;
+    if (!strengths || !(index >= 0 && index < strengths.count) || strengths.getX(index) === Math.fround(strength))
+      return false;
+    strengths.setX(index, strength);
+    const [range] = strengths.updateRanges;
+    if (!range) strengths.addUpdateRange(index, 1);
+    else {
+      const end = Math.max(range.start + range.count, index + 1);
+      range.start = Math.min(range.start, index);
+      range.count = end - range.start;
+    }
+    strengths.needsUpdate = true;
+    return true;
   }
 }

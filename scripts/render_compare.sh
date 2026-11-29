@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Matched before-and-after render profiles: this checkout against a base commit, each with its own
+# server, measured by scripts/render_profile.py. Run it in a Boat sandbox, never on the Pi or Mac:
+#
+#   scripts/boat-check.sh -- scripts/render_compare.sh 52461513 --case high:dry --case high:rain \
+#       --pose pedestrian --out data/runs/render-compare.json --shots data/runs/render-shots
+#
+# The first argument is the base commit (or any git revision); the rest go to render_profile.py.
+# The base tree is extracted with git archive into a temporary directory and served on port 8323,
+# this checkout on 8322. Both servers stop when the script ends.
+set -euo pipefail
+base=${1:?usage: render_compare.sh BASE_REV [render_profile.py arguments]}
+shift
+root=$(cd "$(dirname "$0")/.." && pwd)
+playwright=${PLAYWRIGHT:-playwright==1.65.2}
+work=$(mktemp -d)
+pids=()
+cleanup() {
+    # Each server runs in its own process group (uv, then Python): stop the whole group.
+    for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null || { git -C "$root" fetch --quiet origin "$base" 2>/dev/null || git -C "$root" fetch --quiet origin; }
+git -C "$root" archive "$base" | tar -x -C "$work"
+serve() { # DIR PORT
+    # setsid: a process group to stop as one. 9>&-: never hold boat-check's lock open, or a later
+    # check would wait on a server this script left behind.
+    setsid bash -c 'cd "$1" && PORT=$2 exec uv run --quiet server.py' _ "$1" "$2" >"$work/server-$2.log" 2>&1 9>&- &
+    pids+=($!)
+}
+serve "$work" 8323
+serve "$root" 8322
+for port in 8322 8323; do
+    for _ in $(seq 120); do
+        curl -fs "http://127.0.0.1:$port/" >/dev/null && break
+        sleep 1
+    done
+    curl -fs "http://127.0.0.1:$port/" >/dev/null || { cat "$work/server-$port.log"; exit 1; }
+done
+uv run --quiet --with "$playwright" python -m playwright install --with-deps chromium >/dev/null 2>&1 ||
+    uv run --quiet --with "$playwright" python -m playwright install chromium >/dev/null
+cd "$root"
+uv run --quiet --with "$playwright" python scripts/render_profile.py \
+    --url base=http://127.0.0.1:8323 --url head=http://127.0.0.1:8322 "$@"

@@ -514,6 +514,11 @@ scene graph in order: every object's name, type, transform, visibility, shadow f
 its geometry buffers, instance matrices and colours, and its materials' settings. It needs no server and
 takes about 90 seconds a tree.
 
+Node has no WebGL, so a plain capture builds the instanced layouts a browser without
+`WEBGL_multi_draw` uses. Add `--multi-draw` to `capture` or `detail` to build the multi-draw batches
+instead ([batching](../static/js/render/batching.js)): the digest then also covers each batched
+instance's transform, colour, shape and visibility. Compare captures made the same way.
+
 ## Moving the rest (3.2)
 
 * **A few at a time, by neighbours.** A feature's hooks run at slots named after its neighbours, so move

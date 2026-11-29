@@ -94,3 +94,145 @@ export async function profileGPU(app = window.__jev, { frames = 10, warmup = 6 }
     world.paused = paused;
   }
 }
+
+// Which pass and which scene object each draw call belongs to, for one frame of the current view.
+// Draws are grouped by the nearest named ancestors (a batch counts once per pass that draws it) and
+// by the top-level scene object they hang from, so a draw-call target can be traced to its source.
+export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  if (!Number.isInteger(top) || top < 1) throw new Error("top must be a positive integer");
+  const { world, view } = app,
+    renderer = view.renderer;
+  const shadowCamera = view.sun?.shadow?.camera;
+  const passes = {},
+    labels = new Map(),
+    roots = new Map();
+  const rootOf = (object) => {
+    let o = object;
+    while (o.parent && o.parent !== view.scene) o = o.parent;
+    if (o.parent !== view.scene) return "(outside the scene)";
+    return o.name || `#${view.scene.children.indexOf(o)} ${o.type}`;
+  };
+  const passOf = (camera) => {
+    const target = renderer.getRenderTarget();
+    if (camera === shadowCamera) return "shadow";
+    if (target && target === view.reflection?.rt) return "reflection";
+    if (view.post ? target === view.post.sceneRT : target === null) return "main";
+    return "post";
+  };
+  const original = renderer.renderBufferDirect;
+  const paused = world.paused;
+  world.paused = true;
+  const info = renderer.info.render;
+  let skipped = 0;
+  renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
+    const pass = passOf(camera);
+    // Count what reaches the GPU: a batch whose every instance is culled submits nothing.
+    const calls = info.calls;
+    const result = original.call(this, camera, scene, geometry, material, object, group);
+    if (info.calls === calls) {
+      skipped++;
+      return result;
+    }
+    const instances = object.isInstancedMesh ? object.count : 1;
+    const entry = (passes[pass] ??= { draws: 0, instances: 0 });
+    entry.draws++;
+    entry.instances += instances;
+    const names = [];
+    for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
+    // Unnamed meshes are told apart by the top-level object they hang from.
+    const label = names.length ? names.join(" < ") : `${object.type} ${material?.type ?? "?"} in ${rootOf(object)}`;
+    const row = labels.get(label) ?? { label, draws: 0, instances: 0, passes: {} };
+    row.draws++;
+    row.instances += instances;
+    row.passes[pass] = (row.passes[pass] ?? 0) + 1;
+    labels.set(label, row);
+    const root = rootOf(object);
+    roots.set(root, (roots.get(root) ?? 0) + 1);
+    return result;
+  };
+  try {
+    view.render(0);
+  } finally {
+    renderer.renderBufferDirect = original;
+    world.paused = paused;
+  }
+  const total = Object.values(passes).reduce((sum, p) => sum + p.draws, 0);
+  return {
+    quality: view.quality,
+    weather: world.weather,
+    draw_calls: total,
+    empty_draws: skipped,
+    passes,
+    roots: [...roots].map(([root, draws]) => ({ root, draws })).sort((a, b) => b.draws - a.draws),
+    top: [...labels.values()].sort((a, b) => b.draws - a.draws).slice(0, top),
+  };
+}
+
+// The matched poses in docs/render-performance.md. Each pauses the drive, places the ego, snaps
+// the camera and draws one frame so the actor views catch up. "traffic" first runs the drive for
+// one second, so call it on a freshly loaded drive (sim time zero) for a matched pose.
+export function setProfilePose(app = window.__jev, pose = "spawn") {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  const { world, view, fleet } = app;
+  const ego = world.ego;
+  const behind = (target, gap) => {
+    const psi = Number.isFinite(target.psi) ? target.psi : 0;
+    Object.assign(ego, { x: target.x - Math.cos(psi) * gap, y: target.y - Math.sin(psi) * gap, psi, v: 0, a: 0 });
+  };
+  if (pose === "traffic") {
+    world.paused = false;
+    app.advance(1);
+    const car = fleet?.vehicles?.find((v) => /^car_\d+$/.test(v.id ?? "") && v.v > 0.2);
+    if (!car) throw new Error("No ordinary moving car to stand behind");
+    behind(car, 12);
+  } else if (pose === "pedestrian") {
+    const ped = world.crowd?.list?.find((p) => p.id === "ped_1");
+    if (!ped) throw new Error("No ped_1 in this drive");
+    behind(ped, 12);
+  } else if (pose !== "spawn") throw new Error(`Unknown pose ${pose}: use spawn, pedestrian or traffic`);
+  world.paused = true;
+  view.snapCamera = true;
+  app.advance(1 / 30);
+  return { pose, t: world.t, ego: { x: ego.x, y: ego.y, psi: ego.psi } };
+}
+
+// What the scene holds: objects by kind, how many instances the batches carry, materials and
+// shader programs, and GPU memory the renderer reports. Counts only what is reachable from the
+// scene (visible or not), so a leak shows as a number that grows between two identical frames.
+export function profileScene(app = window.__jev) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  const { view } = app;
+  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0 };
+  let instances = 0,
+    batchedInstances = 0;
+  const materials = new Set(),
+    geometries = new Set();
+  view.scene.traverse((o) => {
+    counts.objects++;
+    if (o.isLight) counts.lights++;
+    if (o.isLOD) counts.lods++;
+    if (!o.isMesh) return;
+    counts.meshes++;
+    geometries.add(o.geometry);
+    for (const m of [o.material].flat()) if (m) materials.add(m);
+    if (o.isInstancedMesh) {
+      counts.instanced++;
+      instances += o.count;
+    } else if (o.isBatchedMesh) {
+      counts.batched++;
+      batchedInstances += o.instanceCount;
+    } else if (o.isSkinnedMesh) counts.skinned++;
+  });
+  const info = view.renderer.info;
+  return {
+    ...counts,
+    instances,
+    batched_instances: batchedInstances,
+    materials: materials.size,
+    geometries: geometries.size,
+    programs: info.programs?.length ?? null,
+    gpu: { geometries: info.memory.geometries, textures: info.memory.textures },
+    multi_draw: !!view.multiDraw,
+  };
+}

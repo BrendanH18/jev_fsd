@@ -99,6 +99,13 @@ Parked cars and trees use distance-based detail to reduce distant geometry. Near
 retains detailed meshes and shadows, while hysteresis prevents repeated detail switches around
 the distance threshold. Static scenery transforms are computed once.
 
+Where the browser offers `WEBGL_multi_draw` (Chromium does), trees, parked cars, moving traffic,
+road layers and building walls draw through multi-draw batches: one draw per material for a wide
+area instead of one per chunk, with each object culled and given its detail level on its own. Other
+browsers keep the instanced chunks. The wet-road mirror skips the ground layers (they face away
+from it), whatever lies beyond the fog and props narrower than one of its texels, and in rain
+raindrop rings ripple the reflections in standing water near the camera.
+
 Road layers share a stable ground depth. Wet reflections no longer sample their own render
 target, and reflection and main passes share the same shadow maps and scenery detail within
 each frame. These changes address road flicker, inconsistent shadows and wet-rendering errors.
@@ -116,8 +123,8 @@ reduce DOM work while physics and pilot decisions keep their existing cadence.
 | Preset | Rendering |
 |---|---|
 | Low | Direct rendering at 1× pixel ratio, three 1024² shadow cascades, half the rain and snow, no post-processing or wet reflections |
-| High | 1× pixel ratio, three 2048² shadow cascades, bloom, SMAA and quarter-size wet reflections |
-| Ultra | Up to 2× pixel ratio, three 2048² shadow cascades, more rain and snow, ambient occlusion and half-size wet reflections |
+| High | 1× pixel ratio, 4× MSAA, three 2048² shadow cascades, bloom, SMAA and quarter-size wet reflections |
+| Ultra | Up to 2× pixel ratio, 4× MSAA, three 2048² shadow cascades, more rain and snow, ambient occlusion from a half-size depth prepass and half-size wet reflections |
 
 High is the default. URL options also work, for example
 [Victoria in rain at night](http://127.0.0.1:8322/?map=victoria&weather=rain&time=night&quality=high).

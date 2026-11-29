@@ -1,15 +1,24 @@
 import * as THREE from "three";
+import { harmonize, multiDrawAvailable, splitGroups } from "./batching.js";
 
 // Keep batches spatial so reflection, shadow and main cameras can still cull distant traffic.
 const BATCH_CELL = 120;
+// A multi-draw batch whose material no car has used for this many frames is released.
+const IDLE_FLUSHES = 120;
+// Past this distance from the camera a batched car leaves out its plates and brightwork, as
+// distant parked cars do (a few pixels each, but every instance is vertex work and culling).
+export const TRAFFIC_DETAIL_M = 150;
+const DETAIL_PARTS = new Set(["plates", "brightwork"]);
 
 export class TrafficCarBatches {
-  constructor(scene) {
+  constructor(scene, { multiDraw = multiDrawAvailable(), camera = null } = {}) {
     this.scene = scene;
     this.buckets = new Map();
+    this.multi = multiDraw ? new MultiDrawTraffic(scene, camera) : null;
   }
 
   add(car) {
+    if (this.multi) return this.multi.add(car);
     const { x, z } = car.position;
     const cell = `${Math.floor(x / BATCH_CELL)},${Math.floor(z / BATCH_CELL)}`;
     const { body, wheels, tail } = car.userData;
@@ -37,6 +46,7 @@ export class TrafficCarBatches {
   }
 
   flush() {
+    if (this.multi) return this.multi.flush();
     for (const [key, bucket] of this.buckets) {
       const { parts } = bucket;
       const count = parts.length;
@@ -88,4 +98,235 @@ export class TrafficCarBatches {
     // The source car factory owns the shared geometry and materials.
     batch.dispose();
   }
+}
+
+// With multi-draw, every ordinary car's opaque parts that share a material draw together, whatever
+// the body style or where the car is: one BatchedMesh per material (and shadow setting) holds each
+// part's shape, and each frame places one instance per visible part at that part's animated pose.
+// BatchedMesh culls every instance against each camera, so the batch itself is never culled whole.
+// Wheels split into tire and rim shapes. Rear lamps share one batch too: each car's glow (its
+// lamps' emissive intensity, which follows its brakes and lights) rides in its instance colour's
+// alpha. Each car's contact-shadow decal joins a batch of decals of its size (they are ground
+// shading drawn in one render order, so their order among themselves does not matter). Other
+// transparent parts keep their own draws.
+class MultiDrawTraffic {
+  constructor(scene, camera = null) {
+    this.scene = scene;
+    this.camera = camera;
+    this.entries = new Map();
+    this.pieces = new WeakMap();
+    this.glow = new THREE.Vector4();
+    this.flushes = 0;
+    this.shapes = new Map(); // canonical decal planes by size
+    this.masks = new WeakMap(); // batched part -> its own layer mask
+  }
+
+  add(car) {
+    const { body, wheels, tail } = car.userData;
+    car.updateMatrixWorld();
+    const far = !!this.camera && car.position.distanceToSquared(this.camera.position) > TRAFFIC_DETAIL_M ** 2;
+    for (const part of body.children) {
+      if (!part.isMesh || part.material.transparent) continue;
+      if (far && DETAIL_PARTS.has(part.name)) {
+        this.restore(part);
+        this.hide(part); // drawn by neither the batch nor itself this frame
+        continue;
+      }
+      if (part.material === tail) this.addTail(part, tail);
+      else this.addPart(part, part.material, part.geometry);
+    }
+    for (const { wheel } of wheels) {
+      const materials = [wheel.material].flat();
+      if (materials.length === 1) {
+        this.addPart(wheel, materials[0], wheel.geometry);
+        continue;
+      }
+      let pieces = this.pieces.get(wheel.geometry);
+      if (!pieces) {
+        pieces = splitGroups(wheel.geometry);
+        this.pieces.set(wheel.geometry, pieces);
+      }
+      wheel.geometry.groups.forEach((group, k) => this.addPart(wheel, materials[group.materialIndex ?? k], pieces[k]));
+    }
+    // The soft contact shadow under each car: one transparent decal, the same for a body style.
+    const { blob } = car.userData;
+    if (blob?.isMesh)
+      this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
+  }
+
+  // Cars build their own contact-shadow plane; planes of the same size share one batch shape.
+  canonical(geometry) {
+    if (!geometry.parameters) return geometry;
+    const key = `${geometry.type}:${JSON.stringify(geometry.parameters)}`;
+    let shape = this.shapes.get(key);
+    if (!shape) {
+      shape = geometry;
+      this.shapes.set(key, shape);
+    }
+    return shape;
+  }
+
+  // Rear lamps batch by colour and glow colour; the glow strength is per instance.
+  addTail(part, tail) {
+    this.restore(part); // (its own layers, before a new batch copies them)
+    const key = `tail:${tail.color.getHex()}:${tail.emissive.getHex()}:${part.castShadow}`;
+    if (!this.entries.has(key)) {
+      const entry = this.entry(key, lampGlowMaterial(tail), part);
+      entry.owned = true;
+      entry.glows = [];
+    }
+    if (this.addPart(part, null, part.geometry, key)) this.entries.get(key).glows.push(tail.emissiveIntensity);
+  }
+
+  entry(key, material, part) {
+    let entry = this.entries.get(key);
+    if (!entry) {
+      entry = {
+        material,
+        castShadow: part.castShadow,
+        receiveShadow: part.receiveShadow,
+        parts: [],
+        shapes: [],
+        batch: null,
+        idle: 0,
+        owned: false,
+        renderOrder: part.renderOrder,
+        layers: part.layers.mask, // (the contact shadows skip the wet-road mirror)
+        seen: new Map(), // shape -> the flush that last drew it
+      };
+      this.entries.set(key, entry);
+    }
+    return entry;
+  }
+
+  // A batched part leaves every camera's layers until it is added again: its own mask is kept.
+  hide(part) {
+    if (!this.masks.has(part)) this.masks.set(part, part.layers.mask);
+    part.layers.mask = 0;
+  }
+
+  restore(part) {
+    const mask = this.masks.get(part);
+    if (mask === undefined) return;
+    part.layers.mask = mask;
+    this.masks.delete(part);
+  }
+
+  addPart(part, material, geometry, key = `${material.id}:${part.castShadow}`) {
+    // Keep the source mesh as the animation target. Its visibility still belongs to the animator.
+    this.restore(part);
+    for (let object = part; object; object = object.parent) if (!object.visible) return false;
+    const entry = this.entry(key, material, part);
+    entry.name ??= `moving traffic ${part.name || "wheels"}`;
+    entry.parts.push(part);
+    entry.shapes.push(geometry);
+    entry.seen.set(geometry, this.flushes);
+    return true;
+  }
+
+  // Room for the shapes this material has drawn lately and `count` instances; rebuilt when
+  // outgrown. A rebuild leaves out shapes no car has drawn for IDLE_FLUSHES frames, so a long
+  // drive past many body styles does not grow the batch without bound.
+  prepare(entry, count) {
+    const known = entry.batch?.userData.geometryIds;
+    const missing = entry.shapes.some((shape) => !known?.has(shape));
+    if (entry.batch && !missing && count <= entry.batch.maxInstanceCount) return entry.batch;
+    for (const [shape, flush] of entry.seen) if (this.flushes - flush > IDLE_FLUSHES) entry.seen.delete(shape);
+    const shapes = [...entry.seen.keys()];
+    const views = harmonize(shapes);
+    let vertices = 0,
+      indices = 0;
+    for (const view of views) {
+      vertices += view.getAttribute("position").count;
+      indices += view.getIndex()?.count ?? 0;
+    }
+    const capacity = Math.max(16, count * 2, entry.batch?.maxInstanceCount ?? 0);
+    const batch = new THREE.BatchedMesh(capacity, vertices, Math.max(1, indices), entry.material);
+    batch.name = entry.name ?? "moving-traffic-batch";
+    batch.renderOrder = entry.renderOrder;
+    batch.layers.mask = entry.layers;
+    batch.castShadow = entry.castShadow;
+    batch.receiveShadow = entry.receiveShadow;
+    batch.sortObjects = false;
+    batch.frustumCulled = false; // its instances move; each is culled on its own
+    batch.userData.geometryIds = new Map(shapes.map((shape, i) => [shape, batch.addGeometry(views[i])]));
+    const first = batch.userData.geometryIds.values().next().value;
+    for (let i = 0; i < capacity; i++) batch.setVisibleAt(batch.addInstance(first), false);
+    batch.userData.shown = 0;
+    this.retire(entry.batch);
+    this.scene.add(batch);
+    entry.batch = batch;
+    return batch;
+  }
+
+  flush() {
+    this.flushes++;
+    for (const [key, entry] of this.entries) {
+      const { parts, shapes } = entry;
+      const count = parts.length;
+      if (!count) {
+        if (entry.batch?.userData.shown) {
+          for (let i = 0; i < entry.batch.userData.shown; i++) entry.batch.setVisibleAt(i, false);
+          entry.batch.userData.shown = 0;
+        }
+        if (++entry.idle > IDLE_FLUSHES) {
+          this.retire(entry.batch);
+          if (entry.owned) entry.material.dispose();
+          this.entries.delete(key);
+        }
+        continue;
+      }
+      entry.idle = 0;
+      const batch = this.prepare(entry, count);
+      const ids = batch.userData.geometryIds;
+      for (let i = 0; i < count; i++) {
+        const geometry = ids.get(shapes[i]);
+        if (batch.getGeometryIdAt(i) !== geometry) batch.setGeometryIdAt(i, geometry);
+        batch.setMatrixAt(i, parts[i].matrixWorld);
+        if (entry.glows) batch.setColorAt(i, this.glow.set(1, 1, 1, entry.glows[i]));
+        if (!batch.getVisibleAt(i)) batch.setVisibleAt(i, true);
+        this.hide(parts[i]);
+      }
+      for (let i = count; i < batch.userData.shown; i++) batch.setVisibleAt(i, false);
+      batch.userData.shown = count;
+      parts.length = 0;
+      shapes.length = 0;
+      if (entry.glows) entry.glows.length = 0;
+    }
+  }
+
+  retire(batch) {
+    if (!batch) return;
+    batch.removeFromParent();
+    // The source car factory owns the materials; the batch owns its copied geometry.
+    batch.dispose();
+  }
+}
+
+// A rear-lamp material whose glow strength comes from each batched instance: the instance colour's
+// alpha scales the emissive light (the colour itself stays white, so the lamp's own colour holds).
+export function lampGlowMaterial(tail) {
+  const material = tail.clone();
+  material.emissiveIntensity = 1;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vLampGlow;")
+      .replace(
+        "#include <color_vertex>",
+        `#include <color_vertex>
+        #ifdef USE_BATCHING_COLOR
+          vLampGlow = getBatchingColor( getIndirectIndex( gl_DrawID ) ).a;
+        #else
+          vLampGlow = 1.0;
+        #endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vLampGlow;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLampGlow;",
+      );
+  };
+  material.customProgramCacheKey = () => "batched-lamp-glow";
+  return material;
 }
