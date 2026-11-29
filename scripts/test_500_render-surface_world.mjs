@@ -107,7 +107,9 @@ for (const mesh of facades) {
 // three styles per kind share one material and one draw per chunk
 const facadeMaterials = new Set(facades.map((m) => m.material));
 assert.equal(facadeMaterials.size, 2, "one facade material per kind");
-assert.equal(new Set(buildings.children.map((m) => m.material)).size <= 6, true, "styles add no materials");
+// (houses, blocks, roofs, flat roofs, details and hedges, and since the second thousand the glow of
+// porch lamps and shop signs, solar panels and aircraft beacons; the styles add none)
+assert.equal(new Set(buildings.children.map((m) => m.material)).size <= 9, true, "styles add no materials");
 // every style appears in the facade attribute of some chunk
 const used = new Set();
 for (const mesh of facades) for (const v of mesh.geometry.attributes.aFacade.array) used.add(v);

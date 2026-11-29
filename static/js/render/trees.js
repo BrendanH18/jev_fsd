@@ -5,18 +5,36 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { sceneryFor } from "../map/scenery.js";
-import { hash01 } from "./geo.js";
+import { GeoBuilder, hash01 } from "./geo.js";
 import { snowable } from "./weather.js";
 import { lighting } from "./atmosphere.js";
-import { leafTexture, needleTexture, barkTexture, LEAF_CUTOFF } from "./textures.js";
+import { leafTexture, needleTexture, barkTexture, concreteTexture, LEAF_CUTOFF } from "./textures.js";
 import { chunkLOD } from "./lod.js";
 import { BatchCells, BatchLOD, multiDrawAvailable } from "./batching.js";
+import { LAYER, groundLayer } from "./scene.js";
+import { inWater, waterBodies } from "./water.js";
 
 const CHUNK = 180;
 const LEAF = [0x4d7a2e, 0x5a8a34, 0x668f3a, 0x42692c, 0x6f9440, 0x547f31, 0x5b7a2f];
 const PLUM = 0x7a3c4c; // purple-leaf plums line many Vancouver side streets
 const NEEDLE = [0x33502f, 0x2d4a36, 0x3b5a3c];
 const VARIANTS = 3;
+// Late September: a share of the broadleaf trees has begun to turn, each part of the way to its
+// autumn colour (maples to red and orange, others to yellow), and drops leaves beneath it.
+export const AUTUMN_SHARE = 0.2;
+const AUTUMN = [0xd2a12a, 0xc8781f, 0xb5401f, 0xd9b545, 0x9c3a24];
+
+// A broadleaf tree's crown tint and how far it has turned (0 still green).
+export function crownTint(t) {
+  const base = new THREE.Color(t.kind === "plum" ? PLUM : LEAF[Math.floor(hash01(t.key, 25) * LEAF.length)]);
+  base.multiplyScalar(0.9 + hash01(t.key, 27) * 0.2);
+  let turned = 0;
+  if (t.kind === "leaf" && hash01(t.key, 28) < AUTUMN_SHARE) {
+    turned = 0.35 + 0.55 * hash01(t.key, 29);
+    base.lerp(new THREE.Color(AUTUMN[Math.floor(hash01(t.key, 30) * AUTUMN.length)]), turned);
+  }
+  return { color: base, turned };
+}
 
 // A unit crown (radius ~1, centered on the origin) of leaf cards around a core. Distant crowns
 // have fewer, larger cards, so they keep the same leaf cover with fewer triangles.
@@ -129,12 +147,150 @@ function crownShading(material) {
       .replace(
         "#include <aomap_fragment>",
         `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= mix(0.45, 1.0, smoothstep(0.35, 1.0, vCrownDepth));`,
+        reflectedLight.indirectDiffuse *= mix(0.45, 1.0, smoothstep(0.35, 1.0, vCrownDepth));
+        // Leaves are thin: looking toward the sun (or moon) through the outer leaves of a crown,
+        // the light comes through them, yellow-green, most strongly near the sun.
+        #if NUM_DIR_LIGHTS > 0
+        {
+          float through = max(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0);
+          float edge = smoothstep(0.55, 1.0, vCrownDepth);
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.05, 1.15, 0.7) * directionalLights[0].color
+            * pow(through, 6.0) * edge * ${LEAF_GLOW.toFixed(2)};
+        }
+        #endif`,
       );
   };
   const prevKey = material.customProgramCacheKey ? material.customProgramCacheKey.bind(material) : () => "";
-  material.customProgramCacheKey = () => `crown-shading-${prevKey()}`;
+  material.customProgramCacheKey = () => `crown-shading-v2-${prevKey()}`;
   return material;
+}
+
+export const LEAF_GLOW = 0.32;
+
+// Fallen leaves beneath the trees that have begun to turn: one ground disc per tree, about as wide
+// as its crown, where the shader keeps only scattered leaf shapes, thickest near the trunk. It lies
+// over the grass, sidewalks and gutters, under the lane markings, as one mesh for the whole map.
+export const LITTER_LAYER = -21; // (scene.js LAYER: above asphalt -30, below markings -20)
+export function leafLitter(spots) {
+  const pos = [],
+    col = [],
+    centre = [];
+  const SEG = 14;
+  for (const t of spots) {
+    if (t.kind === "conifer") continue;
+    const { color, turned } = crownTint(t);
+    if (!turned) continue;
+    const r = (2.3 + hash01(t.key, 24) * 1.5) * t.size * 0.9;
+    for (let i = 0; i < SEG; i++) {
+      const a0 = (i / SEG) * Math.PI * 2,
+        a1 = ((i + 1) / SEG) * Math.PI * 2;
+      for (const [x, y, d] of [
+        [t.x, t.y, 0],
+        [t.x + Math.cos(a1) * r, t.y + Math.sin(a1) * r, 1],
+        [t.x + Math.cos(a0) * r, t.y + Math.sin(a0) * r, 1],
+      ]) {
+        pos.push(x, 0, -y);
+        col.push(color.r, color.g, color.b);
+        centre.push(d, turned);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute(
+    "normal",
+    new THREE.Float32BufferAttribute(
+      new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)),
+      3,
+    ),
+  );
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute("aLitter", new THREE.Float32BufferAttribute(centre, 2));
+  geo.computeBoundingSphere();
+  const material = snowable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), "grass");
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    prev.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute vec2 aLitter;\nvarying vec2 vLitter;\nvarying vec2 vLitterXZ;",
+      )
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\nvLitter = aLitter;\nvLitterXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec2 vLitter;
+        varying vec2 vLitterXZ;
+        float litterHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+        {
+          // one leaf at most in each 12 cm cell, more of them near the trunk and under a tree that
+          // has turned further; each a small ellipse at its own angle and shade
+          vec2 cell = floor( vLitterXZ / 0.12 );
+          float h = litterHash( cell );
+          float keep = ( 1.0 - smoothstep( 0.2, 1.0, vLitter.x ) ) * ( 0.25 + 0.6 * vLitter.y );
+          if ( h > keep ) discard;
+          float turn = litterHash( cell + 5.0 ) * 6.2832;
+          vec2 at = ( fract( vLitterXZ / 0.12 ) - 0.5 ) * mat2( cos( turn ), sin( turn ), - sin( turn ), cos( turn ) );
+          if ( length( at * vec2( 1.0, 2.0 ) ) > 0.42 ) discard;
+          diffuseColor.rgb *= 0.65 + 0.6 * litterHash( cell + 9.0 );
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => `leaf-litter-${prevKey}`;
+  material.needsUpdate = true;
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = "Fallen leaves";
+  groundLayer(mesh, LITTER_LAYER);
+  mesh.matrixAutoUpdate = false;
+  mesh.userData.count = pos.length / 3 / SEG / 3;
+  return mesh;
+}
+
+// Street trees stand in a ring of bark mulch in the boulevard grass (yard trees, in lawns, do not):
+// one disc per tree, as one ground mesh for the map under the sidewalks.
+export const TREE_BASE_LAYER = LAYER.water + 3;
+export const isStreetTree = (t) => typeof t.key === "string" && t.key.split(":").length === 3;
+export function treeBases(spots) {
+  const b = new GeoBuilder({ colors: true });
+  const MULCH = new THREE.Color(0x6a4a34);
+  for (const t of spots) {
+    if (!isStreetTree(t) || t.kind === "conifer") continue;
+    b.disc(t.x, t.y, 0.55 + 0.15 * t.size, 0, {
+      segments: 12,
+      color: MULCH.clone().multiplyScalar(0.85 + 0.3 * hash01(t.key, 31)),
+    });
+  }
+  if (b.empty) return null;
+  const mesh = new THREE.Mesh(
+    b.toGeometry(),
+    snowable(new THREE.MeshStandardMaterial({ map: concreteTexture(), vertexColors: true, roughness: 1 }), "grass"),
+  );
+  mesh.name = "Tree bases";
+  groundLayer(mesh, TREE_BASE_LAYER);
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
+
+// What lies on the ground under the trees (fallen leaves and mulch rings), as its own group so the
+// tree group keeps only its detail levels.
+export function buildTreeGround(map) {
+  const group = new THREE.Group();
+  group.name = "Under the trees";
+  const spots = drawnTrees(map);
+  for (const mesh of [leafLitter(spots), treeBases(spots)]) if (mesh) group.add(mesh);
+  return group;
 }
 
 // Trunk with three or four limbs forking into the crown; unit height of trunk to the fork.
@@ -226,8 +382,17 @@ function withWind(material, amount) {
   return material;
 }
 
-export function buildTrees(map) {
+// The trees the map's scenery places, less those standing in mapped water: the scenery plants open
+// ground without knowing the parks layer's ponds and rivers, which water.js draws. Render-only, so
+// the simulation's own list (sceneryFor) is untouched.
+export function drawnTrees(map) {
   const spots = sceneryFor(map).trees;
+  const bodies = waterBodies(map);
+  return bodies.length ? spots.filter((t) => !inWater(bodies, t.x, t.y)) : spots;
+}
+
+export function buildTrees(map) {
+  const spots = drawnTrees(map);
   const group = new THREE.Group();
   group.name = "Street trees";
   group.userData.count = spots.length;
@@ -291,6 +456,7 @@ export function buildTrees(map) {
     0.02,
   );
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: 0x8a7462, roughness: 0.95 });
+  barkMat.userData.surface = "bark"; // (rain darkens the trunks: weather.js)
 
   if (multiDrawAvailable()) {
     const geometry = {
@@ -335,8 +501,7 @@ export function buildTrees(map) {
     }
     const trunkH = (2.6 + hash01(t.key, 23) * 1.2) * t.size;
     const r = (2.3 + hash01(t.key, 24) * 1.5) * t.size;
-    const base = new THREE.Color(t.kind === "plum" ? PLUM : LEAF[Math.floor(hash01(t.key, 25) * LEAF.length)]);
-    base.multiplyScalar(0.9 + hash01(t.key, 27) * 0.2);
+    const base = crownTint(t).color;
     b.trunk[v].push(inst(t.x, t.y, 0, 1.5 * t.size, trunkH, 1.5 * t.size, rot));
     const cz = trunkH + r * 0.72;
     b.crown[v].push(inst(t.x, t.y, cz, r, r * 0.95, r, rot, base));
@@ -418,8 +583,7 @@ function buildBatchedTrees(group, spots, { geometry, materials, distant, depth }
     }
     const trunkH = (2.6 + hash01(t.key, 23) * 1.2) * t.size;
     const r = (2.3 + hash01(t.key, 24) * 1.5) * t.size;
-    const base = new THREE.Color(t.kind === "plum" ? PLUM : LEAF[Math.floor(hash01(t.key, 25) * LEAF.length)]);
-    base.multiplyScalar(0.9 + hash01(t.key, 27) * 0.2);
+    const base = crownTint(t).color;
     const cz = trunkH + r * 0.72;
     objects.push([
       t,

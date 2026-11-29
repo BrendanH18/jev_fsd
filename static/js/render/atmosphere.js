@@ -12,7 +12,21 @@ export const lighting = {
   sunDir: { value: new THREE.Vector3(0, 1, 0) },
   mist: { value: 0 }, // 0 in clear air, 1 in thick fog: how strongly lamps and headlights show halos and beams
   clouds: { value: 0 }, // cover of a broken cloud deck whose shadows drift over the ground (0 for none)
+  dew: { value: 0 }, // 0 to 1: dew on the grass of a dry early morning
+  late: { value: 0 }, // 0 in the evening, 1 in the small hours: people have gone to bed
+  closed: { value: 0 }, // 0 while the shops are open, 1 once they have closed for the night
 };
+
+// How late it is for the people in the buildings: 0 until 23:00, all the way by 01:30, and
+// waking up again from 05:00 to 06:30. Shops close from 21:00 to 22:00 and open from 07:00 to 08:00.
+export function lateness(hour) {
+  if (!Number.isFinite(hour)) return { late: 0, closed: 0 };
+  const h = ((hour % 24) + 24) % 24;
+  const t = h < 12 ? h + 24 : h; // hours since noon, past midnight counting on
+  const late = smooth(23, 25.5, t) * (1 - smooth(29, 30.5, t));
+  const closed = smooth(21, 22, t) * (1 - smooth(31, 32, t));
+  return { late, closed };
+}
 
 // Materials that glow after dark (lamp heads, light pools): their emissive intensity (or opacity)
 // follows `lighting.night` between a day and a night value.
@@ -201,12 +215,16 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
   // Fair-weather clouds are bright on top and blue-grey underneath; storm decks are a darker grey.
   // At dusk the lit side takes the sun's colour, and at night the deck reflects the city's glow.
   const cloudLum = 0.05 + 0.95 * day;
+  // After sunset the clouds are still lit from below by the sun behind the horizon: a pink and
+  // orange afterglow on the undersides that fades as twilight deepens (strongest on broken cloud).
+  const afterglow = smooth(-7, -1.5, elDeg) * (1 - smooth(-1.5, 2.5, elDeg)) * (1 - 0.7 * cloud);
   const clouds = {
     cover: W.deck,
     lit: col(0xffffff)
       .lerp(sky.sun, 0.55 * (1 - smooth(4, 22, elDeg)) * sunUp)
       .multiplyScalar(cloudLum * (1 - 0.35 * cloud))
-      .add(col(0x3a2a22).multiplyScalar(night * 0.6)),
+      .add(col(0x3a2a22).multiplyScalar(night * 0.6))
+      .add(col(0xd9785a).multiplyScalar(0.55 * afterglow)),
     shade: sky.zenith
       .clone()
       .lerp(col(0x9aa3ad), 0.55)
@@ -238,12 +256,43 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
     hazeHeight: 0.04 + 60 * fogDensity,
     cityGlow: col(0x3a2a22).multiplyScalar(night * 0.35 * (1 - cloud)),
   };
+  // High cirrus over a fair day, lit white by day, gold by a low sun, and pink for a while after
+  // sunset, since it is high enough to see the sun after the street has lost it.
+  const cirrusGlow = smooth(-9, -3, elDeg) * (1 - smooth(-1, 4, elDeg));
+  const cirrus = {
+    cover: weather === "dry" ? 0.6 : 0,
+    lit: col(0xf4f6fa)
+      .lerp(sky.sun, 0.6 * (1 - smooth(3, 18, elDeg)) * sunUp)
+      .multiplyScalar(0.06 + 0.94 * day)
+      .add(col(0xf08a7a).multiplyScalar(0.7 * cirrusGlow))
+      .add(col(0x2a2024).multiplyScalar(night * 0.4)),
+  };
+  // The evening star, low in the west in the half hour after sunset, about 25 degrees round from
+  // the sun and 12 above it; as a morning star before sunrise, on the eastern side.
+  const venus = { dir: new THREE.Vector3(0, -1, 0), level: 0 };
+  {
+    const turn = (hour > 12 ? -1 : 1) * 0.44;
+    const flat = new THREE.Vector3(sun.dir.x, 0, sun.dir.z).normalize();
+    const c = Math.cos(turn),
+      sn = Math.sin(turn);
+    const across = new THREE.Vector3(flat.x * c - flat.z * sn, 0, flat.x * sn + flat.z * c);
+    const el = sun.elevation + (12 * Math.PI) / 180;
+    venus.dir.set(across.x * Math.cos(el), Math.sin(el), across.z * Math.cos(el)).normalize();
+    venus.level = smooth(-3, -6, elDeg) * (1 - smooth(-12, -16, elDeg)) * (1 - cloud) * smooth(0, 3, el * 57.3);
+  }
   return {
     hour,
     weather,
     scatter,
+    cirrus,
+    venus,
+    // shafts of light from a low sun through broken cloud
+    sunRays: sunUp * (1 - smooth(4, 16, elDeg)) * (1 - cloud) * Math.min(1, W.deck / 0.3),
     moon: { dir: moonDir.clone() },
     mist: W.mist + 0.2 * morning,
+    // dew on the lawns of a clear early morning, gone once the sun has been up a while
+    dew: weather === "dry" ? smooth(4, 6, hour) * (1 - smooth(8, 10, hour)) : 0,
+    ...lateness(hour),
     sun,
     elevationDeg: elDeg,
     day,
