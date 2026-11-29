@@ -100,6 +100,7 @@ console.log(`✓ ${checks} inspections of a city drive found nothing and changed
     if (i >= 0) cell.splice(i, 1);
   }
   parked.grid.get(parked.grid.keys().next().value).push(new Vehicle(1, 1, 0, 0));
+  parked.grid.set("broken-cell", null); // a cell that is not a list is reported, not thrown on
   // a car listed twice, a duplicate id, a lost parked flag, a moving car, a bad pose
   parked.list.push(a);
   const twin = parked.list.find((car) => car !== a && car !== b && car !== c && car !== lone);

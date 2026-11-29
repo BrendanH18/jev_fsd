@@ -918,22 +918,31 @@ export async function boot() {
   // A gamepad and, on touch screens, the on-screen controls drive through the same input (ui/gamepad.js,
   // ui/touch.js); they change nothing in the simulation.
   // While a dialog or photo mode holds the drive, the pad moves through its controls (ui/focus-nav.js).
+  // The Settings sheet is a section, not a native dialog: while it is open the pad moves through it
+  // (B closes it) rather than driving.
+  const settingsSheet = $("#settings");
+  const settingsOpen = () => !!settingsSheet && !settingsSheet.hidden;
   const navigationRoot = () =>
     photo.active
       ? photo.panel.hidden
         ? photo.reveal
         : photo.panel
-      : [...document.querySelectorAll("dialog[open]")].at(-1);
+      : [...document.querySelectorAll("dialog[open]")].at(-1) || (settingsOpen() ? settingsSheet : null);
   assists.gamepad = input.addSource(
     new GamepadInput({
       actions: input.actions,
-      blocked: () => input.isBlocked() || photo.active,
+      blocked: () => input.isBlocked() || photo.active || settingsOpen(),
       navigate: (action) => {
         if (document.hidden || !input.windowFocused) return;
         const root = navigationRoot();
         if (!root) return;
+        const onBack = photo.active
+          ? () => photo.exit()
+          : root === settingsSheet
+            ? () => hud.toggleSettings(false)
+            : null;
         if (photo.active && photo.panel.hidden && action !== "back") photo.collapse(false);
-        else navigateFocus(root, action, { onBack: photo.active ? () => photo.exit() : null });
+        else navigateFocus(root, action, { onBack });
       },
       canLook: () => !input.isBlocked() && !lab?.reviewing,
       look: (dx, dy) => {

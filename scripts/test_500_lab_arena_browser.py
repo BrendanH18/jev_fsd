@@ -38,7 +38,8 @@ def check_arena(page, url, errors):
     # While it runs the tab title counts attempts and the progress bar shows.
     page.wait_for_function("document.title.includes('/2 · ')", timeout=TIMEOUT_MS)
     expect(page.locator("#arena-status")).to_contain_text("Complete", timeout=TIMEOUT_MS)
-    assert page.title() == "Agent arena · Jev Drive Lab", page.title()
+    # (the status says Complete before the run is saved; the title returns once it is)
+    expect(page).to_have_title("Agent arena · Jev Drive Lab")
     expect(page.locator("#arena-progress")).to_be_hidden()
     expect(page.locator("#arena-results tr")).to_have_count(2)
     # Sorting and filtering write the page address; a reload restores them.
@@ -150,6 +151,9 @@ def check_app(page, url):
     # The library keeps its filters through a reload in the same tab.
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
+    # The reload brings rendering back: software WebGL on a CI runner can then starve the page of the
+    # time a click needs, so draw nothing and hold the world still again, as at the start.
+    page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
     page.evaluate("() => window.__jev.lab.challenges()")
     expect(page.get_by_role("combobox", name="Filter by weather")).to_have_value("rain")
     page.evaluate("() => window.__jev.lab.home()")

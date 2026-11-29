@@ -30,6 +30,7 @@ export const PARKING_ISSUES = Object.freeze({
   grid_missing: "A parked car missing from the spatial grid, so obstacle queries cannot see it.",
   grid_cell: "A parked car filed under a grid cell other than its centre's (moved without ParkedCars.move).",
   grid_stray: "The spatial grid holds a car that is not in the parked list.",
+  grid_cell_invalid: "A spatial grid cell that is not a list of cars.",
   door_owner: "An open door whose car does not point back at it, or whose car has left the parked list.",
   door_pose: "An open door whose pose or opening time is not finite.",
   change_log: "The newest-arrivals or newest-departures log has grown past its cap.",
@@ -74,10 +75,11 @@ export function inspectParking(parked, map = parked?.map) {
     const grid = parked.grid;
     if (grid instanceof Map) {
       const home = cellOf(car);
-      if (!grid.get(home)?.includes(car)) {
+      const homeCell = grid.get(home);
+      if (!(Array.isArray(homeCell) && homeCell.includes(car))) {
         let elsewhere = false;
         for (const [key, cell] of grid)
-          if (key !== home && cell.includes(car)) {
+          if (key !== home && Array.isArray(cell) && cell.includes(car)) {
             elsewhere = true;
             break;
           }
@@ -86,8 +88,14 @@ export function inspectParking(parked, map = parked?.map) {
     }
   }
   if (parked.grid instanceof Map)
-    for (const [cell, cars] of parked.grid)
+    for (const [cell, cars] of parked.grid) {
+      // (a cell that is not a list is itself the problem: report it rather than throw)
+      if (!Array.isArray(cars)) {
+        issue(issues, "grid_cell_invalid", { cell });
+        continue;
+      }
       for (const car of cars) if (!listed.has(car)) issue(issues, "grid_stray", { cell, car: car?.id ?? null });
+    }
 
   let reserved = 0,
     occupied = 0;
