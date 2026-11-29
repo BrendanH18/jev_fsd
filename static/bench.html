@@ -65,20 +65,28 @@
       </select>
     </label>
     <label>compare with <select id="compare" aria-describedby="compare-help"><option value="">none</option></select></label>
+    <button id="bench-match" class="toggle" type="button" disabled aria-describedby="bench-match-help">Newest matching run</button>
     <label>view saved run <select id="saved-run" aria-describedby="saved-run-help"><option value="">choose a run</option></select></label>
     <button id="run" class="toggle on" disabled aria-controls="status benchmark-results">Run</button>
     <span id="status" class="muted" role="status"></span>
   </section>
 
   <section id="benchmark-results" aria-label="Benchmark results" tabindex="-1">
+  <p id="bench-conditions" class="muted bench-conditions"></p>
+  <p id="bench-heldout" class="bench-heldout" role="note" hidden>Held-out routes: no fix was tuned against them. Report these results apart from the tuned suites and never debug against them.</p>
   <section id="summary" class="cards" aria-label="Run summary"></section>
   <p id="comparison-note" class="muted" role="status" hidden></p>
   <div class="bench-table-tools">
-    <label>Find routes <input id="bench-search" type="search" placeholder="Route ID or failure" aria-controls="results"></label>
+    <label>Find routes <input id="bench-search" type="search" placeholder="Route ID, failure, -word or score<50" aria-describedby="bench-search-help" aria-controls="results"></label>
     <label><input id="bench-failures" type="checkbox" aria-controls="results"> Failures only</label>
+    <label><input id="bench-changed" type="checkbox" aria-controls="results" aria-describedby="bench-changed-help" disabled> Changed from compared run</label>
     <button id="bench-csv" class="toggle" disabled aria-describedby="bench-csv-help">Export CSV</button>
     <button id="bench-json" class="toggle" disabled aria-describedby="bench-json-help">Export JSON</button>
+    <button id="bench-markdown" class="toggle" disabled aria-describedby="bench-markdown-help">Export Markdown</button>
+    <button id="bench-only" class="toggle" disabled aria-describedby="bench-only-help">Copy rerun command</button>
+    <span id="bench-count" class="muted" role="status"></span>
   </div>
+  <div id="bench-reasons" class="bench-reasons" aria-label="Failure reasons" hidden></div>
   <section id="benchmark-table-wrap" class="panel table-wrap" aria-label="Scrollable route table" tabindex="0">
     <table id="results" aria-label="Route results">
       <thead></thead>
@@ -113,5 +121,10 @@
   <span id="saved-run-help" hidden>Load a previous run for inspection without driving its routes again.</span>
   <span id="bench-csv-help" hidden>Download the visible route results as CSV.</span>
   <span id="bench-json-help" hidden>Download the entire run, including rows hidden by filters.</span>
+  <span id="bench-markdown-help" hidden>Download the run's Markdown summary, as the Node runners write it for a CI job.</span>
+  <span id="bench-only-help" hidden>Copy the scripts/bench_node.mjs command that reruns the visible failed routes under this run's conditions.</span>
+  <span id="bench-match-help" hidden>Compare with the newest saved run made under the shown run's conditions.</span>
+  <span id="bench-changed-help" hidden>Show only the routes whose verdict or score differs from the compared run.</span>
+  <span id="bench-search-help" hidden>Press / to search. Words match the route ID, verdict and failures; a word starting with a minus sign excludes them; comparisons such as score&lt;50, length&gt;800 or signals&gt;=2 test route tags and columns.</span>
 </body>
 </html>

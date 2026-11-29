@@ -1,108 +1,127 @@
 // Markdown summaries of a finished Node benchmark or arena run, for a CI job summary
 // (GITHUB_STEP_SUMMARY) or a pull request comment. Display only: nothing here enters a saved report.
-import { appendFileSync } from "node:fs";
+// The text itself is built in static/js/bench/report.js, which the /bench page's Markdown export
+// shares. Run on its own, it summarises saved reports without driving anything:
+//
+//   node --experimental-default-type=module scripts/run_summary.mjs data/runs/20261127-091927-rules.json
+//   node --experimental-default-type=module scripts/run_summary.mjs --output summary.md a.json b.json.gz
+//
+// Several reports get an overview table first (driver, conditions, passes, score and suite per
+// report), then each report's own summary.
+import { appendFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { driverScores } from "../static/js/bench/scores.js";
+import { isMain, parseOptions, readJson } from "./cli_tools.mjs";
 
-// The rows a summary lists before pointing at the job log for the rest.
-export const SUMMARY_ROWS = 50;
-
-// One table cell or inline phrase: a single line, with HTML and Markdown table syntax escaped.
-export function markdownCell(value) {
-  return String(value)
-    .replace(/[\r\n]+/g, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("|", "&#124;")
-    .replace(/[`*_[\]\\]/g, (c) => `\\${c}`);
-}
-
-// How often each failure reason occurs over `results`, most frequent first, then by name.
-export function failureCounts(results) {
-  const counts = new Map();
-  for (const result of results)
-    for (const reason of new Set(result.failures || [])) counts.set(reason, (counts.get(reason) || 0) + 1);
-  return [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : a > b ? 1 : 0));
-}
-
-function routeVerdict(result, drifted) {
-  const parts = [];
-  if (!result.pass) parts.push((result.failures || []).join(", ") || "failed");
-  if (result.simulation_error) parts.push(`error: ${result.simulation_error}`);
-  if (drifted) parts.push("did not replay as recorded");
-  return parts.join("; ");
-}
-
-// `kind` names the unit (route or drive); `idOf` reads a result's ID; `drifted` lists replayed IDs that
-// did not play out as recorded; `stopped` is a budget stop message.
-export function runSummaryMarkdown({
-  title,
-  conditions = [],
-  results,
-  kind = "route",
-  idOf = (result) => result.id,
-  drifted = [],
-  stopped,
-  suiteVersion,
-  notes = [],
-  limit = SUMMARY_ROWS,
-}) {
-  if (!Array.isArray(results)) throw new Error("A run summary needs a results array.");
-  const passed = results.filter((result) => result.pass).length;
-  const scores = driverScores(results.filter((result) => !result.stopped));
-  const late = new Set(drifted);
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const headline = [
-    `${passed} of ${plural(results.length, kind)} passed`,
-    ...(scores.score === null || scores.score === undefined ? [] : [`score ${scores.score}`]),
-    ...(suiteVersion ? [`suite ${suiteVersion}`] : []),
-    ...(late.size ? [`${plural(late.size, kind)} did not replay as recorded`] : []),
-  ].join(" · ");
-  const flagged = results.filter((result) => !result.pass || result.simulation_error || late.has(idOf(result)));
-  const reasons = failureCounts(results);
-  const lines = [
-    `## ${markdownCell(title)}`,
-    "",
-    ...(conditions.length ? [conditions.map(markdownCell).join(" · "), ""] : []),
-    `${headline}.`,
-    "",
-  ];
-  if (stopped) lines.push(`Stopped early: ${markdownCell(stopped)}.`, "");
-  for (const note of notes) lines.push(`${markdownCell(note)}.`, "");
-  if (reasons.length)
-    lines.push(`Failures: ${reasons.map(([reason, n]) => `${markdownCell(reason)} (${n})`).join(", ")}.`, "");
-  if (flagged.length) {
-    const label = kind[0].toUpperCase() + kind.slice(1);
-    lines.push(`| ${label} | Time | Verdict |`, "|---|---:|---|");
-    for (const result of flagged.slice(0, limit))
-      lines.push(
-        `| ${markdownCell(idOf(result))} | ${Number.isFinite(result.time_s) ? `${result.time_s} s` : "—"} | ${markdownCell(routeVerdict(result, late.has(idOf(result))))} |`,
-      );
-    if (flagged.length > limit) lines.push("", `${flagged.length - limit} more are listed in the job log.`);
-    lines.push("");
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-// The conditions line of a benchmark config: map, preset, weather and the nondefault options.
-export function benchConditions(config) {
-  return [
-    config.map,
-    config.features || "bare",
-    config.weather || "dry",
-    ...(config.heldout ? [`held-out seeds ${config.seeds.join(", ")}`] : [`seed ${config.seed}`]),
-    ...(config.hour !== undefined ? [`hour ${config.hour}`] : []),
-    ...(config.park ? ["parking"] : []),
-    ...(config.without?.length ? [`without ${config.without.join(", ")}`] : []),
-    ...(config.cover !== undefined ? [`covering row ${config.cover}`] : []),
-    ...(config.track ? [`${config.track} track`] : []),
-  ].map(String);
-}
+export {
+  benchConditions,
+  failureCounts,
+  lowestScores,
+  markdownCell,
+  runSummaryMarkdown,
+  savedRunHeading,
+  savedRunMarkdown,
+  SUMMARY_ROWS,
+} from "../static/js/bench/report.js";
+import { markdownCell, savedRunHeading, savedRunMarkdown } from "../static/js/bench/report.js";
 
 export function appendSummary(file, text) {
   try {
     appendFileSync(file, text);
   } catch (error) {
     throw new Error(`Cannot append the run summary to ${file}: ${error.message}`, { cause: error });
+  }
+}
+
+// One row per saved report: its file, driver, conditions, passes, mean score and suite label.
+export function overviewMarkdown(entries) {
+  const lines = [
+    "## Saved runs",
+    "",
+    "| Report | Driver | Conditions | Passed | Score | Suite |",
+    "|---|---|---|---:|---:|---|",
+  ];
+  for (const { name, report, error } of entries) {
+    if (error) {
+      lines.push(`| ${markdownCell(name)} | — | ${markdownCell(error)} | — | — | — |`);
+      continue;
+    }
+    const heading = savedRunHeading(report);
+    const driver = report.config?.brain ?? report.summary?.brain ?? "unknown";
+    const scores = driverScores(report.results.filter((result) => !result.stopped));
+    lines.push(
+      `| ${markdownCell(name)} | ${markdownCell(driver)} | ${markdownCell(heading.conditions.join(" · "))} | ${report.results.filter((result) => result.pass).length}/${report.results.length} | ${scores.score ?? "—"} | ${markdownCell(report.suite_version ?? "legacy")} |`,
+    );
+  }
+  return `${lines.join("\n")}\n\n`;
+}
+
+const USAGE = [
+  "Usage: node --experimental-default-type=module scripts/run_summary.mjs [--output FILE] REPORT [REPORT...]",
+  "  REPORT          a saved bench_node.mjs or arena_node.mjs --json report (.json or .json.gz), or a directory of them",
+  "  --output <path> append the Markdown to this file (for example GITHUB_STEP_SUMMARY) instead of printing it",
+  "  --help, -h      show this help",
+].join("\n");
+
+function main(argv) {
+  const options = [];
+  const paths = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--output") options.push(argv[i], argv[++i]);
+    else if (argv[i].startsWith("--") || argv[i] === "-h") options.push(argv[i]);
+    else paths.push(argv[i]);
+  }
+  let parsed;
+  try {
+    parsed = parseOptions(
+      options.filter((value) => value !== undefined),
+      ["output"],
+    );
+  } catch (error) {
+    console.error(error.message);
+    return 2;
+  }
+  if (parsed.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (!paths.length) {
+    console.error("Name at least one saved report. Use --help for usage.");
+    return 2;
+  }
+  // (a directory stands for the reports in it, by file name: a before or after tree's outputs)
+  const files = paths.flatMap((path) =>
+    statSync(path, { throwIfNoEntry: false })?.isDirectory()
+      ? readdirSync(path)
+          .filter((name) => /\.json(?:\.gz)?$/.test(name))
+          .sort()
+          .map((name) => join(path, name))
+      : [path],
+  );
+  const entries = files.map((path) => {
+    try {
+      const report = readJson(path);
+      if (!savedRunHeading(report)) throw new Error("not a saved benchmark or arena report");
+      return { name: basename(path), report };
+    } catch (error) {
+      return { name: basename(path), error: error.message };
+    }
+  });
+  const text =
+    (entries.length > 1 ? overviewMarkdown(entries) : "") +
+    entries.map((entry) => (entry.report ? savedRunMarkdown(entry.report) : "")).join("\n");
+  if (parsed.args.output) appendSummary(parsed.args.output, text);
+  else process.stdout.write(text);
+  const broken = entries.filter((entry) => entry.error);
+  for (const entry of broken) console.error(`${entry.name}: ${entry.error}`);
+  return broken.length ? 1 : 0;
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
 }

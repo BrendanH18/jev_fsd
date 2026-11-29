@@ -99,6 +99,14 @@ per track (your verdicts, failure reasons, Rules' pass count and the regressions
 comparison as JSON and `--out comparison.json.gz` saves it to a new gzip file. The open-track
 comparison includes flagged choices, emergency brake interventions and fallbacks where measured.
 
+To work on what failed, save an arena run with `--json` and rerun only its failed drives:
+`arena_node.mjs --agent static/js/agents/my-agent.js --set all --only-failed run.json` (the report
+must be for the same set and track). `--fail-fast` stops a run at its first failed drive.
+`node --experimental-default-type=module scripts/run_summary.mjs run.json` prints a saved report's
+Markdown summary, and `scripts/run_table.mjs run.json` its per-drive table, without driving again;
+`scripts/compare_runs.mjs before.json after.json` lists the drives a change to your driver moved,
+field by field.
+
 ### Submit a verifiable drive
 
 Use a clean checkout of the simulator and start its local server. Put the trusted agent and all
@@ -617,6 +625,7 @@ discover tests -p 'test_llm*.py'` after changing the LLM prompt, adapter, server
 For decision models, run `node scripts/test_decision_agent.mjs` and `uv run python -m unittest
 discover tests -p 'test_decision.py'`. For broader driving changes, also run the existing seeded city benchmark.
 Run `node scripts/test_arena_history.mjs` after changing history, comparisons or trace formats.
-These commands require Node 22 or newer. With a running app, run
-`uv run --with playwright python scripts/test_arena_browser.py` for the complete arena workflow (CI runs it on every pull request); use `--url` for a
+These commands require Node 22, as CI uses: Node 24 rejects the `--experimental-default-type` flag the
+runners and some checks pass. With a running app, run
+`uv run --with playwright==1.65.2 python scripts/test_arena_browser.py` (the Playwright release CI pins) for the complete arena workflow (CI runs it on every pull request); use `--url` for a
 static demo and `--chromium` for an existing browser executable.
