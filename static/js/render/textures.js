@@ -5,6 +5,8 @@
 import * as THREE from "three";
 
 let maxAnisotropy = 8;
+// The anisotropic filtering every generated texture takes (setMaxAnisotropy sets it from the GPU).
+export const textureAnisotropy = () => maxAnisotropy;
 export function setMaxAnisotropy(n) {
   maxAnisotropy = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 1;
 }

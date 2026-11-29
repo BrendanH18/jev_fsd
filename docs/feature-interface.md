@@ -400,6 +400,13 @@ history of its own on a mesh registers how to clear it with `onMotionReset` (`re
 so a rewind clears it without the adapter knowing what it is. Render-only parts stay render-only: a
 view reads the World and never writes to it.
 
+What a `mount` adds to the scene without a name takes the name `feature <key>`, so a render profile
+(`profileDrawCalls`, [rendering performance](render-performance.md#measuring)) says whose draws they are.
+A view that builds a static prop from many small meshes can merge them with `mergeByMaterial`
+(`render/batching.js`) before the prop is first drawn: a mesh per material instead of one per box, as
+the road closures' barricades and tents do. Bicycles a feature keeps beside the fleet (drawn as
+the `bike` kind) join the moving-traffic batches like the fleet's own.
+
 Two couplings stay inside the features' own modules. The turn-restrictions view also draws the
 no-turn-on-red signs, which stand on the same posts, and the officers' view animates their cruisers
 with the roadside renderer.

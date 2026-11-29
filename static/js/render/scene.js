@@ -503,6 +503,9 @@ export class SceneView {
       this.post?.setBloom(this.atmosphere.bloom.strength, this.atmosphere.bloom.threshold);
       this.applyLook();
     }
+    // (the programs the new preset needs, its sample counts and coverage among them, compile in
+    // parallel now where the browser can, rather than one by one in the next frame)
+    if (this.renderer.extensions?.has?.("KHR_parallel_shader_compile")) this.precompile();
     return this.quality;
   }
 
@@ -785,10 +788,15 @@ export class SceneView {
     }
     const shadows = this.renderer.shadowMap.autoUpdate;
     if (this.shadowLights) this.scheduleShadows();
+    // (with the counters left to add up across the frame, as `?stats=1` does, the mirror's share)
+    const info = this.renderer.info,
+      counting = this.passDraws && info.autoReset === false,
+      start = counting ? info.render.calls : 0;
     try {
       // Wet frames update shadows in the first scene pass (the reflection), then reuse those same
       // fresh maps in the main pass. Dry frames update them in the main pass as usual.
       if (this.reflection.render()) this.renderer.shadowMap.autoUpdate = false;
+      if (counting) this.passDraws.mirror = info.render.calls - start;
       if (this.post) this.post.render();
       else {
         this.renderer.setRenderTarget(null);
@@ -797,6 +805,33 @@ export class SceneView {
     } finally {
       this.renderer.shadowMap.autoUpdate = shadows;
     }
+  }
+
+  // Compile every material the scene holds before the first frame, in parallel where the browser
+  // offers KHR_parallel_shader_compile, so the first frames do not stall linking shader programs one
+  // by one. Without the extension the programs compile at once, while the loading screen is up
+  // rather than in the first frame. Resolves after `timeoutMs` at the latest (whatever is still
+  // compiling then finishes on use), and true once everything has compiled.
+  precompile(timeoutMs = 4000) {
+    const renderer = this.renderer;
+    if (!renderer.extensions?.has?.("KHR_parallel_shader_compile")) {
+      if (!renderer.compile) return Promise.resolve(false);
+      try {
+        renderer.compile(this.scene, this.camera);
+        return Promise.resolve(true);
+      } catch {
+        return Promise.resolve(false);
+      }
+    }
+    const compile = renderer.compileAsync?.(this.scene, this.camera);
+    if (!compile) return Promise.resolve(false);
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    return Promise.race([compile.then(() => true), timeout])
+      .catch(() => false)
+      .finally(() => clearTimeout(timer));
   }
 
   addScenery(object) {

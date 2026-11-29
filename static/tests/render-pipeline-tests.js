@@ -5,6 +5,7 @@ import { LAYER } from "../js/render/scene.js";
 import { MIRROR_SKIP_LAYER } from "../js/render/reflection.js";
 import { lighting } from "../js/render/atmosphere.js";
 import { profileDrawCalls } from "./render-profile.js";
+import { AO_FADE_M } from "../js/render/post.js";
 
 const drainErrors = (gl) => {
   for (let i = 0; i < 10 && gl.getError() !== gl.NO_ERROR; i++) {
@@ -124,6 +125,56 @@ export function runRenderPipelineTests(check, app = window.__jev) {
       prepass.length > 0 && prepass.every(([, m]) => !m.transparent && m.depthWrite !== false),
     );
     check("Ultra frame with the depth prepass draws without GL errors", gl.getError() === gl.NO_ERROR);
+    // (what lies wholly deeper than the occlusion's fade, or is narrower than half a prepass texel,
+    // stays out of the depth pass alone)
+    const eye = view.camera.getWorldPosition(new view.camera.position.constructor()),
+      forward = view.camera.getWorldDirection(new view.camera.position.constructor());
+    const tooDeep = prepass.filter(([o]) => {
+      if (!o.frustumCulled || !o.geometry?.boundingSphere || o.isInstancedMesh || o.isBatchedMesh) return false;
+      const sphere = o.geometry.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+      return sphere.center.clone().sub(eye).dot(forward) - sphere.radius > AO_FADE_M[1];
+    });
+    check("the depth prepass leaves out what lies beyond the occlusion's fade", tooDeep.length === 0);
+    check("the prepass's culled meshes come back for the colour pass", view.post.prepassCulled.length === 0);
+
+    // Moving road users: bicycles' rigid parts, brake glows and the driven car's wipers draw through
+    // the fleet's batches (each source mesh leaves every camera's layers).
+    if (hasMultiDraw) {
+      let bikeParts = 0,
+        unbatched = 0;
+      view.scene.traverse((o) => {
+        if (!o.userData?.bike) return;
+        o.traverse((part) => {
+          if (!part.isMesh || part.isSkinnedMesh || part === o.userData.blob) return;
+          bikeParts++;
+          if (part.layers.mask !== 0) unbatched++;
+        });
+      });
+      check("every bicycle's rigid parts draw through the traffic batches", unbatched === 0, { bikeParts });
+      const wipers = app.egoMesh.userData.wipers ?? [];
+      check(
+        "the driven car's wipers draw through the traffic batches",
+        wipers.length === 2 && wipers.every((arm) => arm.layers.mask === 0),
+      );
+    }
+    const shownSprites = [];
+    view.scene.traverse((o) => {
+      if (o.isSprite && o.visible && o.parent?.parent?.parent?.userData?.brake?.includes(o)) shownSprites.push(o);
+    });
+    check(
+      "lit brake glows draw as one instanced batch, not a sprite each",
+      shownSprites.every((sprite) => sprite.layers.mask === 0),
+      { lit: shownSprites.length },
+    );
+    if (hasMultiDraw) {
+      const paints = [];
+      view.scene.traverse((o) => o.isBatchedMesh && o.material.userData?.batchTinted === "car-paint" && paints.push(o));
+      check("every colour of moving traffic's paint draws through one batch", paints.length <= 1);
+    }
+    check(
+      "the road furniture's sign faces share one atlas mesh",
+      view.scene.getObjectsByProperty("name", "Sign faces").length <= 1,
+    );
   } finally {
     view.setQuality(quality);
     lighting.wet.value = wet;

@@ -27,17 +27,25 @@ const visible = (batch) => {
   for (let i = 0; i < batch.maxInstanceCount; i++) if (batch.getVisibleAt(i)) n++;
   return n;
 };
-// Two paints, glass, trim, chrome, plates, head lenses, running lights, rear lamps, tires, rims
-// and the contact shadows.
-assert.equal(drawn.length, 12);
+// Paint (every colour in one batch, second-thousand batch), glass, trim, chrome, plates, head
+// lenses, running lights, rear lamps, tires, rims and the contact shadows.
+assert.equal(drawn.length, 11);
 assert.equal(
   drawn.every((b) => b.name.startsWith("moving traffic ") && !b.frustumCulled && !b.sortObjects),
   true,
 );
-const paintOf = (hex) =>
-  drawn.find((b) => b.material.color?.getHex() === hex && b.material.type === "MeshPhysicalMaterial");
-assert.equal(visible(paintOf(0x335577)), 2, "cars of one colour share their paint batch, 300 m apart");
-assert.equal(visible(paintOf(0xaa2211)), 1);
+const paintBatch = (list = drawn) => list.find((b) => b.material.userData.batchTinted === "car-paint");
+// (the instances of one paint colour in the shared paint batch)
+const paintOf = (hex, batch = paintBatch()) => {
+  let n = 0;
+  const c = new THREE.Color();
+  for (let i = 0; i < batch.maxInstanceCount; i++)
+    if (batch.getVisibleAt(i) && batch.getColorAt(i, c).getHex() === hex) n++;
+  return n;
+};
+assert.equal(paintBatch().material.color.getHex(), 0xffffff, "the paint batch is white, coloured per instance");
+assert.equal(paintOf(0x335577), 2, "cars of one colour share the paint batch, 300 m apart");
+assert.equal(paintOf(0xaa2211), 1, "and so do cars of another colour");
 assert.equal(
   drawn.filter((b) => visible(b) === 12).length,
   2,
@@ -71,7 +79,7 @@ const lampShader = {
 lampBatch.material.onBeforeCompile(lampShader);
 assert.ok(lampShader.fragmentShader.includes("totalEmissiveRadiance *= vLampGlow;"));
 assert.equal(trimBatch.castShadow, false);
-assert.equal(paintOf(0x335577).castShadow, true);
+assert.equal(paintBatch().castShadow, true);
 // Contact shadows share one decal batch in their render order, still skipping the mirror.
 const blobBatch = drawn.find((b) => b.material === cars[0].userData.blob.material);
 assert.equal(visible(blobBatch), 3);
@@ -80,18 +88,19 @@ assert.equal(cars[0].userData.blob.layers.mask, 0);
 // Parts follow the animation each frame.
 syncCar(cars[2], { x: 650, y: 14, psi: 0.8, v: 8, ax: 0, latAccel: 0 }, 0.1, 1.1);
 frame(cars);
-assert.equal(batched().length, 12, "a moved car reuses its batches");
+assert.equal(batched().length, 11, "a moved car reuses its batches");
 trimBatch.getMatrixAt(2, m);
 cars[2].updateMatrixWorld();
 assert.equal(Math.abs(m.elements[12] - trim.matrixWorld.elements[12]) < 1e-4, true);
 // A car that leaves the fleet stops drawing; a batch nobody uses is released after a while.
 frame(cars.slice(0, 2));
-assert.equal(visible(paintOf(0xaa2211)), 0);
+assert.equal(paintOf(0xaa2211), 0);
+assert.equal(paintOf(0x335577), 2, "the others keep their paint");
 let released = 0;
-paintOf(0xaa2211).addEventListener("dispose", () => released++);
-for (let i = 0; i < 121; i++) frame(cars.slice(0, 2));
+paintBatch(batched()).addEventListener("dispose", () => released++);
+for (let i = 0; i < 121; i++) frame([]);
 assert.equal(released, 1);
-assert.equal(batched().length, 11);
+assert.equal(batched().length, 0);
 // More cars than the batch holds: it grows and keeps every shape.
 const fleet = Array.from({ length: 20 }, (_, i) => {
   const mesh = createCarMesh(0x335577, `car_${i}`, i); // several body styles
@@ -100,9 +109,7 @@ const fleet = Array.from({ length: 20 }, (_, i) => {
   return mesh;
 });
 frame(fleet);
-const grown = batched().find(
-  (b) => b.material.type === "MeshPhysicalMaterial" && b.material.color.getHex() === 0x335577,
-);
+const grown = paintBatch(batched());
 assert.equal(visible(grown), 20);
 assert.equal(grown.userData.geometryIds.size >= 2, true);
 // A rebuild leaves out shapes no car has drawn for a while: after the mixed fleet has gone for

@@ -340,6 +340,84 @@ not GPU timings or frame rates; check those in a visible browser with `?stats=1`
 and after look the same in each case (the screenshots, at 640 × 400 after profiling, are in
 [`validation/five-hundred/shots/03-render-pipeline/`](validation/five-hundred/shots/03-render-pipeline/)).
 
+## Bicycles, road furniture and pass culling (2026-11-29)
+
+The second-thousand batch took the matched High dry frame under the 300-draw target of
+[ROADMAP R2.1](../ROADMAP.md#r2-renderer-architecture-instancing--post-processing-rewrite). The
+five-hundred batch left its largest unbatched sources named: bicycles, feature scenery and road
+furniture. What changed:
+
+- **Bicycles.** Every rigid part of a bicycle (frame, tires, hubs and spokes, bars, saddle, lamps,
+  cranks, mudguards and rack) and its rider's helmet draws through the moving-traffic multi-draw
+  batches ([`render/traffic-cars.js`](../static/js/render/traffic-cars.js)), in the fleet or kept
+  beside it by a feature. Frames share one white material and carry their paint in the instance
+  colour (a material marks itself with `userData.batchTint`). The contact shadow joins the decal
+  batch. Every bicycle shares one copy of each shape, and past 150 m a bicycle leaves out its spokes,
+  cranks and mudguards while its rider stops casting a shadow. The rider's skinned body keeps its
+  own draw.
+- **Car paint.** Every paint colour is the same finish, so moving traffic's bodywork draws as one
+  batch with the colour per instance instead of one batch per colour (seven draws a pass in the
+  matched frame). The batch keeps the paint's own shader hooks, so snow and the analytic night
+  lights reach it through the same uniforms, and it takes the paint's finish each frame.
+- **Brake glows.** Every braking car's two glow sprites became one instanced draw of camera-facing
+  quads for the fleet (additive light adds up in any order), each glow's opacity in its colour.
+- **Uploads.** Batched parts write their instance matrix and colour only when they change, so a
+  fleet waiting at a light uploads no matrix or colour texture that frame.
+- **Road furniture.** Turn-restriction signs and their hours plates (one mesh, material and canvas
+  texture each before) draw from shared atlas pages, one mesh a page and one for every post. The
+  posts and backs of every stop, yield, crosswalk and zone sign merge into one mesh each, and their
+  printed faces share one atlas and one cut-out mesh. Street lights' two designs share a multi-draw
+  batch per material (three draws instead of six). The driven car's wiper blades join the traffic
+  batches. A road closure's barricades, signs, cones and tents merge into a mesh per material for
+  each end and tent (`mergeByMaterial` in [`render/batching.js`](../static/js/render/batching.js)).
+- **Cells.** Scenery batches cover 2 km cells instead of 1 km (one to four per material in view
+  instead of four to nine; each instance is still culled on its own), and the outskirts 3 km chunks.
+- **Ultra's depth prepass** leaves out what lies wholly deeper than the ambient occlusion's 160 m fade
+  and props narrower than half a prepass texel (`AO_FADE_M` in [`render/post.js`](../static/js/render/post.js);
+  the culling is shared with the wet-road mirror in [`render/pass-culling.js`](../static/js/render/pass-culling.js)).
+- **GPU memory.** The last street-name atlas page keeps only the rows its labels use, and the turn
+  sign atlas is exactly as tall as its shelves.
+- **Shaders** compile before the first frame (in parallel where the browser offers
+  `KHR_parallel_shader_compile`, at once while the loading screen is up otherwise), and again after a
+  quality change where they can compile in parallel.
+
+Matched profiles: `scripts/render_compare.sh c69d21fe --pose pedestrian --matrix` on Boat
+(headless Chromium on SwiftShader, which offers `WEBGL_multi_draw`, at 1440 × 900; Kitsilano, drive
+seed 1, afternoon, simulation time zero, the ego car 12 m behind `ped_1`), each tree on its own
+server. Counts include shadows, the mirror, the Ultra prepass and post-processing. No case logged a
+WebGL or page error.
+
+<!-- k2-render-table -->
+
+SwiftShader rasterises on the CPU, so the frame times it reports are not GPU timings; check frame
+rate and GPU time in a visible browser with `?stats=1`. Screenshots of the matched frames before and
+after are in [`validation/second-thousand/shots/01-render-pipeline/`](validation/second-thousand/shots/01-render-pipeline/).
+
+### Measuring
+
+- `profileDrawCalls` counts every shadow cascade (and the headlamp's) as the shadow pass and Ultra's
+  depth prepass as its own `prepass` pass, gives each row its triangles and a batch's instances that
+  survived culling, and labels an unnamed mesh by its shape and material and an unnamed top-level
+  group by the names inside it. A feature's unnamed scene objects take its key.
+- `profileMemory` estimates the GPU memory the scene and the view's render targets hold
+  ([`render/gpu-memory.js`](../static/js/render/gpu-memory.js)): buffers, textures with their mip
+  chains, render targets with their samples, shadow maps, and the largest textures by name.
+  `profileScene` adds the shader programs most materials share and how many meshes are kept only as
+  animation targets for a batch.
+- `scripts/render_profile.py --matrix` profiles every quality in every weather, `--pose` can repeat,
+  `--table FILE` writes a Markdown table, `--fail-memory-above MB` sets a memory budget beside
+  `--fail-above DRAWS`, and the comparison prints each pass's change and the memory's.
+  `scripts/render_compare.sh` takes `BASE_PORT` and `HEAD_PORT` and refuses a port that is already
+  serving, which would otherwise have been measured in place of the tree it was meant to serve.
+- `?stats=1` adds the window's 95th-percentile and slowest frame, hitches over 50 ms, the CPU time
+  of the frame's rendering, GPU time where timer queries exist, long tasks where reported, the
+  mirror's draws apart from the rest, a flag over 300 draws, and every two seconds the GPU memory
+  estimate with the renderer's geometry, texture and program counts and the JavaScript heap.
+  `window.__jev.frameStats()` returns the same numbers for scripts.
+- `scripts/test_browser_pages.py --group render-matrix [--record FILE]` runs the renderer assertions
+  in each of Low, High and Ultra in dry weather, rain, fog and snow, and fails on any WebGL error. It
+  is not part of the default run.
+
 ## Reproduce and test
 
 Start `uv run server.py`, open `/?quality=high&weather=dry&time=afternoon`, and pause with `P`.

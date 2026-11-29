@@ -17,6 +17,11 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { cullForPass, restoreCulled } from "./pass-culling.js";
+
+// Ambient occlusion fades out between these view depths (meters): depth-reconstructed normals are
+// noise a few hundred meters out, and occlusion there is invisible anyway.
+export const AO_FADE_M = [60, 160];
 
 // Display-referred grade. Contrast pivots around mid-grey, saturation is measured against Rec. 709
 // luma, and a half-step of blue-noise-like dither hides 8-bit banding in smooth sky gradients.
@@ -91,6 +96,9 @@ export class PostFX {
     this.prepassMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.prepassHidden = [];
     this.prepassSwapped = [];
+    this.prepassCulled = [];
+    this.forward = new THREE.Vector3();
+    this.eye = new THREE.Vector3();
     this.setAO(ao);
 
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.45, 1.0);
@@ -159,7 +167,7 @@ export class PostFX {
     const m = this.ao.gtaoMaterial;
     m.fragmentShader = m.fragmentShader.replace(
       "ao = pow(ao, scale);",
-      "ao = pow(ao, scale);\n\t\t\tao = mix(ao, 1.0, smoothstep(60.0, 160.0, -viewPos.z));",
+      `ao = pow(ao, scale);\n\t\t\tao = mix(ao, 1.0, smoothstep(${AO_FADE_M[0].toFixed(1)}, ${AO_FADE_M[1].toFixed(1)}, -viewPos.z));`,
     );
     m.needsUpdate = true;
   }
@@ -214,9 +222,25 @@ export class PostFX {
 
   // Depth only, at half resolution, before the colour pass. Shadows are left to the colour pass
   // (or the wet-road mirror before it), so the prepass never renders a shadow map of its own.
+  // What the occlusion cannot use stays out of it: anything wholly deeper than the fade's far end
+  // (occlusion there is 1 whatever the depth says) and props narrower than half a prepass texel.
   depthPrepass(r) {
     const hidden = this.prepassHidden,
-      swapped = this.prepassSwapped;
+      swapped = this.prepassSwapped,
+      culled = (this.prepassCulled ??= []);
+    this.camera.updateMatrixWorld();
+    const texel = THREE.MathUtils.degToRad(this.camera.fov ?? 60) / Math.max(1, this.depthRT.height || 1);
+    cullForPass(
+      this.scene,
+      {
+        position: (this.eye ??= new THREE.Vector3()).setFromMatrixPosition(this.camera.matrixWorld),
+        forward: this.camera.getWorldDirection((this.forward ??= new THREE.Vector3())),
+        distance: AO_FADE_M[1],
+        minAngle: texel * 0.5,
+        layers: this.camera.layers,
+      },
+      culled,
+    );
     this.scene.traverseVisible((object) => {
       const role = prepassRole(object);
       if (role === "hide") {
@@ -233,10 +257,14 @@ export class PostFX {
       override = this.scene.overrideMaterial;
     r.shadowMap.autoUpdate = false;
     this.scene.overrideMaterial = this.prepassMaterial;
+    // (while the renderer's counters add up over the frame, as `?stats=1` keeps them, the prepass's share)
+    const counting = r.info?.autoReset === false,
+      before = counting ? r.info.render.calls : 0;
     try {
       r.setRenderTarget(this.depthRT);
       r.clear();
       r.render(this.scene, this.camera);
+      this.prepassDraws = counting ? r.info.render.calls - before : null;
     } finally {
       this.scene.overrideMaterial = override;
       r.shadowMap.autoUpdate = shadows;
@@ -247,6 +275,7 @@ export class PostFX {
       }
       hidden.length = 0;
       swapped.length = 0;
+      restoreCulled(culled);
     }
   }
 

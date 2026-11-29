@@ -51,7 +51,10 @@ const text = frame(30 * 16.7, [
   [80, 5e5],
   [3, 2],
 ]);
-assert.equal(text, "60 fps  16.7 ms\n283 draws  2.00 M tris");
+assert.match(
+  text,
+  /^60 fps {2}16\.7 ms\n283 draws {2}2\.00 M tris\np95 16\.7 ms {2}worst 16\.7 ms {2}0 hitches\nrender CPU \d+\.\d ms$/,
+);
 assert.equal(stats.calls, 283, "shadow, mirror, main and post passes all count");
 assert.equal(frame(31 * 16.7, [[1, 1]]), null, "the readout refreshes twice a second");
 stats.dispose();

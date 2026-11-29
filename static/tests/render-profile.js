@@ -13,12 +13,14 @@ export function profileRendering(app = window.__jev, { frames = 60, warmup = 12 
   info.autoReset = false;
   try {
     for (let i = 0; i < warmup; i++) view.render(0);
-    const times = [];
+    const times = [],
+      draws = [];
     for (let i = 0; i < frames; i++) {
       info.reset();
       const start = performance.now();
       view.render(0);
       times.push(performance.now() - start);
+      draws.push(info.render.calls);
     }
     const sorted = [...times].sort((a, b) => a - b);
     return {
@@ -28,6 +30,8 @@ export function profileRendering(app = window.__jev, { frames = 60, warmup = 12 
       frames,
       viewport: [view.canvas.width, view.canvas.height],
       draw_calls: info.render.calls,
+      // (frames of one frozen pose differ when the far cascades take turns refreshing)
+      draw_calls_range: [Math.min(...draws), Math.max(...draws)],
       triangles: info.render.triangles,
       cpu_ms: {
         mean: times.reduce((a, b) => a + b, 0) / frames,
@@ -103,20 +107,37 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   if (!Number.isInteger(top) || top < 1) throw new Error("top must be a positive integer");
   const { world, view } = app,
     renderer = view.renderer;
-  const shadowCamera = view.sun?.shadow?.camera;
+  // Every shadow-casting light's camera (each sun cascade, the headlamps) draws into a shadow map.
+  const shadowCameras = new Set();
+  view.scene.traverse((o) => {
+    if (o.isLight && o.shadow?.camera) shadowCameras.add(o.shadow.camera);
+  });
   const passes = {},
     labels = new Map(),
     roots = new Map();
+  // An unnamed top-level group is told apart by its index and the first names found inside it
+  // ("#10 Group: Static batch, Sign posts"), so the roads, buildings and the rest read in a profile.
+  const rootNames = new Map();
   const rootOf = (object) => {
     let o = object;
     while (o.parent && o.parent !== view.scene) o = o.parent;
     if (o.parent !== view.scene) return "(outside the scene)";
-    return o.name || `#${view.scene.children.indexOf(o)} ${o.type}`;
+    if (o.name) return o.name;
+    if (!rootNames.has(o)) {
+      const inside = new Set();
+      o.traverse((child) => {
+        if (child !== o && child.name && inside.size < 2) inside.add(child.name);
+      });
+      const base = `#${view.scene.children.indexOf(o)} ${o.type}`;
+      rootNames.set(o, inside.size ? `${base}: ${[...inside].join(", ")}` : base);
+    }
+    return rootNames.get(o);
   };
   const passOf = (camera) => {
     const target = renderer.getRenderTarget();
-    if (camera === shadowCamera) return "shadow";
+    if (shadowCameras.has(camera)) return "shadow";
     if (target && target === view.reflection?.rt) return "reflection";
+    if (target && target === view.post?.depthRT) return "prepass";
     if (view.post ? target === view.post.sceneRT : target === null) return "main";
     return "post";
   };
@@ -128,23 +149,33 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
     const pass = passOf(camera);
     // Count what reaches the GPU: a batch whose every instance is culled submits nothing.
-    const calls = info.calls;
+    const calls = info.calls,
+      triangles = info.triangles;
     const result = original.call(this, camera, scene, geometry, material, object, group);
     if (info.calls === calls) {
       skipped++;
       return result;
     }
-    const instances = object.isInstancedMesh ? object.count : 1;
-    const entry = (passes[pass] ??= { draws: 0, instances: 0 });
+    const drawn = (info.triangles ?? 0) - (triangles ?? 0);
+    // (a batch's instances that survived its per-instance culling for this camera)
+    const instances = object.isInstancedMesh ? object.count : object.isBatchedMesh ? (object._multiDrawCount ?? 1) : 1;
+    const entry = (passes[pass] ??= { draws: 0, instances: 0, triangles: 0 });
     entry.draws++;
     entry.instances += instances;
+    entry.triangles += drawn;
     const names = [];
     for (let o = object; o && names.length < 2; o = o.parent) if (o.name) names.push(o.name);
-    // Unnamed meshes are told apart by the top-level object they hang from.
-    const label = names.length ? names.join(" < ") : `${object.type} ${material?.type ?? "?"} in ${rootOf(object)}`;
-    const row = labels.get(label) ?? { label, draws: 0, instances: 0, passes: {} };
+    // Unnamed meshes are told apart by their shape and material, and the object they hang from.
+    const kind = `${object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh ? `${object.geometry?.type ?? "?"} ` : ""}${material?.type ?? "?"}`;
+    const label = object.name
+      ? names.join(" < ")
+      : names.length
+        ? `${kind} < ${names.join(" < ")}`
+        : `${object.type} ${kind} in ${rootOf(object)}`;
+    const row = labels.get(label) ?? { label, draws: 0, instances: 0, triangles: 0, passes: {} };
     row.draws++;
     row.instances += instances;
+    row.triangles += drawn;
     row.passes[pass] = (row.passes[pass] ?? 0) + 1;
     labels.set(label, row);
     const root = rootOf(object);
@@ -169,7 +200,8 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   };
 }
 
-// The matched poses in docs/render-performance.md. Each pauses the drive, places the ego, snaps
+// The matched poses in docs/render-performance.md (and "cyclist", 10 m behind the first bicycle).
+// Each pauses the drive, places the ego, snaps
 // the camera and draws one frame so the actor views catch up. "traffic" first runs the drive for
 // one second, so call it on a freshly loaded drive (sim time zero) for a matched pose.
 export function setProfilePose(app = window.__jev, pose = "spawn") {
@@ -186,11 +218,16 @@ export function setProfilePose(app = window.__jev, pose = "spawn") {
     const car = fleet?.vehicles?.find((v) => /^car_\d+$/.test(v.id ?? "") && v.v > 0.2);
     if (!car) throw new Error("No ordinary moving car to stand behind");
     behind(car, 12);
+  } else if (pose === "cyclist") {
+    // (bicycles ride in the fleet from the start: no need to run the drive)
+    const bike = fleet?.vehicles?.find((v) => v.kind === "bike");
+    if (!bike) throw new Error("No bicycle in this drive");
+    behind(bike, 10);
   } else if (pose === "pedestrian") {
     const ped = world.crowd?.list?.find((p) => p.id === "ped_1");
     if (!ped) throw new Error("No ped_1 in this drive");
     behind(ped, 12);
-  } else if (pose !== "spawn") throw new Error(`Unknown pose ${pose}: use spawn, pedestrian or traffic`);
+  } else if (pose !== "spawn") throw new Error(`Unknown pose ${pose}: use spawn, pedestrian, traffic or cyclist`);
   world.paused = true;
   view.snapCamera = true;
   app.advance(1 / 30);
@@ -203,17 +240,21 @@ export function setProfilePose(app = window.__jev, pose = "spawn") {
 export function profileScene(app = window.__jev) {
   if (!app) throw new Error("Open the simulator and wait for it to load first");
   const { view } = app;
-  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0 };
+  // `batch_sources`: meshes kept only as animation targets while a batch draws them (no layer left).
+  const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0, batch_sources: 0 };
   let instances = 0,
-    batchedInstances = 0;
+    batchedInstances = 0,
+    batchedCapacity = 0;
   const materials = new Set(),
     geometries = new Set();
   view.scene.traverse((o) => {
     counts.objects++;
     if (o.isLight) counts.lights++;
     if (o.isLOD) counts.lods++;
+    if (o.isSprite && o.layers.mask === 0) counts.batch_sources++;
     if (!o.isMesh) return;
     counts.meshes++;
+    if (o.layers.mask === 0) counts.batch_sources++;
     geometries.add(o.geometry);
     for (const m of [o.material].flat()) if (m) materials.add(m);
     if (o.isInstancedMesh) {
@@ -222,17 +263,50 @@ export function profileScene(app = window.__jev) {
     } else if (o.isBatchedMesh) {
       counts.batched++;
       batchedInstances += o.instanceCount;
+      batchedCapacity += o.maxInstanceCount;
     } else if (o.isSkinnedMesh) counts.skinned++;
   });
   const info = view.renderer.info;
+  // The shader programs most materials share (Three's cache name and how many materials use each).
+  const programs = (info.programs ?? [])
+    .map((program) => ({ name: program.name, used: program.usedTimes }))
+    .sort((a, b) => b.used - a.used)
+    .slice(0, 10);
+  // Each shadow-casting light and the size of its map (the sun's cascades, the driven car's headlamp).
+  const shadows = [];
+  view.scene.traverse((o) => {
+    if (o.isLight && o.castShadow && o.shadow)
+      shadows.push({ name: o.name || o.type, map: o.shadow.mapSize.x, visible: o.visible });
+  });
   return {
     ...counts,
+    shadow_lights: shadows,
+    top_programs: programs,
     instances,
     batched_instances: batchedInstances,
+    // (instances the batches have room for: the moving ones keep spare room to grow into)
+    batched_capacity: batchedCapacity,
     materials: materials.size,
     geometries: geometries.size,
     programs: info.programs?.length ?? null,
     gpu: { geometries: info.memory.geometries, textures: info.memory.textures },
     multi_draw: !!view.multiDraw,
   };
+}
+
+// The GPU memory the scene and the view's render targets hold (render/gpu-memory.js), loaded from
+// the page's own origin so this module also works when it is loaded from a blob (render_profile.py).
+// Null on a tree without the estimator.
+export async function profileMemory(app = window.__jev) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  try {
+    const { estimateGPUMemory, viewTargets } = await import(new URL("/js/render/gpu-memory.js", location.origin).href);
+    const info = app.view.renderer.info;
+    return {
+      ...estimateGPUMemory(app.view.scene, { targets: viewTargets(app.view), largest: 8 }),
+      renderer: { ...info.memory, programs: info.programs?.length ?? null },
+    };
+  } catch {
+    return null;
+  }
 }
