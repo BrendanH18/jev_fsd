@@ -99,6 +99,8 @@ jobs:
             script: scripts/test_500_lab_arena_browser.py
           - title: input and accessibility additions
             script: scripts/test_500_input-a11y_browser.py
+          - title: benchmark page additions
+            script: scripts/test_k2_bench_results_browser.py
     env:
       PLAYWRIGHT: playwright==1.65.2
     steps:

@@ -218,8 +218,14 @@ export function replayReadiness(
 // The readiness of several artifacts as a Markdown table: driver, suite, commit, engine, whether it
 // replays here and what to change first.
 export function readinessMarkdown(entries) {
-  const cell = (text) => String(text ?? "—").replace(/[\r\n]+/g, " ").replaceAll("|", "&#124;");
-  const lines = ["| Artifact | Driver | Suite | Commit | Engine | Replays here | To change |", "|---|---|---|---|---|---|---|"];
+  const cell = (text) =>
+    String(text ?? "—")
+      .replace(/[\r\n]+/g, " ")
+      .replaceAll("|", "&#124;");
+  const lines = [
+    "| Artifact | Driver | Suite | Commit | Engine | Replays here | To change |",
+    "|---|---|---|---|---|---|---|",
+  ];
   for (const [file, r] of entries)
     lines.push(
       `| ${cell(file)} | ${cell(r.driver)} | ${cell(r.suite_version)} | ${cell(r.source_commit?.slice(0, 12))} | ${cell(r.engine)} | ${r.ready ? "yes" : "no"} | ${cell(r.issues?.length ? r.issues.join(" ") : "—")} |`,

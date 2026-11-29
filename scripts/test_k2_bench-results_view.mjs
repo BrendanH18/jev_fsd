@@ -81,19 +81,41 @@ assert.equal(
   "kitsilano · rules · city · dry · seed 1 · 12 routes · 40 traffic cars · guarded track · suite v2 · node v22.23.5",
 );
 assert.match(
-  runConditionsText({ config: { ...config, map_label: "Kitsilano, Vancouver", heldout: true, seeds: [101, 102], park: true, hour: 23.5, without: ["ice"], cover: 2, mode: "realtime", track: "open" } }),
+  runConditionsText({
+    config: {
+      ...config,
+      map_label: "Kitsilano, Vancouver",
+      heldout: true,
+      seeds: [101, 102],
+      park: true,
+      hour: 23.5,
+      without: ["ice"],
+      cover: 2,
+      mode: "realtime",
+      track: "open",
+    },
+  }),
   /^Kitsilano, Vancouver · rules · bare · dry · held-out seeds 101, 102 · 12 routes · 40 traffic cars · open track · parking · hour 23\.5 · without ice · covering row 2 · realtime clock · suite legacy$/,
 );
 assert.equal(runConditionsText({}), "");
 // Download names tell apart runs that differ only in excluded features or traffic.
-assert.equal(benchmarkDownloadName({ ...config, without: ["ice", "geese"] }, "csv"), "jev-benchmark-kitsilano-rules-bare-dry-s1-without-geese-ice.csv");
-assert.equal(benchmarkDownloadName({ ...config, npcs: 0 }, "md"), "jev-benchmark-kitsilano-rules-bare-dry-s1-traffic-0.md");
+assert.equal(
+  benchmarkDownloadName({ ...config, without: ["ice", "geese"] }, "csv"),
+  "jev-benchmark-kitsilano-rules-bare-dry-s1-without-geese-ice.csv",
+);
+assert.equal(
+  benchmarkDownloadName({ ...config, npcs: 0 }, "md"),
+  "jev-benchmark-kitsilano-rules-bare-dry-s1-traffic-0.md",
+);
 assert.equal(benchmarkDownloadName(config, "json"), "jev-benchmark-kitsilano-rules-bare-dry-s1.json");
 
 // The shared CSV: the route, its tags, progress and pace beside the page's columns.
 const { headers, rows } = csvTable([result]);
 assert.deepEqual(headers.slice(0, 11), ["id", "pass", "failures", "simulation_error", ...ROUTE_TAGS, ...CSV_EXTRA]);
-assert.deepEqual(headers.slice(11), COLUMNS.map(([key]) => key));
+assert.deepEqual(
+  headers.slice(11),
+  COLUMNS.map(([key]) => key),
+);
 assert.deepEqual(rows[0].slice(0, 9), ["s1-2", false, "red light, collision", undefined, 900, 3, 1, 2, 0]);
 assert.equal(rows[0][headers.indexOf("score")], driveScores(result).score);
 assert.deepEqual(csvTable([{ challenge: "flagger", pass: true }]).rows[0].slice(0, 2), ["flagger", true]);
@@ -104,20 +126,41 @@ assert.equal(fmt(0.5, "pct"), "50%");
 assert.equal(new Set(COLUMNS.map(([key]) => key)).size, COLUMNS.length);
 
 // Score explanations: the parts give the same scores, and unmeasured parts show as dashes.
-for (const r of [result, { distance_m: 2000, rms_jerk: 3, hard_brakes: 2, max_lat_accel: 4, min_ttc_s: 2.5, min_headway_s: 1, safety_brakes: 1 }, {}]) {
+for (const r of [
+  result,
+  {
+    distance_m: 2000,
+    rms_jerk: 3,
+    hard_brakes: 2,
+    max_lat_accel: 4,
+    min_ttc_s: 2.5,
+    min_headway_s: 1,
+    safety_brakes: 1,
+  },
+  {},
+]) {
   const c = comfortParts(r);
   assert.equal(comfortScore(r), 100 * (0.4 * c.jerk + 0.3 * c.hard_brakes + 0.3 * c.lateral));
   const m = marginParts(r);
   if (!(r.collisions > 0)) assert.equal(marginScore(r), 100 * (0.4 * m.ttc + 0.3 * m.headway + 0.3 * m.safety_brakes));
   assert.equal(c.jerk, ramp(Number.isFinite(r.rms_jerk) ? r.rms_jerk : 0, 1, 6));
 }
-assert.match(scorePartsText(result), /^comfort: jerk 100%, hard brakes 100%, lateral 100% · margin: 0 after a collision$/);
+assert.match(
+  scorePartsText(result),
+  /^comfort: jerk 100%, hard brakes 100%, lateral 100% · margin: 0 after a collision$/,
+);
 assert.match(scorePartsText({ min_ttc_s: 2.5 }), /margin: time to collision 50%, headway 100%, safety brakes 100%$/);
-assert.equal(scoresText({ score: null, progress: null, pace: 3 }), "score – · progress – · pace 3 · comfort – · margin – · lost – s/km");
+assert.equal(
+  scoresText({ score: null, progress: null, pace: 3 }),
+  "score – · progress – · pace 3 · comfort – · margin – · lost – s/km",
+);
 assert.ok(scoresText(driveScores(result)).startsWith(`score ${driveScores(result).score} · progress 100%`));
 // The rerun command carries the run's conditions; a held-out run has none.
 assert.equal(
-  rerunCommand({ ...config, features: "city", weather: "fog", track: "open", hour: 23.5, without: ["ice"] }, ["s1-2", "s1-5"]),
+  rerunCommand({ ...config, features: "city", weather: "fog", track: "open", hour: 23.5, without: ["ice"] }, [
+    "s1-2",
+    "s1-5",
+  ]),
   "node --experimental-default-type=module scripts/bench_node.mjs --map kitsilano --features city --weather fog --seed 1 --count 12 --track open --hour 23.5 --without ice --only s1-2,s1-5",
 );
 assert.equal(

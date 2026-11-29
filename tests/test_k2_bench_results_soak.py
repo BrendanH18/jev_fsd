@@ -73,9 +73,7 @@ class CompareSummariesTest(unittest.TestCase):
             {**THIS_WEEK, "categories": {"throws": 1, "stuck": 1, "collisions": 0, "audits": 2}},
         )
         self.assertEqual(moved["categories"], {"throws": [0, 1], "collisions": [1, 0]})
-        self.assertIn(
-            "- Failure categories: throws 0 → 1, collisions 1 → 0.", soak_summary.comparison_markdown(moved)
-        )
+        self.assertIn("- Failure categories: throws 0 → 1, collisions 1 → 0.", soak_summary.comparison_markdown(moved))
 
     def test_markdown_lists_each_change_and_says_when_nothing_changed(self):
         text = soak_summary.comparison_markdown(soak_summary.compare_summaries(LAST_WEEK, THIS_WEEK))

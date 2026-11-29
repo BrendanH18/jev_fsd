@@ -776,7 +776,9 @@ function render(state) {
   const prev = baseline && !issue && state.complete !== false ? { ...before.summary, ...baseline.scores } : null;
   const changes = prev ? comparedRoutes(state) : null;
   // (a comparable run says at once how many verdicts moved, before any row is read)
-  const moved = changes ? [...changes.values()].filter((c) => c.status === "newly failing" || c.status === "newly passing") : [];
+  const moved = changes
+    ? [...changes.values()].filter((c) => c.status === "newly failing" || c.status === "newly passing")
+    : [];
   const summaryNote = changes
     ? `Compared with ${before.name}: ${moved.length ? `${moved.filter((c) => c.status === "newly failing").length} routes newly failing, ${moved.filter((c) => c.status === "newly passing").length} newly passing` : "no verdict changed"}.`
     : "";
