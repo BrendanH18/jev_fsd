@@ -203,9 +203,10 @@ class AccessibleMarkupTests(unittest.TestCase):
             page = self.pages[name]
             for field in fields.split():
                 with self.subTest(page=name, field=field):
-                    description = page.ids[field]["attrs"].get("aria-describedby")
-                    self.assertEqual(description, f"{field}-help")
-                    self.assertTrue(page.ids[description]["text"].strip(), "The description is empty")
+                    # The help comes first; a live count may follow it (the arena's drive list).
+                    description = page.ids[field]["attrs"].get("aria-describedby", "").split()
+                    self.assertEqual(description[:1], [f"{field}-help"])
+                    self.assertTrue(page.ids[description[0]]["text"].strip(), "The description is empty")
 
     def test_shortcut_hints(self):
         page = self.pages["index"]

@@ -320,11 +320,17 @@ const parent = new THREE.Group();
 parent.add(camera);
 lighting.night.value = 1;
 streetLights.lights.update(camera, 0);
-const first = streetLights.lights.lights[0];
+// Each real light is a slot that fades between lamps (citylights.js NearLights).
+const slots = streetLights.lights.lights;
+const first = slots[0].light;
 assert.equal(first.position.x, 0);
 parent.position.x = 80;
 streetLights.lights.update(camera, 0);
-assert.equal(first.position.x, 80, "camera teleports reselect lamps even on a paused frame");
+assert.equal(
+  slots.some((slot) => slot.light.position.x === 80 && slot.weight === 1),
+  true,
+  "camera teleports reselect lamps even on a paused frame",
+);
 streetLights.setOutage(true);
 assert.equal(first.parent.visible, false);
 streetLights.setOutage(false);

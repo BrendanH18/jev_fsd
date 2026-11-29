@@ -52,9 +52,7 @@ export function buildBatchedParkedCars(cars, kit) {
     const { near, distant, wheels, tire } = kit.style(name);
     const steer = steerStep * STEER_STEP;
     const [detailedTire, detailedRim] = splitGroups(wheels).map((g) => wheelSet(g, kit.wheelOffsets, tire, steer));
-    const [plainTire, plainRim] = splitGroups(distant.wheels).map((g) =>
-      wheelSet(g, kit.wheelOffsets, tire, steer),
-    );
+    const [plainTire, plainRim] = splitGroups(distant.wheels).map((g) => wheelSet(g, kit.wheelOffsets, tire, steer));
     // Each part's shape at levels 0, 1 and 2 (null: not drawn at that level).
     const parts = {
       paint: [near.paint, near.paint, distant.paint],

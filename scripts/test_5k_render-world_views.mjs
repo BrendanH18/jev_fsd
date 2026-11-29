@@ -44,6 +44,9 @@ class Context {
   closePath() {}
   translate() {}
   rotate() {}
+  scale() {}
+  setTransform() {}
+  strokeText() {}
   setLineDash() {}
   drawImage() {}
   fill(rule) {
