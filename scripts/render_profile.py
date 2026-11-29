@@ -21,7 +21,6 @@ import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE_JS = ROOT / "static" / "tests" / "render-profile.js"
@@ -153,6 +152,9 @@ def main():
         parser.error("--frames must be positive and --warmup nonnegative")
     source = PROFILE_JS.read_text()
     records, ok = [], True
+    # Imported here, so --help and argument errors work without Playwright installed.
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,

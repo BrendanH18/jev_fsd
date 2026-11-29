@@ -30,6 +30,7 @@ How the car, traffic, regional road rules and the decision pipeline work.
 - [Lane changes and turn lanes](lane-changes.md)
 - [All-way stops](all-way-stops.md)
 - [Provincial road rules coverage and gap analysis](provincial-rules.md)
+- [Map evidence for Phase 6: what a new map or rule proposal needs](phase-six-map-gaps.md)
 - [Simulation diagnostics: inspections, step failures and the decision trace](sim-diagnostics.md)
 
 ## Benchmarks and development
@@ -38,8 +39,10 @@ Measuring drivers on versioned suites (`v2`, the active one, `v1` and `hard-city
 (`scripts/inspect_run.py`: 100 core reports, 1,073 cohort profiles, 100 rate profiles and 100
 matched paired-rate comparisons), running CLI tooling (`bench_node.mjs`, `arena_node.mjs`,
 `bench_trace.mjs`, `compare_repeats.mjs`, `check_driver.mjs`, `node_checks.mjs`, `soak.mjs`,
-`hard_city_report.mjs`, `run_manifest.mjs`, `canonical_suite.mjs`, `boat-check.sh`), and finding
-your way around the code.
+`hard_city_report.mjs`, `run_manifest.mjs`, `canonical_suite.mjs`, `boat-check.sh`), the static
+checks that catch broken imports and stale docs before CI (`import_graph.mjs`, `check_repo.mjs`,
+and `node_checks.mjs --since main` for the Node checks a change reaches), and finding your way
+around the code. Contributors start at [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 - [Benchmarks and validation](benchmarks.md)
 - [Development](development.md)

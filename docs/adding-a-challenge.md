@@ -129,8 +129,10 @@ owner asks ([checking work](../AGENTS.md#checking-work)).
   fails with the feature's metric, and the feature stays off in every other challenge.
 - **`scripts/test_drive_lab.mjs`**: every challenge builds the same scenario twice, has a route over
   100 m, and completes cleanly with Rules and the cautious agent, with a `hazard` event and a result
-  that survives being saved to arena history. It takes about two minutes, close to CI's per-script
-  limit; split a slow check out rather than raise the limit.
+  that survives being saved to arena history. Its arena drives run on four worker threads
+  (`scripts/drive_lab_arena.mjs`), so it takes about 25 s in CI (`scripts/ci_test_times.json`) and
+  about 90 s in a busy four-job pool, well inside CI's 360 s per-script limit; split a slow check
+  out rather than raise the limit.
 - **Arena storage**: `test_drive_lab.mjs` prints the share of the history budget two arena runs take
   and fails over it, so CI enforces the cap ([figures](#arena-storage)).
 - **Jev fixtures**: `scripts/build_jev_fixtures.mjs --check`, after any change to sensing,
@@ -149,6 +151,24 @@ owner asks ([checking work](../AGENTS.md#checking-work)).
   data/snapshots/<case>.json`. The live check spends model credits; agree the budget first.
 - **Docs**: a row in the [Drive Lab](drive-lab.md) challenge table and a short section, the
   challenge count wherever the docs give it, and a changelog entry.
+- **Static checks**: `node scripts/import_graph.mjs --check` (every import of the new module and
+  its feature resolves, and the challenge module reaches neither the renderer nor the UI, since the
+  arena runs it under Node) and `node scripts/check_repo.mjs --rule challenge-docs,doc-paths,doc-identifiers`
+  (its title has a row in [the challenge list](challenges.md), and the paths and names the new docs
+  give exist).
+
+### Checklist
+
+A new challenge touches these places; tick each before asking for review.
+
+- [ ] `static/js/lab/challenges/<id>.js`: `challenge`, `scenario`, and `install` or `step` if it needs them
+- [ ] `static/js/lab/challenges.js`: imported and in `MODULES`, in lab order (`scripts/test_challenge_modules.mjs`)
+- [ ] `static/js/lab/evaluation.js`: a new feature flag turned into its `World` option in `setupChallenge`
+- [ ] The feature's own `scripts/test_<feature>.mjs`: passes with Rules and the cautious agent, fails the mistake
+- [ ] `data/snapshots/<case>.json`: the saved model case, checked offline (`uv run scripts/verify_jev.py --offline`)
+- [ ] [The challenge list](challenges.md) and the [Drive Lab guide](drive-lab.md): a row, a section and the count
+- [ ] [Arena storage](#arena-storage): the new share, measured
+- [ ] Unchanged results for the `bare` suite and every other challenge, compared before and after
 
 ## Arena storage
 

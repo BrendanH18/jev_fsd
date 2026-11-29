@@ -1,39 +1,37 @@
 # Development
 
+Run these through [Boat checks](#boat-checks) (`scripts/boat-check.sh -- CMD`), not on the owner's
+computers. CI runs the whole suite on every pushed commit and is the full check, so a change needs
+only the checks that cover it.
+
+| What changed | Targeted check |
+|---|---|
+| Any JavaScript | `npm run lint`, and the Node checks it reaches: `node scripts/node_checks.mjs --since main` |
+| One area of the simulation or brain | its `scripts/test_*.mjs` files, a few at a time: `node scripts/node_checks.mjs --jobs 4 FILE...` |
+| Any Python | `uv run --locked ruff check && uv run --locked ruff format --check`, and its `tests/test_*.py` file |
+| Sensing, candidates or Jev wording | `node --experimental-default-type=module scripts/build_jev_fixtures.mjs --check` and `uv run scripts/verify_jev.py --offline` |
+| Docs | `uv run --locked python -m unittest discover -s tests -p "test_doc_links.py"` and `node scripts/check_repo.mjs` |
+| Imports, a moved or renamed module | `node scripts/import_graph.mjs --check` |
+| Physics, traffic, planner or router | the seeded benchmark against the committed baseline ([before-and-after runs](benchmarks.md#before-and-after-runs)) |
+
 ```sh
-uv run python -m unittest discover -s tests
-node scripts/node_checks.mjs                                  # every scripts/test_*.mjs in parallel (pass --jobs N or specific files)
-node --experimental-default-type=module scripts/test_drive_score.mjs
-node --experimental-default-type=module scripts/test_drive_controls.mjs
-node --experimental-default-type=module scripts/test_replay.mjs
-node --experimental-default-type=module scripts/test_interpolate.mjs
-node --experimental-default-type=module scripts/test_orbit_camera.mjs
-node --experimental-default-type=module scripts/test_cinematic_photo.mjs
-node --experimental-default-type=module scripts/test_static_collision.mjs
-node --experimental-default-type=module scripts/test_scenery_collision.mjs
-node --experimental-default-type=module scripts/test_route_controls.mjs
-node --experimental-default-type=module scripts/test_world_conditions.mjs
-node --experimental-default-type=module scripts/test_vehicle_models.mjs
-node --experimental-default-type=module scripts/test_llm_agent.mjs
-node --experimental-default-type=module scripts/test_decision_agent.mjs
-node --experimental-default-type=module scripts/test_lane_change.mjs
-node --experimental-default-type=module scripts/test_pull_out.mjs
-node --experimental-default-type=module scripts/test_left_turn.mjs
-node --experimental-default-type=module scripts/test_right_on_red.mjs
-node --experimental-default-type=module scripts/test_all_way_stop.mjs
-node --experimental-default-type=module scripts/test_give_way.mjs
-node --experimental-default-type=module scripts/test_right_hook.mjs
-node --experimental-default-type=module scripts/test_speed_zones.mjs
-node --experimental-default-type=module scripts/test_roadside.mjs
-node --experimental-default-type=module scripts/test_streetcars.mjs
-node --experimental-default-type=module scripts/test_level_crossings.mjs
-node --experimental-default-type=module scripts/test_junction_box.mjs
-node --experimental-default-type=module scripts/test_advance_green.mjs
-node --experimental-default-type=module scripts/test_work_zones.mjs
-node --experimental-default-type=module scripts/test_outages.mjs
+uv run python -m unittest discover -s tests                   # every offline Python test
+uv run python -m unittest discover -s tests -p "test_routing.py"   # one file
+node scripts/node_checks.mjs                                  # every scripts/test_*.mjs in parallel
+node scripts/node_checks.mjs --list --since main              # the Node checks this branch's changes reach
+node --experimental-default-type=module scripts/test_replay.mjs    # one Node check on its own
+node scripts/import_graph.mjs --check                         # imports resolve; the headless layer is clean
+node scripts/check_repo.mjs                                   # the repository rules below
 node --experimental-default-type=module scripts/build_jev_fixtures.mjs --check
 uv run scripts/verify_jev.py --offline
 ```
+
+`tests/test_*.py` files must be named with lowercase letters, digits and underscores only: `unittest
+discover` silently skips a name it cannot import (a hyphen, say), so a misnamed file never runs.
+Use `discover -s tests`, which makes the tests' top-level `helpers` import work; `tests/helpers.py`
+puts the repository root on `sys.path` and exports it as `ROOT`. Node checks are
+`scripts/test_*.mjs`, run with Node 22 (Node 24 rejects `--experimental-default-type`); one that
+builds an `Autopilot` or loads `bench/runner.js` ends with `process.exit(0)` after its checks.
 
 Start the local server before running `uv run --with playwright python scripts/test_browser_pages.py`. It runs the `/tests`
 page, the renderer assertions, a check that the pilot controls fit the HUD panel, and the practice finish, debrief replay and error recovery cases in headless Chromium (`--group pages`, `practice` or `parking` runs one part, as CI does), and `scripts/test_arena_browser.py` runs the
@@ -44,6 +42,43 @@ The Arena check takes the full page URL including `/arena`. The main browser che
 runs just driving controls and startup recovery.
 CI runs all of the above on every pull request, and it is the full check: agents run only the
 checks that cover their change, through [Boat checks](#boat-checks), and leave the rest to CI.
+
+### Node checks without memory blow-ups
+
+A failing `assert` on a World, Route, MapData or vehicle makes Node print the whole object graph,
+which has used 70 to 200 GB. Assert on ids, counts and booleans, or import
+`scripts/safe_assert.mjs` in place of `node:assert/strict`:
+
+```js
+import assert, { same } from "./safe_assert.mjs";
+assert.equal(world.t, 3); // as node:assert/strict
+assert.equal(world, other); // TypeError before comparing: a World
+same(world.laneClosures.world, world); // identity, reported by class name and id alone
+```
+
+Its comparisons (`equal`, `deepEqual`, `notEqual` and the rest) refuse a value whose class is a
+simulation class, or that reaches more than 2,000 objects, before Node can print it; everything
+else is `node:assert/strict`. `node scripts/check_repo.mjs --rule sim-asserts` finds comparisons
+on a bare World, route or context World in the checks that still use `node:assert`.
+
+### Writing a Node check
+
+A Node check is a plain script, `scripts/test_<topic>.mjs`, that exits 0 when every assertion
+holds; CI's shards find it by that name, so it needs no registration.
+
+- Start with a comment that says what it checks and how to run it
+  (`// node --experimental-default-type=module scripts/test_<topic>.mjs`).
+- Load the simulation with `await import("../static/js/...")` after setting
+  `globalThis.document = { querySelector: () => null }` when a module reads the DOM's CSRF token,
+  and load map packs from `data/maps/` with the current `PACK_VERSION` in the name
+  (`node scripts/check_repo.mjs --rule pack-filenames` finds a stale one).
+- Listen on no port, read no wall-clock time and write only under `os.tmpdir()`: checks run in
+  parallel with each other, in CI and in `node scripts/node_checks.mjs`, and `--repeat N` finds
+  one that does not.
+- End with `process.exit(0)` after the assertions when it builds an `Autopilot` or reaches
+  `bench/runner.js`, whose `MessageChannel` keeps Node alive (`--rule node-check-exit`).
+- Keep it under a minute and add its measured seconds to `scripts/ci_test_times.json` (the run
+  summary lists a passing check missing from it); split a slower one rather than raise CI's limit.
 
 ## Boat checks
 
@@ -146,6 +181,21 @@ change. A run
 killed with `SIGKILL` (with the renewal shortened to 5 s for the test) lost its renewal loop
 within 8 s, and its sandbox stopped at the auto-stop deadline. A `SIGTERM` during a create
 deleted the new sandbox, and one during `--save` deleted the build sandbox.
+
+### Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `JEV_BOAT_SLOT` | `main` | The sandbox slot: agents sharing a worktree each set their own |
+| `JEV_BOAT_TYPE` | `xlarge` for `--full`, `default` otherwise | The machine size for every mode (`small`, `default`, `large`, `xlarge`) |
+| `JEV_BOAT_JOBS` | one per vCPU | `--full`'s parallel Node checks (1 to 99) |
+| `JEV_BOAT_IDLE` | `0` | Seconds of auto-stop left when a check ends; 0 stops the sandbox at once |
+| `JEV_BOAT_SNAPSHOT` | `jev-fsd-warm` | The snapshot a new sandbox starts from, and the one `--save` writes |
+| `JEV_BOAT_CLONE_URL` | the GitHub repository | Where a bare sandbox and `--save` clone the repository from |
+
+When a check stops early: exit 2 is a usage or lock problem (the message names the lock to
+remove when a run that ended left it behind), exit 3 means the account has no sandbox starts
+left today (tell the owner rather than retrying), and any other code is the command's own.
 
 ### Sizes and parallel checks
 
@@ -285,6 +335,22 @@ node --experimental-default-type=module scripts/parity_js.mjs --kind joins --mat
 ## Plan Node checks
 
 Preview the dispatch order with `node scripts/node_checks.mjs --list`.
+`--affected FILE,FILE` runs only the checks that a list of changed files can affect, and
+`--since REF` does the same for the files changed since the merge base with REF, uncommitted and
+untracked ones included (`node scripts/node_checks.mjs --since main`; add `--list` to see them
+first). Through Boat, list the changed files on this computer, where the branch is:
+`scripts/boat-check.sh -- node scripts/node_checks.mjs --affected "$(git diff --name-only main | paste -sd, -)"`
+(`--affected -` reads the list from standard input instead). A check is affected when it changed, when its imports reach a changed module, or when its
+source names a changed data file; the selection comes from `scripts/import_graph.mjs` and is a
+quick first pass, so CI still runs every check. `--rerun report.json` runs the failures of a
+saved `--json` report again (`--include-skipped` adds the checks it never started), and
+`--order measured|name|input` dispatches longest first (the default), by name or as given.
+`--timeout S` and `--kill-grace S` bound each check and the wait between SIGTERM and SIGKILL,
+`--output-kib N` caps the output kept per check, `--node-arg FLAG` passes a Node flag to every
+check, `--quiet` drops the success lines and `--github` annotates failures for GitHub Actions.
+`--repeat N` runs the selection N times and names the checks whose verdict changed between
+rounds: lockstep checks must not depend on timing, order or load, so a check that passes in one
+round and fails in another is a bug (`node scripts/node_checks.mjs --repeat 3 --jobs 8 FILE...`).
 `--match TEXT` and `--exclude TEXT` filter test basenames. `--show-output`
 prints passing checks' output. `--fail-fast` lets running checks finish and
 skips the rest. `--json report.json.gz` exports per-file outcomes and the
@@ -297,6 +363,63 @@ Use `node scripts/ci_shard.mjs --shards 6 --file test_bench_options.mjs` to
 find a check's shard. Add `--json` to a lookup, shard listing or full plan to
 read it from another tool. Use `--times PATH` to experiment with an alternate
 timing table and `--require-measured` to identify tests missing timings.
+
+## Find broken imports and what a change reaches
+
+`scripts/import_graph.mjs` reads every module under `static/js/`, `static/tests/` and `scripts/`
+without running it: comments, strings, template literals and regular expressions are masked, so
+an example in a comment is never an import, and a dynamic import counts when its specifier is a
+literal.
+
+```sh
+node scripts/import_graph.mjs --check                 # broken imports and the headless layer; exit 1 on a finding
+node scripts/import_graph.mjs --importers static/js/sim/vehicle.js
+node scripts/import_graph.mjs --why scripts/test_replay.mjs --to static/js/sim/vehicle.js
+node scripts/import_graph.mjs --affected static/js/sim/vehicle.js,data/maps/623b012bc8b5.v6.pack.json
+node scripts/import_graph.mjs --cycles                # report only
+node scripts/import_graph.mjs --unused                # exports no module imports, report only
+node scripts/import_graph.mjs --orphans               # modules nothing reaches
+```
+
+`--check` fails on an import of a file that is not there, of a name the target does not export
+(through `export *` chains too, and for the names destructured from `await import(...)`), a
+default import from a module without one, a bare package name other than the import map's
+`three` and `three/addons/`, a path that matches a file only when case is ignored (macOS) and so
+fails on Linux, a browser module importing anything outside `static/` (which neither the server nor
+the demo serves), a `new URL("...", import.meta.url)` in a script naming a file that is not there,
+and a break of the headless layer: the simulation, brain, map,
+agents, benchmark runner, arena evaluation and challenge modules run in Node without a browser,
+so nothing they import statically may reach `three`, `static/js/render/` or `static/js/ui/`. A
+feature record's `view: () => import(...)` is dynamic, so it never counts. `--json PATH` writes
+any mode's result, and `--github` annotates `--check` findings. `scripts/test_k2_tooling-docs_imports.mjs`
+holds the repository to a clean `--check` and to no orphaned module.
+
+## Repository rules
+
+`scripts/check_repo.mjs` checks what `AGENTS.md` and these docs state about the repository and
+nothing else enforces. `--list` prints the rules, `--rule NAME,NAME` runs some, `--github`
+annotates the findings and `--json PATH` saves them.
+
+| Rule | Guards |
+|---|---|
+| `claude-md`, `instructions-tracked` | every `CLAUDE.md` is only `@AGENTS.md`; instruction files and shared settings are tracked, machine-local ones ignored |
+| `python-test-names` | `unittest discover` can import every `tests/test_*.py` |
+| `browser-tests-in-ci` | a workflow runs every `scripts/test_*.py` browser check |
+| `node-check-exit` | Node checks that build an `Autopilot` or reach `bench/runner.js` call `process.exit` |
+| `sim-asserts` | `assert` comparisons never take a bare World, route or context World |
+| `workflow-paths`, `workflow-timeouts` | workflows name only files that exist, and every job has `timeout-minutes` |
+| `tool-config`, `node-version`, `python-version` | Biome is the only npm package and lints neither `static/vendor/` nor `data/`; Node 22 and the pinned Python everywhere |
+| `doc-identifiers` | a name the docs place in a file (`` `name` in `file` `` or `` `name` (`file`) ``) is in that file |
+| `doc-paths` | repository paths in the docs exist, and runs and snapshots they cite are committed |
+| `doc-options` | an option a documented command passes is one its script reads |
+| `pack-filenames` | hard-coded map pack names are the current `PACK_VERSION`'s and committed |
+| `fixtures-used` | every committed test fixture is read by something |
+| `feature-table`, `challenge-docs`, `reference-index` | `AGENTS.md`'s opt-in feature table matches the registry, `docs/challenges.md` lists every challenge, and the reference index links every page |
+| `boat-check-docs`, `node-checks-docs`, `issue-templates` | this page documents every option of both runners, and issue templates carry their front matter |
+
+The doc rules read `AGENTS.md`, `ROADMAP.md`, the root Markdown, `docs/` and `.github/`, but not
+the dated records (`docs/validation/`, `CHANGELOG.md`, `docs/rules-baseline.md`), which describe
+the tree as it was. `scripts/test_k2_tooling-docs_repo.mjs` runs every rule on the checkout.
 
 ## Check a packaged demo
 
@@ -332,6 +455,10 @@ Copy a heading's fragment from the rendered GitHub page. If the title must chang
 pages still link to it, keep an explicit anchor with `<a id="old-title"></a>`. GitHub source links
 can use `#L25-L36`; the checker verifies both endpoints against the file. For a directory link
 with a fragment, the fragment resolves against the directory's `README.md`.
+
+`python3 scripts/demo_doc_links.py [PATH...] [--format text|json|github]` runs the same check on
+its own. A link to a file that exists on your computer but that `.gitignore` keeps out of commits
+(a local run under `data/runs/`, a saved snapshot) is reported too: no clone and no CI run has it.
 
 The checker works offline and skips external URLs and application paths such as `/bench`.
 It checks the destinations of inline links, images, reference definitions and supported HTML

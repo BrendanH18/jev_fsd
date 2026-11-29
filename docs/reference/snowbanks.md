@@ -48,7 +48,7 @@ wait point). Sensing reports `snowbank.narrowing` (`length_m`, `gap_m`, `inside`
 `wait_for_oncoming_narrowing` candidate stops there; forward sims reject
 `enters_narrowing_out_of_turn` for passing it by more than 1 m. Rules stops at the wait point and
 prefers the candidate; the cautious agent takes it whenever the car must wait; the deadlock detector
-leaves a car waiting there alone. Traffic (`snowbankYield` in `sim/npc.js`) holds at the same point
+leaves a car waiting there alone. Traffic (`snowbankYield` in `sim/snowbanks.js`, through the record's `trafficLane` hook, which `sim/npc.js` runs) holds at the same point
 once it could stop there. Double-parked vans never stop on a narrowing.
 
 **Corners.** A corner pile on a quiet street at least 1.3 m high (`HIDE_H`) is cut into 2 m boxes

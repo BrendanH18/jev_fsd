@@ -14,7 +14,6 @@ import argparse
 import pathlib
 import sys
 
-from playwright.sync_api import sync_playwright
 
 DEFAULT_LOOKS = "noon:dry,golden:dry,dusk:dry,night:dry,night:rain,dawn:fog,night:snow,afternoon:rain"
 TIMEOUT_MS = 300_000
@@ -35,6 +34,9 @@ def shoot(url, out, looks, size, quality, camera, prefix, settle, chromium=None)
     width, height = size
     out.mkdir(parents=True, exist_ok=True)
     saved = []
+    # Imported here, so --help and argument errors work without Playwright installed.
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
