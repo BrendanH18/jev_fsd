@@ -9,6 +9,8 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf
 const app = read("static/css/app.css");
 const lab = read("static/css/lab.css");
 const a11y = read("static/css/a11y.css");
+// (the HUD's second token layer: sign art, lamps and the minimap palette)
+const hud = read("static/css/hud.css");
 const html = read("static/index.html");
 const COLOUR = /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi;
 
@@ -21,7 +23,7 @@ const test = (name, fn) => {
 
 // Custom properties a stylesheet declares, and those the scripts set on elements.
 const declared = new Set(
-  [...`${app}\n${lab}\n${a11y}\n${html}`.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((match) => match[1]),
+  [...`${app}\n${lab}\n${a11y}\n${hud}\n${html}`.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((match) => match[1]),
 );
 for (const name of ["--progress", "--vehicle-paint", "--steer", "--city-accent"]) declared.add(name);
 const rootBlock = app.slice(app.indexOf(":root {"), app.indexOf("}", app.indexOf(":root {")));

@@ -1,0 +1,278 @@
+/* The driving HUD's second layer (the "second thousand" batch, area 04): cluster, guidance, notices,
+   insights, settings, garage, minimap, loading and responsive rules added on top of app.css. Colours
+   come from app.css's token layer; scripts/test_k2_hud-ui_styles.mjs keeps colour literals out of the
+   rules and checks every var() resolves. */
+
+:root {
+  /* Sign art and instruments: the speed-limit sign's white, ink and school-zone yellow, the
+     indicator lamps and the minimap's palette (render/minimap.js reads the --map-* tokens). */
+  --sign-white: #f4f5f2;
+  --sign-ink: #111;
+  --sign-ink-soft: #3b3f44;
+  --sign-zone: #d4ec2c;
+  --lamp-off: #2c3a33;
+  --lamp-on: #71e69e;
+  --lamp-glow: rgba(113, 230, 158, 0.53);
+  --knob: #cfd8e3;
+  --mode-text: #c5d6e6;
+  --error-surface: #29171e;
+  --map-ground: #11151c;
+  --map-land: #171d26;
+  --map-building: #1c222c;
+  --map-park: #253b31;
+  --map-water: #213b51;
+  --map-shore: #325979;
+  --map-minor: #3a4250;
+  --map-major: #586275;
+  --map-rail: #b29479;
+  --map-junction: #e0b33c;
+  --map-traffic: #ffd166;
+  --map-transit: #38d9f5;
+  --map-emergency: #ff4fd8;
+  --map-bike: #9be564;
+  --map-route-halo: #11263b;
+  --map-route-done: #3d6d8a;
+  --map-text: #d6e2ea;
+  --map-chip: rgba(11, 14, 19, 0.78);
+}
+
+/* Instrument cluster: a well-over speed turns red, a new limit pulses, and the set speed shows. */
+.speed.well-over { color: var(--bad); }
+.cluster.well-over .limit-sign { box-shadow: 0 0 0 1.5px var(--sign-white), 0 0 16px 5px var(--bad-line); }
+.cluster.well-over #speed-warning { color: var(--bad); }
+.limit-was { font-size: 7px; font-weight: 700; letter-spacing: 0.02em; color: var(--sign-ink-soft); line-height: 1.2; }
+.limit-sign.limit-changed { animation: limit-pulse 0.5s ease-out 3; }
+@keyframes limit-pulse { 50% { transform: scale(1.12); } }
+.set-speed { color: var(--accent); letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+
+/* Guidance: "now" emphasis and the bar that fills over the last 300 m before a turn. */
+.nav-card { position: relative; overflow: hidden; }
+.nav-card.imminent { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.nav-card.imminent .nav-text span { color: var(--text); font-weight: 600; }
+.nav-approach { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent-tint); }
+.nav-approach b { display: block; height: 100%; width: calc(var(--approach, 0) * 100%); background: var(--accent); transition: width 0.25s linear; }
+
+/* Notices: a click dismisses one (it waits behind nothing else), and repeats count up. */
+.badge { pointer-events: auto; cursor: pointer; }
+.badge-repeat { font-variant-numeric: tabular-nums; color: var(--text-soft); }
+
+/* Insights: five tabs fit the drawer, with a count on Incidents and on Log. */
+.insights-tabs [role="tab"] { padding-inline: 5px; font-size: 11.5px; }
+.tab-count { display: inline-block; min-width: 15px; margin-left: 4px; padding: 0 4px; border-radius: var(--radius-pill); font-size: 9px; line-height: 15px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; color: var(--accent-ink); background: var(--accent); }
+.tab-count.bad { background: var(--warn); }
+.notice-log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.notice-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.notice-entry { display: grid; grid-template-columns: 3.6em 1fr auto; gap: 6px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius-sm); font-size: 11px; line-height: 1.4; color: var(--text-soft); background: var(--fill-faint); border-left: 2px solid var(--accent-line); }
+.notice-entry time { font-family: var(--mono); font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.notice-entry span { overflow-wrap: anywhere; }
+.notice-entry b { font-size: 10px; font-weight: 600; color: var(--muted); }
+.notice-entry.alert { border-left-color: var(--bad); color: var(--text); }
+.notice-entry.safety { border-left-color: var(--warn); }
+.notice-entry.stop { border-left-color: var(--good); }
+
+/* Pilot tab: how long ago the pilot decided. */
+.decision-age { margin-left: auto; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.decision-age.stale { color: var(--warn); }
+
+/* Settings > Features: groups with counts, a filter, and marks on switches waiting to be applied. */
+.feature-filter { width: 100%; margin: 4px 0 2px; font: inherit; font-size: 12px; color: var(--text); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; }
+.feature-filter:focus-visible { border-color: var(--accent-line); }
+.feature-switches-list { display: flex; flex-direction: column; gap: 12px; }
+.feature-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.feature-group-title { grid-column: 1 / -1; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-soft); padding-bottom: 3px; border-bottom: 1px solid var(--border); }
+.feature-group-count { color: var(--muted); text-transform: none; letter-spacing: 0; }
+.feature-switches-list .check.changed { color: var(--text); }
+.feature-switches-list .check.changed::after { content: ""; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--warn); flex: 0 0 6px; }
+.feature-no-match { font-size: 11.5px; }
+[data-settings-tab][data-pending="true"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; vertical-align: middle; border-radius: 50%; background: var(--warn); }
+@media (max-width: 760px) { .feature-group { grid-template-columns: minmax(0, 1fr); } }
+
+/* Garage previews, the Settings subtitle and the drive link. */
+.vehicle-spec.previewing { color: var(--text-soft); }
+.settings-subtitle { display: block; margin-top: 2px; font-size: 10.5px; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-share { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
+
+/* Display: HUD size (Large only on wide screens, where the columns have room), solid panels. */
+:root[data-hud-scale="compact"] { --hud-zoom: 0.88; }
+@media (min-width: 1200px) { :root[data-hud-scale="large"] { --hud-zoom: 1.15; } }
+.hud-column, .dock-bottom { zoom: var(--hud-zoom, 1); }
+/* (the sheet and the inspector stand clear of the zoomed columns) */
+@media (min-width: 1081px) {
+  .settings-sheet { left: calc(300px * var(--hud-zoom, 1) + 2 * var(--gap)); width: min(560px, calc(100vw - (300px + 238px) * var(--hud-zoom, 1) - 4 * var(--gap))); }
+  .drawer { right: calc(238px * var(--hud-zoom, 1) + var(--gap) * 2); }
+}
+:root[data-hud-surface="solid"] { --panel: var(--panel-solid); }
+:root[data-hud-surface="solid"] .badge { backdrop-filter: none; background: var(--panel-solid); }
+@media (prefers-reduced-transparency: reduce) {
+  :root { --panel: var(--panel-solid); }
+  .badge { backdrop-filter: none; background: var(--panel-solid); }
+}
+
+/* Light HUD theme (Settings > Controls > Display): the same semantic tokens, redrawn for light panels.
+   The street, the limit sign and the photo tools keep their own colours. */
+:root[data-hud-theme="light"] {
+  color-scheme: light;
+  --bg: #eef2f7;
+  --panel: rgba(250, 251, 253, 0.93);
+  --panel-solid: #f7f9fc;
+  --surface-sunken: #e9eef5;
+  --fill-faint: rgba(16, 32, 56, 0.03);
+  --fill: rgba(16, 32, 56, 0.06);
+  --fill-strong: rgba(16, 32, 56, 0.1);
+  --fill-selected: rgba(16, 32, 56, 0.12);
+  --backdrop: rgba(220, 228, 238, 0.7);
+  --border: rgba(16, 32, 56, 0.13);
+  --border-strong: rgba(16, 32, 56, 0.22);
+  --text: #121a26;
+  --text-soft: #2f3d50;
+  --muted: #536074;
+  --faint: #5f6b7e;
+  --accent: #0a6fa8;
+  --accent-ink: #ffffff;
+  --accent-tint: rgba(10, 111, 168, 0.06);
+  --accent-soft: rgba(10, 111, 168, 0.12);
+  --accent-strong: rgba(10, 111, 168, 0.18);
+  --accent-line: rgba(10, 111, 168, 0.5);
+  --good: #19733f;
+  --good-soft: rgba(25, 115, 63, 0.12);
+  --good-strong: rgba(25, 115, 63, 0.22);
+  --good-line: rgba(25, 115, 63, 0.45);
+  --warn: #8f5200;
+  --warn-soft: rgba(143, 82, 0, 0.1);
+  --warn-line: rgba(143, 82, 0, 0.45);
+  --warn-glow: rgba(214, 140, 20, 0.6);
+  --bad: #b3261e;
+  --bad-strong: rgba(179, 38, 30, 0.2);
+  --bad-line: rgba(179, 38, 30, 0.55);
+  --alert-surface: rgba(255, 228, 226, 0.95);
+  --lab: #17725f;
+  --lab-tint: rgba(23, 114, 95, 0.06);
+  --lab-tint-strong: rgba(23, 114, 95, 0.1);
+  --lab-line: rgba(23, 114, 95, 0.3);
+  --lab-line-strong: rgba(23, 114, 95, 0.55);
+  --lab-text: #2c4250;
+  --lab-dim: #4a6170;
+  --lab-border: #a8c2c7;
+  --lab-field: #edf4f5;
+  --lab-glow: #cfeee5;
+  --lab-deep: #e5eff1;
+  --lab-deepest: #dbe7ea;
+  --gold: #7b5a12;
+  --gold-tint: rgba(123, 90, 18, 0.05);
+  --gold-line: rgba(123, 90, 18, 0.35);
+  --rose: #a3343a;
+  --rose-text: #8c2a2f;
+  --rose-tint: rgba(163, 52, 58, 0.08);
+  --rose-line: rgba(163, 52, 58, 0.45);
+  --shadow-panel: 0 8px 30px rgba(20, 40, 70, 0.14);
+  --shadow-dialog: 0 24px 90px rgba(20, 40, 70, 0.3);
+  --mode-text: #1f3346;
+  --lamp-off: #b7c3bc;
+  --lamp-on: #13924a;
+  --lamp-glow: rgba(19, 146, 74, 0.4);
+  --knob: #ffffff;
+  --error-surface: #fdeced;
+  --map-ground: #dfe5ec;
+  --map-land: #eef1f5;
+  --map-building: #d9dee6;
+  --map-park: #cfe4d3;
+  --map-water: #bcd6ea;
+  --map-shore: #8db5d6;
+  --map-minor: #c3cad5;
+  --map-major: #9aa6b8;
+  --map-rail: #9b7b5f;
+  --map-junction: #c48f12;
+  --map-traffic: #b37800;
+  --map-transit: #0a8fb0;
+  --map-emergency: #c0249f;
+  --map-bike: #3f8f1d;
+  --map-route-halo: #ffffff;
+  --map-route-done: #8fb3cc;
+  --map-text: #1f2a38;
+  --map-chip: rgba(255, 255, 255, 0.85);
+}
+:root[data-hud-theme="light"] .badge { background: var(--panel); }
+:root[data-hud-theme="light"] .switch[aria-checked="true"] i::after { background: var(--knob); }
+
+/* Minimap: north-up and hide buttons, the full map's key and street readout. */
+:root { --map-halo: rgba(11, 14, 19, 0.85); }
+:root[data-hud-theme="light"] { --map-halo: rgba(255, 255, 255, 0.9); }
+.map-north[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); }
+[data-map-hidden="true"] .minimap-picker { display: none; }
+.map-hover { display: block; padding: 4px 2px 0; font-size: 11px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-legend { display: none; list-style: none; margin: 6px 0 0; padding: 0; flex-wrap: wrap; gap: 4px 12px; font-size: 10px; color: var(--muted); }
+[data-map-view="overview"] .map-legend { display: flex; }
+[data-map-view="follow"] .map-hover { display: none; }
+.map-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.map-legend i { width: 8px; height: 8px; border-radius: 2px; }
+.map-legend .key-ego { background: var(--accent); clip-path: polygon(0 0, 100% 50%, 0 100%); border-radius: 0; }
+.map-legend .key-traffic { background: var(--map-traffic); }
+.map-legend .key-transit { background: var(--map-transit); }
+.map-legend .key-emergency { background: var(--map-emergency); border-radius: 50%; }
+.map-legend .key-bike { background: var(--map-bike); border-radius: 50%; width: 6px; height: 6px; }
+.map-legend .key-destination { border: 2px solid var(--good); border-radius: 50%; }
+
+/* Loading: a step meter, a slow-start note, and after a failure a hint and Copy details. */
+.loading-meter { width: 180px; height: 3px; margin: 14px auto 0; border-radius: var(--radius-pill); background: var(--fill-strong); overflow: hidden; }
+.loading-meter i { display: block; height: 100%; width: calc(var(--loading, 0) * 100%); background: var(--accent); transition: width 0.3s ease-out; }
+.overlay p.loading-step { margin-top: 6px; font-size: 10px; color: var(--faint); }
+.overlay p.loading-slow, .overlay p.loading-hint { max-width: 40ch; margin: 12px auto 0; font-family: var(--sans); font-size: 12px; line-height: 1.5; color: var(--text-soft); }
+.loading-hint .chip-button { display: inline-block; margin-top: 6px; text-decoration: none; }
+#copy-startup-details { margin: 18px 0 0 6px; }
+
+/* Help and onboarding: getting started on top of the grouped shortcuts, a dot on ? until it is
+   opened once, and the guidance card's Pick on the map. */
+.keys-start { margin: 12px 0 4px; padding: 10px 12px 10px 30px; border-radius: var(--radius-md); background: var(--accent-tint); border: 1px solid var(--accent-soft); font-size: 12px; line-height: 1.55; color: var(--text-soft); }
+.keys-start li + li { margin-top: 4px; }
+.keys-start strong { color: var(--text); font-weight: 600; }
+.keys-help .keys-section-heading { margin-top: 14px; }
+.keys-help .keys-section-heading + dl { margin-top: 8px; }
+.keys-toggle.fresh { position: relative; }
+.keys-toggle.fresh::after { content: ""; position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel-solid); }
+.nav-pick { align-self: flex-start; margin-top: 4px; }
+.decision-options .chip-button { align-self: flex-start; margin-top: 6px; }
+
+/* Trip card: the direction of travel beside the street; the log's actions. */
+.street-heading { flex-shrink: 0; margin-left: auto; font-size: 10px; letter-spacing: 0.06em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.notice-log-actions { display: inline-flex; gap: 4px; }
+
+/* Responsive layout. Notched phones: the HUD keeps clear of the display cut-outs and the home bar
+   (viewport-fit=cover; every inset is 0 on other screens). */
+.hud-left { left: calc(var(--gap) + env(safe-area-inset-left, 0px)); }
+.hud-right { right: calc(var(--gap) + env(safe-area-inset-right, 0px)); }
+.hud-left { top: calc(var(--gap) + env(safe-area-inset-top, 0px)); }
+@media (min-width: 541px) { .hud-right { top: calc(var(--gap) + env(safe-area-inset-top, 0px)); } }
+.dock-bottom { left: calc(var(--gap) + env(safe-area-inset-left, 0px)); right: calc(var(--gap) + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px)); }
+/* Big monitors: the standard HUD grows a tenth, Large a quarter, so it reads at a distance. */
+@media (min-width: 1900px) and (min-height: 1000px) {
+  :root[data-hud-scale="standard"] { --hud-zoom: 1.1; }
+  :root[data-hud-scale="large"] { --hud-zoom: 1.25; }
+}
+/* Landscape phones: the trip card folds to guidance and controls, the map and cluster shrink. */
+@media (max-height: 500px) and (max-width: 950px) {
+  .hud-top-left { padding: 10px; }
+  .hud-top-left .street-line, .hud-top-left .brand small, .camera-help { display: none; }
+  .nav-card { padding: 7px 9px; gap: 9px; }
+  .nav-arrow { flex-basis: 30px; height: 30px; font-size: 19px; }
+  .nav-text strong { font-size: 15px; }
+  .pilot-row, .toolbar { margin-top: 7px; }
+  #minimap { width: 120px; height: 120px; }
+  .hud-right { width: 150px; }
+  .cluster { padding: 4px 10px; }
+  .speed { font-size: 26px; min-width: 60px; }
+}
+/* Tab strips that scroll sideways fade at the edge, so hidden tabs read as more to come. */
+.settings-tabs, .insights-tabs { mask-image: linear-gradient(to right, black calc(100% - 18px), transparent); }
+@media (min-width: 761px) { .settings-tabs { mask-image: none; } }
+/* Phones: the insights bottom sheet carries a grabber bar, as sheets do. */
+@media (max-width: 760px) {
+  #hud[data-insights="open"] .insights { padding-top: 14px; box-shadow: var(--shadow-dialog); }
+  #hud[data-insights="open"] .insights::before { content: ""; position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: var(--radius-pill); background: var(--border-strong); }
+}
+.trip-arrival { margin: 6px 0 0; font-size: 10.5px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.nav-text .nav-then { font-size: 10.5px; color: var(--accent); font-weight: 600; letter-spacing: 0.01em; }
+.feature-switches > p.muted[role="status"] { margin: 6px 0 2px; font-size: 11.5px; }
+/* Phones: a notice stands left of the minimap column, above the cluster, instead of over the map. */
+@media (max-width: 540px) {
+  .badge { align-self: flex-start; max-width: calc(100vw - 192px); }
+}

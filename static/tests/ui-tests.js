@@ -226,11 +226,11 @@ export async function runUiTests() {
   hud.updateNav({ next_turn: "sharp_left", turn_in_m: 8, remaining_m: 999 }, false, true);
   check(
     "Sharp turns use human wording and metres close to the junction",
-    hud.el.nav.textContent === "Turn sharply left" && hud.el.navDistance.textContent === "8 m",
+    hud.el.nav.textContent.endsWith("Turn sharply left") && hud.el.navDistance.textContent === "8 m",
   );
   check(
     "The total distance uses kilometre units across the rounding boundary",
-    hud.el.navRemaining.textContent === "1.0 km total",
+    hud.el.navRemaining.textContent.startsWith("1.0 km total"),
   );
   hud.updateNav({ next_turn: "future", remaining_m: 200 }, false, true);
   check(

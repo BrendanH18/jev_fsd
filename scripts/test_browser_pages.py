@@ -51,6 +51,69 @@ HUD_ROAD_SHARE = """() => {
       detail: JSON.stringify([below?.id || below?.className, beside?.id || beside?.className]) }];
 }"""
 
+# The second-thousand HUD work in the live app (area 04): hud.css's tokens, the light theme recolouring
+# the minimap, HUD size, north up and Hide map remembered, the full map's street readout, the Settings
+# subtitle, the paused title, the loading meter's last step, notices reaching the log and one switch per
+# feature flag.
+K2_HUD_LIVE = """() => {
+  const app = window.__jev, $ = s => document.querySelector(s), root = document.documentElement;
+  if (app.lab.dialog.open) app.lab.dialog.close();
+  const css = (el, p) => getComputedStyle(el).getPropertyValue(p).trim();
+  const change = (el, value) => { el.value = value; el.dispatchEvent(new Event('change')); };
+  const styled = css(root, '--map-ground') === '#11151c' && getComputedStyle($('#set-speed')).color !== '';
+  change($('#hud-theme'), 'light');
+  app.minimap.lastDrawAt = -Infinity; app.minimap.draw({ ego: app.world.ego });
+  const light = root.dataset.hudTheme === 'light' && css(root, '--bg') === '#eef2f7'
+    && $('meta[name="theme-color"]').content === '#eef2f7' && app.minimap.palette.park === '#cfe4d3';
+  change($('#hud-theme'), 'dark');
+  app.minimap.lastDrawAt = -Infinity; app.minimap.draw({ ego: app.world.ego });
+  const dark = app.minimap.palette.park === '#253b31' && $('meta[name="theme-color"]').content === '#0b0e13';
+  change($('#hud-scale'), 'compact');
+  const compact = Math.abs(parseFloat(getComputedStyle($('#hud-left')).zoom) - 0.88) < 0.01;
+  change($('#hud-scale'), 'standard');
+  $('#map-north-up').click();
+  const north = app.minimap.northUp && localStorage.getItem('jev-fsd-ui-minimap-north') === 'true';
+  $('#map-north-up').click();
+  $('#map-collapse').click();
+  const folded = !$('#minimap').getClientRects().length && localStorage.getItem('jev-fsd-ui-minimap-hidden') === 'true';
+  $('#map-collapse').click();
+  const shown = $('#minimap').getClientRects().length > 0;
+  app.minimap.setExpanded(true);
+  const said = app.minimap.describe(app.minimap.toPx(app.world.ego.x, app.world.ego.y));
+  app.minimap.setExpanded(false);
+  const subtitle = /seed \\d+ · \\d+ traffic car/.test($('#settings-subtitle').textContent);
+  app.world.paused = true; app.hud.lastUpdate = -Infinity; app.advance(0.05);
+  const paused = document.title.endsWith('(paused)');
+  app.world.paused = false; app.hud.lastUpdate = -Infinity; app.advance(0.05);
+  const resumed = !document.title.endsWith('(paused)');
+  $('#settings-toggle').click();
+  app.hud.selectSettingsTab('controls');
+  const controls = $('#settings-panel-controls');
+  controls.scrollTop = 120;
+  const scrolledTo = controls.scrollTop;
+  app.hud.selectSettingsTab('world');
+  app.hud.selectSettingsTab('controls');
+  const scrolled = scrolledTo > 0 && controls.scrollTop === scrolledTo;
+  app.hud.selectSettingsTab('world');
+  $('#settings-close').click();
+  app.hud.badge('K2 live notice');
+  const logged = app.hud.noticeLog.entries[0]?.text === 'K2 live notice';
+  const flags = [...document.querySelectorAll('[data-feature-flag]')].map(b => b.dataset.featureFlag);
+  return [
+    { name: 'hud.css styles the HUD from its tokens', ok: styled },
+    { name: 'The light HUD theme recolours the panels, the toolbar colour and the minimap, and dark returns', ok: light && dark },
+    { name: 'Compact HUD size scales the columns', ok: compact },
+    { name: 'North up and Hide map are remembered and undone', ok: north && folded && shown },
+    { name: 'The full map names the street under its marker', ok: said.startsWith('Destination near ') || said === 'Destination off the street grid', detail: said },
+    { name: 'Settings names the running world', ok: subtitle, detail: $('#settings-subtitle').textContent },
+    { name: 'The tab title says when the drive is paused', ok: paused && resumed, detail: document.title },
+    { name: 'The loading meter ends on its last step', ok: $('#loading-step').textContent === 'Step 6 of 6', detail: $('#loading-step').textContent },
+    { name: 'Notices reach the insights log', ok: logged },
+    { name: 'Each Settings tab keeps its scroll position', ok: scrolled, detail: String(scrolledTo) },
+    { name: 'Settings lists one switch per feature flag, without dead duplicates', ok: new Set(flags).size === flags.length && flags.length > 30 && !flags.includes('passcyclists') && !flags.includes('scrambles') },
+  ];
+}"""
+
 # Paint and vehicle swap in the live scene (ROADMAP R3.2); T opens the insights drawer on its pilot tab.
 LIVE_GARAGE = """() => {
   const app = window.__jev, $ = s => document.querySelector(s), first = app.egoMesh, spec = app.world.ego.spec;
@@ -542,6 +605,25 @@ def check_published_debrief(page, url):
     page.get_by_text("committed runs,", exact=False).wait_for()
 
 
+def check_hud_viewports(page):
+    """The HUD's landscape-phone and big-monitor layouts and the phone tab strips (area 04)."""
+    results = []
+    page.set_viewport_size({"width": 844, "height": 390})
+    results += page.evaluate("""() => {
+      const $ = s => document.querySelector(s);
+      return [{ name: 'Landscape phones fold the trip card and shrink the map',
+        ok: getComputedStyle($('.street-line')).display === 'none' && $('#minimap').getBoundingClientRect().width === 120 }];
+    }""")
+    page.set_viewport_size({"width": 390, "height": 844})
+    results += page.evaluate("""() => [{ name: 'Sideways tab strips fade at their edge on phones',
+      ok: getComputedStyle(document.querySelector('.insights-tabs')).maskImage.includes('gradient') }]""")
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    results += page.evaluate("""() => [{ name: 'Big monitors grow the standard HUD a tenth',
+      ok: Math.abs(parseFloat(getComputedStyle(document.querySelector('#hud-left')).zoom) - 1.1) < 0.01 }]""")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    return report("HUD viewports", results)
+
+
 def check_snapshot_form(page):
     # Let new decisions arrive both before the next paint and while the name field is open.
     page.evaluate("""() => {
@@ -983,7 +1065,10 @@ def check_startup_recovery(page, url):
               && document.querySelector('#view').inert},
             {name: 'A broken deep link offers a URL without the failing parameters', ok: !free.hidden && new URL(free.href).search === '?drive=manual'},
             {name: 'Startup errors stop the loading animation and are announced', ok: document.querySelector('.loading-mark').hidden
-              && document.querySelector('#loading-text').getAttribute('role') === 'alert'}
+              && document.querySelector('#loading-text').getAttribute('role') === 'alert'},
+            {name: 'An unknown challenge points to the drive lab, and the report can be copied', ok: !document.querySelector('#loading-hint').hidden
+              && document.querySelector('#loading-hint-link').textContent === 'Open the drive lab' && !document.querySelector('#copy-startup-details').hidden
+              && document.querySelector('#loading-meter').hidden}
           ];
         }"""),
     )
@@ -1099,6 +1184,8 @@ def check(url, chromium=None, groups=GROUPS):
             ok &= report("HUD layout", page.evaluate(PILOT_ROW_FITS))
             ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
             ok &= report("live garage", page.evaluate(LIVE_GARAGE))
+            ok &= report("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
+            ok &= check_hud_viewports(page)
             check_snapshot_form(page)
             page.close()  # Release the renderer's software-WebGL workload before the finish fixtures.
 
