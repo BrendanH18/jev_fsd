@@ -38,6 +38,10 @@ assert.equal(spokenKey("arrowleft"), "Left arrow");
 // The defaults validate, and every shortcut is reserved from them.
 assert.equal(validateBindings(DEFAULT_BINDINGS, SHORTCUT_KEYS).errors.length, 0);
 assert.ok(SHORTCUT_KEYS.includes("k"), "the status readout key is a shortcut");
+for (const key of ["+", "=", "-", "_"]) {
+  const zoomKey = validateBindings({ ...DEFAULT_BINDINGS, throttle: [key] }, SHORTCUT_KEYS);
+  assert.ok(zoomKey.errors.length > 0, `${key} zooms the 360° camera, so no driving key may take it`);
+}
 for (const action of DRIVE_ACTIONS)
   for (const key of DEFAULT_BINDINGS[action]) assert.ok(!SHORTCUT_KEYS.includes(key), `${key} is not a shortcut`);
 

@@ -25,8 +25,9 @@ const SHORTCUTS = Object.freeze({
   "/": "help",
   escape: "escape",
 });
-// The one-key shortcuts, which no driving key may take over.
-export const SHORTCUT_KEYS = Object.freeze(Object.keys(SHORTCUTS));
+// The one-key shortcuts, which no driving key may take over: the keys above, and + = - _, which zoom
+// the 360° camera before a driving key could see them (orbit-controls.js).
+export const SHORTCUT_KEYS = Object.freeze([...Object.keys(SHORTCUTS), "+", "=", "-", "_"]);
 // With letter and number shortcuts off, single-character keys (other than Space) go to the browser.
 const characterKey = (key) => [...key].length === 1 && key !== " ";
 const EDITOR = "input, textarea, select, [role='textbox'], [role='combobox'], [role='spinbutton']";
