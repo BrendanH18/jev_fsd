@@ -14,7 +14,7 @@
 // between geese, and no creeping into the file. `geeseConflict` is the one test, shared by the driven
 // car's sensing (`geeseCrossing`, `geese_crossing` in brain/sensors.js), the forward sims
 // (brain/candidates.js `wait_for_geese` and the `drives_into_geese` rejection), traffic, cyclists too
-// (`geeseYield`, sim/npc.js) and the lead goose's look at the kerb: the corridor the file walks along,
+// (`geeseYield`, through the record's trafficYield hook) and the lead goose's look at the kerb: the corridor the file walks along,
 // from kerb to kerb, CORRIDOR_M either side of its line. While the gaggle walks up to the kerb ("coming")
 // a driver whose way crosses the corridor slows to CAUTION_MPS by CAUTION_AT_M short of it; from the
 // lead stepping off until the last goose is off the roadway ("crossing") a driver stops STOP_BACK_M short

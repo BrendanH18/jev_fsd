@@ -754,3 +754,6 @@ console.log("✓ closed loop without a sign: a car from the right goes first, a 
 }
 
 console.log("All give-way checks passed.");
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

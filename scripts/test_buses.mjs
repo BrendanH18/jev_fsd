@@ -587,3 +587,6 @@ test("bundled maps: every bus run is on the map's streets, every stop on a run e
   const fleet = new NpcFleet(world, { count: 30, seed: 5, buses: true });
   assert.ok(fleet.vehicles.filter(isBus).length === 4, "four buses on Kitsilano's routes");
 });
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

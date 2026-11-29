@@ -21,6 +21,8 @@ const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
   --show-output    include output from passing checks
   --fail-fast      stop starting files after the first failed check
   --rerun PATH     run failures from a saved report
+  --affected LIST  run the checks a comma-separated list of changed files can affect (scripts/import_graph.mjs)
+  --since REF      run the checks the files changed since the merge base with REF can affect
   --include-skipped  also rerun queued checks skipped in that report
   --slowest N      show this many slowest checks (default: 8; 0 hides the section)
   --quiet          omit per-check success lines
@@ -46,6 +48,8 @@ const values = new Set([
   "times",
   "order",
   "rerun",
+  "affected",
+  "since",
   "slowest",
   "summary",
   "json",
@@ -98,6 +102,10 @@ function parseArgs(argv) {
   if (!["measured", "name", "input"].includes(opts.order)) throw new Error("--order must be measured, name or input.");
   if (opts["include-skipped"] && !opts.rerun) throw new Error("--include-skipped requires --rerun.");
   if (opts.rerun && opts.files.length) throw new Error("--rerun cannot be combined with explicit check files.");
+  const picks = ["rerun", "affected", "since"].filter((name) => opts[name]);
+  if (picks.length > 1) throw new Error(`--${picks[0]} and --${picks[1]} each choose the checks; use one.`);
+  if ((opts.affected || opts.since) && opts.files.length)
+    throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);
   if (opts.list && (opts.json || opts.summary)) throw new Error("--list cannot be combined with --json or --summary.");
   if (opts.json === "-" && opts.github) throw new Error("--github cannot be used with JSON on stdout.");
   return opts;
@@ -407,6 +415,24 @@ async function main() {
   if (opts.help) {
     console.log(USAGE);
     return;
+  }
+  if (opts.affected || opts.since) {
+    const { affectedChecks, buildGraph, changedSince } = await import("./import_graph.mjs");
+    const changed = opts.since
+      ? changedSince(REPO, opts.since)
+      : opts.affected
+          .split(",")
+          .map((f) => f.trim())
+          .filter(Boolean)
+          .map((f) => path.relative(REPO, path.resolve(f)).split(path.sep).join("/"));
+    const affected = affectedChecks(buildGraph(REPO), changed);
+    if (!affected.length) {
+      (opts.json === "-" ? console.error : console.log)(
+        `node-checks: no Node check reaches the ${changed.length} changed file${changed.length === 1 ? "" : "s"}`,
+      );
+      return 0;
+    }
+    opts.files = affected.map((a) => path.relative(process.cwd(), path.join(REPO, a.file)) || a.file);
   }
   const selected = queueChecks(opts);
   if (opts.list) {

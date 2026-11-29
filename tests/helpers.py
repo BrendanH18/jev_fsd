@@ -7,7 +7,9 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# The repository root, for tests that run or read its files.
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
 from jev.client import JevResult  # noqa: E402
 from jev.osm.pack import synthetic_osm as synthetic_osm  # noqa: E402

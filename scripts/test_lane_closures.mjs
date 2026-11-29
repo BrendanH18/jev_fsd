@@ -615,7 +615,7 @@ await test("a checkpoint keeps the closure and whose turn it is", async () => {
   const z = world.laneClosures.zones[0];
   assert.deepEqual([...z.passed], saved.passed);
   assert.equal(z.last, saved.last);
-  assert.equal(world.laneClosures.world, world);
+  assert.ok(world.laneClosures.world === world, "the restored lane closures point at the World");
   assert.ok(world.parked.list.includes(z.closure));
 });
 

@@ -1192,3 +1192,6 @@ function setup3({ x, y = LANES3[0], v }) {
   assert.ok(metrics.laneChanges >= 2, `${metrics.laneChanges} lane changes`);
   console.log(`✓ from two lanes over, Rules crosses both and arrives in ${world.t.toFixed(1)} s`);
 }
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

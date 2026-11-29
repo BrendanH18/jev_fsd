@@ -39,8 +39,10 @@ counts as `fresh_green_conflicts` (event `fresh_green_conflict`, replay marker, 
 25 safety points and a 69 cap). Metrics report the key only once `World.redRunnersSeen`.
 
 The challenge uses Edmonton's 106 Street NW (`e220` to `e367`) at Whyte Avenue NW (`sig3`), the
-runner on `e309` to `e316`. Focused checks: `scripts/test_red_light_runners.mjs`, and
-`data/snapshots/fresh_green.json` for live Jev verification.
+runner on `e309` to `e316`. Focused check: `scripts/test_red_light_runners.mjs`. No decision snapshot of the challenge is
+committed under `data/snapshots/` yet, so live Jev verification (`scripts/verify_jev.py`) does not
+cover it: save one from the drive (the app's snapshot save writes a gitignored
+`data/snapshots/<name>.json`) and commit it with `git add -f` to add it.
 
 ## Agent rules
 

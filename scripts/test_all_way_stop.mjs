@@ -849,3 +849,6 @@ function auditDrive(world, path, seconds = 3) {
 }
 
 console.log("All all-way stop checks passed.");
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

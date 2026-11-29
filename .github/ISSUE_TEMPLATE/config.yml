@@ -1,0 +1,12 @@
+# The issue chooser: the templates beside this file, plus links to the guides most questions end in.
+blank_issues_enabled: true
+contact_links:
+  - name: Development and checks
+    url: https://github.com/BrendanH18/jev_fsd/blob/main/docs/reference/development.md
+    about: How to run the checks, Boat sandboxes, the import graph and the repository rules
+  - name: Bring your own driver
+    url: https://github.com/BrendanH18/jev_fsd/blob/main/docs/agents.md
+    about: Write, check and submit an agent, a decision model or an LLM driver
+  - name: Documentation index
+    url: https://github.com/BrendanH18/jev_fsd/blob/main/docs/reference/README.md
+    about: One page per topic and feature

@@ -454,7 +454,7 @@ await test("checkpoints: a restored drive replays the turn-taking exactly", () =
   const first = sig();
   recorder.restore(0, { ...ctx, clock, setDrive: () => {} });
   ctx.world.paused = false;
-  assert.equal(ctx.world.snowbanks.world, ctx.world);
+  assert.ok(ctx.world.snowbanks.world === ctx.world, "the restored snowbanks point at the World");
   for (let k = 0; k < 900; k++) step(ctx);
   assert.equal(sig(), first);
 });

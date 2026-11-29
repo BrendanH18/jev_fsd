@@ -11,6 +11,9 @@ uv run --locked ruff check && uv run --locked ruff format --check && npm run lin
 uv run --locked ruff check --fix && uv run --locked ruff format && npm run format   # apply safe fixes and formatting
 uv run server.py                                            # serves http://127.0.0.1:8322 (PORT to change)
 uv run python -m unittest discover -s tests                 # offline Python tests
+node scripts/node_checks.mjs --list --since main            # the Node checks a branch's changes reach
+node scripts/import_graph.mjs --check                       # imports resolve; sim, brain and bench never reach three, render/ or ui/
+node scripts/check_repo.mjs                                 # the repository rules this file and the docs state
 uv run python -m unittest discover -s tests -p "test_routing.py"          # one file
 uv run python -m unittest discover -s tests -k test_route_never_backs_up  # one test
 uv run scripts/fetch_map.py [bbox|preset] [--force]         # build/rebuild a map pack
@@ -194,7 +197,7 @@ Where features reach into shared code:
 ## Gotchas
 
 - NPC colors and car body styles are render-only. Preserve them when moving a car between traffic and parking. Driving decisions must ignore them.
-- In Node tests, never pass sim objects (World, Route, MapData, vehicles) to `assert`; assert on primitives such as ids, counts and booleans. A failing assert on one makes Node print the whole object graph, which has used 70–200 GB of memory on a 16 GB Mac, and `--max-old-space-size` does not stop it. Run heavy checks in Boat, never on the Pi or the Mac: `scripts/boat-check.sh -- CMD` for one file, and when the whole set has to run outside CI, `scripts/boat-check.sh --full` runs them in parallel on a 32 GB `xlarge` sandbox (at least 23 GB stayed free) and fails a file the kernel kills for memory. The full Playwright suites run in CI.
+- In Node tests, never pass sim objects (World, Route, MapData, vehicles) to `assert`; assert on primitives such as ids, counts and booleans. A failing assert on one makes Node print the whole object graph, which has used 70–200 GB of memory on a 16 GB Mac, and `--max-old-space-size` does not stop it. `scripts/safe_assert.mjs` is `node:assert/strict` whose comparisons refuse such a value before Node prints it (`import assert, { same } from "./safe_assert.mjs"`). Run heavy checks in Boat, never on the Pi or the Mac: `scripts/boat-check.sh -- CMD` for one file, and when the whole set has to run outside CI, `scripts/boat-check.sh --full` runs them in parallel on a 32 GB `xlarge` sandbox (at least 23 GB stayed free) and fails a file the kernel kills for memory. The full Playwright suites run in CI.
 - `scripts/build_demo.py` checks the target of every `import("…")` it finds in a JavaScript file, comments included: a made-up path in a comment (`import("../render/<feature>.js")`) fails the demo build.
 - End Node tests that build an `Autopilot` with `process.exit(0)` after the assertions. Tests importing `bench/runner.js`, even through arena evaluation, keep Node alive through its module-level `MessageChannel`. Run `scripts/test_*.mjs` with Node 22, as CI does; Node 24 rejects `--experimental-default-type`.
 - CI (`.github/workflows/demo.yml`) runs `scripts/test_*.mjs` in six shards `scripts/ci_shard.mjs` plans from `scripts/ci_test_times.json`, and stops any that runs longer than `NODE_TEST_TIMEOUT` (360 s). Add a new check's measured seconds to the times file (unlisted files count as the median), and change the shard count in both the matrix and the `--shards` argument; `scripts/test_ci_shard.mjs` checks they match. Split a check rather than raise the limit far.

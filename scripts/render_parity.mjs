@@ -25,6 +25,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import "./render_actor_test_support.mjs";
 
 const [mode, ...args] = process.argv.slice(2);
+const USAGE =
+  "Usage: render_parity.mjs capture OUT.json [--only ID,...] | compare BEFORE AFTER | detail ID | notices [--only ID,...]";
+if (mode === "--help" || mode === "-h") {
+  console.log(USAGE);
+  process.exit(0);
+}
 const option = (name) => {
   const i = args.indexOf(name);
   return i < 0 ? null : args[i + 1];
@@ -59,9 +65,7 @@ if (mode === "compare") {
   process.exit(different ? 1 : 0);
 }
 if (mode !== "capture" && mode !== "detail" && mode !== "notices") {
-  console.error(
-    "Usage: render_parity.mjs capture OUT.json [--only ID,...] | compare BEFORE AFTER | detail ID | notices [--only ID,...]",
-  );
+  console.error(USAGE);
   process.exit(2);
 }
 
