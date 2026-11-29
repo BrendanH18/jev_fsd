@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0e13">
   <title>Jev FSD · Drive Lab</title>
@@ -10,6 +10,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/lab.css">
+  <link rel="stylesheet" href="/css/hud.css">
   <script type="importmap">
   {
     "imports": {
@@ -28,9 +29,14 @@
       <div class="loading-mark" aria-hidden="true"></div>
       <h1>JEV <small>DRIVE LAB</small></h1>
       <p id="loading-text" role="status">Loading map…</p>
+      <div id="loading-meter" class="loading-meter" aria-hidden="true"><i></i></div>
+      <p id="loading-step" class="loading-step" aria-hidden="true"></p>
+      <p id="loading-slow" class="loading-slow" hidden>Still working. Large maps and software graphics can take a minute to start.</p>
       <noscript><p class="noscript-note">The driving simulator runs in JavaScript. Turn JavaScript on for this site, then reload the page.</p></noscript>
       <details id="loading-details" class="loading-details" hidden><summary>Technical details</summary><pre id="loading-details-text"></pre></details>
+      <p id="loading-hint" class="loading-hint" hidden><span id="loading-hint-text"></span> <a id="loading-hint-link" class="chip-button" hidden></a></p>
       <button id="retry-start" class="toggle" hidden aria-label="Retry loading the driving simulator">Retry loading</button>
+      <button id="copy-startup-details" class="chip-button" hidden>Copy details</button>
       <a id="start-free-drive" class="chip-button" href="?drive=manual" hidden aria-description="Starts without a challenge or a stored replay.">Open free drive</a>
     </div>
   </div>
@@ -47,10 +53,14 @@
           <div class="nav-text">
             <strong><span id="nav-distance">No destination</span><small id="nav-remaining"></small></strong>
             <span id="nav">Open the map or explore drives</span>
+            <small id="nav-then" class="nav-then" hidden></small>
+            <button id="nav-pick" type="button" class="chip-button nav-pick" hidden>Pick on the map</button>
+            <button id="nav-resume" type="button" class="chip-button nav-pick" hidden>Resume</button>
           </div>
           <span id="nav-announce" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
+          <i id="nav-approach" class="nav-approach" aria-hidden="true" hidden><b></b></i>
         </div>
-        <div class="street-line"><span class="label">on</span><span id="street">–</span></div>
+        <div class="street-line"><span class="label">on</span><span id="street">–</span><span id="street-heading" class="street-heading" title="Direction of travel"></span></div>
         <div class="pilot-row">
           <div class="segmented" role="radiogroup" aria-label="Autopilot brain">
             <button id="brain-rules" role="radio" data-brain="rules" title="2 · deterministic code, free" aria-checked="true" data-drive-shortcut="2">Rules</button>
@@ -83,6 +93,7 @@
           <div id="conditions-group" class="world-conditions" role="group" aria-label="World conditions">
             <span id="world-conditions">15:30 · Dry · 80 m sight</span>
           </div>
+          <p id="trip-arrival" class="trip-arrival" hidden></p>
         </div>
       </section>
     </div>
@@ -95,8 +106,19 @@
         </div>
         <span id="route-status" role="status" hidden></span>
         <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map. Plus and minus zoom the driving map in and out.</span>
+        <span id="map-hover" class="map-hover" hidden></span>
+        <ul class="map-legend" aria-label="Map key">
+          <li><i class="key-ego"></i>Your car</li>
+          <li><i class="key-traffic"></i>Traffic</li>
+          <li><i class="key-transit"></i>Transit</li>
+          <li><i class="key-emergency"></i>Emergency</li>
+          <li><i class="key-bike"></i>Cyclist</li>
+          <li><i class="key-destination"></i>Destination</li>
+        </ul>
         <div class="minimap-footer">
           <button id="map-view-toggle" type="button" class="chip-button" aria-controls="minimap" aria-expanded="false">Full map</button>
+          <button id="map-north-up" type="button" class="chip-button map-north" aria-pressed="false" aria-label="Keep north up on the driving map" title="The driving map turns with the car; select to keep north up">N↑</button>
+          <button id="map-collapse" type="button" class="chip-button" aria-controls="minimap" aria-expanded="true" aria-label="Hide the driving map">Hide</button>
           <div id="map-note" class="note"></div>
           <button id="clear-route" type="button" class="chip-button" hidden aria-description="Removes the current destination and route guidance.">Clear route</button>
         </div>
@@ -112,13 +134,14 @@
         <div id="insights-body" class="insights-body" hidden>
           <div class="insights-tabs" role="tablist" aria-label="Insights">
             <button type="button" role="tab" id="insights-tab-pilot" data-insights-tab="pilot" aria-controls="insights-pilot" aria-selected="true">Pilot</button>
-            <button type="button" role="tab" id="insights-tab-incidents" data-insights-tab="incidents" aria-controls="insights-incidents" aria-selected="false" tabindex="-1">Incidents</button>
+            <button type="button" role="tab" id="insights-tab-incidents" data-insights-tab="incidents" aria-controls="insights-incidents" aria-selected="false" tabindex="-1">Incidents<span id="insights-incidents-count" class="tab-count bad" hidden></span></button>
             <button type="button" role="tab" id="insights-tab-coach" data-insights-tab="coach" aria-controls="insights-coach" aria-selected="false" tabindex="-1">Coach</button>
             <button type="button" role="tab" id="insights-tab-eyes" data-insights-tab="eyes" aria-controls="insights-eyes" aria-selected="false" tabindex="-1">AI eyes</button>
+            <button type="button" role="tab" id="insights-tab-log" data-insights-tab="log" aria-controls="insights-log" aria-selected="false" tabindex="-1">Log<span id="insights-log-count" class="tab-count bad" hidden></span></button>
           </div>
           <div id="insights-pilot" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-pilot" data-insights-panel="pilot">
             <section id="decision-card" class="decision-card panel" aria-label="Autopilot decision">
-              <div class="card-heading"><span class="label">Pilot decision</span><span id="source" class="source-tag">–</span></div>
+              <div class="card-heading"><span class="label">Pilot decision</span><span id="decision-age" class="decision-age" hidden></span><span id="source" class="source-tag">–</span></div>
               <div id="decision-motion" class="decision-motion">Autopilot off</div>
               <div id="decision-options" class="decision-options" role="group" aria-label="Manoeuvre options"><p class="muted">Choose a drive and the pilot's options appear here.</p></div>
               <div class="telemetry">
@@ -141,10 +164,16 @@
               <div class="incident" title="Time off the road"><span id="offroad">0 s</span><small id="offroad-label">time off-road</small></div>
               <div class="incident" title="Safety-layer emergency brakes"><span id="safety">0</span><small>safety brakes</small></div>
             </section>
+            <p id="incidents-clean" class="muted insights-hint">Clean drive so far: no collisions, red lights, missed stops or yields.</p>
           </div>
           <div id="insights-coach" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-coach" data-insights-panel="coach" hidden></div>
           <div id="insights-eyes" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-eyes" data-insights-panel="eyes" hidden>
             <p id="insights-eyes-off" class="muted insights-hint">AI eyes draws what the driver can and cannot see. <button id="insights-eyes-on" type="button" class="chip-button">Turn on AI eyes</button></p>
+          </div>
+          <div id="insights-log" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-log" data-insights-panel="log" hidden>
+            <div class="notice-log-head"><span class="label">Recent notices</span><span class="notice-log-actions"><button id="notice-log-copy" type="button" class="chip-button" disabled>Copy</button><button id="notice-log-clear" type="button" class="chip-button" disabled>Clear</button></span></div>
+            <ol id="notice-log" class="notice-log"></ol>
+            <p id="notice-log-empty" class="muted insights-hint">Notices appear here as they happen, so one you missed can still be read.</p>
           </div>
         </div>
       </section>
@@ -154,9 +183,9 @@
       <div id="badge" class="badge" role="status" aria-live="polite" hidden></div>
       <div id="instrument-group" class="cluster panel" role="group" aria-label="Driving instruments">
         <span id="left-indicator" class="indicator" aria-hidden="true">◀</span>
-        <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b></div>
+        <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b><span id="limit-was" class="limit-was" hidden></span></div>
         <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="speed">0</span><small>km/h</small></div>
-        <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="speed-warning" hidden>Slow down</span></div>
+        <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="set-speed" class="set-speed" hidden></span><span id="speed-warning" hidden>Slow down</span></div>
         <span id="right-indicator" class="indicator" aria-hidden="true">▶</span>
       <div id="route-progress" class="route-progress" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
       </div>
@@ -164,7 +193,7 @@
 
     <section id="settings" class="settings-sheet panel" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
       <header class="settings-sheet-head" data-settings-part="">
-        <h2 id="settings-title" class="settings-title">Settings</h2>
+        <h2 id="settings-title" class="settings-title">Settings<small id="settings-subtitle" class="settings-subtitle"></small></h2>
         <button id="settings-inspect" class="chip-button settings-inspect" data-inspect aria-controls="panel" aria-expanded="false">Inspect JSON</button>
         <button id="settings-close" type="button" class="chip-button" aria-label="Close settings" aria-keyshortcuts="Escape">×</button>
       </header>
@@ -215,6 +244,7 @@
           </select></label>
         <div class="seed-setting"><label id="world-seed-label" class="label" for="world-seed">world seed</label>
           <span class="seed-row"><input id="world-seed" type="number" min="1" max="2147483647" step="1" value="1" required aria-describedby="world-seed-help"><button id="randomize-seed" type="button" class="chip-button" title="Pick a random world seed" aria-describedby="randomize-seed-help">Random</button></span></div>
+        <div class="wide settings-share"><button id="copy-drive-link" type="button" class="chip-button" aria-describedby="copy-drive-link-help">Copy drive link</button><span id="copy-drive-link-status" class="muted" role="status"></span></div>
       </div>
       <div id="settings-panel-garage" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-garage" data-settings-panel="garage" data-settings-part="" hidden>
         <section class="vehicle-garage" aria-labelledby="garage-heading">
@@ -316,19 +346,31 @@
           <label class="check"><input id="wipers" type="checkbox" checked aria-describedby="wipers-help"> Wipers</label>
           <label class="check"><input id="camera-motion" type="checkbox" checked aria-describedby="camera-motion-help"> Camera motion</label>
         </div>
+        <label><span class="label">notices</span>
+          <select id="notice-level" aria-describedby="notice-level-help"><option value="all">All notices</option><option value="important">Important only</option></select></label>
+        <h3 class="settings-section-heading">Display</h3>
+        <label><span class="label">HUD size</span>
+          <select id="hud-scale" aria-describedby="hud-scale-help"><option value="compact">Compact</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
+        <label><span class="label">panels</span>
+          <select id="hud-surface" aria-describedby="hud-surface-help"><option value="glass">See-through</option><option value="solid">Solid</option></select></label>
+        <label><span class="label">HUD theme</span>
+          <select id="hud-theme" aria-describedby="hud-theme-help"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match system</option></select></label>
         <div class="wide settings-reset">
           <button id="reset-hud-layout" type="button" class="chip-button" aria-describedby="reset-hud-layout-help">Reset HUD layout</button>
-          <span id="reset-hud-layout-help" class="muted">Closes the insights drawer, folds the trip card and returns Settings, the inspector and the minimap to their first views.</span>
+          <span id="reset-hud-layout-help" class="muted">Closes the insights drawer, folds the trip card and returns Settings, the inspector, the minimap and the display choices to their first views.</span>
         </div>
       </div>
       <div id="settings-panel-agents" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" data-settings-panel="agents" data-settings-part="" hidden></div>
       <div id="settings-panel-features" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-features" data-settings-panel="features" data-settings-part="" hidden>
         <section id="feature-switches" class="feature-switches wide" aria-labelledby="feature-switches-heading">
           <h3 id="feature-switches-heading" class="settings-section-heading">Free-drive feature switches</h3>
+        <input id="feature-switches-filter" type="search" class="feature-filter" placeholder="Filter switches, such as bus or snow" aria-label="Filter feature switches" autocomplete="off" spellcheck="false">
         <div id="feature-switches-list" class="feature-switches-list"></div>
+        <p id="feature-switches-no-match" class="muted feature-no-match" hidden>No switch matches that filter. <button id="feature-switches-filter-clear" type="button" class="chip-button">Clear filter</button></p>
         <div class="feature-switches-actions">
           <button id="feature-switches-all" type="button" class="chip-button" aria-label="All on, enable every free-drive feature">All on</button>
           <button id="feature-switches-none" type="button" class="chip-button" aria-label="All off, disable every free-drive feature">All off</button>
+          <button id="feature-switches-reset" type="button" class="chip-button" aria-label="Undo changes, returning the switches to this drive">Undo changes</button>
           <button id="feature-switches-apply" type="button" class="toggle" aria-label="Apply switches for free drive">Apply switches</button>
         </div>
         </section>
@@ -342,6 +384,12 @@
 
     <div id="keys-help" class="keys-help panel" role="dialog" aria-modal="false" aria-labelledby="keys-help-title" hidden data-local-keys="">
       <div class="card-heading"><h2 id="keys-help-title" class="label a11y-heading">Keyboard &amp; Gamepad</h2><button id="keys-close" type="button" class="chip-button" aria-label="Close shortcuts" aria-keyshortcuts="Escape">×</button></div>
+      <ol class="keys-start" aria-label="Getting started">
+        <li><strong>Pick a destination.</strong> Click the minimap, or explore cities for a suggested drive.</li>
+        <li><strong>Drive.</strong> Use the keys below, or press <kbd>J</kbd> to let the autopilot drive.</li>
+        <li><strong>Watch the pilot.</strong> Insights (<kbd>T</kbd>) shows what it chose and why.</li>
+      </ol>
+      <div class="keys-section-heading"><h3 class="label a11y-heading">Driving</h3></div>
       <dl>
         <dt id="keyboard-drive-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></dt><dd id="keyboard-drive-help">Accelerate, steer, brake and reverse. Driving takes over from autopilot.</dd>
         <dt id="keyboard-hard-brake-keys"><kbd>Space</kbd></dt><dd>Brake hard (or play/pause in replay)</dd>
@@ -349,19 +397,25 @@
         <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Decision model / Rules / LLM brain</dd>
         <dt><kbd>Q</kbd><kbd>E</kbd></dt><dd>Left / right indicator</dd>
         <dt><kbd>H</kbd></dt><dd>Horn (with sound on)</dd>
-        <dt><kbd>M</kbd></dt><dd>Sound on / mute</dd>
+        <dt><kbd>R</kbd></dt><dd>Reset to lane</dd>
+        <dt><kbd>P</kbd></dt><dd>Pause</dd>
+      </dl>
+      <div class="keys-section-heading"><h3 class="label a11y-heading">View and camera</h3></div>
+      <dl>
         <dt><kbd>C</kbd></dt><dd>Cycle camera (chase, 360°, hood, top, far, cinematic)</dd>
         <dt><kbd>O</kbd></dt><dd>Photo mode</dd>
-        <dt><kbd>I</kbd></dt><dd>Toggle inspector drawer</dd>
         <dt><kbd>V</kbd></dt><dd>Toggle AI eyes</dd>
+        <dt>Drag / pinch</dt><dd>Orbit around the car / zoom</dd>
+        <dt>Shift + arrows</dt><dd>Rotate the focused driving view</dd>
+      </dl>
+      <div class="keys-section-heading"><h3 class="label a11y-heading">Panels and map</h3></div>
+      <dl>
         <dt><kbd>T</kbd></dt><dd>Show or hide the insights drawer</dd>
+        <dt><kbd>I</kbd></dt><dd>Toggle inspector drawer</dd>
         <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the driving minimap while it has focus</dd>
         <dt><kbd>X</kbd></dt><dd>Explore cities</dd>
         <dt><kbd>L</kbd></dt><dd>Open Drive Lab</dd>
-        <dt>Drag / pinch</dt><dd>Orbit around the car / zoom</dd>
-        <dt>Shift + arrows</dt><dd>Rotate the focused driving view</dd>
-        <dt><kbd>R</kbd></dt><dd>Reset to lane</dd>
-        <dt><kbd>P</kbd></dt><dd>Pause</dd>
+        <dt><kbd>M</kbd></dt><dd>Sound on / mute</dd>
         <dt><kbd>Esc</kbd></dt><dd>Close overlays / exit photo mode</dd>
         <dt><kbd>?</kbd> / <kbd>/</kbd></dt><dd id="shortcut-help-keys">Show or hide this list</dd>
       </dl>
@@ -422,6 +476,11 @@
   <span id="touch-setting-help" hidden>Automatic follows the primary pointer type. Show and Hide override it.</span>
   <span id="wipers-help" hidden>Shows the windshield wipers in hood view when needed.</span>
   <span id="camera-motion-help" hidden>Controls camera movement effects such as vehicle shake.</span>
+  <span id="hud-scale-help" hidden>Large applies on screens at least 1200 pixels wide; Compact leaves more of the road in view.</span>
+  <span id="hud-surface-help" hidden>Solid panels hide the road behind them, for readability over bright scenes.</span>
+  <span id="hud-theme-help" hidden>Colours the HUD panels; the 3D street keeps its own lighting.</span>
+  <span id="copy-drive-link-help" hidden>Copies a link that opens this drive with the same city, car, paint, weather and time.</span>
+  <span id="notice-level-help" hidden>Important only shows incidents, safety warnings and stops; every notice still reaches the insights log.</span>
   <span id="restart-world-help" hidden>Applies the selected traffic and world seed, keeping the current car.</span>
   <span id="vehicle-options-help" hidden>Free drives swap the car straight away, once it has stopped.</span>
   <span id="paint-options-help" hidden>The new paint appears on your car straight away.</span>

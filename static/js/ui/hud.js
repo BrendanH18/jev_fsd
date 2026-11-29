@@ -1,7 +1,7 @@
 // Heads-up display: trip and nav card, pilot controls, instrument cluster, live decision card,
 // incident counters and toast badges.
 
-import { $, h, ms, usd, num, pct, percentile } from "../common.js";
+import { $, h, ms, usd, num, pct, percentile, copyText } from "../common.js";
 import { SPEED_GRACE_MPS } from "../sim/drive-score.js";
 import { pillarOf } from "../brain/registry.js";
 import { FEATURES } from "../sim/features/index.js";
@@ -14,8 +14,37 @@ import {
   noticePriority,
   orderedProbabilities,
 } from "./readouts.js";
-import { HUD_DEFAULTS, SETTINGS_TABS, createStore, insightsSummary, routeProgress, tabAfter } from "./hud-layout.js";
+import {
+  HUD_DEFAULTS,
+  SETTINGS_TABS,
+  createStore,
+  incidentCount,
+  insightsSummary,
+  routeProgress,
+  tabAfter,
+} from "./hud-layout.js";
+import { bindHudLook } from "./hud-look.js";
+import { SWITCH_LABELS, groupCount, groupSwitches, switchMatches } from "./feature-groups.js";
+import { NOTICE_LEVELS, NoticeLog, enqueue, formatStamp, noticeShown, takeNext } from "./notices.js";
 import { preference } from "./preferences.js";
+import {
+  arrivalClock,
+  compassPoint,
+  etaSeconds,
+  formatEta,
+  limitChange,
+  remainingLine,
+  roundaboutAction,
+  setSpeedKmh,
+  speedingLevel,
+  steadyKmh,
+  thenLine,
+  turnApproach,
+  turnImminent,
+} from "./guidance.js";
+
+// How long the cluster shows the previous limit beside a new one.
+const LIMIT_WAS_MS = 4000;
 
 const TURN_ARROWS = {
   left: "↰",
@@ -74,10 +103,12 @@ export function freeDriveSwitchList() {
   // Dynamically discover every registered feature option from the feature registry and verify with freeDriveOptions.
   const probe = freeDriveOptions(new URLSearchParams());
   const activeKeys = new Set([...Object.keys(probe.world), ...Object.keys(probe.fleet)]);
+  // (a feature's own query flag, as freeDriveOptions reads it: cyclist passing is `cyclistpass`, not
+  // `passcyclists`, so no switch is listed twice or under a flag that changes nothing)
   for (const feature of FEATURES) {
-    const flag = feature.key.toLowerCase();
+    const flag = feature.flag ?? feature.key.toLowerCase();
     if (!known.has(flag) && activeKeys.has(feature.key)) {
-      known.set(flag, formatSwitchLabel(feature.key));
+      known.set(flag, SWITCH_LABELS[flag] ?? formatSwitchLabel(feature.key));
     }
   }
   return [...known.entries()];
@@ -98,7 +129,17 @@ export class Hud {
       limit: find("#limit"),
       limitSign: find("#limit-sign"),
       limitLabel: find("#limit-sign small"),
+      limitWas: find("#limit-was"),
+      setSpeed: find("#set-speed"),
+      navApproach: find("#nav-approach"),
+      navPick: find("#nav-pick"),
+      navThen: find("#nav-then"),
+      navResume: find("#nav-resume"),
+      pauseWorld: find("#pause-world"),
+      tripArrival: find("#trip-arrival"),
+      mapToggle: find("#map-view-toggle"),
       street: find("#street"),
+      streetHeading: find("#street-heading"),
       nav: find("#nav"),
       navCard: find("#nav-card"),
       navArrow: find("#nav-arrow"),
@@ -118,6 +159,10 @@ export class Hud {
       featureSwitchesAll: find("#feature-switches-all"),
       featureSwitchesNone: find("#feature-switches-none"),
       featureSwitchesApply: find("#feature-switches-apply"),
+      featureSwitchesReset: find("#feature-switches-reset"),
+      featureFilter: find("#feature-switches-filter"),
+      featureNoMatch: find("#feature-switches-no-match"),
+      featureFilterClear: find("#feature-switches-filter-clear"),
       autopilot: find("#autopilot"),
       autopilotLabel: find("#autopilot span"),
       settingsToggle: find("#settings-toggle"),
@@ -138,6 +183,7 @@ export class Hud {
       cost: find("#cost"),
       rate: find("#rate"),
       source: find("#source"),
+      decisionAge: find("#decision-age"),
       motion: find("#decision-motion"),
       options: find("#decision-options"),
       collisions: find("#collisions"),
@@ -149,12 +195,37 @@ export class Hud {
       fallbacks: find("#fallbacks"),
       badge: find("#badge"),
       mapNote: find("#map-note"),
+      settingsSubtitle: find("#settings-subtitle"),
+      copyLink: find("#copy-drive-link"),
+      copyLinkStatus: find("#copy-drive-link-status"),
+      noticeLevel: find("#notice-level"),
+      noticeLog: find("#notice-log"),
+      noticeLogEmpty: find("#notice-log-empty"),
+      noticeLogClear: find("#notice-log-clear"),
+      noticeLogCopy: find("#notice-log-copy"),
+      logCount: find("#insights-log-count"),
+      logTab: find("#insights-tab-log"),
+      incidentsCount: find("#insights-incidents-count"),
+      incidentsClean: find("#incidents-clean"),
     };
     this.brain = "rules";
     this.latencies = [];
     this.decisionTimes = [];
     this.badgeTimer = null;
     this.badgePriority = 0;
+    this.badgeQueue = [];
+    this.badgeRepeat = 0;
+    // Every notice reaches the log, stamped in drive time (main.js sets noticeTime to the world clock).
+    this.noticeLog = new NoticeLog();
+    const born = globalThis.performance?.now() ?? 0;
+    this.noticeTime = () => ((globalThis.performance?.now() ?? 0) - born) / 1000;
+    this.initNotices(storage);
+    // (Settings > Controls > Display: HUD size, panels and theme on <html>)
+    this.look = bindHudLook({
+      selects: { scale: find("#hud-scale"), surface: find("#hud-surface"), theme: find("#hud-theme") },
+      storage,
+    });
+    this.el.copyLink?.addEventListener("click", () => this.copyDriveLink());
     this.p50 = null;
     this.customTime = h("option", { value: "custom", disabled: true, hidden: true });
     this.el.time.append(this.customTime);
@@ -177,6 +248,15 @@ export class Hud {
     this.initSettingsTabs(storage);
     this.initTripMore(storage);
     this.el.keysToggle.addEventListener("click", () => this.toggleKeys());
+    // (the ? button carries a dot until the shortcut help has been opened once)
+    this.helpSeen = preference("help-seen", false, storage);
+    this.el.keysToggle.classList.toggle("fresh", !this.helpSeen.read());
+    // (paused, the guidance card offers Resume, the same as the Pause button)
+    this.el.navResume?.addEventListener("click", () => this.el.pauseWorld?.click());
+    // (with no destination, the guidance card offers the full map to pick one)
+    this.el.navPick?.addEventListener("click", () => {
+      if (this.el.mapToggle?.getAttribute("aria-expanded") !== "true") this.el.mapToggle?.click();
+    });
     this.el.keysClose?.addEventListener("click", () => this.toggleKeys(false));
     this.el.randomizeSeed?.addEventListener("click", () => {
       if (!this.el.worldSeed || this.el.worldSeed.disabled) return;
@@ -202,43 +282,133 @@ export class Hud {
     }
   }
 
+  // Settings > Features: the free-drive switches in groups, each with its count, a filter box, a mark on
+  // every switch that differs from the running drive (and on the tab), Undo changes and Apply.
   initFeatureSwitches(params = new URLSearchParams()) {
     const container = this.el.featureSwitchesList;
     if (!container) return;
-    const switches = freeDriveSwitchList();
+    const groups = groupSwitches(freeDriveSwitchList());
     container.replaceChildren(
-      ...switches.map(([flag, label]) =>
+      ...groups.map((group) =>
         h(
-          "label",
-          { class: "check" },
-          h("input", { type: "checkbox", "data-feature-flag": flag, checked: params.get(flag) !== "0" }),
-          label,
+          "div",
+          {
+            class: "feature-group",
+            role: "group",
+            "aria-labelledby": `feature-group-${group.id}`,
+            "data-feature-group": group.id,
+          },
+          h(
+            "div",
+            { class: "feature-group-title", id: `feature-group-${group.id}` },
+            group.title,
+            h("span", { class: "feature-group-count" }),
+          ),
+          ...group.items.map(([flag, label]) =>
+            h(
+              "label",
+              { class: "check", "data-switch": `${label} ${flag} ${group.title}` },
+              h("input", { type: "checkbox", "data-feature-flag": flag, checked: params.get(flag) !== "0" }),
+              label,
+            ),
+          ),
         ),
       ),
     );
     const controls = [this.el.featureSwitchesAll, this.el.featureSwitchesNone, this.el.featureSwitchesApply];
     const boxes = () => [...container.querySelectorAll("[data-feature-flag]")];
+    const featuresTab = this.el.settingsTabs.find((tab) => tab.dataset.settingsTab === "features");
     const sync = () => {
       const entries = boxes();
       const enabled = entries.filter((box) => box.checked).length;
+      // (All on and All off judge the switches the filter shows)
+      const shown = entries.filter((box) => !box.parentElement.hidden);
+      const shownOn = shown.filter((box) => box.checked).length;
       const dirty = entries.some((box) => box.checked !== box.defaultChecked);
-      if (controls[0]) controls[0].disabled = enabled === entries.length;
-      if (controls[1]) controls[1].disabled = enabled === 0;
+      if (controls[0]) controls[0].disabled = shownOn === shown.length;
+      if (controls[1]) controls[1].disabled = shownOn === 0;
       if (controls[2]) controls[2].disabled = !dirty;
+      if (this.el.featureSwitchesReset) this.el.featureSwitchesReset.disabled = !dirty;
       this.featureCount.textContent = `${enabled} of ${entries.length} enabled${dirty ? " · apply to restart" : ""}`;
+      for (const box of entries) box.parentElement.classList.toggle("changed", box.checked !== box.defaultChecked);
+      for (const group of container.querySelectorAll("[data-feature-group]")) {
+        const inside = [...group.querySelectorAll("[data-feature-flag]")];
+        const count = group.querySelector(".feature-group-count");
+        if (count) count.textContent = ` · ${groupCount(inside.filter((box) => box.checked).length, inside.length)}`;
+      }
+      // (the Features tab carries a dot while switches wait to be applied)
+      if (featuresTab) featuresTab.dataset.pending = String(dirty);
     };
+    const filter = () => {
+      const query = this.el.featureFilter?.value ?? "";
+      let shown = 0;
+      for (const group of container.querySelectorAll("[data-feature-group]")) {
+        let inGroup = 0;
+        for (const label of group.querySelectorAll("[data-switch]")) {
+          const match = switchMatches(query, label.dataset.switch);
+          label.hidden = !match;
+          if (match) inGroup++;
+        }
+        group.hidden = !inGroup;
+        shown += inGroup;
+      }
+      if (this.el.featureNoMatch) this.el.featureNoMatch.hidden = shown > 0;
+      const filtered = !!query.trim();
+      for (const [button, all, some, allLabel, someLabel] of [
+        [
+          this.el.featureSwitchesAll,
+          "All on",
+          "Shown on",
+          "All on, enable every free-drive feature",
+          "Shown on, enable the switches the filter shows",
+        ],
+        [
+          this.el.featureSwitchesNone,
+          "All off",
+          "Shown off",
+          "All off, disable every free-drive feature",
+          "Shown off, disable the switches the filter shows",
+        ],
+      ]) {
+        if (!button) continue;
+        setText(button, filtered ? some : all);
+        button.setAttribute("aria-label", filtered ? someLabel : allLabel);
+      }
+      this.syncFeatureSwitches?.();
+    };
+    this.syncFeatureSwitches = sync;
     if (!this._featureSwitchesBound) {
       this.featureCount = h("p", { class: "muted", role: "status" });
       container.before(this.featureCount);
-      container.addEventListener("change", sync);
+      container.addEventListener("change", () => this.syncFeatureSwitches());
       this._featureSwitchesBound = true;
+      // (with a filter typed, All on and All off change only the switches it shows)
+      const shownBoxes = () => boxes().filter((box) => !box.parentElement.hidden);
       this.el.featureSwitchesAll?.addEventListener("click", () => {
-        for (const box of boxes()) box.checked = true;
-        sync();
+        for (const box of shownBoxes()) box.checked = true;
+        this.syncFeatureSwitches();
       });
       this.el.featureSwitchesNone?.addEventListener("click", () => {
-        for (const box of boxes()) box.checked = false;
-        sync();
+        for (const box of shownBoxes()) box.checked = false;
+        this.syncFeatureSwitches();
+      });
+      this.el.featureSwitchesReset?.addEventListener("click", () => {
+        for (const box of boxes()) box.checked = box.defaultChecked;
+        this.syncFeatureSwitches();
+      });
+      this.el.featureFilter?.addEventListener("input", () => this.filterFeatureSwitches());
+      // (Escape empties a filled filter box first, without closing Settings)
+      this.el.featureFilter?.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !this.el.featureFilter.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.el.featureFilter.value = "";
+        this.filterFeatureSwitches();
+      });
+      this.el.featureFilterClear?.addEventListener("click", () => {
+        this.el.featureFilter.value = "";
+        this.filterFeatureSwitches();
+        this.el.featureFilter.focus();
       });
       this.el.featureSwitchesApply?.addEventListener("click", () => {
         const entries = boxes();
@@ -255,7 +425,9 @@ export class Hud {
         location.assign(next);
       });
     }
+    this.filterFeatureSwitches = filter;
     sync();
+    filter();
   }
 
   show() {
@@ -314,12 +486,18 @@ export class Hud {
   selectSettingsTab(name, remember = true) {
     const tab = this.el.settingsTabs.find((t) => t.dataset.settingsTab === name && !t.hidden);
     if (!tab) return false;
+    // (each tab keeps its scroll position, so switching away and back returns to the same place)
+    this.settingsScroll ??= new Map();
+    const current = this.settingsPanel(this.layout.get().settingsTab);
+    if (current && !current.hidden) this.settingsScroll.set(current.dataset.settingsPanel, current.scrollTop);
     for (const t of this.el.settingsTabs) {
       const selected = t === tab;
       t.setAttribute("aria-selected", String(selected));
       t.tabIndex = selected ? 0 : -1;
     }
     for (const panel of this.el.settingsPanels) panel.hidden = panel.dataset.settingsPanel !== name;
+    const next = this.settingsPanel(name);
+    if (next) next.scrollTop = this.settingsScroll.get(name) ?? 0;
     this.layout.set({ settingsTab: name });
     if (remember) this.settingsTab?.write(name);
     return true;
@@ -346,6 +524,22 @@ export class Hud {
   resetLayout() {
     this.toggleTripMore(false);
     this.selectSettingsTab("world");
+    this.look?.reset();
+  }
+
+  // "Vancouver · Kitsilano · seed 1 · 40 traffic cars" under the Settings title.
+  setSettingsSubtitle(text) {
+    if (this.el.settingsSubtitle) setText(this.el.settingsSubtitle, text ? ` ${text}` : "");
+  }
+
+  // Settings > World > Copy drive link: the page's own URL carries the city, car, paint, weather and time.
+  async copyDriveLink(href = globalThis.location?.href) {
+    const status = this.el.copyLinkStatus;
+    const copied = await copyText(String(href));
+    if (status) setText(status, copied ? "Link copied" : "Copying is blocked here; copy the address bar instead");
+    clearTimeout(this.copyLinkTimer);
+    this.copyLinkTimer = setTimeout(() => status && setText(status, ""), 4000);
+    return copied;
   }
 
   // The trip card keeps guidance, the pilot and the toolbar in view; the world conditions and the drive
@@ -376,6 +570,10 @@ export class Hud {
     this.el.keysHelp.hidden = !open;
     this.el.keysToggle.setAttribute("aria-expanded", String(open));
     if (open && !wasOpen) {
+      if (this.el.keysToggle.classList.contains("fresh")) {
+        this.el.keysToggle.classList.remove("fresh");
+        this.helpSeen?.write(true);
+      }
       this._keysReturnFocus = document.activeElement;
       this.el.keysClose?.focus?.({ preventScroll: true });
     } else if (!open && wasOpen) {
@@ -490,10 +688,26 @@ export class Hud {
       this.p50 = percentile(this.latencies, 0.5);
     }
     this.decisionTimes.push(now);
+    this.lastDecisionAt = now;
   }
 
   update(
-    { ego, road, nav, violations, decision, totals, paused, autopilot, hasRoute, routeLength = null, score = null },
+    {
+      ego,
+      road,
+      nav,
+      violations,
+      decision,
+      totals,
+      paused,
+      autopilot,
+      hasRoute,
+      routeLength = null,
+      score = null,
+      target = null,
+      clockHour = null,
+      turns = null,
+    },
     now = performance.now(),
   ) {
     if (now - this.lastUpdate < 100) return;
@@ -503,12 +717,23 @@ export class Hud {
     if (expired) this.decisionTimes.splice(0, expired);
     const speed = Number.isFinite(ego.v) ? Math.abs(ego.v) : null;
     const limit = Number.isFinite(road?.limit) && road.limit > 0 ? road.limit : null;
-    const speeding = speed !== null && limit !== null && speed > limit + SPEED_GRACE_MPS;
+    // (amber past the limit and its grace, red once more than 10 km/h over)
+    const level = speedingLevel(speed, limit, SPEED_GRACE_MPS);
+    const speeding = level !== "";
     if (this.el.speedWarning.hidden === speeding) this.el.speedWarning.hidden = !speeding;
     // (how far over, so the warning says by how much to slow down)
     if (speeding) setText(this.el.speedWarning, `Slow down · ${Math.max(1, Math.round((speed - limit) * 3.6))} over`);
     this.el.speedDisplay.classList.toggle("speeding", speeding);
     this.el.cluster.classList.toggle("speeding", speeding);
+    this.el.speedDisplay.classList.toggle("well-over", level === "well-over");
+    this.el.cluster.classList.toggle("well-over", level === "well-over");
+    this.updateLimitChange(limit, now);
+    // (the autopilot's set speed, under the mode, while it drives)
+    if (this.el.setSpeed) {
+      const set = autopilot && !paused ? setSpeedKmh(target) : null;
+      if (this.el.setSpeed.hidden !== (set === null)) this.el.setSpeed.hidden = set === null;
+      if (set !== null) setText(this.el.setSpeed, `SET ${set}`);
+    }
     setText(
       this.el.mode,
       paused
@@ -520,7 +745,9 @@ export class Hud {
             : "MANUAL",
     );
     setClass(this.el.mode, paused ? "paused" : autopilot ? "auto" : "");
-    setText(this.el.speed, speed === null ? "–" : Math.round(speed * 3.6));
+    // (the shown figure holds until the speed moves 0.7 km/h past it, so it does not flicker)
+    this.shownKmh = steadyKmh(speed, this.shownKmh);
+    setText(this.el.speed, this.shownKmh === null ? "–" : this.shownKmh);
     setText(this.el.limit, limit === null ? "–" : Math.round(limit * 3.6));
     this.el.limitSign.classList.toggle("none", limit === null);
     // (in a school or playground zone in effect, the sign says which)
@@ -528,10 +755,17 @@ export class Hud {
     this.el.limitSign.classList.toggle("zone", !!road?.zone);
     const title = road?.zone
       ? `${road.zone.kind === "school" ? "School" : "Playground"} zone${road.zone.name ? `: ${road.zone.name}` : ""}`
-      : "Speed limit";
+      : limit === null
+        ? "No posted speed limit is known here"
+        : "Speed limit";
     if (this.el.limitSign.title !== title) this.el.limitSign.title = title;
     setText(this.el.street, road?.name || (road?.on_road === false ? "off road" : "unnamed road"));
-    this.updateNav(nav, paused, hasRoute);
+    // (which way the car faces, beside the street name: "heading NE")
+    if (this.el.streetHeading) {
+      const point = Math.abs(ego.v ?? 0) > 0.5 || this.el.streetHeading.textContent ? compassPoint(ego.psi) : "";
+      setText(this.el.streetHeading, point ? `heading ${point}` : "");
+    }
+    this.updateNav(nav, paused, hasRoute, { speed, limit, clockHour, routeLength, turns });
     this.updateProgress(nav && hasRoute ? nav.remaining_m : null, routeLength);
     if (this.el.insightsSummary) {
       const summary = insightsSummary(violations, score);
@@ -540,7 +774,13 @@ export class Hud {
       if (this.el.insightsSummary.classList.contains("hit") !== hit)
         this.el.insightsSummary.classList.toggle("hit", hit);
     }
-    this.updateDecision(decision, autopilot);
+    this.hasRoute = !!hasRoute;
+    this.updateTitle(paused, !!nav?.arrived);
+    // (the decision card rebuilds only while the drawer shows the Pilot tab; it catches up when opened)
+    const layout = this.layout.get();
+    const pilotShown = !!layout.insights && layout.insightsTab === "pilot";
+    if (pilotShown) this.updateDecision(decision, autopilot);
+    this.updateDecisionAge(pilotShown && autopilot && !paused ? now : null);
     setText(this.el.p50, this.p50 === null ? "–" : ms(this.p50));
     setText(this.el.cost, usd(totals.cost));
     setText(this.el.rate, String(this.decisionTimes.length));
@@ -551,6 +791,52 @@ export class Hud {
     this.counter(this.el.yields, violations.failed_to_yield || 0);
     this.counter(this.el.offroad, Math.round(violations.off_road_s), "hit", " s");
     this.counter(this.el.safety, violations.safety_brakes);
+    // (the Incidents tab counts what went wrong; with nothing, its panel says the drive is clean)
+    const incidents = incidentCount(violations);
+    if (this.el.incidentsCount) {
+      if (this.el.incidentsCount.hidden !== !incidents) this.el.incidentsCount.hidden = !incidents;
+      setText(this.el.incidentsCount, incidents ? String(Math.min(99, incidents)) : "");
+    }
+    if (this.el.incidentsClean && this.el.incidentsClean.hidden !== incidents > 0)
+      this.el.incidentsClean.hidden = incidents > 0;
+  }
+
+  // A new posted limit pulses the sign and shows the old one under it for a few seconds ("was 50").
+  updateLimitChange(limit, now) {
+    const change = limitChange(this.shownLimit, limit);
+    if (limit !== null) this.shownLimit = limit;
+    if (change) {
+      this.limitChangedAt = now;
+      if (this.el.limitWas) setText(this.el.limitWas, `was ${change.from}`);
+      this.el.limitSign.classList.remove("limit-changed");
+      void this.el.limitSign.offsetWidth; // (restart the pulse for a second change in a row)
+      this.el.limitSign.classList.add("limit-changed");
+    }
+    const fresh = now - (this.limitChangedAt ?? -Infinity) < LIMIT_WAS_MS;
+    if (!fresh && this.el.limitSign.classList.contains("limit-changed"))
+      this.el.limitSign.classList.remove("limit-changed");
+    if (this.el.limitWas && this.el.limitWas.hidden === fresh) this.el.limitWas.hidden = !fresh;
+  }
+
+  // The tab title says when the drive is paused or has arrived, so a background tab tells its state.
+  updateTitle(paused, arrived) {
+    const doc = globalThis.document;
+    if (!doc || !this.el.root?.isConnected) return;
+    const suffix = paused ? " (paused)" : arrived ? " (arrived)" : "";
+    const base = doc.title.replace(/ \((?:paused|arrived)\)$/, "");
+    if (doc.title !== base + suffix) doc.title = base + suffix;
+  }
+
+  // How long ago the pilot last decided, amber once it is more than 3 s old (a slow or stuck model).
+  updateDecisionAge(now) {
+    const el = this.el.decisionAge;
+    if (!el) return;
+    const at = this.lastDecisionAt;
+    const age = now !== null && Number.isFinite(at) ? Math.max(0, (now - at) / 1000) : null;
+    if (el.hidden !== (age === null)) el.hidden = age === null;
+    if (age === null) return;
+    setText(el, age < 10 ? `${age.toFixed(1)} s ago` : `${Math.round(age)} s ago`);
+    if (el.classList.contains("stale") !== age > 3) el.classList.toggle("stale", age > 3);
   }
 
   // A thin bar along the cluster: how much of the route is behind the car.
@@ -571,30 +857,56 @@ export class Hud {
     el.parentElement.classList.toggle(severity, value > 0);
   }
 
-  updateNav(nav, paused, hasRoute) {
+  updateNav(
+    nav,
+    paused,
+    hasRoute,
+    { speed = null, limit = null, clockHour = null, routeLength = null, turns = null } = {},
+  ) {
     const { navCard, navArrow, navDistance, navRemaining, nav: detail } = this.el;
-    setText(
-      navRemaining,
-      nav && !nav.arrived && nav.next_turn && nav.next_turn !== "none" ? `${distance(nav.remaining_m)} total` : "",
-    );
+    // (the whole route left and the time to go, with the arrival time on the card's tooltip)
+    setText(navRemaining, remainingLine(nav, { speed, limit }));
+    const arrive = nav && !nav.arrived ? arrivalClock(clockHour, etaSeconds(nav.remaining_m, speed, limit)) : "";
+    const title = arrive ? `Arrive about ${arrive}` : "";
+    if (navCard.title !== title) navCard.title = title;
+    // (the trip card's More section says it in words, with the time to go)
+    if (this.el.tripArrival) {
+      const eta = nav && !nav.arrived ? formatEta(etaSeconds(nav.remaining_m, speed, limit)) : "";
+      const line = arrive ? `Arrive about ${arrive}${eta ? ` · ${eta} to go` : ""}` : "";
+      setText(this.el.tripArrival, line);
+      if (this.el.tripArrival.hidden !== !line) this.el.tripArrival.hidden = !line;
+    }
+    let approach = null;
+    let then = "";
     if (nav && !nav.arrived) {
       const turning = nav.next_turn && nav.next_turn !== "none";
-      setClass(navCard, "nav-card");
+      // (within 30 m, or three seconds at speed, the instruction says "Now")
+      const imminent = turning && turnImminent(nav.turn_in_m, speed);
+      setClass(navCard, imminent ? "nav-card imminent" : "nav-card");
       setText(navArrow, TURN_ARROWS[nav.next_turn] || "↑");
       setText(navDistance, distance(turning ? nav.turn_in_m : nav.remaining_m));
       const action = !turning
         ? "Continue to destination"
         : nav.next_turn === "roundabout"
-          ? `Roundabout${nav.exit ? `, exit ${nav.exit}` : ""}`
+          ? roundaboutAction(nav.exit)
           : TURN_ACTIONS[nav.next_turn] || "Follow the route";
       const onto = turning && nav.turn_street ? ` onto ${nav.turn_street}` : "";
-      setText(detail, `${action}${onto}`);
+      setText(detail, `${imminent ? "Now · " : ""}${action}${onto}`);
       this.announceNav(`${action}${onto}`);
+      approach = turning ? turnApproach(nav.turn_in_m) : null;
+      // (a second turn close behind the next one is named under it: "Then turn right")
+      if (turning && Number.isFinite(routeLength) && Number.isFinite(nav.remaining_m))
+        then = thenLine(turns, routeLength - nav.remaining_m + nav.turn_in_m);
     } else if (nav?.arrived) {
       setClass(navCard, "nav-card arrived");
       setText(navArrow, "✓");
       setText(navDistance, "Arrived");
-      setText(detail, "Explore drives for another route");
+      setText(
+        detail,
+        Number.isFinite(routeLength) && routeLength > 0
+          ? `${distance(routeLength)} route complete · pick another on the map`
+          : "Explore drives for another route",
+      );
       this.announceNav("Arrived at the destination");
     } else {
       setClass(navCard, "nav-card idle");
@@ -610,6 +922,21 @@ export class Hud {
             : "Choose a destination on the minimap or in Explore",
       );
     }
+    // (with no route to follow, the card offers the full map to pick a destination)
+    const pick = !nav && !hasRoute && !paused;
+    if (this.el.navPick && this.el.navPick.hidden === pick) this.el.navPick.hidden = !pick;
+    const resume = !nav && !!paused && !!this.el.pauseWorld;
+    if (this.el.navResume && this.el.navResume.hidden === resume) this.el.navResume.hidden = !resume;
+    if (this.el.navThen) {
+      setText(this.el.navThen, then);
+      if (this.el.navThen.hidden !== !then) this.el.navThen.hidden = !then;
+    }
+    // (a bar that fills over the last 300 m before the turn)
+    const bar = this.el.navApproach;
+    if (bar) {
+      if (bar.hidden !== (approach === null)) bar.hidden = approach === null;
+      if (approach !== null) bar.style.setProperty("--approach", String(approach));
+    }
   }
 
   // Screen readers hear each new instruction once, not every distance update.
@@ -620,10 +947,11 @@ export class Hud {
   }
 
   // The card only rebuilds when a new decision arrives or autopilot switches.
-  updateDecision(decision, autopilot) {
-    if (decision === this.shownDecision && autopilot === this.shownAutopilot) return;
+  updateDecision(decision, autopilot, hasRoute = !!this.hasRoute) {
+    if (decision === this.shownDecision && autopilot === this.shownAutopilot && hasRoute === this.shownHasRoute) return;
     this.shownDecision = decision;
     this.shownAutopilot = autopilot;
+    this.shownHasRoute = hasRoute;
     const { motion, options, source, latency, tokens } = this.el;
     if (!autopilot || !decision) {
       motion.className = "decision-motion off";
@@ -634,8 +962,20 @@ export class Hud {
           { class: "muted" },
           autopilot
             ? "Waiting for the first decision."
-            : "Choose a drive or set a destination on the map to see the pilot's options and their probabilities.",
+            : hasRoute
+              ? "A route is set. Turn on the autopilot to see the pilot's options and their probabilities."
+              : "Choose a drive or set a destination on the map to see the pilot's options and their probabilities.",
         ),
+        // (with a route set, the empty card offers the autopilot itself)
+        ...(!autopilot && hasRoute
+          ? [
+              h(
+                "button",
+                { type: "button", class: "chip-button", onclick: () => this.el.autopilot?.click() },
+                "Turn on autopilot",
+              ),
+            ]
+          : []),
       );
       source.textContent = "–";
       source.className = "source-tag";
@@ -714,23 +1054,136 @@ export class Hud {
     );
   }
 
+  // A notice: shown at once unless a more important one is up, when it waits its turn (a short queue);
+  // the same notice again while it shows counts up (×2) instead of restarting. Every notice is logged.
   badge(text, kind = "", holdMs = 900) {
+    const message = String(text ?? "");
     const b = this.el.badge;
     const priority = noticePriority(kind);
-    if (!b.hidden && priority < this.badgePriority) return;
-    this.badgePriority = priority;
-    setText(b, text);
+    this.noticeLog.add(message, kind, this.noticeTime());
+    this.renderNoticeLog();
+    if (!noticeShown(kind, this.noticeLevelValue)) return;
+    if (!b.hidden && message === this.badgeText && kind === this.badgeKind) {
+      this.showBadge(message, kind, holdMs, this.badgeRepeat + 1);
+      return;
+    }
+    if (!b.hidden && priority < this.badgePriority) {
+      this.badgeQueue = enqueue(this.badgeQueue, { text: message, kind, holdMs, priority, at: performance.now() });
+      return;
+    }
+    this.showBadge(message, kind, holdMs, 1);
+  }
+
+  showBadge(text, kind, holdMs, repeat = 1) {
+    const b = this.el.badge;
+    this.badgePriority = noticePriority(kind);
+    this.badgeText = text;
+    this.badgeKind = kind;
+    this.badgeRepeat = repeat;
+    b.replaceChildren(text, ...(repeat > 1 ? [h("span", { class: "badge-repeat" }, ` ×${repeat}`)] : []));
     setClass(b, `badge ${kind}`);
     // (a collision or a rule broken interrupts a screen reader; other notices wait their turn)
     const live = kind === "alert" ? "assertive" : "polite";
     if (b.getAttribute("aria-live") !== live) b.setAttribute("aria-live", live);
     b.hidden = false;
     clearTimeout(this.badgeTimer);
-    this.badgeTimer = setTimeout(
-      () => {
-        b.hidden = true;
-      },
-      noticeHoldMs(text, holdMs),
+    this.badgeHold = noticeHoldMs(text, holdMs);
+    this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
+  }
+
+  // Hides the notice and shows the next waiting one. A notice that runs out while the tab is hidden
+  // stays up for its full time once the tab is back, so switching away does not lose it; a click
+  // (`dismissed`) ends it at once.
+  expireBadge(dismissed = false) {
+    const b = this.el.badge;
+    clearTimeout(this.badgeTimer);
+    if (!dismissed && globalThis.document?.hidden) {
+      if (!this.badgeResume) {
+        this.badgeResume = () => {
+          if (document.hidden) return;
+          document.removeEventListener("visibilitychange", this.badgeResume);
+          this.badgeResume = null;
+          if (!b.hidden) this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
+        };
+        document.addEventListener("visibilitychange", this.badgeResume);
+      }
+      return;
+    }
+    b.hidden = true;
+    this.badgeText = null;
+    const [next, rest] = takeNext(this.badgeQueue, performance.now());
+    this.badgeQueue = rest;
+    if (next) this.showBadge(next.text, next.kind, next.holdMs, 1);
+  }
+
+  // Settings > Controls > Notices, the log in the insights drawer and its Clear button.
+  initNotices(storage) {
+    this.noticeLevelSetting = preference("notices", "all", storage, { valid: (v) => NOTICE_LEVELS.includes(v) });
+    this.noticeLevelValue = this.noticeLevelSetting.read();
+    const select = this.el.noticeLevel;
+    if (select) {
+      select.value = this.noticeLevelValue;
+      select.addEventListener("change", () => {
+        if (!NOTICE_LEVELS.includes(select.value)) return;
+        this.noticeLevelValue = select.value;
+        this.noticeLevelSetting.write(select.value);
+      });
+    }
+    this.el.badge?.addEventListener("click", () => {
+      if (!this.el.badge.hidden) this.expireBadge(true);
+    });
+    // (Copy puts the whole log on the clipboard, oldest first, for a bug report or a note)
+    this.el.noticeLogCopy?.addEventListener("click", async () => {
+      const text = [...this.noticeLog.entries]
+        .reverse()
+        .map((entry) => `${formatStamp(entry.t)}  ${entry.text}${entry.count > 1 ? ` ×${entry.count}` : ""}`)
+        .join("\n");
+      const copied = await copyText(text);
+      setText(this.el.noticeLogCopy, copied ? "Copied" : "Blocked");
+      clearTimeout(this.copyLogTimer);
+      this.copyLogTimer = setTimeout(() => setText(this.el.noticeLogCopy, "Copy"), 2000);
+    });
+    this.el.noticeLogClear?.addEventListener("click", () => {
+      if (this.noticeLog.clear()) this.renderNoticeLog();
+      // (the button disables itself, so focus moves to the log's tab)
+      this.el.logTab?.focus({ preventScroll: true });
+    });
+    // (the log redraws while its tab shows, and opening it marks its alerts seen)
+    this.layout.subscribe((state) => {
+      const showing = state.insights && state.insightsTab === "log";
+      if (showing !== this.logShowing) {
+        this.logShowing = showing;
+        if (showing) this.noticeLog.markSeen();
+        this.renderNoticeLog(true);
+      }
+    });
+  }
+
+  renderNoticeLog(force = false) {
+    const log = this.noticeLog;
+    if (this.logShowing && log.unseen) log.markSeen();
+    if (!force && log.version === this.renderedLogVersion) return;
+    const { noticeLog: list, noticeLogEmpty: empty, noticeLogClear: clear, logCount: count } = this.el;
+    if (count) {
+      count.hidden = !log.unseen;
+      setText(count, log.unseen ? String(Math.min(99, log.unseen)) : "");
+    }
+    if (clear) clear.disabled = !log.entries.length;
+    if (this.el.noticeLogCopy) this.el.noticeLogCopy.disabled = !log.entries.length;
+    if (empty) empty.hidden = log.entries.length > 0;
+    // (the list itself only while its tab shows; it catches up when the tab opens)
+    if (!list || (!this.logShowing && !force)) return;
+    this.renderedLogVersion = log.version;
+    list.replaceChildren(
+      ...log.entries.map((entry) =>
+        h(
+          "li",
+          { class: `notice-entry ${entry.kind}`.trim() },
+          h("time", {}, formatStamp(entry.t)),
+          h("span", {}, entry.text),
+          ...(entry.count > 1 ? [h("b", {}, `×${entry.count}`)] : []),
+        ),
+      ),
     );
   }
 
