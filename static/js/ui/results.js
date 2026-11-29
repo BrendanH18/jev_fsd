@@ -28,6 +28,17 @@ import {
 } from "../lab/results.js";
 import { CUSTOM_SUITE, LEGACY_SUITE, suiteVersion } from "../bench/suite-version.js";
 
+import { practiceStatus, readPractice, readRoadTests, roadTestStatus } from "../lab/practice.js";
+import {
+  YOU_LABELS,
+  bestIndex,
+  cityTotals,
+  fractionPercentText,
+  hardestDrives,
+  matrixTotalText,
+  matrixTotals,
+  rowAgreementText,
+} from "../lab/results-insights.js";
 import {
   filterResultRows,
   readResultFilters,
@@ -157,6 +168,11 @@ function summaryTable(data, { drivers, pilots }, version) {
     downloadCsv(`jev-results-summary-${version}.csv`, headers, rows);
   };
   const exportJson = () => downloadJson(`jev-results-summary-${version}.json`, { version, drivers, pilots });
+  // (the highest pass rate in the challenge and open-track columns, when one driver alone has it)
+  const rate = (f) => (f?.total ? f.passed / f.total : null);
+  const bestChallenges = bestIndex(drivers.map((d) => rate(d.challenges)));
+  const bestOpen = bestIndex(drivers.map((d) => rate(d.open)));
+  const best = (on) => (on ? { class: "best-cell", title: "Highest pass rate in this column" } : {});
   return h(
     "div",
     { class: "table-wrap panel" },
@@ -194,7 +210,7 @@ function summaryTable(data, { drivers, pilots }, version) {
       h(
         "tbody",
         {},
-        drivers.map((d) =>
+        drivers.map((d, i) =>
           h(
             "tr",
             {},
@@ -207,8 +223,8 @@ function summaryTable(data, { drivers, pilots }, version) {
             ),
             h(
               "td",
-              {},
-              d.challenges ? verdict(d.challenges, fractionText(d.challenges)) : verdict(null, "not run"),
+              best(i === bestChallenges),
+              d.challenges ? verdict(d.challenges, fractionPercentText(d.challenges)) : verdict(null, "not run"),
               d.challenges?.failed?.length
                 ? h("small", {}, `failed ${d.challenges.failed.map((f) => challenge(f.id)?.title || f.id).join(", ")}`)
                 : null,
@@ -217,8 +233,8 @@ function summaryTable(data, { drivers, pilots }, version) {
             ),
             h(
               "td",
-              {},
-              d.open ? verdict(d.open, fractionText(d.open)) : verdict(null, "not run"),
+              best(i === bestOpen),
+              d.open ? verdict(d.open, fractionPercentText(d.open)) : verdict(null, "not run"),
               d.open?.failed?.length
                 ? h("small", {}, `failed ${d.open.failed.map((f) => challenge(f.id)?.title || f.id).join(", ")}`)
                 : null,
@@ -334,6 +350,23 @@ function filterControls(section, state, config, render) {
     },
     "Reset filters",
   );
+  // (the filters are in the address already; the link opens this table with them)
+  const copyStatus = h("span", { class: "results-copy-status", role: "status" });
+  const copyLink = h(
+    "button",
+    {
+      type: "button",
+      class: "chip-button",
+      onclick: async () => {
+        clearTimeout(debounce);
+        persist();
+        const url = new URL(location.href);
+        url.hash = `${section}-heading`;
+        copyStatus.textContent = (await copyText(url.href)) ? "Link copied." : `Copy this link: ${url.href}`;
+      },
+    },
+    "Copy link to this view",
+  );
   function sync() {
     for (const [key, control] of controls) control.value = state[key];
   }
@@ -348,7 +381,7 @@ function filterControls(section, state, config, render) {
       // Filtering remains available when the browser throttles URL updates.
     }
   };
-  return { controls: [...controls.values(), reset], persist };
+  return { controls: [...controls.values(), reset, copyLink, copyStatus], persist };
 }
 
 const coverage = {
@@ -434,6 +467,17 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
 
   const thead = h("thead");
   const tbody = h("tbody");
+  const tfoot = h("tfoot");
+  const hardest = h("p", { class: "results-note results-hardest" });
+  // (your own practice on this browser beside the published drivers; guarded table only)
+  const practice = open ? null : readPractice();
+  const roadTests = open ? null : readRoadTests();
+  const you = practice?.available !== false && !open;
+  const yourStatus = (row) => {
+    const c = challenge(row.id);
+    if (!c) return null;
+    return c.roadTest ? roadTestStatus(c, roadTests.records) : practiceStatus(c, practice.records);
+  };
   const countEl = h("span", { class: "results-toolbar-count", role: "status" });
   const rowTitle = (row) => challenge(row.id)?.title || row.id;
   const rowMap = (row) => mapDisplayName(data, row.map);
@@ -476,6 +520,56 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
     if (persist) filters.persist();
     const rows = visibleRows();
     countEl.textContent = `Showing ${rows.length} of ${matrix.rows.length}`;
+    // (per-driver totals of the rows shown, and the drives most drivers failed: lab/results-insights.js)
+    tfoot.replaceChildren(
+      ...(rows.length > 1
+        ? [
+            h(
+              "tr",
+              { class: "results-totals" },
+              h("th", { scope: "row" }, `${rows.length} shown`),
+              ...matrixTotals(rows, matrix.drivers, cellScore).map((total) => h("td", {}, matrixTotalText(total))),
+              you
+                ? h(
+                    "td",
+                    {},
+                    `${rows.filter((row) => ["completed", "passed"].includes(yourStatus(row))).length}/${rows.length} done`,
+                  )
+                : null,
+              h("td", { colspan: 2 }),
+            ),
+          ]
+        : []),
+    );
+    const worst = hardestDrives(rows, 5);
+    hardest.hidden = !worst.length;
+    // (each name narrows the table to that drive, through its search box)
+    hardest.replaceChildren(
+      ...(worst.length
+        ? [
+            "Failed by the most drivers: ",
+            ...worst.flatMap((r, i) => [
+              i ? ", " : "",
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "text-button results-hardest-link",
+                  onclick: () => {
+                    const search = filters.controls[0];
+                    search.value = r.id;
+                    search.dispatchEvent(new Event("input"));
+                    search.focus();
+                  },
+                },
+                rowTitle({ id: r.id }),
+              ),
+              ` (${r.failed} of ${r.measured})`,
+            ]),
+            ".",
+          ]
+        : []),
+    );
     thead.replaceChildren(
       h(
         "tr",
@@ -498,6 +592,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
             flaggedMeta,
           );
         }),
+        you ? h("th", { scope: "col", title: "Your own manual practice, saved on this browser" }, "You") : null,
         sortHeader("Map", state.sort === "map" ? state.direction : null, () => toggleSort("map")),
         h("th", { scope: "col" }, "Try it"),
       ),
@@ -509,7 +604,13 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
             return h(
               "tr",
               {},
-              h("th", { scope: "row" }, rowTitle(row), c?.roadTest ? h("small", {}, "Road test") : null),
+              h(
+                "th",
+                { scope: "row", title: c?.description || null },
+                rowTitle(row),
+                c?.roadTest ? h("small", {}, "Road test") : null,
+                ((text) => (text ? h("small", { class: "row-agreement" }, text) : null))(rowAgreementText(row)),
+              ),
               ...row.cells.map((cell, idx) => {
                 const score = cellScore(cell);
                 const measuredScore = pathScore(cell);
@@ -541,6 +642,12 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                     : h("span", { class: "muted" }, "not run"),
                 );
               }),
+              you
+                ? ((status) =>
+                    h("td", { class: `you-cell you-${status ?? "none"}` }, status ? YOU_LABELS[status] : "—"))(
+                    yourStatus(row),
+                  )
+                : null,
               h("td", {}, rowMap(row)),
               h(
                 "td",
@@ -564,7 +671,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
               {},
               h(
                 "td",
-                { colspan: matrix.drivers.length + 3, class: "muted" },
+                { colspan: matrix.drivers.length + (you ? 4 : 3), class: "muted" },
                 "No challenges match the current filter.",
               ),
             ),
@@ -657,8 +764,9 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
     h(
       "div",
       { class: "table-wrap results-scroll", tabindex: 0, role: "region", "aria-labelledby": `${section}-heading` },
-      h("table", { class: "results-matrix", "aria-labelledby": `${section}-heading` }, thead, tbody),
+      h("table", { class: "results-matrix", "aria-labelledby": `${section}-heading` }, thead, tbody, tfoot),
     ),
+    hardest,
   );
 }
 
@@ -710,11 +818,28 @@ function cityTable(grid, data, version = LEGACY_SUITE) {
       },
     });
   const toggleSort = (col) => cycleSort(state, col, col.startsWith("driver-") ? "desc" : "asc", thead, render);
+  const tfoot = h("tfoot");
 
   const render = (persist = false) => {
     if (persist) filters.persist();
     const rows = visibleRows();
     countEl.textContent = `Showing ${rows.length} of ${grid.rows.length}`;
+    // (each driver's routes passed over the rows shown: lab/results-insights.js cityTotals)
+    tfoot.replaceChildren(
+      ...(rows.length > 1
+        ? [
+            h(
+              "tr",
+              { class: "results-totals" },
+              h("th", { scope: "row" }, `${rows.length} shown`),
+              h("td", {}),
+              ...cityTotals(rows, grid.drivers).map((t) =>
+                h("td", {}, t.cells ? fractionPercentText({ passed: t.passed, total: t.total }) : "not run"),
+              ),
+            ),
+          ]
+        : []),
+    );
     thead.replaceChildren(
       h(
         "tr",
@@ -833,7 +958,7 @@ function cityTable(grid, data, version = LEGACY_SUITE) {
     h(
       "div",
       { class: "table-wrap results-scroll", tabindex: 0, role: "region", "aria-labelledby": "city-heading" },
-      h("table", { class: "results-matrix", "aria-labelledby": "city-heading" }, thead, tbody),
+      h("table", { class: "results-matrix", "aria-labelledby": "city-heading" }, thead, tbody, tfoot),
     ),
   );
 }
@@ -1039,6 +1164,26 @@ async function main() {
     );
   }
 }
+
+// (/ focuses the first visible table search from anywhere outside a field, as in the arena)
+document.addEventListener("keydown", (event) => {
+  if (
+    event.key !== "/" ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.defaultPrevented ||
+    event.target.matches?.("select, input, textarea, [contenteditable]")
+  )
+    return;
+  const search = [...document.querySelectorAll('main input[type="search"]')].find(
+    (input) => !input.closest("[hidden]"),
+  );
+  if (!search) return;
+  event.preventDefault();
+  search.focus();
+  search.select();
+});
 
 main();
 mountPublishedReplay($("#published-replay"));
