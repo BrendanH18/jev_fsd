@@ -408,13 +408,7 @@ export function mountActorViews(view, world, fleet) {
       for (const p of world.crowd.list) {
         here.add(p.id);
         const mesh = pedMesh(p);
-        syncPerson(
-          mesh,
-          actorPose(p, previousPeople, alpha, next, replayAlpha),
-          view.camera,
-          weather === "rain",
-          world.t,
-        );
+        syncPerson(mesh, actorPose(p, previousPeople, alpha, next, replayAlpha), view.camera, weather, world.t);
         for (const carried of VIEWS.person) carried.sync(mesh, p);
       }
       for (const [id, m] of pedMeshes)

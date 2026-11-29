@@ -7,6 +7,9 @@ import {
   STEEL,
   REFLECT_RED,
   REFLECT_AMBER,
+  addBeaconSpill,
+  syncBeaconSpill,
+  litLensColor,
 } from "./actor-details.js";
 // Vehicles stopped at the roadside with their lights flashing (sim/roadside.js): a light-duty tow
 // truck, built from boxes at its simulated size (a one-ton cab, a wrecker body with tool boxes, its
@@ -184,7 +187,15 @@ function policeCar(vehicle) {
 
 export function createRoadsideMesh(vehicle) {
   const { g, lenses, head } = vehicle.kind === "police" ? policeCar(vehicle) : towTruck(vehicle);
-  g.userData.roadside = { kind: vehicle.kind, lenses, head, phase: hash01(vehicle.id, 7) };
+  // (their flashing lights wash the road round them, as an emergency vehicle's do)
+  const spec = vehicle.spec ?? TOW_TRUCK;
+  const spill = addBeaconSpill(
+    g,
+    (spec.length ?? 6) + 5,
+    (spec.width ?? 2.2) + 6,
+    (spec.length ?? 6) / 2 - (spec.rearOverhang ?? 1),
+  );
+  g.userData.roadside = { kind: vehicle.kind, lenses, head, phase: hash01(vehicle.id, 7), spill };
   g.position.set(vehicle.x, 0, -vehicle.y);
   g.rotation.y = vehicle.psi;
   return g;
@@ -200,6 +211,7 @@ export function syncRoadside(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
     mesh.rotation.y = vehicle.psi;
   }
   flashLights(u.lenses, !!vehicle.flashing, t, u.phase);
+  if (u.spill) syncBeaconSpill(u.spill, litLensColor(t, u.lenses.left, u.lenses.right), lightsOn);
 }
 
 export const view = {

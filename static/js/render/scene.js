@@ -17,6 +17,7 @@ import { OrbitCamera } from "./orbit-camera.js";
 import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
 import { ChaseCamera } from "./chase-camera.js";
+import { ViewRigs } from "./view-rigs.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
@@ -686,18 +687,24 @@ export class SceneView {
     this.cameraRoll = 0;
     if (this.mode === "cinematic") this.cinematic.reset();
     this.chase?.reset();
+    this.rigs?.reset();
     return this.mode;
   }
 
   updateCamera(ego, dt) {
     dt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    const fx = Math.cos(ego.psi),
-      fy = Math.sin(ego.psi);
     const target = (this.cameraTarget ??= new THREE.Vector3());
     const look = (this.cameraAim ??= new THREE.Vector3());
     const up = (this.cameraUp ??= new THREE.Vector3()).set(0, 1, 0);
     let lerp = 1 - 0.002 ** dt;
     let fov = this.mode === "hood" ? 64 : 58;
+    const rigs = (this.rigs ??= new ViewRigs()),
+      motion = this.cameraMotion !== false;
+    rigs.jumped(ego);
+    const place = (pose) => {
+      target.set(pose.position[0], pose.position[2], -pose.position[1]);
+      look.set(pose.look[0], pose.look[2], -pose.look[1]);
+    };
     if (this.mode === "cinematic") {
       const shot = this.cinematic.pose(ego, dt, this.vehicleHeight);
       target.set(shot.position[0], shot.position[2], -shot.position[1]);
@@ -706,23 +713,23 @@ export class SceneView {
       if (shot.cut) this.snapCamera = true;
       lerp = 1 - shot.lag ** dt;
     } else if (this.mode === "orbit") {
-      const pose = this.orbit.pose(ego, this.vehicleHeight, dt);
+      // (photo mode's lens keeps the car its size in the frame: the camera dollies to match)
+      const pose = this.orbit.pose(ego, this.vehicleHeight, dt, {
+        motion,
+        fov: this.photoFov > 0 ? this.photoFov : null,
+      });
       target.set(pose.x, pose.z, -pose.y);
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
       lerp = 1; // Direct manipulation: no spring lag while dragging, still follows the car.
     } else if (this.mode === "top") {
-      target.set(ego.x, 130, -ego.y);
-      look.set(ego.x, 0, -ego.y);
+      place(rigs.top(ego, dt, motion));
       up.set(0, 0, -1);
       lerp = 1 - 0.02 ** dt;
     } else if (this.mode === "far") {
-      target.set(ego.x - fx * 28, 17, fy * 28 - ego.y);
-      look.set(ego.x + fx * 12, 0.5, -ego.y - fy * 12);
+      place(rigs.far(ego, dt, motion));
     } else if (this.mode === "hood") {
-      // at the base of the windshield, looking down the road over the hood
-      const hood = this.vehicleCamera || { x: 2.05, y: 1.32 };
-      target.set(ego.x + fx * hood.x, hood.y, -ego.y - fy * hood.x);
-      look.set(ego.x + fx * 30, hood.y - 0.42, -ego.y - fy * 30);
+      // at the base of the windshield, looking down the road over the hood (render/view-rigs.js)
+      place(rigs.hood(ego, dt, this.vehicleCamera || { x: 2.05, y: 1.32 }, motion));
       if (this.cameraMotion !== false) {
         const smooth = 1 - Math.exp(-8 * dt);
         this.cameraPitch =

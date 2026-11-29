@@ -9,8 +9,16 @@ import {
   STEEL,
   REFLECT_RED,
   REFLECT_AMBER,
+  addTurnLenses,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, syncHeadMaterial, syncBrakeMaterial } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  syncHeadMaterial,
+  syncBrakeMaterial,
+  syncBodySway,
+  syncAmberLenses,
+} from "./actor-motion.js";
 // Emergency vehicles (sim/emergency.js): a box ambulance on a van chassis and a pumper fire truck,
 // built from boxes at their simulated sizes, with light bars that flash red and white (red, white
 // and blue on the ambulance) while the siren is on. Local +X is forward, +Z is right, rear axle at
@@ -184,6 +192,7 @@ function fireTruckParts(spec) {
   };
 }
 
+export const WIGWAG_S = 0.5;
 export function createEmergencyMesh(kind, id = kind) {
   const fire = kind === "fire_truck",
     spec = fire ? FIRE_TRUCK : AMBULANCE;
@@ -206,9 +215,15 @@ export function createEmergencyMesh(kind, id = kind) {
   add(parts.glass, shared.glass, false, "windows");
   add(parts.chrome, shared.chrome, false, "brightwork");
   add(parts.trim, shared.trim, false, "trim");
-  const head = shared.head.clone();
+  const head = shared.head.clone(),
+    headRight = shared.head.clone();
   const brake = lamp(0xd51922);
-  add(parts.head, head, false, "headlamps");
+  // (the left lamp and the right lamp each their own material, for the wig-wag)
+  const half = parts.head.attributes.position.count / 2;
+  parts.head.clearGroups();
+  parts.head.addGroup(0, half, 0);
+  parts.head.addGroup(half, half, 1);
+  add(parts.head, [head, headRight], false, "headlamps");
   add(
     merge(sides((side) => box(0.035, 0.23, 0.22, -spec.rearOverhang - 0.037, 0.79, side * (spec.width / 2 - 0.15)))),
     brake,
@@ -216,6 +231,13 @@ export function createEmergencyMesh(kind, id = kind) {
     "brake-lamps",
   );
   const lenses = addLightBars(body, parts.bars, parts.colors);
+  // (turn indicators at the four corners, for when it turns or pulls over with the siren off)
+  const turns = addTurnLenses(
+    body,
+    [spec.length - spec.rearOverhang + 0.03, -spec.rearOverhang - 0.03],
+    0.95,
+    spec.width / 2 - 0.12,
+  );
   const { width, rearOverhang, length, wheelbase } = spec;
   const rear = -rearOverhang;
   const front = length - rearOverhang;
@@ -305,7 +327,10 @@ export function createEmergencyMesh(kind, id = kind) {
   }
   g.userData = {
     head,
+    headRight,
     brake,
+    body,
+    wheelbase: spec.wheelbase,
     prevV: null,
     brakeLevel: 0,
     emergency: true,
@@ -315,6 +340,7 @@ export function createEmergencyMesh(kind, id = kind) {
     tire: parts.tire,
     spin: 0,
     lenses,
+    turns,
     phase: hash01(id, 7) * FLASH_S,
     spill: addBeaconSpill(g, spec.length + 5, spec.width + 6, spec.length / 2 - spec.rearOverhang),
   };
@@ -359,8 +385,17 @@ export function syncEmergency(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
   syncHeadMaterial(u.head, lightsOn);
+  if (u.headRight) syncHeadMaterial(u.headRight, lightsOn);
+  // With the siren on, the headlamps wig-wag: left and right flash in turn, twice a second.
+  if (vehicle.siren && u.headRight) {
+    const left = flashPhase(t, WIGWAG_S, u.phase) < 0.5;
+    (left ? u.headRight : u.head).emissiveIntensity = 0.2;
+    (left ? u.head : u.headRight).emissiveIntensity = 9;
+  }
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
+  if (u.turns) syncAmberLenses(u.turns, vehicle, flashPhase(t, 0.8) < 0.45 / 0.8);
   rollWheels(u, vehicle, dt, u.tire);
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.0035, rollPer: 0.006, pivot: [u.wheelbase / 2, 1] });
   flashLights(u.lenses, !!vehicle.siren, t, u.phase);
   // (the bars' colours wash over the road round the vehicle as they flash)
   syncBeaconSpill(u.spill, litLensColor(t, u.lenses.left, u.lenses.right), lightsOn);

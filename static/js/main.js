@@ -742,6 +742,7 @@ export async function boot() {
     recenter: () => {
       if (view.mode === "orbit") view.orbit.reset();
     },
+    release: (flung) => view.orbit.release(flung),
   });
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const motionPreference = preference("camera-motion", "", undefined, { valid: (v) => ["", "on", "off"].includes(v) });
@@ -785,6 +786,7 @@ export async function boot() {
   applyHandedness();
   let pausedBeforePhoto = false;
   let photoHour, photoWeather;
+  let perceptionShown = false; // (the sensing view's state while photo mode hides it)
   const photo = new PhotoMode({
     view,
     place: pack.synthetic ? "practice grid" : status.map.label,
@@ -811,8 +813,14 @@ export async function boot() {
       input.clear();
       touch?.release();
       hud.toggleKeys(false);
+      // (a photo shows the scene, not the route, the paths or the sensing view drawn over it)
+      overlays.setVisible(false);
+      perceptionShown = perception.group.visible;
+      perception.group.visible = false;
     },
     onExit: () => {
+      overlays.setVisible(true);
+      perception.group.visible = perceptionShown;
       weatherView.apply(world.weather);
       applySky();
       input.clear();
@@ -1740,7 +1748,7 @@ export async function boot() {
       hud.badge(`${ZONE_NAMES[zone.kind].toUpperCase()} · ${Math.round(world._road.limit * 3.6)} KM/H`, "", 2500);
     announcedZone = zone?.id ?? null;
     actors.updatePeople(alpha, replayNext, replayAlpha, weatherView.name);
-    overlays.tick(world.t, view.camera);
+    overlays.tick(world.t, view.camera, renderEgo, view.cameraMotion !== false);
     lab.showPerception(perception.update(world, now, autopilot.lastDecision, autopilot.executing));
     weatherView.update(dt);
     featureViews.update(fleet, actors.people, actorDt, lightsOn);

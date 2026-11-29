@@ -27,6 +27,7 @@ export class CinematicCamera {
     this.anchor = null;
     this.trackDirection = null;
     this.side = 1;
+    this.heroSide = -1; // (flipped at each hero cut: the first comes from the left, as before)
     this.orbitStart = 0;
   }
 
@@ -35,8 +36,11 @@ export class CinematicCamera {
   }
 
   // Start the next shot. Each trackside shot alternates kerb sides so consecutive passes differ.
+  // A car standing still never sweeps past a trackside camera: then that shot is passed over.
   cut(ego) {
     this.index = (this.index + 1) % SHOTS.length;
+    const still = !(Math.abs(Number(ego.v)) >= STILL_MPS);
+    if (still && SHOTS[this.index].name === "trackside") this.index = (this.index + 1) % SHOTS.length;
     this.elapsed = 0;
     const shot = SHOTS[this.index];
     if (shot.name === "trackside") {
@@ -50,6 +54,8 @@ export class CinematicCamera {
       this.anchor = [ego.x + fx * lead - fy * lateral, ego.y + fy * lead + fx * lateral, 1.1];
     } else this.anchor = null;
     if (shot.name === "aerial") this.orbitStart = ego.psi + Math.PI * 0.75;
+    // (each hero shot comes from the other side of the car to the last)
+    if (shot.name === "hero") this.heroSide = -this.heroSide;
   }
 
   // A trackside shot ends once the car is well past the camera (or never arrives, if it has stopped).
@@ -82,7 +88,14 @@ export class CinematicCamera {
     const dir = Number.isFinite(ego.v) && ego.v < -0.5 ? -1 : 1;
     const low = Number.isFinite(height) && height > 0 ? height / 1.45 : 1;
     let pose;
-    if (name === "trackside") pose = { position: this.anchor.slice(), look: center, fov: 38, lag: 1e-4 };
+    // (the trackside camera zooms as the car nears and widens as it goes, keeping it a steady size)
+    if (name === "trackside")
+      pose = {
+        position: this.anchor.slice(),
+        look: center,
+        fov: tracksideFov(Math.hypot(this.anchor[0] - center[0], this.anchor[1] - center[1]), len),
+        lag: 1e-4,
+      };
     // Low shots sit toward the centre line (the car's left): parked cars line the right kerb.
     else if (name === "bumper")
       pose = {
@@ -92,9 +105,11 @@ export class CinematicCamera {
         lag: 2e-3,
       };
     else if (name === "aerial") {
-      const angle = this.orbitStart + this.elapsed * 0.14;
+      // (a vehicle longer than a van gets a wider, higher orbit)
+      const angle = this.orbitStart + this.elapsed * 0.14,
+        reach = Math.max(1, len / 7) ** 0.7;
       pose = {
-        position: [center[0] + Math.cos(angle) * 30, center[1] + Math.sin(angle) * 30, 20],
+        position: [center[0] + Math.cos(angle) * 30 * reach, center[1] + Math.sin(angle) * 30 * reach, 20 * reach],
         look: center,
         fov: 42,
         lag: 0.05,
@@ -104,14 +119,31 @@ export class CinematicCamera {
     else if (name === "hero")
       // low, ahead and to the left, on a long lens that compresses the car's approach
       pose = {
-        position: at(dir * (len / 2 + 7), -2.6, 0.5 * low),
+        position: at(dir * (len / 2 + 7), -2.6 * this.heroSide, 0.5 * low),
         look: at(dir * 0.3, 0, 0.75 * low),
         fov: 30,
         lag: 3e-3,
       };
-    else pose = { position: at(0.4, -3.6, 0.45 * low), look: at(1.2, 0, 0.6 * low), fov: 46, lag: 2e-3 };
+    else {
+      // the profile: a slow dolly from the front wheel back along the car over the shot
+      const k = Math.min(1, this.elapsed / this.shot.max),
+        slide = (len / 2) * 0.45 * (1 - 2 * k);
+      pose = { position: at(slide, -3.6, 0.45 * low), look: at(slide + 0.8, 0, 0.6 * low), fov: 46, lag: 2e-3 };
+    }
+    // (never under the road, whatever the vehicle's height)
+    pose.position[2] = Math.max(MIN_Z, pose.position[2]);
     return { ...pose, cut, shot: name };
   }
 }
 
 export const CINEMATIC_SHOTS = Object.freeze(SHOTS.map((shot) => shot.name));
+const STILL_MPS = 1;
+const MIN_Z = 0.3;
+
+// The trackside lens for a car `distance` metres away: about 1.7 car lengths across the frame,
+// between a 14 and a 50 degree view.
+export function tracksideFov(distance, length = 4.5) {
+  if (!(distance > 0)) return 38;
+  const fov = (2 * Math.atan((Math.max(3, length) * 0.85) / distance) * 180) / Math.PI;
+  return Math.max(14, Math.min(50, fov));
+}
