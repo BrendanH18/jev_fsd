@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-11-27 (UI & 3D scene rendering rewrite promoted to top priority; prior audit at
+Last reviewed: 2026-11-28 (the five-hundred batch moved most of R1 to R3; UI & 3D scene rendering rewrite promoted to top priority on 27 November; prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md)). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -15,35 +15,48 @@ the world is lit, shaded, batched and presented.
 
 ### R1. Materials, lighting & visual leap (shaders and shadows)
 
-- [ ] **R1.1 Procedural PBR micro-surface maps (normal + roughness/AO).** (L) Generate paired
+- [x] **R1.1 Procedural PBR micro-surface maps (normal + roughness/AO).** (L) Generate paired
   procedural normal and roughness maps in `static/js/render/textures.js` for asphalt (aggregate
   grain, tar seams, subtle tire-track polish), sidewalks (recessed slab joints), curbs, lap siding,
   brick, apartment facades and roof shingles. Add normal-perturbed wet reflections and animated
   raindrop ripples in `wetReflective` (`static/js/render/reflection.js`).
-- [ ] **R1.2 Cascaded Shadow Maps (CSM).** (M) Replace the single `±70 m` orthographic directional
+  Done in the [five-hundred batch](docs/validation/five-hundred/README.md): asphalt, sidewalks, curbs, siding, brick, facades and roofs carry procedural
+  normal, roughness and occlusion maps with wheel-path polish, and raindrops ripple the wet-road
+  mirror near the camera.
+- [x] **R1.2 Cascaded Shadow Maps (CSM).** (M) Replace the single `±70 m` orthographic directional
   shadow frustum (`static/js/render/scene.js`) with a 3-cascade CSM (near `0–20 m` crisp around the
   ego car/curbs/pedestrians, mid `20–75 m`, far `75–220 m`), eliminating near-field shadow blur and
   distant cut-offs while removing the need for a `4096²` single map on Ultra.
+  Done: three cascades (36, 100 and 260 m across, 1024² on Low and 2048² above) blend into each
+  other, fade out at the far edge and refresh every 1, 2 and 4 frames.
 - [ ] **R1.3 Analytic multi-light night shading & volumetric beams.** (L) Replace the flat additive
   `PlaneGeometry` headlight and streetlamp decals (`cars.js`, `citylights.js`), which wash out wet
   night asphalt and lane markings, with analytic evaluation of the nearest 16–24 streetlamps and
   vehicle headlights in the road/building shaders (smooth distance fade, zero light-popping). Add
   subtle Fresnel-faded volumetric headlight cones and streetlamp halos in rain, fog and night.
-- [ ] **R1.4 Physical atmospheric sky & aerial perspective.** (M) Upgrade `skyMaterial`
+  Up to 20 street lamps and the 8 nearest vehicles' headlights now light the road, sidewalks,
+  lawns, roofs, foliage and car paint per pixel without popping, with lamp halos, the driven car's
+  beam cones and lit rain. Building walls are still lit only by the six real point lights.
+- [x] **R1.4 Physical atmospheric sky & aerial perspective.** (M) Upgrade `skyMaterial`
   (`static/js/render/scene.js`) from a 2-stop gradient + flat 2D FBM plane to physical Rayleigh +
   Mie scattering with height-based aerial perspective fog so dawn, golden hour, fog and snow have
   depth instead of uniform grey washout.
-- [ ] **R1.5 Building parallax interior mapping & architectural variety.** (M) Add parallax interior
+  Done: a scattering sky, fog coloured from the sky's horizon, height fog, and fog that glows
+  toward the sun or moon.
+- [x] **R1.5 Building parallax interior mapping & architectural variety.** (M) Add parallax interior
   mapping in the facade window shader (`static/js/render/buildings.js`) for 3D room depth at zero
   geometry cost, seed lit windows in world/building space so neighbouring buildings stop sharing
   identical lit patterns, and add 2–3 facade styles plus rooftop details/awnings.
-- [ ] **R1.6 Upgraded vehicle silhouettes & cleaner in-world overlays.** (L) Upgrade the chase-view
+  Done: three facade styles per building kind from one atlas, rooms behind the windows, lights
+  seeded per wall and bay, parapets, penthouses, rooftop units, cornices and awnings.
+- [x] **R1.6 Upgraded vehicle silhouettes & cleaner in-world overlays.** (L) Upgrade the chase-view
   vehicle geometry (`static/js/render/cars.js`) via multi-section lofting or compact Draco glTF
   models for the 6 garage cars (curved rear glass, trunk recess, diffuser, wheel-well depth).
   Replace the 24 m green destination laser beam (`overlays.js`) with a grounded pin/ring, and
   replace the 64 raw cyan `PerceptionView` rays (`perception.js`) with a translucent shaded
-  visibility polygon. The pin and perception footprint are implemented. The vehicle silhouettes
-  remain open.
+  visibility polygon. The pin and perception footprint are implemented, and the six garage cars
+  (and the traffic and parked cars built on them) are lofted through rounded sections with
+  curved rear glass, a trunk recess, a diffuser and wheel-well depth.
 
 ### R2. Renderer architecture, instancing & post-processing rewrite
 
@@ -58,36 +71,51 @@ the world is lit, shaded, batched and presented.
   local cells. See the [matched traffic profiles](docs/render-performance.md#moving-traffic-car-batching).
   Each pedestrian's body, limbs and umbrella now share one skinned draw while preserving
   independent animation. See the [matched profiles](docs/render-performance.md#pedestrian-draws-and-the-display-pass).
-  The dry High draw-call target remains open.
+  In the [five-hundred batch](docs/validation/five-hundred/README.md) trees, parked cars, traffic, road layers and buildings draw through multi-draw
+  batches where the browser has `WEBGL_multi_draw`. The matched High dry frame fell from 1,100 to
+  353 draw calls and the rainy one from 1,951 to 523
+  ([profile](docs/validation/five-hundred/README.md#render-profile)). The pipeline work alone
+  reached 290; the new surface detail, lamps and car bodies added the rest, so the under-300
+  target remains open (bicycles, feature scenery and road furniture are the largest unbatched
+  sources).
 - [x] **R2.2 GPU-driven weather particles & tire spray.** Rain and snow wrap and move in vertex
   shaders with static seed buffers. Rain uses soft, velocity-stretched quads, and moving road
   vehicles kick up spray from their tires in rain. See the
   [matched weather profiles](docs/render-performance.md#gpu-weather-and-tire-spray).
-- [ ] **R2.3 Unified `PostFX` & reflection pipeline.** (M) Fuse tone-mapping, color grade, vignette
+- [x] **R2.3 Unified `PostFX` & reflection pipeline.** (M) Fuse tone-mapping, color grade, vignette
   and dither into a single pass (dropping `ldrRT` and `gradeRT`), resolve Ultra's MSAA-vs-GTAO
   conflict via a lightweight opaque depth prepass (so Ultra keeps both MSAA + alpha-to-coverage and
   GTAO), and replace or layer-cull `GroundReflection` (shorter far plane / skip small props, or SSR
   with env-map fallback) so rain stops doubling draw calls and triangle counts.
   Tone mapping, display-space grading, vignette and dither now run together. SMAA reads one
-  full-resolution display target. The depth prepass and reflection work remain open.
+  full-resolution display target. Bloom is folded into the display pass, Ultra draws a
+  half-size depth prepass so it keeps MSAA beside ambient occlusion, and the mirror skips ground
+  layers, what lies beyond the fog and props narrower than a texel, so rain no longer doubles the
+  draws.
 
 ### R3. HUD & UI overhaul
 
-- [ ] **R3.1 Unified design system & slimmed default driving HUD.** (M) Merge the clashing palettes
+- [x] **R3.1 Unified design system & slimmed default driving HUD.** (M) Merge the clashing palettes
   in `static/css/app.css` and `static/css/lab.css` into one semantic CSS token system. Reclaim
   ~75%+ of the viewport for the road by collapsing the default driving chrome to a compact nav card,
   clean bottom instrument cluster and minimap, moving telemetry, AI eyes, drive coach and inspector
   JSON into a single collapsible drawer.
-- [ ] **R3.2 Modal/drawer Settings & Garage with live vehicle/paint swap.** (M) Move environment
+  Done: one token layer (`lab.css` has no colour literals), and the default HUD docks into a
+  trip card, minimap, bottom instrument cluster and an insights drawer, leaving 84% of a 1440×900
+  viewport for the road; a browser check fails below 75%.
+- [x] **R3.2 Modal/drawer Settings & Garage with live vehicle/paint swap.** (M) Move environment
   controls, 6-car garage, paint swatches and free-drive feature switches out of the cramped 300 px
   left column into a tabbed drawer/modal, and hot-swap ego vehicle model and paint in the live 3D
   scene without triggering a full page reload (`location.assign`).
-- [ ] **R3.3 Heading-up follow minimap & reactive HUD layout.** (M) Add a zoomed, heading-up follow
+  Done: Settings is a tabbed sheet (World, Garage, Controls, Agents, Features); paint changes at
+  once, and the vehicle swaps in a free drive once the car is stopped.
+- [x] **R3.3 Heading-up follow minimap & reactive HUD layout.** (M) Add a zoomed, heading-up follow
   mode to `static/js/render/minimap.js` while driving (with click-to-expand full-map destination
   picking) and replace brittle `:has()` floating-bar CSS offsets (`lab.css`) with clean docked HUD
   layout regions backed by a lightweight reactive state store. The minimap follows the car's
-  heading and opens a north-up destination picker by pointer or keyboard. The HUD layout work
-  remains open.
+  heading and opens a north-up destination picker by pointer or keyboard. A small reactive layout
+  store and a bottom dock replace the `:has()` offsets, and the minimap gains zoom levels, a scale
+  bar and HiDPI drawing.
 
 Before changing the renderer, record fresh dry and rainy High-preset baselines using the
 [render profiling procedure](docs/render-performance.md). Reuse the same map, route, seed, camera,
@@ -98,6 +126,12 @@ The rewrite is complete when `render-tests.js` and the browser UI and accessibil
 with zero WebGL errors across Low, High and Ultra in all four weather conditions. Draw calls must
 drop by more than 60% in each of the two matched profiles, and the default HUD must leave at least
 75% of a 1440×900 viewport for the driving view.
+
+After the five-hundred batch (28 November) two parts of that test are met: draw calls dropped 68%
+(dry) and 73% (rain) in the matched High profiles, and the default HUD leaves 84% of the viewport.
+Still open: R1.3's building walls, R2.1's under-300 target, and a recorded pass of the suites
+with zero WebGL errors across Low, High and Ultra in all four weathers (the batch profiled Low,
+High and Ultra dry and High in rain, snow and fog with none).
 
 ---
 
@@ -128,7 +162,7 @@ Release rows were brought up to date on 26 November. How each figure was counted
 | World | 12 neighbourhoods in 11 cities, 60 challenges, 2 road tests, 1 compound drive (9.3), 41 opt-in world features (42 free-drive switches), all 41 on the feature registry with their rendering |
 | Drivers | Rules, the cautious agent, decision models (Jev and others), LLMs through any OpenAI-compatible endpoint or a major lab's own API (Claude through the Claude Platform), your own module |
 | Public demo | Live on GitHub Pages: Rules and the browser agents drive; the results leaderboard; a gallery of four keyless model replays; a manual drive set beside Rules, Jev and Claude Haiku |
-| Checks | About 1,200 Python tests, 238 Node checks in six shards, four browser jobs, blocking Ruff and Biome lint; the hard city slice on every change; the city matrix weekly; the interaction soak weekly, report-only |
+| Checks | About 1,300 Python tests, 264 Node checks in six shards, six browser jobs, blocking Ruff and Biome lint; the hard city slice on every change; the city matrix weekly; the interaction soak weekly, report-only |
 | Tools | 100 offline reports on saved runs and a matched comparison of two runs (`scripts/inspect_run.py`) |
 | Seeded benchmark, features off | Rules 12/12 on Kitsilano dry, on every change |
 | Seeded routes, features on (`city`) | Rules 48/48 on Kitsilano in four weathers (suite `v2`, 27 November), 22/22 on the other eleven maps; on held-out routes no fix was tuned against, Kitsilano dry bare 10/12 and city 8/12 (14 November, not fixed by design) |
@@ -917,3 +951,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 20 Nov | The open track, Jev and Claude Haiku results, 0.3.0, Boat sandboxes for agent work, 100 offline reports and run comparison, a keyless model replay in the demo, the registry at nine features |
 | 25 Nov | 5000 improvements in 25 areas ([inventory](docs/validation/five-thousand/README.md)); the registry at 34 of 41 features; actor meshes through the feature adapter |
 | 26 Nov | The registry at 41 of 41 features (3.2); the traffic loop split into stages (3.3); feature rendering in records and Phase 3's exit (3.10); the first compound drive built (9.3); 0.4.0 |
+| 28 Nov | 500 improvements in 10 areas ([inventory](docs/validation/five-hundred/README.md)); R1.1, R1.2, R1.4, R1.5, R1.6, R2.3 and R3.1 to R3.3 done |
