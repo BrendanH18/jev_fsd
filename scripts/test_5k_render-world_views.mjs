@@ -25,7 +25,7 @@ const { World } = await import("../static/js/sim/world.js");
 const { load } = await import("./drive_lab_maps.mjs");
 const { PostFX } = await import("../static/js/render/post.js");
 const { GroundReflection, reflection, wetReflective } = await import("../static/js/render/reflection.js");
-const { SceneView } = await import("../static/js/render/scene.js");
+const { SceneView, SUN_CASCADES } = await import("../static/js/render/scene.js");
 const { setMaxAnisotropy, withMacroVariation } = await import("../static/js/render/textures.js");
 const { snowable, WeatherView } = await import("../static/js/render/weather.js");
 
@@ -398,7 +398,7 @@ assert.equal(shader.uniforms.previous === material, true);
 assert.equal(shader.uniforms.uSnow === coverage, true);
 assert.equal(shader.uniforms.macroMap.value.anisotropy, 1);
 assert.match(shader.vertexShader, /transpose\(mat3\(viewMatrix\)\) \* transformedNormal/);
-assert.match(material.customProgramCacheKey(), /wet-0\.6-snow-macro0\.1:0\.2-prior$/);
+assert.match(material.customProgramCacheKey(), /wet-0\.6-snow-night-fixed-macro0\.1:0\.2-prior$/);
 assert.equal(shader.fragmentShader.match(/uniform float uSnow;/g).length, 1);
 
 const oldTarget = new THREE.WebGLRenderTarget(4, 4);
@@ -562,9 +562,8 @@ view.sun.shadow.map = shadowRT;
 view.sun.shadow.mapPass = shadowPass;
 view.setQuality("ultra");
 assert.equal(dpr, 2);
-assert.equal(view.sun.shadow.mapSize.x, 4096);
-assert.equal(shadowReleases, 2);
-assert.equal(view.sun.shadow.map === null && view.sun.shadow.mapPass === null, true);
+assert.equal(view.sun.shadow.mapSize.x, 2048, "Ultra keeps 2048 cascades rather than one 4096 map");
+assert.equal(shadowReleases, 0);
 assert.equal(view.reflection.resolutionScale, 0.5);
 assert.equal(view.reflection.rt.samples, 0);
 assert.equal(cover.alphaToCoverage, false);
@@ -575,6 +574,9 @@ assert.equal(resizeCalls, 1);
 window.devicePixelRatio = NaN;
 view.setQuality("low");
 assert.equal(dpr, 1);
+assert.equal(view.sun.shadow.mapSize.x, 1024);
+assert.equal(shadowReleases, 2);
+assert.equal(view.sun.shadow.map === null && view.sun.shadow.mapPass === null, true);
 assert.equal(view.post === null, true);
 assert.equal(view.reflection.enabled, false);
 assert.equal(cover.alphaToCoverage, true);
@@ -712,7 +714,7 @@ const toLight = atmosphereView.sun.position.clone().sub(atmosphereView.sun.targe
 assert.equal(Math.abs(toLight.length() - 400) < 1e-8, true);
 assert.equal(keyDir.dot(toLight.normalize()) > 0.999999, true);
 const { right, up } = atmosphereView._basis;
-const texel = 140 / atmosphereView.sun.shadow.mapSize.x;
+const texel = (2 * SUN_CASCADES[0].half) / atmosphereView.sun.shadow.mapSize.x;
 for (const axis of [right, up]) {
   const steps = atmosphereView.sun.target.position.dot(axis) / texel;
   assert.equal(Math.abs(Math.round(steps) - steps) < 1e-8, true);

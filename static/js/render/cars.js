@@ -10,6 +10,7 @@ import { mergeGeometries, toCreasedNormals } from "three/addons/utils/BufferGeom
 import { BIKE, CAR } from "../sim/vehicle.js";
 import { getVehicleModel } from "../sim/vehicle-models.js";
 import { blobTexture, glowTexture, poolTexture } from "./textures.js";
+import { analyticHeadlights } from "./night-lights.js";
 import { hash01 } from "./geo.js";
 import { snowable } from "./weather.js";
 import { createPersonMesh, poseRider } from "./people.js";
@@ -684,7 +685,8 @@ export function syncCar(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   const on = flashPhase(t, 0.8) < 0.45 / 0.8;
   u.blinkers.left.visible = on && vehicle.signal === "left";
   u.blinkers.right.visible = on && vehicle.signal === "right";
-  u.pool.visible = lightsOn > 0.02;
+  // (the road lit by headlights is drawn analytically in the road's shader: night-lights.js)
+  u.pool.visible = lightsOn > 0.02 && !analyticHeadlights.enabled;
   const high = !!vehicle.highBeam;
   if (high) {
     u.highHead ||= rememberActorMaterial(mesh, shared.head.clone());

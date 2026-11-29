@@ -53,6 +53,7 @@ import { setupScenario } from "./bench/runner.js";
 import { DriveMetrics, decidedByCounts } from "./bench/metrics.js";
 import { challengeScoreInputs } from "./lab/score-inputs.js";
 import { WeatherView } from "./render/weather.js";
+import { HeadlightBeams, syncBeamCones } from "./render/night-lights.js";
 import { setWeather } from "./sim/weather.js";
 import { advanceNotice, approachPhase, pedPhase } from "./sim/signals.js";
 import { atmosphereFor, parseHour, TIME_PRESETS, lighting } from "./render/atmosphere.js";
@@ -259,6 +260,13 @@ export async function boot() {
     overlays.setCandidates(overlays.showCandidates ? decision?.candidates : null, decision?.chosenId);
   };
   const weatherView = new WeatherView(view);
+  // (the car's and nearby road vehicles' headlights light the road per pixel; spray flies off
+  // other vehicles' tyres in rain)
+  const beams = new HeadlightBeams();
+  const visitRoadVehicle = (pose) => {
+    weatherView.spray?.add(pose);
+    beams.add(pose);
+  };
   const applySky = (skyHour = hour, skyWeather = world.weather, preview = false) => {
     // (a sun glare challenge's clock has its date and time zone, and the sky draws that day's sun:
     // sim/sun-glare.js)
@@ -1647,17 +1655,22 @@ export async function boot() {
     const actorDt = (world.paused || photo.active) && !lab.playing ? 0 : dt;
     const renderTime = actorTime(world.t, replayNext?.world.t, replayAlpha);
     const drawnEgo = actors.updateEgo(egoMesh, renderEgo, actorDt, lightsOn, renderTime);
+    syncBeamCones(egoMesh, lightsOn, !!world.ego.highBeam);
     featureViews.updateSignals();
     roads.streetLights.setOutage?.(!!world.streetLightsOut);
-    if (roads.streetLights.lights) roads.streetLights.lights.update(view.camera, dt);
     view.updateCamera(renderEgo, dt);
+    // (lamps are chosen from where the camera is this frame, not where it was the last)
+    if (roads.streetLights.lights) roads.streetLights.lights.update(view.camera, dt);
     const spray = weatherView.spray;
     if (spray) {
       spray.begin(view.camera, renderTime);
       spray.add(drawnEgo);
     }
-    actors.updateVehicles(actorDt, lightsOn, alpha, replayNext, replayAlpha, spray?.add);
+    beams.begin(view.camera, lightsOn);
+    beams.add(drawnEgo);
+    actors.updateVehicles(actorDt, lightsOn, alpha, replayNext, replayAlpha, visitRoadVehicle);
     spray?.end();
+    beams.end();
     announceFeatureNotices("first", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // a vehicle stopped at a crosswalk ahead in the next lane, that the car must not pass: say so once
     const cw = world.crowd.marked.find((c) => {

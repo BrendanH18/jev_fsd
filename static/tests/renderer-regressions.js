@@ -214,8 +214,8 @@ function weatherChecks(check) {
   const rain = weather.rain.mesh;
   const spray = weather.spray.mesh;
   check(
-    "Cover wet-road darkening and gloss without affecting roof roughness",
-    material.color.r < dry && material.roughness < 0.3 && roof.roughness === 1,
+    "Cover wet-road darkening and gloss, with roofs glossed less than paving",
+    material.color.r < dry && material.roughness < 0.3 && roof.roughness < 1 && roof.roughness > material.roughness,
   );
   check("Keep untagged surfaces out of weather recolouring", dirt.color.getHex() === 0x64412d);
   check(
