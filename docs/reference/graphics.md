@@ -20,6 +20,17 @@ horizon, the pink Belt of Venus stands over the Earth's blue shadow opposite it;
 glows faintly orange over the city; stars scintillate, and the moon wears a soft corona in haze.
 The sun is a limb-darkened disk.
 
+The night sky has more in it than stars of one colour. Stars range from blue-white to orange, a few
+in each hundred are bright, and the city's light washes all but the brightest out of the low sky.
+The moon is lit on the side that faces the sun, so it shows a phase, with darker maria and a faint
+earthshine on its dark side. In the half hour after sunset the evening star stands low in the west
+(before sunrise, the morning star in the east). On a fair day thin cirrus streaks run high above
+the cumulus; because it is so high it stays lit gold and then pink after the street has lost the
+sun, and the undersides of the cumulus glow orange for a few minutes after sunset too. A low sun
+behind broken cloud fans out crepuscular rays, and near the horizon the sun's disk is squashed into
+an oval, as refraction lifts its lower limb more than its upper one. Lawns carry dew on a clear
+early morning, darker and glossier until mid-morning.
+
 Fog is aerial perspective. The fog colour is the sky's own horizon, and the sky turns to that
 colour near the horizon (more so in thicker fog), so distant streets fade into the sky behind
 them and distant clouds sink into the haze. Fog thins with height, so towers and hilltops rise
@@ -27,6 +38,9 @@ out of a fog bank (the thicker the fog, the shallower its layer), and in lit mat
 toward the sun or moon glows with its light. A dry morning carries a light haze that burns off by
 mid-morning. These are patches to Three's fog shader chunks in `scene.js` and apply to every
 fogged material.
+
+Thick fog lies in banks about 90 m across (`FOG_BANK_M`): the fog along each ray is scaled by
+noise at the ray's middle and end, so a street thickens and clears as you drive through it.
 
 When the light changes (a new weather, a jump of the clock) the exposure adapts over about a
 second instead of jumping.
@@ -202,3 +216,60 @@ Measured GPU work fell in the recorded rendering comparisons, but the high prese
 fewer pixels and effects than the earlier version. Those measurements do not establish a
 frame-rate guarantee or an equal-quality speedup. See [rendering measurements, tradeoffs and
 profiling instructions](../render-performance.md).
+
+## Parks, water, street furniture and the street's wear
+
+The parks layer beside each map pack (`map.parks`) is drawn in 3D (`static/js/render/parks.js`),
+not only on the minimap. Parks and mapped grass are mown lawns over the base grass: mowing stripes
+4.5 m wide run along each park's long side, lighter seen along the lay of the grass and darker
+against it, so they swap as the camera goes round; a rougher, unmown fringe runs inside each park's
+edge. Gardens are planted beds of mulch, foliage and flowers. Parks over 5,000 m² have gravel
+footpaths along the diagonals of their bounding rectangle, kept inside the park and clear of trees,
+buildings and water, with the grass trodden pale either side, benches facing the path, litter bins
+and lanterns that glow after dark. Ponds, lakes and rivers are water inside a band of wet shore;
+a river the download cut off at its edges, which comes as its two unclosed banks, is joined into
+one outline the short way across (`joinBanks` in `water.js`), so Saskatoon's South Saskatchewan
+runs through the map, and the filler city outside the map keeps out of it. All open water, the sea
+around Vancouver included, shares one material (`waterMaterial`): two copies of a ripple normal map
+scroll across each other in world space and fade with distance, rain roughens it, and it is lighter
+over the shallows near a shore (English Bay's beaches among them). Everything here is render-only
+and adds at most seven draws for a map.
+
+Street furniture (`furniture.js`) stands in the boulevard, or at the curb edge of the sidewalk on
+streets without one, off the walking line and clear of the trees, posts, porches, driveways and
+crosswalks the simulation knows about: fire hydrants near most corners; wooden utility poles every
+40 m or so along one side of the side streets, some with a transformer, carrying three power
+conductors and a telephone cable that sag between them (one set of lines for the map); and on the
+arterials mailboxes, litter bins, bike racks, planters, newspaper boxes and, along parking lanes,
+pay stations. Bridges and overpasses from the bridges layer (`bridges.js`) get concrete parapets
+with steel railings along the outer edges of their sidewalks (left out where a road passes under the
+deck, since the world is flat) and steel expansion joints across both ends of the deck.
+
+The road shader knows more about the street. The 0.3 m gutter along each curb is a concrete pan
+with a crisp seam to the asphalt, a dark and glossy oil-drip stripe runs down the middle of each
+lane, and each street has its own surface age (`streetAge` in `roads.js`; arterials are resurfaced
+more often): new asphalt is dark and even, old asphalt pale and grey with more stone showing. In
+rain, water stands along the curbs; in snow, traffic wears tyre tracks through the snow in each lane
+and slush banks up in the gutters (a surface sets `SNOW_TRACK`, which `snowable` in `weather.js`
+applies to its drifts). Sidewalk slabs differ a little in tint, carry scattered stains, hold puddles
+in rain and show a trodden line down the middle in snow. Signal and mid-block crosswalks have yellow
+tactile plates at both curbs; the raised curb drops flush at mid-block crosswalks and where
+driveways cross it. Rails have polished heads over rusty sides on stone ballast and weathered ties.
+
+Buildings gained balconies on the street walls of most apartment blocks (steel railings, or frosted
+glass on curtain walls) in columns over the facade's bays, a fascia sign above each shop awning
+that lights up after dark, a lit lobby entrance under a canopy on blocks without shops, porch lamps
+beside house doors (on at about two houses in three), chimney caps and flue pots, an old TV
+antenna on about one house ridge in eight, solar panels on sunny gable slopes and red
+aircraft-warning lamps that flash at night on roofs of 45 m and more. North-facing roof slopes
+grow moss. Facades weather: dirt streaks below the sills, splash-back along the foot of the wall,
+and in rain the wall a shade darker and glossier. Lit windows vary between warm incandescent,
+halogen and cool LED light. After 23:00 rooms go dark one by one until about one in five is lit in
+the small hours, coming back on from 05:00, and shop windows dim to a night light from 21:00 to
+07:00 (`lateness` in `atmosphere.js`). About a fifth of the broadleaf trees have begun to turn for autumn and
+drop leaves beneath them, street trees stand in mulch rings, leaves glow when the sun is behind
+them, and rain soaks the trunks dark.
+
+`scripts/render_looks.py` takes `--map`, `--at X,Y,HEADING` (to frame a park, a bridge or a river)
+and `--jpeg QUALITY` for compact documentation shots, and counts a shader that fails to compile as
+an error.
