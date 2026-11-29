@@ -944,7 +944,7 @@ export async function boot() {
         if (photo.active && photo.panel.hidden && action !== "back") photo.collapse(false);
         else navigateFocus(root, action, { onBack });
       },
-      canLook: () => !input.isBlocked() && !lab?.reviewing,
+      canLook: () => !input.isBlocked() && !settingsOpen() && !lab?.reviewing,
       look: (dx, dy) => {
         if (!photo.active) enableOrbit();
         else if (view.mode !== "orbit") photo.setCamera("orbit");
