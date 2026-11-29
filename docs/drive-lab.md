@@ -2,8 +2,9 @@
 
 The welcome screen offers a scenic manual drive, a challenge picker, and a free Rules drive.
 The world pauses while the welcome screen is open. You can return through **Drive lab** in
-the trip card. The default HUD emphasizes the road, navigation and instruments; **Telemetry**
-expands the pilot decision and incident cards. **Settings** and keyboard help stay accessible.
+the trip card (under **More**). The default HUD emphasizes the road, navigation and instruments;
+**Telemetry** opens the insights drawer on its pilot decision tab. **Settings** and keyboard help
+stay accessible.
 
 ## Sixty authored challenges
 

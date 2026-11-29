@@ -3,7 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0e13">
   <title>Jev FSD · Drive Lab</title>
+  <noscript><style>.loading-mark { display: none; }</style></noscript>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/lab.css">
@@ -25,6 +28,8 @@
       <div class="loading-mark" aria-hidden="true"></div>
       <h1>JEV <small>DRIVE LAB</small></h1>
       <p id="loading-text" role="status">Loading map…</p>
+      <noscript><p class="noscript-note">The driving simulator runs in JavaScript. Turn JavaScript on for this site, then reload the page.</p></noscript>
+      <details id="loading-details" class="loading-details" hidden><summary>Technical details</summary><pre id="loading-details-text"></pre></details>
       <button id="retry-start" class="toggle" hidden aria-label="Retry loading the driving simulator">Retry loading</button>
       <a id="start-free-drive" class="chip-button" href="?drive=manual" hidden aria-description="Starts without a challenge or a stored replay.">Open free drive</a>
     </div>
@@ -35,7 +40,7 @@
     <a id="skip-drive-map" class="skip-link" href="#minimap">Skip to route minimap</a>
     <div id="hud-left" class="hud-column hud-left">
       <section class="hud-top-left panel" aria-label="Trip">
-        <div class="world-heading"><span class="brand">JEV <small>DRIVE LAB</small></span><button id="explore-world" class="chip-button" aria-haspopup="dialog" data-drive-shortcut="X">Explore cities ↗</button></div>
+        <div class="world-heading"><span class="brand">JEV <small>DRIVE LAB</small></span><span class="world-actions"><button id="explore-world" class="chip-button" aria-haspopup="dialog" data-drive-shortcut="X">Explore cities ↗</button><button id="keys-toggle" class="chip-button keys-toggle" aria-expanded="false" aria-controls="keys-help" aria-label="Keyboard shortcuts" data-drive-shortcut="? /" aria-haspopup="dialog">?</button></span></div>
         <div id="current-city" class="current-city">Vancouver · Kitsilano</div>
         <div id="nav-card" class="nav-card idle" role="group" aria-label="Route guidance">
           <span id="nav-arrow" class="nav-arrow" aria-hidden="true">◎</span>
@@ -43,6 +48,7 @@
             <strong><span id="nav-distance">No destination</span><small id="nav-remaining"></small></strong>
             <span id="nav">Open the map or explore drives</span>
           </div>
+          <span id="nav-announce" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <div class="street-line"><span class="label">on</span><span id="street">–</span></div>
         <div class="pilot-row">
@@ -56,12 +62,12 @@
           <button id="autopilot" class="switch" role="switch" aria-checked="false" data-drive-shortcut="J"><i aria-hidden="true"></i><span>Autopilot</span></button>
         </div>
         <div class="toolbar">
-          <button id="settings-toggle" class="tool" aria-expanded="false" aria-controls="settings">Settings</button>
-          <button id="camera-view" class="tool" data-drive-shortcut="C">View: chase</button>
+          <button id="settings-toggle" class="tool" aria-expanded="false" aria-controls="settings" aria-haspopup="dialog">Settings</button>
+          <button id="camera-view" class="tool" data-drive-shortcut="C" aria-label="Camera view: chase">Chase</button>
           <button id="drive-sound" class="tool" aria-pressed="false" data-drive-shortcut="M">Sound off</button>
-          <button id="keys-toggle" class="tool" aria-expanded="false" aria-controls="keys-help" aria-label="Keyboard shortcuts" data-drive-shortcut="? /" aria-haspopup="dialog">?</button>
+          <button id="insights-toggle" class="tool" aria-expanded="false" aria-controls="insights-body" data-drive-shortcut="T">Insights</button>
         </div>
-        <div class="orbit-toolbar" role="group" aria-label="360 camera controls">
+        <div class="orbit-toolbar" role="group" aria-label="Camera and drive controls">
           <button id="camera-orbit" aria-controls="orbit-actions camera-help" class="chip-button" aria-pressed="false" title="Rotate freely around the car">360° view</button>
           <button id="photo-mode" aria-controls="photo-panel" class="chip-button" title="O · freeze the world and take a photo" data-drive-shortcut="O">Photo mode</button>
           <div id="orbit-actions" class="orbit-actions" hidden>
@@ -69,161 +75,13 @@
             <button id="camera-zoom-in" class="chip-button" aria-label="Zoom camera in">+</button>
             <button id="camera-recenter" class="chip-button">Recenter</button>
           </div>
+          <button id="pause-world" class="chip-button" aria-pressed="false" data-drive-shortcut="P">Pause</button>
+          <button id="trip-more-toggle" class="chip-button trip-more-toggle" aria-expanded="false" aria-controls="trip-more">More</button>
         </div>
         <p id="camera-help" class="camera-help" hidden>Drag to orbit · Scroll or pinch to zoom<br>Shift + arrows to rotate the focused view</p>
-        <div id="conditions-group" class="world-conditions" role="group" aria-label="World conditions">
-          <span id="world-conditions">15:30 · Dry · 80 m sight</span>
-          <button id="pause-world" class="chip-button" aria-pressed="false" data-drive-shortcut="P">Pause</button>
-        </div>
-        <div id="settings" class="settings" hidden role="region" aria-label="Driving settings">
-          <h3 class="settings-section-heading">Environment</h3>
-          <label><span class="label">weather</span>
-            <select id="weather" aria-describedby="weather-help">
-              <option value="dry">Dry</option>
-              <option value="rain">Rain</option>
-              <option value="fog">Fog</option>
-              <option value="snow">Snow</option>
-            </select></label>
-          <label><span class="label">time</span>
-            <select id="time" aria-describedby="time-help">
-              <option value="dawn">Dawn</option>
-              <option value="morning">Morning</option>
-              <option value="noon">Noon</option>
-              <option value="afternoon">Afternoon</option>
-              <option value="golden">Golden hour</option>
-              <option value="dusk">Dusk</option>
-              <option value="night">Night</option>
-            </select></label>
-          <label><span class="label">graphics</span>
-            <select id="quality" aria-describedby="quality-help">
-              <option value="low">Low</option>
-              <option value="high">High</option>
-              <option value="ultra">Ultra</option>
-            </select></label>
-          <label><span class="label">daylight clock</span>
-            <select id="clock-rate" aria-describedby="clock-rate-help">
-              <option value="0">Fixed time</option>
-              <option value="1">Real time</option>
-              <option value="60">1 min / second</option>
-            </select></label>
-          <label><span class="label">traffic cars</span>
-            <select id="traffic-density" aria-describedby="traffic-density-help">
-              <option value="0">Quiet · 0</option>
-              <option value="16">Light · 16</option>
-              <option value="40">Typical · 40</option>
-              <option value="80">Busy · 80</option>
-            </select></label>
-          <div class="seed-setting"><label id="world-seed-label" class="label" for="world-seed">world seed</label>
-            <span class="seed-row"><input id="world-seed" type="number" min="1" max="2147483647" step="1" value="1" required aria-describedby="world-seed-help"><button id="randomize-seed" type="button" class="chip-button" title="Pick a random world seed" aria-describedby="randomize-seed-help">Random</button></span></div>
-          <label class="wide"><span class="label">sound volume</span>
-            <span class="range-row"><input id="drive-volume" type="range" min="0" max="100" step="1" value="100" aria-label="Master sound volume" aria-describedby="drive-volume-help"><output id="drive-volume-value" for="drive-volume" class="muted">100%</output></span></label>
-          <label class="wide"><span class="label">gamepad dead-zone</span>
-            <span class="range-row"><input id="gamepad-deadzone" type="range" min="0" max="50" step="1" value="15" aria-label="Gamepad stick dead-zone" aria-describedby="gamepad-deadzone-help"><output id="gamepad-deadzone-value" for="gamepad-deadzone" class="muted">15%</output></span></label>
-          <section class="vehicle-garage" aria-labelledby="garage-heading">
-            <div class="garage-heading"><h3 id="garage-heading">Your garage</h3><span>Six ways to drive</span></div>
-            <div id="vehicle-options" class="vehicle-options" role="group" aria-label="Vehicle" aria-describedby="vehicle-options-help">
-              <button type="button" class="vehicle-option" data-vehicle="compact" aria-pressed="false">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="10,36 22,29 34,15 76,15 95,28 114,31 119,40 10,40"/>
-                  <polygon class="vehicle-glass" points="37,18 73,18 85,27 31,27"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>City hatch</strong><span>Easy to place. Made for city blocks.</span>
-              </button>
-              <button type="button" class="vehicle-option" data-vehicle="sedan" aria-pressed="true">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="8,36 27,29 40,16 77,16 96,29 117,32 122,41 8,41"/>
-                  <polygon class="vehicle-glass" points="43,19 74,19 86,28 33,28"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>Touring sedan</strong><span>Balanced comfort and control.</span>
-              </button>
-              <button type="button" class="vehicle-option" data-vehicle="sport" aria-pressed="false">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="8,37 28,31 43,21 73,18 96,31 119,34 124,41 8,41"/>
-                  <polygon class="vehicle-glass" points="45,23 73,21 86,30 34,30"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>Sport coupe</strong><span>Lower stance. Sharper response.</span>
-              </button>
-              <button type="button" class="vehicle-option" data-vehicle="wagon" aria-pressed="false">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="9,36 14,17 27,14 78,14 96,28 117,31 122,41 9,41"/>
-                  <polygon class="vehicle-glass" points="22,17 75,17 85,27 18,27"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>Estate wagon</strong><span>Longer wheelbase. Everyday utility.</span>
-              </button>
-              <button type="button" class="vehicle-option" data-vehicle="suv" aria-pressed="false">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="9,36 14,14 27,11 77,11 96,26 116,29 121,41 9,41"/>
-                  <polygon class="vehicle-glass" points="22,14 74,14 84,25 18,25"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>Trail SUV</strong><span>Higher ride. Room to explore.</span>
-              </button>
-              <button type="button" class="vehicle-option" data-vehicle="pickup" aria-pressed="false">
-                <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
-                  <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
-                  <polygon class="vehicle-body" points="8,24 38,24 40,12 74,12 93,27 117,29 122,42 8,42"/>
-                  <polygon class="vehicle-glass" points="44,15 71,15 82,25 43,25"/>
-                  <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
-                  <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
-                  <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
-                </svg>
-                <strong>Utility pickup</strong><span>Long body. Deliberate handling.</span>
-              </button>
-            </div>
-            <div class="garage-paint">
-              <span class="label" id="paint-label">Paint</span>
-              <div id="paint-options" class="paint-options" role="group" aria-labelledby="paint-label" aria-describedby="paint-options-help">
-                <button type="button" class="paint-option" data-paint="1f5fd6" style="--paint: #1f5fd6" aria-label="Ocean blue paint" title="Ocean blue" aria-pressed="true"></button>
-                <button type="button" class="paint-option" data-paint="f2f4f5" style="--paint: #f2f4f5" aria-label="Pearl white paint" title="Pearl white" aria-pressed="false"></button>
-                <button type="button" class="paint-option" data-paint="292d34" style="--paint: #292d34" aria-label="Graphite paint" title="Graphite" aria-pressed="false"></button>
-                <button type="button" class="paint-option" data-paint="a32932" style="--paint: #a32932" aria-label="Canyon red paint" title="Canyon red" aria-pressed="false"></button>
-                <button type="button" class="paint-option" data-paint="315b4d" style="--paint: #315b4d" aria-label="Forest green paint" title="Forest green" aria-pressed="false"></button>
-                <button type="button" class="paint-option" data-paint="c4c8ce" style="--paint: #c4c8ce" aria-label="Silver paint" title="Silver" aria-pressed="false"></button>
-              </div>
-            </div>
-            <p id="vehicle-spec" class="vehicle-spec" role="status" aria-live="polite" aria-atomic="true">Touring sedan · Balanced comfort and control</p>
-          </section>
-          <div class="settings-checks">
-            <label class="check"><input id="letter-shortcuts" type="checkbox" checked aria-describedby="letter-shortcuts-help"> Letter and number shortcuts</label>
-            <label class="check"><input id="left-handed-touch" type="checkbox" aria-describedby="left-handed-touch-help"> Swap touch pedals and steering</label>
-            <label><span class="label">Touch controls</span>
-              <select id="touch-setting" aria-describedby="touch-setting-help"><option value="auto">Automatic</option><option value="show">Show</option><option value="hide">Hide</option></select>
-            </label>
-            <label class="check"><input id="wipers" type="checkbox" checked aria-describedby="wipers-help"> Wipers</label>
-            <label class="check"><input id="camera-motion" type="checkbox" checked aria-describedby="camera-motion-help"> Camera motion</label>
-            <button id="settings-inspect" class="chip-button settings-inspect" data-inspect aria-controls="panel" aria-expanded="false">Inspect JSON</button>
-          </div>
-          <details id="feature-switches" class="feature-switches wide">
-            <summary>Free-drive feature switches</summary>
-            <div id="feature-switches-list" class="feature-switches-list"></div>
-            <div class="feature-switches-actions">
-              <button id="feature-switches-all" type="button" class="chip-button" aria-label="All on, enable every free-drive feature">All on</button>
-              <button id="feature-switches-none" type="button" class="chip-button" aria-label="All off, disable every free-drive feature">All off</button>
-              <button id="feature-switches-apply" type="button" class="toggle" aria-label="Apply switches for free drive">Apply switches</button>
-            </div>
-          </details>
-          <div class="world-settings-footer">
-            <span>Vehicle, paint, traffic and seed apply when you start a new world. Cyclists and pedestrians remain active.</span>
-            <button id="restart-world" class="toggle" aria-describedby="restart-world-help">Start new world</button>
+        <div id="trip-more" class="trip-more" hidden>
+          <div id="conditions-group" class="world-conditions" role="group" aria-label="World conditions">
+            <span id="world-conditions">15:30 · Dry · 80 m sight</span>
           </div>
         </div>
       </section>
@@ -232,11 +90,11 @@
     <div id="hud-right" class="hud-column hud-right">
       <section class="hud-top-right panel" aria-label="Map" data-map-view="follow">
         <div class="minimap-picker">
-          <canvas id="minimap" width="220" height="220" tabindex="0" aria-keyshortcuts="Enter Home ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Escape" aria-label="Route minimap, heading up" aria-describedby="minimap-help">This browser cannot display the route minimap.</canvas>
+          <canvas id="minimap" width="220" height="220" tabindex="0" aria-keyshortcuts="Enter Home ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Escape + -" aria-label="Route minimap, heading up" aria-describedby="minimap-help">This browser cannot display the route minimap.</canvas>
           <span id="minimap-cursor" hidden aria-hidden="true"></span>
         </div>
         <span id="route-status" role="status" hidden></span>
-        <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map.</span>
+        <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map. Plus and minus zoom the driving map in and out.</span>
         <div class="minimap-footer">
           <button id="map-view-toggle" type="button" class="chip-button" aria-controls="minimap" aria-expanded="false">Full map</button>
           <div id="map-note" class="note"></div>
@@ -244,39 +102,243 @@
         </div>
       </section>
 
-      <section id="decision-card" class="decision-card panel" aria-label="Autopilot decision">
-        <div class="card-heading"><span class="label">Pilot decision</span><span id="source" class="source-tag">–</span></div>
-        <div id="decision-motion" class="decision-motion">Autopilot off</div>
-        <div id="decision-options" class="decision-options" role="group" aria-label="Manoeuvre options"><p class="muted">Choose a drive and the pilot's options appear here.</p></div>
-        <div class="telemetry">
-          <div class="stat"><span class="label">latency</span><span id="latency">–</span></div>
-          <div class="stat"><span id="median-latency-label" class="label"><span class="sr-only">Median decision latency</span><span title="Median decision latency" aria-hidden="true">p50</span></span><span id="p50">–</span></div>
-          <div class="stat"><span id="decision-rate-label" class="label"><span class="sr-only">Decisions per minute</span><span title="Decisions per minute" aria-hidden="true">per min</span></span><span id="rate">–</span></div>
-          <div class="stat"><span id="token-count-label" class="label">model tokens</span><span id="tokens">–</span></div>
-          <div class="stat"><span id="model-cost-label" class="label">model cost</span><span id="cost">$0</span></div>
-          <div class="stat"><span class="label">fallbacks</span><span id="fallbacks">0</span></div>
+      <section id="insights" class="insights panel" aria-label="Insights" data-open="false">
+        <div class="insights-head">
+          <span class="label" id="insights-title">Insights</span>
+          <span id="insights-summary" class="insights-summary" aria-live="off">No incidents</span>
+          <button id="insights-finish" type="button" class="chip-button" hidden aria-description="Ends the drive and opens its report.">Finish</button>
+          <button id="insights-close" type="button" class="chip-button" aria-controls="insights-body" aria-expanded="false" aria-label="Show insights">Show</button>
         </div>
-        <button id="panel-toggle" class="chip-button inspect" data-inspect aria-controls="panel" aria-expanded="false" data-drive-shortcut="I">Inspect JSON</button>
-      </section>
-
-      <section class="incidents panel" aria-label="Incidents">
-        <div class="incident" title="Collisions"><span id="collisions">0</span><small>collisions</small></div>
-        <div class="incident" title="Red lights run"><span id="reds">0</span><small id="red-light-label">red lights run</small></div>
-        <div class="incident" title="Stop signs run"><span id="stops">0</span><small id="stop-sign-label">stops missed</small></div>
-        <div class="incident" title="Failures to yield"><span id="yields">0</span><small id="failed-yield-label">missed yields</small></div>
-        <div class="incident" title="Time off the road"><span id="offroad">0 s</span><small id="offroad-label">time off-road</small></div>
-        <div class="incident" title="Safety-layer emergency brakes"><span id="safety">0</span><small>safety brakes</small></div>
+        <div id="insights-body" class="insights-body" hidden>
+          <div class="insights-tabs" role="tablist" aria-label="Insights">
+            <button type="button" role="tab" id="insights-tab-pilot" data-insights-tab="pilot" aria-controls="insights-pilot" aria-selected="true">Pilot</button>
+            <button type="button" role="tab" id="insights-tab-incidents" data-insights-tab="incidents" aria-controls="insights-incidents" aria-selected="false" tabindex="-1">Incidents</button>
+            <button type="button" role="tab" id="insights-tab-coach" data-insights-tab="coach" aria-controls="insights-coach" aria-selected="false" tabindex="-1">Coach</button>
+            <button type="button" role="tab" id="insights-tab-eyes" data-insights-tab="eyes" aria-controls="insights-eyes" aria-selected="false" tabindex="-1">AI eyes</button>
+          </div>
+          <div id="insights-pilot" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-pilot" data-insights-panel="pilot">
+            <section id="decision-card" class="decision-card panel" aria-label="Autopilot decision">
+              <div class="card-heading"><span class="label">Pilot decision</span><span id="source" class="source-tag">–</span></div>
+              <div id="decision-motion" class="decision-motion">Autopilot off</div>
+              <div id="decision-options" class="decision-options" role="group" aria-label="Manoeuvre options"><p class="muted">Choose a drive and the pilot's options appear here.</p></div>
+              <div class="telemetry">
+                <div class="stat"><span class="label">latency</span><span id="latency">–</span></div>
+                <div class="stat"><span id="median-latency-label" class="label"><span class="sr-only">Median decision latency</span><span title="Median decision latency" aria-hidden="true">p50</span></span><span id="p50">–</span></div>
+                <div class="stat"><span id="decision-rate-label" class="label"><span class="sr-only">Decisions per minute</span><span title="Decisions per minute" aria-hidden="true">per min</span></span><span id="rate">–</span></div>
+                <div class="stat"><span id="token-count-label" class="label">model tokens</span><span id="tokens">–</span></div>
+                <div class="stat"><span id="model-cost-label" class="label">model cost</span><span id="cost">$0</span></div>
+                <div class="stat"><span class="label">fallbacks</span><span id="fallbacks">0</span></div>
+              </div>
+              <button id="panel-toggle" class="chip-button inspect" data-inspect aria-controls="panel" aria-expanded="false" data-drive-shortcut="I">Inspect JSON</button>
+            </section>
+          </div>
+          <div id="insights-incidents" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-incidents" data-insights-panel="incidents" hidden>
+            <section class="incidents panel" aria-label="Incidents">
+              <div class="incident" title="Collisions"><span id="collisions">0</span><small>collisions</small></div>
+              <div class="incident" title="Red lights run"><span id="reds">0</span><small id="red-light-label">red lights run</small></div>
+              <div class="incident" title="Stop signs run"><span id="stops">0</span><small id="stop-sign-label">stops missed</small></div>
+              <div class="incident" title="Failures to yield"><span id="yields">0</span><small id="failed-yield-label">missed yields</small></div>
+              <div class="incident" title="Time off the road"><span id="offroad">0 s</span><small id="offroad-label">time off-road</small></div>
+              <div class="incident" title="Safety-layer emergency brakes"><span id="safety">0</span><small>safety brakes</small></div>
+            </section>
+          </div>
+          <div id="insights-coach" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-coach" data-insights-panel="coach" hidden></div>
+          <div id="insights-eyes" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-eyes" data-insights-panel="eyes" hidden>
+            <p id="insights-eyes-off" class="muted insights-hint">AI eyes draws what the driver can and cannot see. <button id="insights-eyes-on" type="button" class="chip-button">Turn on AI eyes</button></p>
+          </div>
+        </div>
       </section>
     </div>
 
-    <div id="badge" class="badge" role="status" aria-live="polite" hidden></div>
-    <div id="instrument-group" class="cluster panel" role="group" aria-label="Driving instruments">
-      <span id="left-indicator" class="indicator" aria-hidden="true">◀</span>
-      <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b></div>
-      <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="speed">0</span><small>km/h</small></div>
-      <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="speed-warning" hidden>Slow down</span></div>
-      <span id="right-indicator" class="indicator" aria-hidden="true">▶</span>
+    <div id="dock-bottom" class="dock-bottom">
+      <div id="badge" class="badge" role="status" aria-live="polite" hidden></div>
+      <div id="instrument-group" class="cluster panel" role="group" aria-label="Driving instruments">
+        <span id="left-indicator" class="indicator" aria-hidden="true">◀</span>
+        <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b></div>
+        <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="speed">0</span><small>km/h</small></div>
+        <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="speed-warning" hidden>Slow down</span></div>
+        <span id="right-indicator" class="indicator" aria-hidden="true">▶</span>
+      <div id="route-progress" class="route-progress" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
+      </div>
     </div>
+
+    <section id="settings" class="settings-sheet panel" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
+      <header class="settings-sheet-head" data-settings-part="">
+        <h2 id="settings-title" class="settings-title">Settings</h2>
+        <button id="settings-inspect" class="chip-button settings-inspect" data-inspect aria-controls="panel" aria-expanded="false">Inspect JSON</button>
+        <button id="settings-close" type="button" class="chip-button" aria-label="Close settings" aria-keyshortcuts="Escape">×</button>
+      </header>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections" data-settings-part="">
+        <button type="button" role="tab" id="settings-tab-world" data-settings-tab="world" aria-controls="settings-panel-world" aria-selected="true">World</button>
+        <button type="button" role="tab" id="settings-tab-garage" data-settings-tab="garage" aria-controls="settings-panel-garage" aria-selected="false" tabindex="-1">Garage</button>
+        <button type="button" role="tab" id="settings-tab-controls" data-settings-tab="controls" aria-controls="settings-panel-controls" aria-selected="false" tabindex="-1">Controls</button>
+        <button type="button" role="tab" id="settings-tab-agents" data-settings-tab="agents" aria-controls="settings-panel-agents" aria-selected="false" tabindex="-1">Agents</button>
+        <button type="button" role="tab" id="settings-tab-features" data-settings-tab="features" aria-controls="settings-panel-features" aria-selected="false" tabindex="-1">Features</button>
+      </div>
+      <div id="settings-panel-world" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-world" data-settings-panel="world" data-settings-part="">
+        <h3 class="settings-section-heading">Environment</h3>
+        <label><span class="label">weather</span>
+          <select id="weather" aria-describedby="weather-help">
+            <option value="dry">Dry</option>
+            <option value="rain">Rain</option>
+            <option value="fog">Fog</option>
+            <option value="snow">Snow</option>
+          </select></label>
+        <label><span class="label">time</span>
+          <select id="time" aria-describedby="time-help">
+            <option value="dawn">Dawn</option>
+            <option value="morning">Morning</option>
+            <option value="noon">Noon</option>
+            <option value="afternoon">Afternoon</option>
+            <option value="golden">Golden hour</option>
+            <option value="dusk">Dusk</option>
+            <option value="night">Night</option>
+          </select></label>
+        <label><span class="label">graphics</span>
+          <select id="quality" aria-describedby="quality-help">
+            <option value="low">Low</option>
+            <option value="high">High</option>
+            <option value="ultra">Ultra</option>
+          </select></label>
+        <label><span class="label">daylight clock</span>
+          <select id="clock-rate" aria-describedby="clock-rate-help">
+            <option value="0">Fixed time</option>
+            <option value="1">Real time</option>
+            <option value="60">1 min / second</option>
+          </select></label>
+        <label><span class="label">traffic cars</span>
+          <select id="traffic-density" aria-describedby="traffic-density-help">
+            <option value="0">Quiet · 0</option>
+            <option value="16">Light · 16</option>
+            <option value="40">Typical · 40</option>
+            <option value="80">Busy · 80</option>
+          </select></label>
+        <div class="seed-setting"><label id="world-seed-label" class="label" for="world-seed">world seed</label>
+          <span class="seed-row"><input id="world-seed" type="number" min="1" max="2147483647" step="1" value="1" required aria-describedby="world-seed-help"><button id="randomize-seed" type="button" class="chip-button" title="Pick a random world seed" aria-describedby="randomize-seed-help">Random</button></span></div>
+      </div>
+      <div id="settings-panel-garage" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-garage" data-settings-panel="garage" data-settings-part="" hidden>
+        <section class="vehicle-garage" aria-labelledby="garage-heading">
+          <div class="garage-heading"><h3 id="garage-heading">Your garage</h3><span id="garage-mode">Changes apply to the car you are driving</span></div>
+          <div id="vehicle-options" class="vehicle-options" role="group" aria-label="Vehicle" aria-describedby="vehicle-options-help">
+            <button type="button" class="vehicle-option" data-vehicle="compact" aria-pressed="false">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="10,36 22,29 34,15 76,15 95,28 114,31 119,40 10,40"/>
+                <polygon class="vehicle-glass" points="37,18 73,18 85,27 31,27"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>City hatch</strong><span>Easy to place. Made for city blocks.</span>
+            </button>
+            <button type="button" class="vehicle-option" data-vehicle="sedan" aria-pressed="true">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="8,36 27,29 40,16 77,16 96,29 117,32 122,41 8,41"/>
+                <polygon class="vehicle-glass" points="43,19 74,19 86,28 33,28"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>Touring sedan</strong><span>Balanced comfort and control.</span>
+            </button>
+            <button type="button" class="vehicle-option" data-vehicle="sport" aria-pressed="false">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="8,37 28,31 43,21 73,18 96,31 119,34 124,41 8,41"/>
+                <polygon class="vehicle-glass" points="45,23 73,21 86,30 34,30"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>Sport coupe</strong><span>Lower stance. Sharper response.</span>
+            </button>
+            <button type="button" class="vehicle-option" data-vehicle="wagon" aria-pressed="false">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="9,36 14,17 27,14 78,14 96,28 117,31 122,41 9,41"/>
+                <polygon class="vehicle-glass" points="22,17 75,17 85,27 18,27"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>Estate wagon</strong><span>Longer wheelbase. Everyday utility.</span>
+            </button>
+            <button type="button" class="vehicle-option" data-vehicle="suv" aria-pressed="false">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="9,36 14,14 27,11 77,11 96,26 116,29 121,41 9,41"/>
+                <polygon class="vehicle-glass" points="22,14 74,14 84,25 18,25"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>Trail SUV</strong><span>Higher ride. Room to explore.</span>
+            </button>
+            <button type="button" class="vehicle-option" data-vehicle="pickup" aria-pressed="false">
+              <svg class="vehicle-silhouette" viewBox="0 0 128 52" aria-hidden="true" focusable="false">
+                <ellipse class="vehicle-shadow" cx="65" cy="45" rx="57" ry="3"/>
+                <polygon class="vehicle-body" points="8,24 38,24 40,12 74,12 93,27 117,29 122,42 8,42"/>
+                <polygon class="vehicle-glass" points="44,15 71,15 82,25 43,25"/>
+                <path class="vehicle-trim" d="M58 18v11M12 35h7M111 34h7"/>
+                <circle class="vehicle-tire" cx="29" cy="40" r="8"/><circle class="vehicle-tire" cx="101" cy="40" r="8"/>
+                <circle class="vehicle-rim" cx="29" cy="40" r="4"/><circle class="vehicle-rim" cx="101" cy="40" r="4"/>
+              </svg>
+              <strong>Utility pickup</strong><span>Long body. Deliberate handling.</span>
+            </button>
+          </div>
+          <div class="garage-paint">
+            <span class="label" id="paint-label">Paint</span>
+            <div id="paint-options" class="paint-options" role="group" aria-labelledby="paint-label" aria-describedby="paint-options-help">
+              <button type="button" class="paint-option" data-paint="1f5fd6" style="--paint: #1f5fd6" aria-label="Ocean blue paint" title="Ocean blue" aria-pressed="true"></button>
+              <button type="button" class="paint-option" data-paint="f2f4f5" style="--paint: #f2f4f5" aria-label="Pearl white paint" title="Pearl white" aria-pressed="false"></button>
+              <button type="button" class="paint-option" data-paint="292d34" style="--paint: #292d34" aria-label="Graphite paint" title="Graphite" aria-pressed="false"></button>
+              <button type="button" class="paint-option" data-paint="a32932" style="--paint: #a32932" aria-label="Canyon red paint" title="Canyon red" aria-pressed="false"></button>
+              <button type="button" class="paint-option" data-paint="315b4d" style="--paint: #315b4d" aria-label="Forest green paint" title="Forest green" aria-pressed="false"></button>
+              <button type="button" class="paint-option" data-paint="c4c8ce" style="--paint: #c4c8ce" aria-label="Silver paint" title="Silver" aria-pressed="false"></button>
+            </div>
+          </div>
+          <p id="vehicle-spec" class="vehicle-spec" role="status" aria-live="polite" aria-atomic="true">Touring sedan · Balanced comfort and control</p>
+        </section>
+      </div>
+      <div id="settings-panel-controls" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-controls" data-settings-panel="controls" data-settings-part="" hidden>
+        <h3 class="settings-section-heading">Sound and controllers</h3>
+        <label class="wide"><span class="label">sound volume</span>
+          <span class="range-row"><input id="drive-volume" type="range" min="0" max="100" step="1" value="100" aria-label="Master sound volume" aria-describedby="drive-volume-help"><output id="drive-volume-value" for="drive-volume" class="muted">100%</output></span></label>
+        <label class="wide"><span class="label">gamepad dead-zone</span>
+          <span class="range-row"><input id="gamepad-deadzone" type="range" min="0" max="50" step="1" value="15" aria-label="Gamepad stick dead-zone" aria-describedby="gamepad-deadzone-help"><output id="gamepad-deadzone-value" for="gamepad-deadzone" class="muted">15%</output></span></label>
+        <div class="settings-checks">
+          <label class="check"><input id="letter-shortcuts" type="checkbox" checked aria-describedby="letter-shortcuts-help"> Letter and number shortcuts</label>
+          <label class="check"><input id="left-handed-touch" type="checkbox" aria-describedby="left-handed-touch-help"> Swap touch pedals and steering</label>
+          <label><span class="label">Touch controls</span>
+            <select id="touch-setting" aria-describedby="touch-setting-help"><option value="auto">Automatic</option><option value="show">Show</option><option value="hide">Hide</option></select>
+          </label>
+          <label class="check"><input id="wipers" type="checkbox" checked aria-describedby="wipers-help"> Wipers</label>
+          <label class="check"><input id="camera-motion" type="checkbox" checked aria-describedby="camera-motion-help"> Camera motion</label>
+        </div>
+        <div class="wide settings-reset">
+          <button id="reset-hud-layout" type="button" class="chip-button" aria-describedby="reset-hud-layout-help">Reset HUD layout</button>
+          <span id="reset-hud-layout-help" class="muted">Closes the insights drawer, folds the trip card and returns Settings, the inspector and the minimap to their first views.</span>
+        </div>
+      </div>
+      <div id="settings-panel-agents" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" data-settings-panel="agents" data-settings-part="" hidden></div>
+      <div id="settings-panel-features" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-features" data-settings-panel="features" data-settings-part="" hidden>
+        <section id="feature-switches" class="feature-switches wide" aria-labelledby="feature-switches-heading">
+          <h3 id="feature-switches-heading" class="settings-section-heading">Free-drive feature switches</h3>
+        <div id="feature-switches-list" class="feature-switches-list"></div>
+        <div class="feature-switches-actions">
+          <button id="feature-switches-all" type="button" class="chip-button" aria-label="All on, enable every free-drive feature">All on</button>
+          <button id="feature-switches-none" type="button" class="chip-button" aria-label="All off, disable every free-drive feature">All off</button>
+          <button id="feature-switches-apply" type="button" class="toggle" aria-label="Apply switches for free drive">Apply switches</button>
+        </div>
+        </section>
+        <p id="feature-switches-locked" class="muted wide" hidden>Challenges and benchmark replays set their own features.</p>
+      </div>
+      <footer class="world-settings-footer" data-settings-part="">
+        <span id="world-settings-note">Traffic and the world seed apply when you start a new world. The vehicle and paint change straight away.</span>
+        <button id="restart-world" class="toggle" aria-describedby="restart-world-help">Start new world</button>
+      </footer>
+    </section>
 
     <div id="keys-help" class="keys-help panel" role="dialog" aria-modal="false" aria-labelledby="keys-help-title" hidden data-local-keys="">
       <div class="card-heading"><h2 id="keys-help-title" class="label a11y-heading">Keyboard &amp; Gamepad</h2><button id="keys-close" type="button" class="chip-button" aria-label="Close shortcuts" aria-keyshortcuts="Escape">×</button></div>
@@ -292,7 +354,8 @@
         <dt><kbd>O</kbd></dt><dd>Photo mode</dd>
         <dt><kbd>I</kbd></dt><dd>Toggle inspector drawer</dd>
         <dt><kbd>V</kbd></dt><dd>Toggle AI eyes</dd>
-        <dt><kbd>T</kbd></dt><dd>Toggle telemetry</dd>
+        <dt><kbd>T</kbd></dt><dd>Show or hide the insights drawer</dd>
+        <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the driving minimap while it has focus</dd>
         <dt><kbd>X</kbd></dt><dd>Explore cities</dd>
         <dt><kbd>L</kbd></dt><dd>Open Drive Lab</dd>
         <dt>Drag / pinch</dt><dd>Orbit around the car / zoom</dd>
@@ -359,9 +422,9 @@
   <span id="touch-setting-help" hidden>Automatic follows the primary pointer type. Show and Hide override it.</span>
   <span id="wipers-help" hidden>Shows the windshield wipers in hood view when needed.</span>
   <span id="camera-motion-help" hidden>Controls camera movement effects such as vehicle shake.</span>
-  <span id="restart-world-help" hidden>Applies the selected vehicle, paint, traffic and world seed.</span>
-  <span id="vehicle-options-help" hidden>Your selection takes effect when you start a new world.</span>
-  <span id="paint-options-help" hidden>Your selection takes effect when you start a new world.</span>
+  <span id="restart-world-help" hidden>Applies the selected traffic and world seed, keeping the current car.</span>
+  <span id="vehicle-options-help" hidden>Free drives swap the car straight away, once it has stopped.</span>
+  <span id="paint-options-help" hidden>The new paint appears on your car straight away.</span>
   <span id="pin-decision-help" hidden>Stops the inspector following new decisions while the drive continues.</span>
   <span id="copy-json-help" hidden>Copies the data shown on the current inspector tab.</span>
   <span id="copy-curl-help" hidden>Copies a command for reproducing the displayed model request.</span>

@@ -16,6 +16,15 @@ import("./main.js")
     document.querySelector("#view").inert = true;
     message.setAttribute("role", "alert");
     message.textContent = `Could not start the simulator: ${error?.message || "loading failed"}`;
+    // (the underlying cause, such as the WebGL error behind "3D graphics could not start", for bug reports)
+    const causes = [];
+    for (let cause = error?.cause; cause && causes.length < 4; cause = cause.cause)
+      causes.push(String(cause?.message || cause));
+    const details = document.querySelector("#loading-details");
+    if (details && causes.length) {
+      document.querySelector("#loading-details-text").textContent = causes.join("\n");
+      details.hidden = false;
+    }
     retry.hidden = false;
     const url = new URL(location.href);
     if (url.search) {
