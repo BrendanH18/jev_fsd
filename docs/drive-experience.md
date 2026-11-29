@@ -77,7 +77,20 @@ only after its first button press.
 | Menu | Pause (`P`) |
 
 A pad without analog triggers accelerates with the left stick pushed up and brakes with it pulled
-down. Buttons act once on the press, never while held.
+down. Buttons act once on the press, never while held. The right stick turns the 360° camera.
+**Gamepad steering** in **Settings → Controls and sound** chooses **Linear** or **Fine centre**, a
+curve that softens small stick movements and still reaches full lock at full travel. With several
+pads connected, pressing a button on another pad hands it the drive; a pad seen for the first time
+with a button already held does not. A pad whose layout the browser does not know is named with a
+warning that its buttons may differ. If the pad in use disconnects while it was steering or on a
+pedal in the last two seconds, a manual drive pauses instead of coasting on.
+
+While a dialog or photo mode holds the drive, the pad moves through its controls instead
+(`static/js/ui/focus-nav.js`): the D-pad or left stick moves focus up and down (repeating while
+held), left and right change a focused slider, list or number, `A` activates and `B` goes back (it
+closes the dialog as Escape would, or leaves photo mode). A direction already held as the dialog
+opens waits for a release. With **Vibration on collisions** on (the default), a collision or kerb
+strike rumbles the pad (and vibrates a phone that shows the touch controls), harder for a collision.
 
 **Touch** (`static/js/ui/touch.js`). In Settings, choose **Automatic**, **Show** or **Hide**.
 Automatic shows the controls on coarse-pointer screens. A link can start with `?touch=1` for on
@@ -88,8 +101,38 @@ the brake and accelerator pedals, held while pressed (the brake reverses once st
 so steering and a pedal work together. While the autopilot drives the steering pad and pedals dim;
 touching them takes over. The drive replay deck sits just above the controls and the HUD above both,
 so the speed, limit, minimap and trip card stay clear of the thumbs; photo mode hides the controls.
-With the steering pad focused, hold Left or Right for half travel or add Shift for full travel.
-Hold Space or Enter on a focused pedal to use it.
+With the steering pad focused, hold Left or Right for half travel or add Shift for full travel;
+Home and End hold full left and full right lock. Hold Space or Enter on a focused pedal to use it.
+**Touch steering slide** in Settings sets full lock at 60, 90 or 130 px. Past full lock the slide's
+starting point follows the finger, so sliding back steers back at once. A finger slid from one
+pedal onto the other moves to it.
+
+### Remapping the driving keys
+
+**Settings → Controls and sound → Driving keys** gives each driving control (accelerate, brake and
+reverse, steer left and right, brake hard) a first key and an optional second key
+(`static/js/ui/key-bindings.js`). Activate a key button and press the new key: Escape cancels, and
+Backspace or Delete clears a second key. A key that a one-key shortcut, Escape, Tab, Enter, `?` or
+`/` uses cannot be bound, and a key already driving another control is refused with its name.
+**Reset driving keys** restores WASD, the arrows and Space. The keys follow the keyboard layout's
+characters, are saved for this browser, are checked when read (a damaged entry falls back to the
+defaults) and appear in the keyboard help.
+
+### Sound and spoken status
+
+Sound has two buses into a limiter: the engine, road, rain and tyre noise, and the alerts (horn,
+indicators, siren, gong, reversing beeper, speeding chime and impacts), which **Alert volume** sets
+apart from the master volume. Both sliders follow a squared, perceptual curve. A near siren ducks
+the engine noise. Snow muffles the road and adds a soft crunch; the car beeps while reversing; a
+collision thuds and a kerb strike knocks. **Speeding chime** plays once when you drive by hand more
+than 10% (and 1 m/s) over the limit, and again only after dropping back under it. The audio device
+is suspended while sound is off or the page is hidden; if the system stops it (a call, a Bluetooth
+switch), it is resumed, or the **Sound** button offers **Resume sound**. With sound off, the horn
+says how to turn sound on.
+
+`K` reads the driving status to a screen reader: speed and limit, who is driving, the route
+guidance and the conditions. Collisions and kerb strikes are announced at once
+(`static/js/ui/announcer.js`).
 
 ## Model v1
 

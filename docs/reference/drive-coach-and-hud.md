@@ -70,12 +70,15 @@ for full control tables and validation notes.
 | `J` | Toggle autopilot |
 | `1` / `2` / `3` | Select the decision model / Rules / the LLM (also available as buttons; ▾ picks the model) |
 | `Q` / `E` | Toggle left / right indicators |
-| `H` | Horn when sound is enabled |
+| `H` | Horn when sound is enabled (with sound off, a note says how to turn it on) |
+| `K` | Read out speed, limit, guidance and conditions for screen readers |
 | `C` or **View** | Cycle chase, 360°, hood, overhead, high chase and cinematic cameras |
 | `O` or **Photo mode** | Freeze the world, hide the HUD, adjust the look and save a PNG |
 | **360° view** or drag the driving view | Orbit freely around the car; follows it as you drive |
 | Wheel / pinch / camera + − | Zoom the 360° view |
 | Shift + arrow keys (view focused) | Rotate the 360° view without steering |
+| `+` / `−` (view focused) | Zoom the 360° view |
+| Double-click or double-tap the view | Recentre the 360° camera |
 | **Recenter** | Return the 360° camera behind the car |
 | `R` / `P` | Reset to the lane / pause or resume replay |
 | `I` / `V` / `T` | Toggle the decision inspector, AI Eyes, or telemetry |
@@ -99,7 +102,12 @@ and hand over to manual on touch.
 first button press): left stick or D-pad ←→ steers (15% stick dead zone by default, adjustable in Settings), `RT` / D-pad ↑
 accelerates, `LT` / D-pad ↓ brakes and reverses when stopped (pads without analog triggers use the
 left stick vertically), `A` brakes hard, `B` sounds the horn, `X` cycles camera, `Y` toggles
-autopilot, `LB` / `RB` toggle indicators, `View` resets to the lane, and `Menu` pauses.
+autopilot, `LB` / `RB` toggle indicators, `View` resets to the lane, `Menu` pauses and the right
+stick turns the 360° camera. In dialogs and photo mode the pad moves focus instead (`A` selects, `B`
+goes back). **Controls and sound** in Settings remaps the driving keys and sets the gamepad steering
+response, the touch steering slide, vibration, the alert volume and the speeding chime; see
+[Gamepad and touch](../drive-experience.md#gamepad-and-touch) and
+[Remapping the driving keys](../drive-experience.md#remapping-the-driving-keys).
 
 **Settings and free-drive switches**
 
@@ -131,9 +139,12 @@ physics steps for smoother motion. Physics, sensing and scoring still use fixed-
 
 Hood view adds windshield trim, rain beads and two sweeping wipers, with optional acceleration
 and cornering motion. Procedural audio (`static/js/ui/drive-audio.js`) synthesizes motor, road,
-rain and tire sounds, indicator clicks, a horn, emergency sirens and streetcar gongs with no
-downloaded audio files. It starts only after enabling **Sound**. The **Volume** slider adjusts
-the master gain up to 0.4, and audio automatically fades to silence
-whenever the world is paused or the browser tab moves into the background (`world.paused || document.hidden`).
+rain and tire sounds, snow crunch, indicator clicks, a horn, a reversing beeper, a speeding chime,
+impacts, emergency sirens and streetcar gongs with no downloaded audio files. It starts only after
+enabling **Sound**. The **Volume** slider adjusts the master gain up to 0.4 on a squared curve,
+**Alert volume** sets the alerts apart, a limiter stops overlapping sounds clipping, and audio fades
+to silence whenever the world is paused or the browser tab moves into the background
+(`world.paused || document.hidden`); the audio device is suspended while sound is off or hidden
+([Sound and spoken status](../drive-experience.md#sound-and-spoken-status)).
 Manual indicators cancel after a completed turn or 12 seconds, and a speed warning highlights
 speeding.

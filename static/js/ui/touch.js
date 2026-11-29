@@ -11,6 +11,8 @@
 import { h } from "../common.js";
 
 export const STEER_RANGE_PX = 90;
+// The steering slide the settings offer: shorter turns the wheel faster.
+export const STEER_RANGES = Object.freeze({ quick: 60, standard: STEER_RANGE_PX, gentle: 130 });
 const IDLE = Object.freeze({ steer: 0, throttle: 0, brake: 0, hardBrake: false });
 
 // Whether to show the controls: the ?touch= override, else whether the main pointer is coarse.
@@ -29,6 +31,25 @@ export function steerFromDrag(dx, range = STEER_RANGE_PX) {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(-1, value));
 }
+
+// Where the slide is measured from after the finger reaches `x`: past full lock the anchor follows the
+// finger, so sliding back steers back at once instead of first crossing the dead travel.
+export function followAnchor(start, x, range = STEER_RANGE_PX) {
+  if (!Number.isFinite(start) || !Number.isFinite(x)) return start;
+  const travel = Number.isFinite(range) && range > 0 ? range : STEER_RANGE_PX;
+  if (x - start > travel) return x - travel;
+  if (start - x > travel) return x + travel;
+  return start;
+}
+
+// Held steering keys on the focused pad: arrows steer half way (all the way with Shift), Home and End
+// (the slider's minimum and maximum) steer to full lock.
+export function keySteer(keys) {
+  let value = 0;
+  for (const amount of keys.values()) value += amount;
+  return Math.min(1, Math.max(-1, value));
+}
+const STEER_KEYS = { ArrowLeft: -1, ArrowRight: 1, Home: -1, End: 1 };
 
 // The toggles under the thumbs, named as in ui/input.js's keyboard map.
 export const TOUCH_BUTTONS = Object.freeze([
@@ -57,8 +78,10 @@ function releaseCapture(el, id) {
 }
 
 export class TouchControls {
-  constructor({ root = document.body, actions = {} } = {}) {
+  constructor({ root = document.body, actions = {}, range = STEER_RANGE_PX } = {}) {
     this.actions = actions;
+    this.range = STEER_RANGE_PX;
+    this.setRange(range);
     this.steerPointer = null;
     this.steerStart = 0;
     this.steer = 0;
@@ -67,7 +90,7 @@ export class TouchControls {
     const steerHelp = h(
       "span",
       { id: `${helpId}-steer`, hidden: true },
-      "Drag sideways or hold a left or right arrow. Hold Shift with an arrow for full steering. Release to centre.",
+      "Drag sideways or hold a left or right arrow. Hold Shift with an arrow, or Home or End, for full steering. Release to centre.",
     );
     const pedalHelp = h(
       "span",
@@ -83,7 +106,7 @@ export class TouchControls {
         tabindex: "0",
         "aria-label": "Steering",
         "aria-describedby": steerHelp.id,
-        "aria-keyshortcuts": "ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight",
+        "aria-keyshortcuts": "ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End",
         "aria-valuetext": "Centred",
         "aria-valuemin": "-100",
         "aria-valuemax": "100",
@@ -189,16 +212,17 @@ export class TouchControls {
       }
     });
     const keys = new Map();
-    const syncKeys = () => this.setSteer((keys.get("ArrowRight") || 0) - (keys.get("ArrowLeft") || 0));
+    const syncKeys = () => this.setSteer(keySteer(keys));
     for (const type of ["keydown", "keyup"]) {
       this.wheel.addEventListener(type, (ev) => {
-        if (!["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
+        if (!Object.hasOwn(STEER_KEYS, ev.key)) return;
         // A modified press is the browser's; a release always clears the held key.
         if (type === "keydown" && (this.el.hidden || modified(ev))) return;
         ev.preventDefault();
         if (this.steerPointer != null) return;
         if (type === "keydown" && ev.repeat && !keys.has(ev.key)) return;
-        if (type === "keydown") keys.set(ev.key, ev.shiftKey ? 1 : 0.5);
+        const full = ev.shiftKey || ev.key === "Home" || ev.key === "End";
+        if (type === "keydown") keys.set(ev.key, STEER_KEYS[ev.key] * (full ? 1 : 0.5));
         else keys.delete(ev.key);
         syncKeys();
       });
@@ -214,7 +238,8 @@ export class TouchControls {
         end(ev);
         return;
       }
-      this.setSteer(steerFromDrag(ev.clientX - this.steerStart));
+      this.steerStart = followAnchor(this.steerStart, ev.clientX, this.range);
+      this.setSteer(steerFromDrag(ev.clientX - this.steerStart, this.range));
     });
     for (const type of pointerEnds) this.wheel.addEventListener(type, end);
     this.wheel.addEventListener("pointerleave", (ev) => {
@@ -242,6 +267,23 @@ export class TouchControls {
     el.addEventListener("pointerleave", (ev) => {
       if (!el.hasPointerCapture(ev.pointerId)) release(ev);
     });
+    // A finger slid from one pedal onto the other moves to it, as a foot would.
+    el.addEventListener("pointermove", (ev) => {
+      if (!held.has(ev.pointerId) || (name !== "brake" && name !== "throttle")) return;
+      const other = name === "brake" ? "throttle" : "brake";
+      const under = document.elementFromPoint?.(ev.clientX, ev.clientY);
+      if (!under || !this.pedalEls[other].contains(under)) return;
+      held.delete(ev.pointerId);
+      this.pedals[other].add(ev.pointerId);
+      releaseCapture(el, ev.pointerId);
+      try {
+        this.pedalEls[other].setPointerCapture(ev.pointerId);
+      } catch {
+        /* synthetic pointers have no capture */
+      }
+      this.showPedal(name);
+      this.showPedal(other);
+    });
   }
 
   bindPedalKeys(name, el) {
@@ -266,6 +308,22 @@ export class TouchControls {
       for (const key of [" ", "Enter", "activate"]) held.delete(key);
       this.showPedal(name);
     });
+  }
+
+  // The slide for full lock, in CSS pixels (STEER_RANGES).
+  setRange(px) {
+    if (Number.isFinite(px) && px >= 30 && px <= 300) this.range = px;
+    return this.range;
+  }
+
+  // A short vibration on phones that have one (navigator.vibrate), only while the controls show.
+  buzz(ms = 40) {
+    if (this.el?.hidden || typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return false;
+    try {
+      return navigator.vibrate(Math.max(5, Math.min(400, Number(ms) || 40))) !== false;
+    } catch {
+      return false;
+    }
   }
 
   setSteer(value) {

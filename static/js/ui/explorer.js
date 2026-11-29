@@ -23,6 +23,39 @@ export function filterMaps(maps, { query = "", region = "", character = "" } = {
   );
 }
 
+// Arrow-key movement in a grid of cards laid out in rows: the index of the card to move to from
+// `index`, given each card's box ({ left, top, width, height }), or `index` when there is none that
+// way. Left and right step through the reading order; up and down go to the nearest card in the
+// row above or below. Home and End go to the first and last card.
+export function gridMove(rects, index, key) {
+  const n = rects.length;
+  if (!n || index < 0 || index >= n) return index;
+  if (key === "Home") return 0;
+  if (key === "End") return n - 1;
+  if (key === "ArrowLeft") return Math.max(0, index - 1);
+  if (key === "ArrowRight") return Math.min(n - 1, index + 1);
+  if (key !== "ArrowUp" && key !== "ArrowDown") return index;
+  const centre = (r) => [r.left + r.width / 2, r.top + r.height / 2];
+  const [x, y] = centre(rects[index]);
+  const down = key === "ArrowDown";
+  let best = index,
+    bestScore = Infinity;
+  rects.forEach((rect, i) => {
+    const [cx, cy] = centre(rect);
+    const dy = down ? cy - y : y - cy;
+    if (i === index || dy < Math.max(4, rects[index].height / 4)) return;
+    const score = dy * 4 + Math.abs(cx - x);
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return best;
+}
+
+const GRID_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+const ANNOUNCE_DELAY_MS = 700;
+
 export class Explorer {
   constructor({ map, getStart, onDrive, onMap, onOpen, onClose, request = api }) {
     Object.assign(this, { map, getStart, onDrive, onMap, onOpen, onClose, request });
@@ -63,6 +96,15 @@ export class Explorer {
       autocomplete: "off",
       oninput: () => {
         this.filters.query = this.search.value;
+        this.renderMaps({ typing: true });
+      },
+      // Escape empties a search first, as search fields do; a second Escape closes the explorer.
+      onkeydown: (ev) => {
+        if (ev.key !== "Escape" || ev.isComposing || !this.search.value) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.search.value = "";
+        this.filters.query = "";
         this.renderMaps();
       },
     });
@@ -107,10 +149,18 @@ export class Explorer {
       },
       "Clear filters",
     );
-    this.mapsView = h("div", { id: "explorer-maps" });
+    this.mapsView = h("div", {
+      id: "explorer-maps",
+      "aria-keyshortcuts": "ArrowLeft ArrowRight ArrowUp ArrowDown Home End",
+      onkeydown: (ev) => this.moveInGrid(ev, "[data-map]"),
+    });
     this.mapStatus = h("div", { class: "explorer-status", "aria-live": "polite", "aria-atomic": "true" });
     this.driveStatus = h("div", { class: "explorer-status", "aria-live": "polite", "aria-atomic": "true" });
-    this.drivesView = h("div", { class: "explorer-drives" });
+    this.drivesView = h("div", {
+      class: "explorer-drives",
+      "aria-keyshortcuts": "ArrowLeft ArrowRight ArrowUp ArrowDown Home End",
+      onkeydown: (ev) => this.moveInGrid(ev, "[data-drive]"),
+    });
     this.dialog.append(
       h(
         "div",
@@ -189,6 +239,25 @@ export class Explorer {
       ),
     );
     this.updateFilters();
+  }
+
+  // Arrow keys move between the cards of a grid; Tab still leaves it.
+  moveInGrid(ev, selector) {
+    if (!GRID_KEYS.has(ev.key) || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    const cards = [...ev.currentTarget.querySelectorAll(selector)];
+    const index = cards.indexOf(ev.target.closest?.(selector));
+    if (index < 0) return;
+    ev.preventDefault();
+    const rects = cards.map((card) => card.getBoundingClientRect());
+    // (a disabled card, the current map, cannot take focus: skip past it)
+    const step = ev.key === "ArrowLeft" || ev.key === "ArrowUp" || ev.key === "End" ? -1 : 1;
+    let target = gridMove(rects, index, ev.key);
+    while (cards[target]?.disabled && target !== index) {
+      const next = ["Home", "End"].includes(ev.key) ? target + step : gridMove(rects, target, ev.key);
+      if (next === target || next < 0 || next >= cards.length) break;
+      target = next;
+    }
+    if (!cards[target]?.disabled) cards[target]?.focus();
   }
 
   updateFilters() {
@@ -303,7 +372,7 @@ export class Explorer {
     this.renderDrives();
   }
 
-  renderMaps() {
+  renderMaps({ typing = false } = {}) {
     const visible = filterMaps(this.maps, this.filters),
       cityCount = new Set(visible.map((m) => m.city)).size;
     this.resetFilters.hidden = !visible.length || !Object.values(this.filters).some(Boolean);
@@ -338,7 +407,7 @@ export class Explorer {
           `Opening ${this.maps.find((m) => m.id === this.pendingMap)?.name || "neighbourhood"}…`,
         ),
       );
-    else this.mapStatus.append(h("span", { class: "sr-only" }, this.summary.textContent));
+    else this.announceSummary(typing);
     const activeMap = document.activeElement?.dataset?.map;
     this.mapsView.replaceChildren(
       visible.length
@@ -371,6 +440,19 @@ export class Explorer {
       [...this.mapsView.querySelectorAll("[data-map]")]
         .find((node) => node.dataset.map === activeMap)
         ?.focus({ preventScroll: true });
+  }
+
+  // The result count for screen readers: while typing, only once the typing pauses, so each key
+  // press does not interrupt the reader with a new count.
+  announceSummary(typing) {
+    clearTimeout(this.announceTimer);
+    const say = () => {
+      this.announceTimer = null;
+      if (this.mapsLoading || this.mapError || this.switchError || this.pendingMap) return;
+      this.mapStatus.replaceChildren(h("span", { class: "sr-only" }, this.summary.textContent));
+    };
+    if (typing) this.announceTimer = setTimeout(say, ANNOUNCE_DELAY_MS);
+    else say();
   }
 
   clearFilters() {
