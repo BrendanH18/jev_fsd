@@ -19,6 +19,7 @@ import json
 import math
 import mimetypes
 import os
+import platform
 import re
 import secrets
 import stat
@@ -36,20 +37,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from jev import VERSION, decide, decision, decision_setup, llm, llm_setup, security
+from jev import VERSION, decide, decision, decision_setup, llm, llm_setup, security, serving
 from jev.client import PRICE_PER_INPUT_TOKEN_USD, JevClient, JevError
 from jev.config import (
     DEFAULT_PORT,
     MAPS_DIR,
+    PRESET_BBOXES,
     PROJECT_ROOT,
     RECORDINGS_DIR,
     RUNS_DIR,
     SNAPSHOTS_DIR,
     Settings,
+    closest_preset,
     parse_bbox,
 )
 from jev.osm import fetch
-from jev.osm.pack import build_pack, synthetic_pack
+from jev.osm.pack import build_pack, pack_path, synthetic_pack
 from jev.osm.bus_lanes import build_buslanes
 from jev.osm.calming import build_calming
 from jev.osm.contraflow import build_contraflow
@@ -63,8 +66,8 @@ from jev.osm.transit import build_transit
 from jev.osm.zones import build_zones
 from jev.osm.restrictions import build_restrictions
 from jev.routing import Router
-from jev.maps import catalog, map_identity
-from jev.drives import suggested_drives
+from jev.maps import MAP_CATALOG, catalog, layers_on_disk, map_identity
+from jev.drives import destinations, suggested_drives
 
 STATIC = PROJECT_ROOT / "static"
 mimetypes.init()  # the system table too, as guess_type would load it (_send_asset)
@@ -105,6 +108,12 @@ _maps: dict = {}  # bbox key -> {"pack", "router", "error"}
 _maps_lock = threading.Lock()
 _map_locks: dict = {}  # bbox key -> (threading.Lock, callers currently sharing it)
 _STARTED_AT = time.monotonic()
+_STARTED_WALL = time.time()
+_request_stats = serving.RequestStats()
+# GET API replies a browser may keep and revalidate by ETag (they change only when their file does).
+REVALIDATED_GETS = ("/api/map", "/api/maps", "/api/results")
+# Browser features no page here uses, switched off for every response.
+PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()"
 
 
 class BadRequest(Exception):
@@ -119,6 +128,11 @@ class NotFound(BadRequest):
 
 def log(msg: str) -> None:
     safe = "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in msg)
+    if settings.log_format == "json":
+        # (JEV_FSD_LOG_FORMAT=json: one object per line, for tools that collect logs)
+        line = json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "message": safe}, ensure_ascii=False)
+        sys.stderr.write(line + "\n")
+        return
     sys.stderr.write("  %s  %s\n" % (time.strftime("%H:%M:%S"), safe))
 
 
@@ -269,7 +283,12 @@ def _artifact_metadata(path: Path, signature: tuple, recording: bool, limit: int
     if recording:
         if not _usable_recording(data):
             return None
-        item = {"name": _recording_name(path), "header": data["header"], "drives": sorted(data["drives"])}
+        item = {
+            "name": _recording_name(path),
+            "header": data["header"],
+            "drives": sorted(data["drives"]),
+            "bytes": signature[2],  # (the file on disk, compressed when it is a .json.gz)
+        }
     else:
         if not _usable_run(data):
             return None
@@ -279,6 +298,7 @@ def _artifact_metadata(path: Path, signature: tuple, recording: bool, limit: int
             "suite_version": data.get("suite_version", "legacy"),
             "config": data.get("config"),
             "summary": data.get("summary"),
+            "bytes": signature[2],
         }
     # An oversized repaired/imported file is still directly addressable by name.
     return item if len(json.dumps(item)) <= MAX_LISTING_METADATA_BYTES else None
@@ -319,11 +339,16 @@ def load_map(bbox_text: str = "", *, refresh: bool = False) -> dict:
                 if (entry := _cached_map(key, refresh)) is not None:
                     return entry
             entry = _build_map(bbox)
+            entry["used_at"] = time.monotonic()
+            evicted = None
             with _maps_lock:
                 _maps.pop(key, None)
                 _maps[key] = entry
                 if len(_maps) > MAX_CACHED_MAPS:
-                    del _maps[next(iter(_maps))]
+                    evicted = next(iter(_maps))
+                    del _maps[evicted]
+            if evicted is not None:
+                log(f"map: unloaded the least recently used map {evicted} (keeping {MAX_CACHED_MAPS})")
             return entry
     finally:
         with _maps_lock:
@@ -340,6 +365,7 @@ def _cached_map(key: str, refresh: bool):
     if entry is None or (refresh and "retry_at" in entry and time.monotonic() >= entry["retry_at"]):
         return None
     _maps[key] = _maps.pop(key)
+    entry["used_at"] = time.monotonic()
     return entry
 
 
@@ -364,6 +390,7 @@ def map_layers() -> tuple:
 
 def _build_map(bbox: tuple) -> dict:
     error = None
+    started = time.perf_counter()
     try:
         pack = dict(build_pack(bbox, MAPS_DIR, log=log))
         for name, build_layer in map_layers():
@@ -378,8 +405,21 @@ def _build_map(bbox: tuple) -> dict:
         error = str(err)
         pack = synthetic_pack()
     entry = {"bbox": bbox, "pack": pack, "router": Router(pack), "error": error}
+    entry["load_s"] = round(time.perf_counter() - started, 3)
     if error is not None:
         entry["retry_at"] = time.monotonic() + MAP_RETRY_SECONDS
+    layers = [name for name, _ in map_layers() if pack.get(name)]
+    log(
+        "map: %s ready in %.2f s (%d edges, %d layer%s%s)"
+        % (
+            map_identity(bbox)["label"],
+            entry["load_s"],
+            len(pack.get("edges", ())),
+            len(layers),
+            "" if len(layers) == 1 else "s",
+            ", synthetic fallback" if error is not None else "",
+        )
+    )
     return entry
 
 
@@ -388,7 +428,10 @@ def _map_selector(value: str | None) -> str:
         return ""
     bbox = parse_bbox(value)
     if bbox is None:
-        raise BadRequest("bbox must be a map preset or W,S,E,N in degrees")
+        close = closest_preset(value)
+        raise BadRequest(
+            "bbox must be a map preset or W,S,E,N in degrees" + (f" (did you mean {close}?)" if close else "")
+        )
     return value
 
 
@@ -404,9 +447,51 @@ def _heading(value: float) -> float:
     return math.remainder(value, math.tau) if abs(value) > 32 * math.tau else value
 
 
+def api_index(_body, _query):
+    """Every API endpoint with its methods and a line on what it does."""
+    return serving.api_index(ROUTES, VERSION)
+
+
 def api_health(_body, _query):
     """Lightweight liveness check without triggering a cold map load."""
     return {"ok": True, "version": VERSION}
+
+
+def _runtime():
+    """What a bug report needs to know about the process (no paths, no environment)."""
+    return {
+        "python": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "platform": "%s %s" % (platform.system(), platform.machine()),
+        "pid": os.getpid(),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(_STARTED_WALL)),
+    }
+
+
+def _prepared_maps():
+    out = []
+    for item in MAP_CATALOG:
+        bbox = PRESET_BBOXES[item["id"]]
+        pack = pack_path(MAPS_DIR, bbox)
+        if pack.is_file():
+            out.append({"id": item["id"], "pack": pack.name, "layers": layers_on_disk(MAPS_DIR, bbox)})
+    return out
+
+
+def _map_summary(key, entry, now):
+    pack = entry.get("pack", {})
+    bbox = entry.get("bbox")
+    router = entry.get("router")
+    return {
+        "bbox": key,
+        "label": map_identity(bbox)["label"] if bbox is not None else None,
+        "synthetic": bool(pack.get("synthetic")),
+        "edges": len(pack.get("edges", ())),
+        "layers": [name for name, _ in map_layers() if pack.get(name)],
+        "load_s": entry.get("load_s"),
+        "idle_s": round(max(0.0, now - entry["used_at"]), 1) if "used_at" in entry else None,
+        "route_cache": router.cache_info() if hasattr(router, "cache_info") else None,
+    }
 
 
 def api_diagnostics(_body, _query):
@@ -424,13 +509,22 @@ def api_diagnostics(_body, _query):
             for key, entry in sorted(_maps.items())
             if entry.get("error") is not None
         ]
+        maps = [_map_summary(key, entry, now) for key, entry in sorted(_maps.items())]
     return {
         "ok": True,
         "version": VERSION,
         "uptime_s": round(max(0.0, now - _STARTED_AT), 1),
+        "runtime": _runtime(),
         "cached_maps": cached_maps,
         "map_count": len(cached_maps),
+        "maps": maps,
         "map_fallbacks": fallbacks,
+        # (the bundled presets prepared on disk, from file names only: nothing is read or loaded)
+        "prepared_maps": _prepared_maps(),
+        "requests": _request_stats.snapshot(),
+        # (each setting's effective value and where it came from; a key is only "set" or "unset")
+        "settings": settings.describe(),
+        "env_file": settings.env_file_state(),
         # (setting names, ranges and defaults only, never a value from .env)
         "settings_problems": settings.problems(),
         "endpoints": {
@@ -448,6 +542,7 @@ def api_diagnostics(_body, _query):
 
 
 def api_status(_body, query):
+    """The server's state for the app: version, model drivers, spend and the loaded map."""
     entry = load_map(_map_query(query))
     pack = entry["pack"]
     return {
@@ -469,18 +564,31 @@ def api_status(_body, query):
             "error": entry["error"],
             "stats": pack.get("stats", {}),
             "layers": [name for name, _ in map_layers() if pack.get(name)],
+            "load_s": entry.get("load_s"),
         },
     }
 
 
 def api_map(_body, query):
+    """The map pack with every layer, for the simulation (several megabytes, encoded once per map)."""
     entry = load_map(_map_query(query), refresh=True)
-    return {**entry["pack"], "routing_bbox": list(entry["bbox"])}
+    reply = entry.get("reply")
+    if reply is None:
+        # (the same entry always serves the same bytes; a refreshed map is a new entry)
+        reply = entry["reply"] = serving.JsonReply({**entry["pack"], "routing_bbox": list(entry["bbox"])})
+    return reply
 
 
 def api_maps(_body, _query):
+    """The bundled neighbourhoods with their previews, and the one this server opens."""
     # (`default`: the preset this server opens, from JEV_FSD_BBOX; "custom" for a box of its own)
     return {"maps": catalog(MAPS_DIR), "default": map_identity(settings.bbox)["id"]}
+
+
+def api_routing_stats(_body, query):
+    """Counts that describe a map's street graph: edges, lanes, one-ways, controls, kilometres."""
+    entry = load_map(_map_query(query))
+    return {"map": map_identity(entry["bbox"])["id"], "bbox": list(entry["bbox"]), **entry["router"].stats()}
 
 
 @lru_cache(maxsize=1)
@@ -500,6 +608,7 @@ def _routing_router(body):
 
 
 def api_drives(body, _query):
+    """Three suggested drives from the car's position: an easy cruise, junction practice, a long tour."""
     raw = body.get("from")
     try:
         if not isinstance(raw, dict) or any(isinstance(raw[k], bool) for k in ("x", "y", "heading")):
@@ -514,16 +623,60 @@ def api_drives(body, _query):
     drives = suggested_drives(router, start)
     if drives:
         return {"drives": drives}
-    on_road = router.snap(start["x"], start["y"], start["heading"]) is not None
-    return {
+    snap = router.snap(start["x"], start["y"], start["heading"])
+    reply = {
         "drives": drives,
         "reason": "no destination 250 m to 1.9 km away can be reached from here"
-        if on_road
+        if snap is not None
         else "the car is not within 60 m of a drivable lane",
     }
+    if snap is not None and isinstance(router, Router):
+        # (where the search started and how many destinations it tried, only in an empty reply)
+        reply["start"] = router.snap_summary(snap)
+        reply["destinations_tried"] = len(destinations(router, start))
+    return reply
+
+
+def _finite_coordinate(raw, field, *, optional=False):
+    value = raw.get(field) if isinstance(raw, dict) else None
+    if value is None and optional:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BadRequest("%s must be a finite number" % field)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise BadRequest("%s must be a finite number" % field) from None
+    if not math.isfinite(number):
+        raise BadRequest("%s must be a finite number" % field)
+    return number
+
+
+MAX_SNAP_RADIUS_M = 500.0
+
+
+def api_snap(body, _query):
+    """The lane nearest a point (and heading): the edge, street, distance and the lanes beside it."""
+    raw = body.get("at")
+    if not isinstance(raw, dict):
+        raise BadRequest("at {x, y, heading?} with finite coordinates is required")
+    x, y = _finite_coordinate(raw, "x"), _finite_coordinate(raw, "y")
+    heading = _finite_coordinate(raw, "heading", optional=True)
+    max_m = body.get("max_m", 60.0)
+    if isinstance(max_m, bool) or not isinstance(max_m, (int, float)) or not 1 <= max_m <= MAX_SNAP_RADIUS_M:
+        raise BadRequest("max_m must be a number from 1 to %g" % MAX_SNAP_RADIUS_M)
+    if heading is not None:
+        heading = _heading(heading)
+    router = _routing_router(body)
+    snap = router.snap(x, y, heading, max_m=float(max_m))
+    if snap is None:
+        return {"snap": None, "nearby": [], "reason": "no drivable lane within %g m" % max_m}
+    nearby = [router.snap_summary(c) for c in router.snap_all(x, y, max_m=float(max_m))]
+    return {"snap": router.snap_summary(snap), "nearby": nearby}
 
 
 def api_route(body, _query):
+    """Up to three routes between two points (`explain: true` adds how the search chose them)."""
     raw_start, raw_goal = body.get("from"), body.get("to")
     if not isinstance(raw_start, dict) or not isinstance(raw_goal, dict):
         raise BadRequest("from {x, y, heading?} and to {x, y} with finite coordinates are required")
@@ -550,7 +703,8 @@ def api_route(body, _query):
     try:
         if isinstance(raw_k, bool) or (isinstance(raw_k, float) and not raw_k.is_integer()):
             raise TypeError("k is not an integer")
-        k = max(1, min(int(1 if raw_k is None else raw_k), 3))
+        asked_k = int(1 if raw_k is None else raw_k)
+        k = max(1, min(asked_k, 3))
     except (TypeError, ValueError, OverflowError):
         raise BadRequest("k must be an integer")
     raw_hour = body.get("hour", 15.5)
@@ -586,6 +740,9 @@ def api_route(body, _query):
     restrictions = body.get("restrictions", False)
     if not isinstance(restrictions, bool):
         raise BadRequest("restrictions must be a boolean")
+    explain = body.get("explain", False)
+    if not isinstance(explain, bool):
+        raise BadRequest("explain must be a boolean")
     if start["heading"] is not None:
         start["heading"] = _heading(start["heading"])
     router = _routing_router(body)
@@ -600,11 +757,16 @@ def api_route(body, _query):
         avoid=avoid,
     )
     reply = {"routes": routes, "compute_ms": round((time.perf_counter() - started) * 1000, 1)}
+    options = {"restrictions": restrictions, "hour": hour, "weekday": weekday, "avoid": avoid}
     if not routes:
         # (only for an empty reply, so a found route's reply is exactly as before)
-        reply["reason"] = router.no_route_reason(
-            start, goal, restrictions=restrictions, hour=hour, weekday=weekday, avoid=avoid
-        )
+        reply["reason"] = router.no_route_reason(start, goal, **options)
+        if isinstance(router, Router):
+            reply.update(router.endpoints_detail(start, goal))
+    if asked_k != k:
+        reply["note"] = "k is %d: at most three routes, and at least one, are offered" % k
+    if explain:
+        reply["explain"] = router.explain(start, goal, routes, **options)
     return reply
 
 
@@ -612,6 +774,7 @@ def api_route(body, _query):
 
 
 def api_decide(body, _query):
+    """Jev's answer to a decision request (state and questions), with its trace."""
     try:
         return decide.jev_decide(client, body)
     except decide.InvalidRequest as err:
@@ -619,6 +782,7 @@ def api_decide(body, _query):
 
 
 def api_llm_decide(body, _query):
+    """A configured LLM endpoint's answer to a decision prompt."""
     try:
         return llm.llm_decide(llm_registry, body)
     except llm.InvalidLlmRequest as err:
@@ -677,12 +841,14 @@ def api_llm_save(body, _query):
 
 
 def api_llm_remove(body, _query):
+    """Remove a model saved from the Connect a model dialog (LLM endpoints)."""
     return _mutate_setup(
         lambda b: llm_setup.remove(settings, llm_registry, b), body, "llm setup: removed llm:%s", "removed"
     )
 
 
 def api_decision_decide(body, _query):
+    """A configured decision model's answer to a decision request."""
     try:
         return decision.decision_decide(decision_registry, body)
     except decision.InvalidDecisionRequest as err:
@@ -695,6 +861,7 @@ def api_decision_check(body, _query):
 
 
 def api_decision_models(body, _query):
+    """A decision provider's model list for the Connect a model dialog (no spend)."""
     return _setup(lambda b: decision_setup.list_models(settings, b), body)
 
 
@@ -706,6 +873,7 @@ def api_decision_save(body, _query):
 
 
 def api_decision_remove(body, _query):
+    """Remove a model saved from the Connect a model dialog (decision endpoints)."""
     return _mutate_setup(
         lambda b: decision_setup.remove(settings, decision_registry, client, b),
         body,
@@ -715,6 +883,7 @@ def api_decision_remove(body, _query):
 
 
 def api_snapshot_save(body, _query):
+    """Save a decision snapshot under data/snapshots/ for scripts/verify_jev.py."""
     name = body.get("name")
     if name is not None and not isinstance(name, str):
         raise BadRequest("snapshot name must be text")
@@ -738,7 +907,58 @@ def api_snapshot_save(body, _query):
         "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
     path = _save_artifact(path, lambda dest: json.dumps({**payload, "name": dest.stem}, indent=2, allow_nan=False))
-    return {"saved": str(path.relative_to(PROJECT_ROOT)), "name": path.stem}
+    reply = {"saved": str(path.relative_to(PROJECT_ROOT)), "name": path.stem}
+    # (saved anyway; these are what verify_jev.py --offline would point out)
+    notes = decide.snapshot_notes(req["questions"], payload["expect"], req["state"])
+    if notes:
+        reply["notes"] = notes
+    return reply
+
+
+MAX_SNAPSHOT_BYTES = 256 * 1024
+
+
+def _snapshot_listing(path: Path):
+    data = _load_saved_object(path, MAX_SNAPSHOT_BYTES)
+    if data is None or not isinstance(data.get("questions"), dict) or not isinstance(data.get("state"), dict):
+        return None
+    expect = data.get("expect")
+    return {
+        "name": path.stem,
+        "saved_at": data.get("saved_at") if isinstance(data.get("saved_at"), str) else None,
+        "questions": sorted(data["questions"]),
+        "expect": expect if isinstance(expect, dict) else {},
+    }
+
+
+def api_snapshots(_body, query):
+    """Saved decision snapshots, newest first, with what each asks and expects (?name= returns one)."""
+    name = _artifact_query_name(query)
+    if name.endswith(".json") and len(name) > len(".json"):
+        name = name[: -len(".json")]
+    if name:
+        if not _run_name(name):
+            raise BadRequest("Invalid snapshot name")
+        path = SNAPSHOTS_DIR / ("%s.json" % name)
+        if _artifact_stat(path) is None:
+            raise NotFound("No snapshot named %s" % name)
+        data = _load_saved_object(path, MAX_SNAPSHOT_BYTES)
+        if _snapshot_listing(path) is None:
+            raise BadRequest("Snapshot %s could not be read" % name)
+        return data
+    limit = _list_limit(query, 100)
+    items = []
+    if SNAPSHOTS_DIR.is_dir():
+        paths = [p for p in SNAPSHOTS_DIR.glob("*.json") if _run_name(p.stem) and _artifact_stat(p) is not None]
+        # (newest first by modification time, then by name, so the order is stable)
+        paths.sort(key=lambda p: (-p.lstat().st_mtime_ns, p.name))
+        for path in paths:
+            if len(items) >= limit:
+                break
+            item = _snapshot_listing(path)
+            if item is not None:
+                items.append(item)
+    return {"snapshots": items}
 
 
 # Benchmark runs
@@ -1036,6 +1256,7 @@ def api_results(_body, _query):
 
 
 ROUTES = {
+    ("GET", "/api"): api_index,
     ("GET", "/api/health"): api_health,
     ("GET", "/api/diagnostics"): api_diagnostics,
     ("GET", "/api/status"): api_status,
@@ -1043,6 +1264,8 @@ ROUTES = {
     ("GET", "/api/maps"): api_maps,
     ("POST", "/api/drives"): api_drives,
     ("POST", "/api/route"): api_route,
+    ("POST", "/api/snap"): api_snap,
+    ("GET", "/api/routing/stats"): api_routing_stats,
     ("POST", "/api/decide"): api_decide,
     ("POST", "/api/llm/decide"): api_llm_decide,
     ("POST", "/api/llm/check"): api_llm_check,
@@ -1055,6 +1278,7 @@ ROUTES = {
     ("POST", "/api/decision/save"): api_decision_save,
     ("POST", "/api/decision/remove"): api_decision_remove,
     ("POST", "/api/snapshot/save"): api_snapshot_save,
+    ("GET", "/api/snapshots"): api_snapshots,
     ("POST", "/api/bench/save"): api_bench_save,
     ("GET", "/api/bench/runs"): api_bench_runs,
     ("POST", "/api/recordings/save"): api_recording_save,
@@ -1142,16 +1366,25 @@ class Handler(BaseHTTPRequestHandler):
             self.request_version = "HTTP/1.0"
         return self._send(code, {"error": HTTPStatus(code).phrase})
 
-    def _send_headers(self, status, length, content_type, nonce="", *, allow=(), asset=None):
+    def _send_headers(self, status, length, content_type, nonce="", *, allow=(), asset=None, extra=(), cache=None):
         if not content_type.isascii() or not content_type.isprintable():
             content_type = "application/octet-stream"
+        self._status = status
         self.send_response(status)
         if status not in (204, 304):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(length))
         if allow:
             self.send_header("Allow", ", ".join(allow))
-        if asset is None:
+        for name, value in extra:
+            self.send_header(name, value)
+        started = getattr(self, "_started", None)
+        if started is not None and getattr(self, "_request_path", "").startswith("/api"):
+            # (time spent answering, so a slow route shows in the browser's network panel)
+            self.send_header("Server-Timing", "app;dur=%.1f" % ((time.perf_counter() - started) * 1000))
+        if cache is not None:
+            self.send_header("Cache-Control", cache)
+        elif asset is None:
             self.send_header("Cache-Control", "no-store")
         else:
             etag, modified = asset
@@ -1162,16 +1395,56 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Permissions-Policy", PERMISSIONS_POLICY)
         self.send_header("Content-Security-Policy", CSP % nonce if nonce else CSP.replace(" 'nonce-%s'", ""))
         self.end_headers()
 
     def _send(self, status, payload, content_type="application/json", nonce="", *, allow=()):
-        data = payload if isinstance(payload, bytes) else json.dumps(payload, allow_nan=False).encode()
-        self._send_headers(status, len(data), content_type, nonce, allow=allow)
+        reply = payload if isinstance(payload, serving.JsonReply) else None
+        if reply is not None:
+            data = reply.data
+        else:
+            data = payload if isinstance(payload, bytes) else json.dumps(payload, allow_nan=False).encode()
+        extra, cache = [], None
+        json_api = content_type == "application/json" and getattr(self, "_request_path", "").startswith("/api")
+        if json_api and status == 200 and self.command in ("GET", "HEAD") and self._request_path in REVALIDATED_GETS:
+            # (only replies that change with a file; session and status replies stay uncached)
+            etag = reply.etag if reply is not None else serving.etag_for(data)
+            extra.append(("ETag", etag))
+            cache = "private, no-cache"
+            if serving.etag_matches(self._header_values("If-None-Match"), etag):
+                return self._send_headers(304, 0, content_type, extra=extra, cache=cache)
+        if json_api and status not in (204, 304) and len(data) >= serving.MIN_GZIP_BYTES:
+            extra.append(("Vary", "Accept-Encoding"))
+            if serving.accepts_gzip(self._header_values("Accept-Encoding")):
+                data = reply.gzipped() if reply is not None else serving.gzip_bytes(data)
+                extra.append(("Content-Encoding", "gzip"))
+        self._send_headers(status, len(data), content_type, nonce, allow=allow, extra=extra, cache=cache)
         if status not in (204, 304) and getattr(self, "command", "") != "HEAD":
             self.wfile.write(data)
 
     def _handle(self, method):
+        self._started = time.perf_counter()
+        try:
+            self._handle_request(method)
+        finally:
+            self._record_request(method)
+
+    def _record_request(self, method):
+        path = getattr(self, "_request_path", None)
+        status = getattr(self, "_status", None)
+        if path is None or status is None:
+            return
+        ms = (time.perf_counter() - self._started) * 1000
+        known = any(target == path for _, target in ROUTES) or path in PAGES
+        slow = path.startswith("/api") and 0 < settings.slow_ms <= ms
+        _request_stats.record(method, path, status, ms, known=known, slow=slow)
+        if slow:
+            # (logged even when JEV_FSD_QUIET silences the access log; the path only, never the query)
+            log("slow: %.16s %.160s %s took %d ms" % (method, path, status, ms))
+
+    def _handle_request(self, method):
         self.close_connection = True
         try:
             try:
@@ -1273,7 +1546,9 @@ class Handler(BaseHTTPRequestHandler):
             if method not in ("GET", "HEAD", "POST"):
                 return self._send(405, {"error": "Method not allowed"}, allow=methods)
         if method not in ("GET", "HEAD") or path.startswith("/api/"):
-            return self._send(404, {"error": "Not found"})
+            known = {target for _, target in ROUTES}
+            hint = serving.closest_endpoint(path, known) if path.startswith("/api/") and path not in known else None
+            return self._send(404, {"error": "Not found", **({"hint": "Did you mean %s?" % hint} if hint else {})})
         if path in PAGES:
             nonce = secrets.token_urlsafe(16)
             page = self._static_file(PAGES[path])
@@ -1400,10 +1675,160 @@ class Handler(BaseHTTPRequestHandler):
         self._handle("DELETE")
 
 
-def main():
+def _arguments(argv):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="server.py",
+        description="Serve the Jev FSD driving sim on 127.0.0.1. Flags override PORT, JEV_FSD_BBOX and JEV_FSD_QUIET.",
+        allow_abbrev=False,
+    )
+
+    def port(text):
+        number = _strict_int(text)
+        if number is None or not 1 <= number <= 65535:
+            raise argparse.ArgumentTypeError("must be an integer from 1 to 65535")
+        return number
+
+    def area(text):
+        if parse_bbox(text) is None:
+            raise argparse.ArgumentTypeError("must be a map preset or W,S,E,N in degrees")
+        return text
+
+    parser.add_argument("--port", type=port, help="listen port (default PORT or %d)" % DEFAULT_PORT)
+    parser.add_argument("--map", type=area, metavar="AREA", help="startup map: a preset or W,S,E,N")
+    parser.add_argument("--quiet", action="store_true", help="no access log")
+    parser.add_argument(
+        "--check", action="store_true", help="load the settings and the startup map, report problems, and exit"
+    )
+    parser.add_argument("--json", action="store_true", help="with --check, print the report as JSON")
+    parser.add_argument("--version", action="version", version="Jev FSD %s" % VERSION)
+    return parser.parse_args(argv)
+
+
+def _strict_int(text):
+    text = text.strip()
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 6 else None
+
+
+def _apply_arguments(args):
+    """Command-line flags win over the environment and .env, as the process environment wins over .env."""
+    if args.port is not None:
+        settings.environ["PORT"] = str(args.port)
+    if args.map is not None:
+        settings.environ["JEV_FSD_BBOX"] = args.map
+    if args.quiet:
+        settings.environ["JEV_FSD_QUIET"] = "1"
+
+
+def _preload(boxes):
+    """Load the maps JEV_FSD_PRELOAD names, one after another, so switching to one is instant."""
+    for bbox in boxes:
+        try:
+            load_map(",".join(format(v, ".17g") for v in bbox))
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as err:
+            log(f"map: could not preload {map_identity(bbox)['label']} ({type(err).__name__})")
+
+
+def _start_preload():
+    boxes = settings.preload
+    if not boxes:
+        return None
+    log("map: preloading %d map%s in the background" % (len(boxes), "" if len(boxes) == 1 else "s"))
+    thread = threading.Thread(target=_preload, args=(boxes,), name="map-preload", daemon=True)
+    thread.start()
+    return thread
+
+
+def _env_file_warning():
+    state = settings.env_file_state()
+    if state["exists"] and state["private"] is False:
+        return "%s is readable by other accounts on this machine; run chmod 600 %s" % (state["name"], state["name"])
+    return None
+
+
+def _startup_audit():
+    """Problems the offline audit finds in the startup map's prepared files (a bundled preset or a
+    prepared custom box); none for a box that has no prepared pack yet."""
+    from jev.osm.audit import audit_map
+
+    bbox = settings.bbox
+    if not pack_path(MAPS_DIR, bbox).is_file():
+        return []
+    audit = audit_map(map_identity(bbox)["id"], bbox, MAPS_DIR)
+    out = []
+    for item in audit.artifacts:
+        if item.status in ("invalid", "missing"):
+            first = item.issues[0] if item.issues else None
+            detail = " (%s %s)" % (first.path, first.message) if first else ""
+            out.append("map file %s is %s%s; run uv run scripts/fetch_map.py --audit" % (item.file, item.status, detail))
+    return out
+
+
+def _check(machine=False):
+    """`server.py --check`: everything startup would report, without listening. 0 when nothing is wrong.
+    With `machine`, one JSON object: ok, version, the map's label, edges and load time, and problems."""
+    problems = settings.problems() + llm_registry.problems + decision_registry.problems
+    try:
+        entry = load_map()
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as err:
+        problems.append(f"Could not load the startup map ({type(err).__name__}).")
+        entry = None
+    if not machine:
+        print("  Jev FSD %s check" % VERSION)
+    if entry is not None:
+        if not machine:
+            print(
+                "  map %s: %d edges, loaded in %.2f s%s"
+                % (
+                    map_identity(entry["bbox"])["label"],
+                    len(entry["pack"]["edges"]),
+                    entry.get("load_s") or 0.0,
+                    " (SYNTHETIC fallback: %s)" % entry["error"] if entry["error"] else "",
+                )
+            )
+        if entry["error"]:
+            problems.append("The startup map fell back to the synthetic grid.")
+    warning = _env_file_warning()
+    if warning:
+        problems.append(warning)
+    problems.extend(_startup_audit())
+    if machine:
+        report = {
+            "ok": not problems,
+            "version": VERSION,
+            "map": None
+            if entry is None
+            else {
+                "label": map_identity(entry["bbox"])["label"],
+                "edges": len(entry["pack"]["edges"]),
+                "load_s": entry.get("load_s"),
+                "synthetic": bool(entry["error"]),
+            },
+            "problems": problems,
+        }
+        sys.stdout.write(json.dumps(report) + "\n")
+        return 1 if problems else 0
+    for problem in problems:
+        print("  problem: %s" % problem)
+    print("  %s" % ("ok" if not problems else "%d problem%s" % (len(problems), "" if len(problems) == 1 else "s")))
+    return 1 if problems else 0
+
+
+def main(argv=None):
+    args = _arguments([] if argv is None else argv)
+    if args.json and not args.check:
+        print("server.py: --json needs --check", file=sys.stderr)
+        return 2
+    _apply_arguments(args)
+    if args.check:
+        return _check(machine=args.json)
     port = settings.port
     for problem in settings.problems():
         log(f"settings: {problem}")
+    warning = _env_file_warning()
+    if warning:
+        log(f"settings: {warning}")
     try:
         httpd = LocalServer(("127.0.0.1", port), Handler)
     except OSError as err:
@@ -1447,21 +1872,35 @@ def _serve(httpd):
         print("  decision:%s  %s at %s%s . key %s" % (e["name"], e["model"], e["endpoint"], e["path"], e["key"]))
     for problem in decision_registry.problems:
         print("  decision config: %s" % problem)
+    layers = [name for name, _ in map_layers() if entry["pack"].get(name)]
     print(
-        "  map %s: %d edges, %d signals, %d stops, %d buildings%s\n"
+        "  map %s: %d edges, %d signals, %d stops, %d buildings%s%s\n  layers %s\n"
         % (
             map_identity(entry.get("bbox", settings.bbox))["label"],
             len(entry["pack"]["edges"]),
             len(entry["pack"]["intersections"]),
             len(entry["pack"]["stops"]),
             len(entry["pack"]["buildings"]),
+            ", loaded in %.2f s" % entry["load_s"] if entry.get("load_s") is not None else "",
             " (SYNTHETIC fallback: %s)" % entry["error"] if entry["error"] else "",
+            ", ".join(layers) if layers else "none",
         )
     )
+    _start_preload()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n  bye")
+        spend = client.guard.snapshot()
+        print(
+            "\n  bye: %d request%s, %d live call%s, $%.4f spent"
+            % (
+                _request_stats.total,
+                "" if _request_stats.total == 1 else "s",
+                spend["live_calls"],
+                "" if spend["live_calls"] == 1 else "s",
+                spend["spent_usd"],
+            )
+        )
     except OSError as err:
         log(f"The listener stopped ({err.strerror or err}).")
         return 1
@@ -1469,4 +1908,4 @@ def _serve(httpd):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -9,6 +9,9 @@ Environment variables (the first three are the official TypeSafe SDK names):
   JEV_FSD_RPM             local cap on live calls per minute (default 240)
   JEV_FSD_NPCS            number of traffic cars (default 40)
   JEV_FSD_QUIET           suppress HTTP access logs
+  JEV_FSD_SLOW_MS         log API requests that take at least this many milliseconds (default 2000; 0 = off)
+  JEV_FSD_LOG_FORMAT      text (default) or json: one JSON object per log line
+  JEV_FSD_PRELOAD         maps to load in the background after startup, separated by semicolons
   JEV_FSD_LLM_ENDPOINTS   LLM driver config file (default data/llm-endpoints.json; see jev/llm.py)
   JEV_FSD_LLM_BASE_URL    one OpenAI-compatible endpoint without a config file (also _MODEL, _API_KEY, _NAME)
   JEV_FSD_DECISION_ENDPOINTS  decision-model driver config file (default data/decision-endpoints.json; see jev/decision.py)
@@ -17,6 +20,7 @@ Environment variables (the first three are the official TypeSafe SDK names):
 
 from __future__ import annotations
 
+import difflib
 import math
 import os
 from decimal import Decimal, InvalidOperation
@@ -46,6 +50,10 @@ DEFAULT_PORT = 8322
 DEFAULT_BUDGET_USD = 1.00
 DEFAULT_RPM = 240
 DEFAULT_NPCS = 40
+DEFAULT_SLOW_MS = 2000
+MAX_SLOW_MS = 3_600_000
+LOG_FORMATS = ("text", "json")
+MAX_PRELOAD = 11  # every other bundled preset
 MAX_SAFE_INTEGER = 2**53 - 1
 # The OpenStreetMap main API's hard limit on one download (jev/osm/fetch.py MAX_AREA_DEG2).
 MAX_DOWNLOAD_AREA_DEG2 = 0.25
@@ -140,6 +148,67 @@ class Settings:
         return _integer(self.get("JEV_FSD_NPCS"), 0, MAX_SAFE_INTEGER, DEFAULT_NPCS)
 
     @property
+    def slow_ms(self) -> int:
+        return _integer(self.get("JEV_FSD_SLOW_MS"), 0, MAX_SLOW_MS, DEFAULT_SLOW_MS)
+
+    @property
+    def log_format(self) -> str:
+        raw = (self.get("JEV_FSD_LOG_FORMAT") or "").strip().lower()
+        return raw if raw in LOG_FORMATS else "text"
+
+    @property
+    def preload(self) -> list:
+        """The valid boxes JEV_FSD_PRELOAD names ("victoria; toronto; -79.4,43.6,-79.3,43.7"), at most
+        MAX_PRELOAD, without the startup map or repeats."""
+        out = []
+        for part in (self.get("JEV_FSD_PRELOAD") or "").split(";"):
+            bbox = parse_bbox(part)
+            if bbox is not None and bbox != self.bbox and bbox not in out:
+                out.append(bbox)
+        return out[:MAX_PRELOAD]
+
+    def source(self, name: str) -> str:
+        """Where a setting's value comes from: the process environment, the .env file, or the default."""
+        if self.environ.get(name):
+            return "env"
+        if self.file_values.get(name):
+            return "file"
+        return "default"
+
+    def describe(self) -> dict:
+        """Each setting's effective value and its source, for diagnostics. Keys are never shown, only
+        whether one is set; nor are the endpoint file paths beyond the project."""
+        values = {
+            "PORT": self.port,
+            "JEV_FSD_BBOX": list(self.bbox),
+            "JEV_FSD_BUDGET_USD": self.budget_usd,
+            "JEV_FSD_RPM": self.rpm,
+            "JEV_FSD_NPCS": self.npcs,
+            "JEV_FSD_QUIET": self.quiet,
+            "JEV_FSD_SLOW_MS": self.slow_ms,
+            "JEV_FSD_LOG_FORMAT": self.log_format,
+            "JEV_FSD_PRELOAD": [list(b) for b in self.preload],
+            MODEL_ENV: self.model,
+            BASE_URL_ENV: self.base_url if _base_url_valid(self.base_url) else None,
+            KEY_ENV: "set" if self.api_key else "unset",
+            "JEV_FSD_LLM_ENDPOINTS": _shown_path(self.llm_endpoints_path),
+            "JEV_FSD_DECISION_ENDPOINTS": _shown_path(self.decision_endpoints_path),
+        }
+        return {name: {"value": value, "source": self.source(name)} for name, value in values.items()}
+
+    def env_file_state(self) -> dict:
+        """Whether the .env file exists and is private to this account (keys live in it)."""
+        try:
+            exists = self.env_file.is_file()
+        except OSError:
+            exists = False
+        return {
+            "name": self.env_file.name,
+            "exists": exists,
+            "private": envfile.permissions_ok(self.env_file) if exists else None,
+        }
+
+    @property
     def llm_endpoints_path(self) -> Path:
         return self._path("JEV_FSD_LLM_ENDPOINTS", LLM_ENDPOINTS_PATH)
 
@@ -181,7 +250,9 @@ class Settings:
             problems.append(f"JEV_FSD_BUDGET_USD must be a non-negative number. Using {DEFAULT_BUDGET_USD:.2f}.")
         raw_bbox = self.get("JEV_FSD_BBOX")
         if raw_bbox is not None and parse_bbox(raw_bbox) is None:
-            problems.append("JEV_FSD_BBOX must be a map preset or W,S,E,N in degrees. Using Kitsilano.")
+            close = closest_preset(raw_bbox)
+            hint = f" Did you mean {close}?" if close else ""
+            problems.append(f"JEV_FSD_BBOX must be a map preset or W,S,E,N in degrees.{hint} Using Kitsilano.")
         elif raw_bbox is not None:
             w, s, e, n = self.bbox
             if (e - w) * (n - s) > MAX_DOWNLOAD_AREA_DEG2:
@@ -189,6 +260,22 @@ class Settings:
                     "JEV_FSD_BBOX covers more than %g square degrees, more than one OpenStreetMap download "
                     "allows; it works only if its map is already prepared." % MAX_DOWNLOAD_AREA_DEG2
                 )
+        raw_slow = self.get("JEV_FSD_SLOW_MS")
+        if raw_slow is not None and _integer(raw_slow, 0, MAX_SLOW_MS, None) is None:
+            problems.append(
+                f"JEV_FSD_SLOW_MS must be an integer from 0 to {MAX_SLOW_MS} milliseconds. Using {DEFAULT_SLOW_MS}."
+            )
+        raw_format = self.get("JEV_FSD_LOG_FORMAT")
+        if raw_format is not None and raw_format.strip().lower() not in LOG_FORMATS:
+            problems.append("JEV_FSD_LOG_FORMAT must be text or json. Using text.")
+        raw_preload = self.get("JEV_FSD_PRELOAD")
+        if raw_preload:
+            parts = [part.strip() for part in raw_preload.split(";") if part.strip()]
+            for part in parts:
+                if parse_bbox(part) is None:
+                    problems.append(f"JEV_FSD_PRELOAD names {part[:40]!r}, which is not a map preset or W,S,E,N. Skipping it.")
+            if len({parse_bbox(p) for p in parts} - {None, self.bbox}) > MAX_PRELOAD:
+                problems.append(f"JEV_FSD_PRELOAD names more than {MAX_PRELOAD} maps. Loading the first {MAX_PRELOAD}.")
         raw_quiet = self.get("JEV_FSD_QUIET")
         if raw_quiet is not None and raw_quiet.strip().lower() not in QUIET_ON + QUIET_OFF:
             problems.append("JEV_FSD_QUIET must be 1, true, on or yes (or 0, false, off or no). Treating it as on.")
@@ -258,6 +345,22 @@ def preset_key(name: str) -> str:
     """A preset id from how people write it: "Mount Pleasant", "mount-pleasant" and "QUEBEC_CITY" all
     name their preset. Accents are left alone (no preset id has one)."""
     return "_".join(name.strip().lower().replace("-", " ").replace("_", " ").split())
+
+
+def closest_preset(name: object) -> Optional[str]:
+    """The preset id a mistyped preset name most likely meant ("kitsilan" -> "kitsilano"), if any. A
+    box of numbers suggests nothing."""
+    if not isinstance(name, str) or not name.strip() or any(ch.isdigit() for ch in name) or len(name) > 100:
+        return None
+    match = difflib.get_close_matches(preset_key(name), list(PRESET_BBOXES), n=1, cutoff=0.6)
+    return match[0] if match else None
+
+
+def _shown_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(PROJECT_ROOT))
+    except ValueError:
+        return path.name
 
 
 def parse_bbox(value: Optional[str]) -> Optional[Tuple[float, float, float, float]]:

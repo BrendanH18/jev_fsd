@@ -7,6 +7,9 @@ from dataclasses import asdict
 
 from .audit_schema import Issue
 
+# The text report shows this many issues of one file; the JSON report always has every one.
+MAX_TEXT_ISSUES = 20
+
 
 def compare_audits(current, reference):
     """Compare artifacts by filename without requiring a Git checkout in either directory."""
@@ -50,9 +53,23 @@ def render(audits, references=None, *, machine=False):
                 counts = ", ".join(f"{n} {key}" for key, n in sorted(item.counts.items()))
                 detail = f" ({counts})" if counts else ""
                 lines.append(f"  {label}{item.status:7} {item.file}{detail}")
-                lines.extend(f"    {issue.path} {issue.message}" for issue in item.issues)
+                lines.extend(f"    {issue.path} {issue.message}" for issue in item.issues[:MAX_TEXT_ISSUES])
+                hidden = len(item.issues) - MAX_TEXT_ISSUES
+                if hidden > 0:
+                    lines.append(f"    ... and {hidden} more issue{'' if hidden == 1 else 's'} (--json lists all)")
         lines.extend(f"  comparison {issue.path} {issue.message}" for issue in differences)
     ok = all(report["ok"] for report in reports)
+    summary = {
+        "maps": len(reports),
+        "failed": sum(not report["ok"] for report in reports),
+        "files": sum(len(audit.artifacts) for audit in audits),
+        "issues": sum(len(item.issues) for audit in audits for item in audit.artifacts),
+    }
     if machine:
-        return json.dumps({"ok": ok, "maps": reports}, indent=2), ok
+        return json.dumps({"ok": ok, "summary": summary, "maps": reports}, indent=2), ok
+    if len(reports) > 1:
+        lines.append(
+            "%s: %d maps, %d failed, %d files, %d issues"
+            % ("PASS" if ok else "FAIL", summary["maps"], summary["failed"], summary["files"], summary["issues"])
+        )
     return "\n".join(lines), ok

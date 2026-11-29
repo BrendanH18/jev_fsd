@@ -12,6 +12,7 @@ from typing import Optional
 
 from .config import PRESET_BBOXES
 from .osm.cache import _finite_float, _unique_object
+from .osm.fetch import cache_key
 from .osm.pack import PACK_VERSION, pack_path
 
 _META_CACHE: dict = {}  # str(path) -> (file stamp, metadata or None)
@@ -249,6 +250,49 @@ def _preview_metadata(pack: dict) -> dict:
     }
 
 
+# Every layer that can sit beside a pack, in server.py's map_layers() order, with its file versions.
+LAYER_FILES = (
+    ("transit", ("1",)),
+    ("crossings", ("2", "1")),
+    ("zones", ("1",)),
+    ("rail", ("1",)),
+    ("buslanes", ("1",)),
+    ("calming", ("1",)),
+    ("scrambles", ("1",)),
+    ("restrictions", ("1",)),
+    ("contraflow", ("1",)),
+    ("driveways", ("1",)),
+    ("parks", ("1",)),
+    ("bridges", ("1",)),
+)
+EARTH_RADIUS_KM = 6371.0088
+
+
+def layers_on_disk(maps_dir: Path, bbox: tuple) -> list:
+    """The layers prepared beside a map's pack (whatever their content), in the order maps load them."""
+    key = cache_key(bbox)
+    found = []
+    for name, versions in LAYER_FILES:
+        if any((maps_dir / f"{key}.{name}.v{version}.json").is_file() for version in versions):
+            found.append(name)
+    return found
+
+
+def _file_size(path: Path) -> Optional[int]:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def bbox_area_km2(bbox: tuple) -> float:
+    """The area a W,S,E,N box covers on the globe, in square kilometres (to 0.01)."""
+    west, south, east, north = bbox
+    width = math.radians(east - west)
+    band = math.sin(math.radians(north)) - math.sin(math.radians(south))
+    return round(EARTH_RADIUS_KM**2 * width * band, 2)
+
+
 def catalog(maps_dir: Path) -> list:
     result = []
     for item in MAP_CATALOG:
@@ -262,6 +306,10 @@ def catalog(maps_dir: Path) -> list:
                 "stats": dict(meta["stats"]) if meta else {},
                 "extent": deepcopy(meta["extent"]) if meta else None,
                 "preview": deepcopy(meta["preview"]) if meta else [],
+                "layers": layers_on_disk(maps_dir, bbox) if meta else [],
+                # (what choosing the map downloads before layers, so the picker can show it)
+                "pack_bytes": _file_size(pack_path(maps_dir, bbox)) if meta else None,
+                "area_km2": bbox_area_km2(bbox),
             }
         )
     return result
