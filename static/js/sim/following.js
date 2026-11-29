@@ -8,6 +8,11 @@ const GAP_RECOVERY_MPS = 2;
 
 // `scale`: how many times the usual gap to leave (twice, tailgated: sim/tailgaters.js).
 export function followingPolicy(vehicle, lead, { scale = 1 } = {}) {
+  if (!vehicle || !Number.isFinite(vehicle.v))
+    throw new RangeError("Following policy requires a vehicle with a finite speed");
+  if (!lead || !Number.isFinite(lead.gap_m) || !Number.isFinite(lead.speed))
+    throw new RangeError("Following policy requires a lead with a finite gap and speed");
+  if (!Number.isFinite(scale) || scale <= 0) throw new RangeError("Following gap scale must be finite and positive");
   const spec = vehicle.spec || CAR,
     leadSpec = lead.vehicle?.spec || CAR;
   const v = Math.max(0, vehicle.v),
@@ -56,6 +61,7 @@ const SAME_LANE_SIDE_M = 1.4;
 // How far `o` is behind `observer` in its lane, going its way: from its front bumper to the observer's
 // rear bumper (m), or null.
 export function behindInLane(observer, o, look) {
+  if (!(look >= 0)) throw new RangeError("Behind-in-lane lookback must be a nonnegative distance");
   const heading = o.psi - observer.psi;
   const alignment = Math.cos(Math.atan2(Math.sin(heading), Math.cos(heading)));
   if (alignment < 0.87) return null;

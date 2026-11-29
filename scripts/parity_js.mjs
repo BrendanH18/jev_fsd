@@ -5,9 +5,14 @@
 import { fileURLToPath } from "node:url";
 import { parseOptions, readJson } from "./cli_tools.mjs";
 const DEFAULT_CASES = fileURLToPath(new URL("../tests/fixtures/parity_cases.json", import.meta.url));
-const USAGE = `Usage: parity_js.mjs [CASES.json] [--kind turns|joins] [--case NAME] [--list]
+const USAGE = `Usage: parity_js.mjs [CASES.json] [--kind turns|joins] [--case NAME] [--match TEXT] [--list]
        parity_js.mjs [--fixture CASES.json] [--pretty]
-Write the JavaScript side of the routing parity cases to stdout.`;
+Write the JavaScript side of the routing parity cases to stdout.
+  --kind turns|joins  only the turn decisions or only the lane joins
+  --case NAME         only the case with this exact name
+  --match TEXT        only cases whose names contain TEXT
+  --list              print the selected case names instead of their results
+  --pretty            indent the JSON`;
 
 function object(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -181,6 +186,9 @@ async function main(argv) {
         : [],
     ]),
   );
+  // (a filter that selects nothing is a typo, not a passing comparison of zero cases)
+  if (args.match !== undefined && !kinds.some((kind) => input[kind].length))
+    throw new Error(`No ${args.kind ? `${args.kind} ` : ""}parity case name contains "${args.match}".`);
   let output;
   if (args.list) {
     output = Object.fromEntries(kinds.map((kind) => [kind, input[kind].map(({ name }) => name)]));

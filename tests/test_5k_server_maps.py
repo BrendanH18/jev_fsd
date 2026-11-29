@@ -93,10 +93,10 @@ class MapApiTests(unittest.TestCase):
     def test_drive_search_wraps_extreme_negative_heading(self):
         pose = dict(POSITION, heading=-1e300)
         with (
-            patch.object(server, "load_map", return_value={"router": object()}),
+            patch.object(server, "load_map", return_value={"router": Mock(snap=Mock(return_value=None))}),
             patch.object(server, "suggested_drives", return_value=[]) as search,
         ):
-            self.assertEqual(server.api_drives({"from": pose}, {}), {"drives": []})
+            self.assertEqual(server.api_drives({"from": pose}, {})["drives"], [])
         self.assertEqual(search.call_args.args[1]["heading"], math.remainder(pose["heading"], math.tau))
 
     def test_normal_route_heading_is_passed_through_unchanged(self):

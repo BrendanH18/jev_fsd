@@ -128,3 +128,43 @@ def jev_decide(client, body: dict) -> dict:
         "meta": dict(result.meta(), source="jev"),
         "trace": result.trace(),
     }
+
+
+# What a saved snapshot may expect of a live answer (scripts/verify_jev.py checks it).
+EXPECT_FIELDS = ("motion", "motion_min_p", "motion_absent", "vector_in", "vector_not_in")
+
+
+def validate_expect(expect: Any) -> dict:
+    """A snapshot's `expect` block with known fields of the right types, or InvalidRequest naming the
+    first problem. A misspelt field would otherwise be ignored and its expectation never checked."""
+    if expect is None:
+        return {}
+    if not isinstance(expect, dict):
+        raise InvalidRequest("expect must be an object")
+    unknown = sorted(str(key)[:40] for key in expect if key not in EXPECT_FIELDS)
+    if unknown:
+        raise InvalidRequest("expect has unknown field %s; use %s" % (unknown[0], ", ".join(EXPECT_FIELDS)))
+    motion = expect.get("motion")
+    if "motion" in expect and (not isinstance(motion, str) or not motion.strip()):
+        raise InvalidRequest("expect.motion must be an option id")
+    if "motion_min_p" in expect:
+        p = expect["motion_min_p"]
+        if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 <= p <= 1:
+            raise InvalidRequest("expect.motion_min_p must be a probability from 0 to 1")
+        if "motion" not in expect:
+            raise InvalidRequest("expect.motion_min_p needs expect.motion")
+    if "motion_absent" in expect:
+        if not isinstance(expect["motion_absent"], bool):
+            raise InvalidRequest("expect.motion_absent must be true or false")
+        if expect["motion_absent"] and "motion" in expect:
+            raise InvalidRequest("expect cannot name a motion and also expect motion to be absent")
+    for field in ("vector_in", "vector_not_in"):
+        values = expect.get(field)
+        if field in expect and (
+            not isinstance(values, list)
+            or not values
+            or not all(isinstance(v, str) and v.strip() for v in values)
+            or len(set(values)) != len(values)
+        ):
+            raise InvalidRequest("expect.%s must be a non-empty list of unique option ids" % field)
+    return dict(expect)

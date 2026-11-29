@@ -10,6 +10,7 @@ import { snowable } from "./weather.js";
 import { lighting } from "./atmosphere.js";
 import { leafTexture, needleTexture, barkTexture, LEAF_CUTOFF } from "./textures.js";
 import { chunkLOD } from "./lod.js";
+import { BatchCells, BatchLOD, multiDrawAvailable } from "./batching.js";
 
 const CHUNK = 180;
 const LEAF = [0x4d7a2e, 0x5a8a34, 0x668f3a, 0x42692c, 0x6f9440, 0x547f31, 0x5b7a2f];
@@ -208,6 +209,8 @@ function withWind(material, amount) {
         `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 treePos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #elif defined( USE_BATCHING )
+          vec3 treePos = batchingMatrix[3].xyz;
         #else
           vec3 treePos = vec3(0.0);
         #endif
@@ -226,6 +229,7 @@ function withWind(material, amount) {
 export function buildTrees(map) {
   const spots = sceneryFor(map).trees;
   const group = new THREE.Group();
+  group.name = "Street trees";
   group.userData.count = spots.length;
   if (!spots.length) return group;
   const hasBroadleaf = spots.some((t) => t.kind !== "conifer");
@@ -287,6 +291,20 @@ export function buildTrees(map) {
     0.02,
   );
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), color: 0x8a7462, roughness: 0.95 });
+
+  if (multiDrawAvailable()) {
+    const geometry = {
+      trunk: (v) => (trunks[v] ??= trunkGeometry(v + 1)),
+      core: (v) => (cores[v] ??= coreGeometry(v + 1)),
+      crown: (v) => (crowns[v] ??= crownGeometry(v + 1)),
+      conifer: (v) => (conifers[v] ??= coniferGeometry(v + 1)),
+    };
+    const materials = { trunk: barkMat, core: coreMat, crown: leafMat, conifer: needleMat };
+    const distant = { trunk: distantTrunk, core: distantCore, crown: distantCrown, conifer: distantConifer };
+    const depth = { crown: leafDepth, conifer: needleDepth };
+    buildBatchedTrees(group, spots, { geometry, materials, distant, depth });
+    return group;
+  }
 
   const chunks = new Map();
   const bucket = (x, y) => {
@@ -359,6 +377,67 @@ export function buildTrees(map) {
     group.add(chunkLOD(near, far));
   }
   return group;
+}
+
+// With multi-draw, every part of every tree in a 1 km cell is one draw per material, and each tree
+// switches between its detailed and distant shapes on its own (BatchLOD) instead of a whole 180 m
+// chunk at once. Placement, colour, scale and the switch's 10% hysteresis match the chunked trees.
+export const TREE_DETAIL_M = [180, 200];
+function buildBatchedTrees(group, spots, { geometry, materials, distant, depth }) {
+  const cells = new BatchCells();
+  const lod = new BatchLOD([TREE_DETAIL_M]);
+  lod.name = "Street tree detail";
+  const q = new THREE.Quaternion(),
+    Y = new THREE.Vector3(0, 1, 0),
+    position = new THREE.Vector3(),
+    scale = new THREE.Vector3();
+  const objects = [];
+  const part = (kind, x, y, z, sx, sy, sz, rot, v, color = null) => {
+    const builder = cells.at(kind, materials[kind], x, -y, { name: `Street trees ${kind}`, castShadow: true });
+    const near = geometry[kind](v);
+    builder.shape(distant[kind]); // the batch holds both levels; BatchLOD picks one per tree
+    const matrix = new THREE.Matrix4().compose(
+      position.set(x, z, -y),
+      q.setFromAxisAngle(Y, rot),
+      scale.set(sx, sy, sz),
+    );
+    return { builder, id: builder.add(near, matrix, color), levels: [near, distant[kind]] };
+  };
+  for (const t of spots) {
+    const rot = hash01(t.key, 20) * Math.PI * 2;
+    const v = Math.floor(hash01(t.key, 26) * VARIANTS);
+    if (t.kind === "conifer") {
+      const hgt = (8 + hash01(t.key, 21) * 6) * t.size,
+        r = hgt * 0.26;
+      const c = new THREE.Color(NEEDLE[Math.floor(hash01(t.key, 22) * NEEDLE.length)]);
+      objects.push([
+        t,
+        [part("trunk", t.x, t.y, 0, 1.2, hgt * 0.3, 1.2, rot, v), part("conifer", t.x, t.y, 0, r, hgt, r, rot, v, c)],
+      ]);
+      continue;
+    }
+    const trunkH = (2.6 + hash01(t.key, 23) * 1.2) * t.size;
+    const r = (2.3 + hash01(t.key, 24) * 1.5) * t.size;
+    const base = new THREE.Color(t.kind === "plum" ? PLUM : LEAF[Math.floor(hash01(t.key, 25) * LEAF.length)]);
+    base.multiplyScalar(0.9 + hash01(t.key, 27) * 0.2);
+    const cz = trunkH + r * 0.72;
+    objects.push([
+      t,
+      [
+        part("trunk", t.x, t.y, 0, 1.5 * t.size, trunkH, 1.5 * t.size, rot, v),
+        part("core", t.x, t.y, cz, r, r * 0.95, r, rot, v, base.clone().multiplyScalar(0.8)),
+        part("crown", t.x, t.y, cz, r, r * 0.95, r, rot, v, base),
+      ],
+    ]);
+  }
+  for (const batch of cells.build(group)) {
+    const kind = batch.name.slice("Street trees ".length);
+    if (depth[kind]) batch.customDepthMaterial = depth[kind];
+  }
+  for (const [t, parts] of objects) lod.addObject(t.x, -t.y, parts);
+  // Every tree starts detailed; the first update from the camera sets each one's level.
+  group.add(lod);
+  group.userData.batched = true;
 }
 
 function mulberry(seed) {

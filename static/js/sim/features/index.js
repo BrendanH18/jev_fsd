@@ -825,8 +825,19 @@ function fillHooks(out, name, slot) {
     throw new Error(`Feature registry: no slot "${slot}" for ${name}.`);
   for (const record of FEATURES)
     for (const hook of hookEntries(record[name]))
-      if (slotOf(hook) === slot) out.push((typeof hook === "function" ? hook : hook.run).bind(record));
+      if (slotOf(hook) === slot) {
+        const bound = (typeof hook === "function" ? hook : hook.run).bind(record);
+        // (named, so a failure in it can say whose it was: sim/step.js, hookOwners)
+        Object.defineProperty(bound, "feature", { value: record.key });
+        out.push(bound);
+      }
   Object.freeze(out);
+}
+
+// The keys of the features whose hooks run at a slot, in the order they run there: a check on the
+// registration order without loading a drive.
+export function hookOwners(name, slot = "end") {
+  return hooks(name, slot).map((hook) => hook.feature);
 }
 
 // Return the first result when a feature takes over a core decision.

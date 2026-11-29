@@ -75,6 +75,8 @@ export class OfficerView {
     this.cruisers = new Map();
   }
   sync(world, dt, camera, lightsOn = 0) {
+    // (the bands on the officer's vest catch the headlights after dark)
+    band.emissiveIntensity = 1 + 5 * Math.max(0, Math.min(1, Number(lightsOn) || 0));
     const officerIds = new Set();
     const cruiserIds = new Set();
     const jumped = this.lastT != null && (world.t < this.lastT || world.t - this.lastT > 1);

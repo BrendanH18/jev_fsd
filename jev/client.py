@@ -201,6 +201,8 @@ class SpendGuard:
                 "input_tokens": self.input_tokens,
                 "output_tokens": self.output_tokens,
                 "rpm": self.rpm,
+                # (null when JEV_FSD_BUDGET_USD=0 turns the budget off)
+                "remaining_usd": max(0.0, self.budget_usd - self.spent_usd) if self.budget_usd > 0 else None,
             }
 
 

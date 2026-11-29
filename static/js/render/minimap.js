@@ -3,18 +3,46 @@
 // (`marks`: how a kind of vehicle is marked, "emergency" or "transit"; the features that draw those kinds
 // say so in their views, render/feature-views.js)
 const NO_MARKS = new Map();
+// How many metres the heading-up view spans across its shorter side, nearest first; + and − step through.
+export const FOLLOW_SPANS_M = Object.freeze([90, 175, 350]);
 const FOLLOW_SPAN_M = 175;
+const SCALE_STEPS_M = [10, 20, 25, 50, 100, 200, 250, 500];
+
+// The backing store follows the display's pixel ratio (capped), so the map stays sharp on HiDPI screens
+// while every coordinate stays in CSS pixels.
+export function minimapPixelRatio(ratio = globalThis.devicePixelRatio) {
+  return Number.isFinite(ratio) && ratio > 1 ? Math.min(3, ratio) : 1;
+}
+
+// A round scale-bar length near a quarter of the view, for metres per CSS pixel `mPerPx`.
+export function scaleBar(mPerPx, widthPx) {
+  if (!(mPerPx > 0) || !(widthPx > 0)) return null;
+  const target = mPerPx * widthPx * 0.25;
+  const metres = SCALE_STEPS_M.reduce((best, step) =>
+    Math.abs(step - target) < Math.abs(best - target) ? step : best,
+  );
+  return { metres, px: metres / mPerPx };
+}
 
 export class Minimap {
-  constructor(canvas, map, onClick, { onClearRoute = null, clearButton = null, modeButton = null } = {}) {
+  constructor(
+    canvas,
+    map,
+    onClick,
+    { onClearRoute = null, clearButton = null, modeButton = null, onModeChange = null, onZoom = null } = {},
+  ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.map = map;
     this._onClearRoute = onClearRoute;
     this.clearButton = clearButton || canvas.parentElement?.querySelector("#clear-route") || null;
     this.modeButton = modeButton;
+    this.onModeChange = onModeChange;
+    this.onZoom = onZoom;
     this.expanded = !modeButton;
     this.compactSize = [canvas.width, canvas.height];
+    this.logical = [canvas.width, canvas.height];
+    this.followSpan = FOLLOW_SPAN_M;
     const [x0, , , y1] = map.extent;
     this.x0 = x0;
     this.y1 = y1;
@@ -43,12 +71,50 @@ export class Minimap {
         const rect = canvas.getBoundingClientRect();
         if (!(rect.width > 0 && rect.height > 0)) return;
         if (this.setExpanded(true)) return;
-        const px = (ev.clientX - rect.left) * (canvas.width / rect.width);
-        const py = (ev.clientY - rect.top) * (canvas.height / rect.height);
+        const px = (ev.clientX - rect.left) * (this.width / rect.width);
+        const py = (ev.clientY - rect.top) * (this.height / rect.height);
         this.pick(px, py);
       },
       { signal },
     );
+    canvas.addEventListener(
+      "wheel",
+      (ev) => {
+        if (this.expanded || !ev.deltaY) return;
+        ev.preventDefault();
+        this.zoomBy(ev.deltaY < 0 ? -1 : 1);
+      },
+      { signal, passive: false },
+    );
+  }
+
+  // Steps the heading-up view nearer (-1) or farther (+1); returns whether the span changed.
+  zoomBy(step) {
+    if (this._events.signal.aborted || this.expanded) return false;
+    const i = FOLLOW_SPANS_M.indexOf(this.followSpan);
+    return this.setFollowSpan(
+      FOLLOW_SPANS_M[Math.min(FOLLOW_SPANS_M.length - 1, Math.max(0, (i < 0 ? 1 : i) + Math.sign(step)))],
+    );
+  }
+
+  // Sets the heading-up view's span to one of FOLLOW_SPANS_M; returns whether it changed.
+  setFollowSpan(span) {
+    if (this._events.signal.aborted || !FOLLOW_SPANS_M.includes(span) || span === this.followSpan) return false;
+    this.followSpan = span;
+    this.width = null; // (re-derive the zoom and redraw the street base at the new detail)
+    this.syncSize();
+    this.canvas.setAttribute("aria-description", `About ${span} metres across`);
+    this.onZoom?.(span);
+    return true;
+  }
+
+  resetZoom() {
+    return this.setFollowSpan(FOLLOW_SPAN_M);
+  }
+
+  // The map's size in CSS pixels, the space every minimap coordinate uses.
+  logicalSize() {
+    return [...this.logical];
   }
 
   setExpanded(expanded) {
@@ -58,17 +124,22 @@ export class Minimap {
     this.modeButton.setAttribute("aria-expanded", String(expanded));
     this.modeButton.textContent = expanded ? "Follow car" : "Full map";
     this.canvas.setAttribute("aria-label", expanded ? "Destination map, north up" : "Route minimap, heading up");
-    [this.canvas.width, this.canvas.height] = expanded ? [480, 480] : this.compactSize;
+    this.logical = expanded ? [480, 480] : [...this.compactSize];
     this.syncSize();
     this.canvas.focus({ preventScroll: true });
+    this.onModeChange?.(expanded);
     return true;
   }
 
   syncSize() {
-    const { width: w, height: h } = this.canvas;
-    if (this._events?.signal.aborted || (w === this.width && h === this.height)) return;
+    const [w, h] = this.logical;
+    const ratio = minimapPixelRatio();
+    if (this._events?.signal.aborted || (w === this.width && h === this.height && ratio === this.ratio)) return;
     this.width = w;
     this.height = h;
+    this.ratio = ratio;
+    this.canvas.width = Math.round(w * ratio);
+    this.canvas.height = Math.round(h * ratio);
     this.routePoints = null;
     this.routePath = null;
     const [x0, y0, x1, y1] = this.extent;
@@ -78,8 +149,8 @@ export class Minimap {
     this.ox = this.scale > 0 ? (w - dx * this.scale) / 2 : 0;
     this.oy = this.scale > 0 ? (h - dy * this.scale) / 2 : 0;
     // Keep the static base sharp at street scale without allocating a city-sized texture.
-    this.zoom = this.scale ? Math.max(1, Math.min(w, h) / FOLLOW_SPAN_M / this.scale) : 1;
-    const detail = this.expanded ? 1 : Math.min(this.zoom, 2048 / Math.max(w, h));
+    this.zoom = this.scale ? Math.max(1, Math.min(w, h) / this.followSpan / this.scale) : 1;
+    const detail = Math.min((this.expanded ? 1 : this.zoom) * ratio, 2048 / Math.max(w, h));
     this.roads.width = Math.round(w * detail);
     this.roads.height = Math.round(h * detail);
     if (this.scale > 0) this.drawRoads();
@@ -145,7 +216,7 @@ export class Minimap {
     const c = this.roads.getContext("2d");
     if (!c) return;
     c.save();
-    if (!this.expanded) c.scale(this.roads.width / this.width, this.roads.height / this.height);
+    c.scale(this.roads.width / this.width, this.roads.height / this.height);
     const detail = this.expanded ? 1 : this.zoom;
     c.fillStyle = "#11151c";
     c.fillRect(0, 0, this.width, this.height);
@@ -210,7 +281,7 @@ export class Minimap {
   }
 
   drawCompass(c, rotation) {
-    const x = this.canvas.width - 14,
+    const x = this.width - 14,
       y = 18;
     c.save();
     c.fillStyle = "rgba(11, 14, 19, 0.72)";
@@ -236,6 +307,8 @@ export class Minimap {
 
   draw({ ego, npcs = [], route = null, destination = null, marks = NO_MARKS }) {
     if (this._events.signal.aborted) return;
+    // (nothing to see: a hidden tab, or a minimap on the page that is not displayed, such as Photo mode)
+    if (globalThis.document?.hidden || (this.canvas.isConnected && !this.canvas.getClientRects().length)) return;
     this.syncSize();
     const c = this.ctx;
     if (this.clearButton) {
@@ -247,6 +320,7 @@ export class Minimap {
     const follow = !this.expanded && hasPose;
     const rotation = follow ? ego.psi - Math.PI / 2 : 0;
     const zoom = follow ? this.zoom : 1;
+    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     c.save();
     if (follow) {
       const [px, py] = this.toPx(ego.x, ego.y);
@@ -344,5 +418,34 @@ export class Minimap {
     c.restore();
     c.restore();
     this.drawCompass(c, rotation);
+    if (follow) this.drawScale(c, zoom);
+  }
+
+  // A scale bar in the heading-up view's lower left, so the zoom level reads in metres.
+  drawScale(c, zoom) {
+    const bar = scaleBar(1 / (this.scale * zoom), this.width);
+    if (!bar) return;
+    const x = 8,
+      y = this.height - 9;
+    c.save();
+    c.strokeStyle = "rgba(11, 14, 19, 0.85)";
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(x, y - 4);
+    c.lineTo(x, y);
+    c.lineTo(x + bar.px, y);
+    c.lineTo(x + bar.px, y - 4);
+    c.stroke();
+    c.strokeStyle = "#d6e2ea";
+    c.lineWidth = 1.5;
+    c.stroke();
+    c.font = "600 9px system-ui, sans-serif";
+    c.textBaseline = "bottom";
+    c.strokeStyle = "rgba(11, 14, 19, 0.85)";
+    c.lineWidth = 3;
+    c.strokeText(`${bar.metres} m`, x + 3, y - 3);
+    c.fillStyle = "#d6e2ea";
+    c.fillText(`${bar.metres} m`, x + 3, y - 3);
+    c.restore();
   }
 }

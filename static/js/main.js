@@ -5,6 +5,7 @@ import { MapData } from "./map/mapdata.js";
 import { Route } from "./map/route.js";
 import { World } from "./sim/world.js";
 import { actorTime } from "./render/actor-motion.js";
+import { retireActor } from "./render/actor-resources.js";
 import { SceneView } from "./render/scene.js";
 import { mountActorViews, mountFeatureScenery, mountFeatureViews, replayActorPose } from "./render/feature-views.js";
 import {
@@ -21,15 +22,21 @@ import {
 import { buildRoads } from "./render/roads.js";
 import { buildBuildings } from "./render/buildings.js";
 import { buildTrees } from "./render/trees.js";
+import { batchStaticMeshes, mergeInstancedChunks } from "./render/batching.js";
+import { FrameStats } from "./render/frame-stats.js";
 import { boxNotice } from "./sim/junction-box.js";
 import { ZONE_NAMES, mapClock } from "./sim/speed-zones.js";
 import { frontTo, looked, stoppedAt } from "./sim/crosswalk.js";
 import { addHeadlights, createCarMesh, syncCarLights } from "./render/cars.js";
-import { Minimap } from "./render/minimap.js";
+import { FOLLOW_SPANS_M, Minimap } from "./render/minimap.js";
 import { Overlays } from "./render/overlays.js";
 import { Hud } from "./ui/hud.js";
+import { HUD_DEFAULTS, bindLayout, createStore, watchReplayDeck } from "./ui/hud-layout.js";
+import { Insights } from "./ui/insights.js";
 import { Input } from "./ui/input.js";
-import { GamepadInput } from "./ui/gamepad.js";
+import { GamepadInput, connectMessage } from "./ui/gamepad.js";
+import { DriveAssists } from "./ui/drive-assists.js";
+import { navigate as navigateFocus } from "./ui/focus-nav.js";
 import { TouchControls, touchWanted } from "./ui/touch.js";
 import { Panel } from "./ui/panel.js";
 import { Autopilot } from "./brain/brain.js";
@@ -49,6 +56,7 @@ import { setupScenario } from "./bench/runner.js";
 import { DriveMetrics, decidedByCounts } from "./bench/metrics.js";
 import { challengeScoreInputs } from "./lab/score-inputs.js";
 import { WeatherView } from "./render/weather.js";
+import { HeadlightBeams, syncBeamCones } from "./render/night-lights.js";
 import { setWeather } from "./sim/weather.js";
 import { advanceNotice, approachPhase, pedPhase } from "./sim/signals.js";
 import { atmosphereFor, parseHour, TIME_PRESETS, lighting } from "./render/atmosphere.js";
@@ -68,7 +76,7 @@ import { bindMapPicker } from "./ui/map-picker.js";
 import { preference } from "./ui/preferences.js";
 import { describeClock } from "./ui/readouts.js";
 import { readWatchReplay } from "./ui/replay-link.js";
-import { RouteRequest } from "./ui/route-request.js";
+import { ROUTE_TIMEOUT_MS, RouteRequest } from "./ui/route-request.js";
 import { PhotoMode } from "./ui/photo-mode.js";
 import { challengeById, challengeConfig } from "./lab/challenges.js";
 import { practiceEligible, savePractice } from "./lab/practice.js";
@@ -112,8 +120,14 @@ export async function boot() {
   if (!Array.isArray(pack?.edges) || !pack.edges.length) throw new Error("The map contains no drivable streets.");
   loadingText.textContent = `Building ${pack.edges.length} road segments…`;
   const map = new MapData(pack);
-  const hud = new Hud();
+  // One layout store for the HUD's docked regions (ui/hud-layout.js); #hud carries its state for app.css.
+  const layout = createStore(HUD_DEFAULTS);
+  const hud = new Hud(document, { layout });
+  bindLayout(hud.el.root, layout);
+  const insights = new Insights(document, layout);
   $("#current-city").textContent = pack.synthetic ? "Practice grid" : status.map.label;
+  // (a tab says which drive it holds: the challenge, or the city)
+  document.title = `Jev FSD · ${challenge?.title || (pack.synthetic ? "Practice grid" : status.map.label)}`;
   const qualitySetting = preference("quality", "high", undefined, {
     legacy: true,
     valid: (value) => [...hud.el.quality.options].some((o) => o.value === value),
@@ -132,6 +146,8 @@ export async function boot() {
   } catch (error) {
     throw new Error("3D graphics could not start. Check that WebGL is enabled in your browser.", { cause: error });
   }
+  // `?stats=1`: live frame rate, draw calls and triangles (render/frame-stats.js)
+  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer) : null;
   loadingText.textContent = "Building the neighbourhood…";
   const graphicsNotice = h(
     "div",
@@ -142,19 +158,23 @@ export async function boot() {
   );
   document.body.append(graphicsNotice);
   hud.setQuality(view.quality);
-  const roads = buildRoads(map);
-  view.scene.add(roads.group);
-  const signs = buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() });
+  const cityStyle = Object.hasOwn(CITY_STYLES, status.map.id) ? CITY_STYLES[status.map.id] : undefined;
+  const roads = buildRoads(map, { stopText: cityStyle?.stopText });
+  // (one multi-draw per road surface and building material where the browser has multi-draw)
+  view.scene.add(batchStaticMeshes(roads.group));
+  // (the plates and posts of every chunk share a draw per atlas page: they are a few triangles each)
+  const signs = mergeInstancedChunks(
+    buildStreetSigns(map, { anisotropy: view.renderer.capabilities.getMaxAnisotropy() }),
+  );
   view.addScenery(signs);
-  const cityStyle = CITY_STYLES[status.map.id];
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
-  view.scene.add(buildings);
+  view.scene.add(batchStaticMeshes(buildings));
   view.addScenery(buildTrees(map));
   mountFeatureScenery(view, map);
   view.scene.add(buildSurroundings(map));
   view.scene.add(buildCityIdentity(map, status.map.id));
   view.backdrop.visible = inVancouver(pack.origin); // the North Shore mountains
-  const egoMesh = createCarMesh(parseInt(garage.paint, 16), "ego", garage.vehicle.id);
+  let egoMesh = createCarMesh(parseInt(garage.paint, 16), "ego", garage.vehicle.id);
   view.vehicleCamera = egoMesh.userData.hoodCamera;
   view.vehicleHeight = garage.vehicle.height;
   addHeadlights(egoMesh);
@@ -249,6 +269,13 @@ export async function boot() {
     overlays.setCandidates(overlays.showCandidates ? decision?.candidates : null, decision?.chosenId);
   };
   const weatherView = new WeatherView(view);
+  // (the car's and nearby road vehicles' headlights light the road per pixel; spray flies off
+  // other vehicles' tyres in rain)
+  const beams = new HeadlightBeams();
+  const visitRoadVehicle = (pose) => {
+    weatherView.spray?.add(pose);
+    beams.add(pose);
+  };
   const applySky = (skyHour = hour, skyWeather = world.weather, preview = false) => {
     // (a sun glare challenge's clock has its date and time zone, and the sky draws that day's sun:
     // sim/sun-glare.js)
@@ -336,12 +363,31 @@ export async function boot() {
   }
   trafficSelect.value = String(trafficCount);
   $("#world-seed").value = String(replay ? replay.scenario.traffic_seed : options.seed);
+  // Start new world lights up, and says what it will change, once traffic or the seed differ from this world.
+  const runningWorld = { traffic: trafficSelect.value, seed: $("#world-seed").value };
+  const worldNote = $("#world-settings-note"),
+    worldNoteText = worldNote.textContent;
+  function showPendingWorld() {
+    const changes = [];
+    if (trafficSelect.value !== runningWorld.traffic)
+      changes.push(`traffic ${trafficSelect.selectedOptions[0]?.textContent || trafficSelect.value}`);
+    if ($("#world-seed").value !== runningWorld.seed) changes.push(`seed ${$("#world-seed").value || "–"}`);
+    $("#restart-world").classList.toggle("on", changes.length > 0);
+    worldNote.textContent = changes.length ? `Start a new world to apply ${changes.join(" and ")}.` : worldNoteText;
+  }
+  trafficSelect.addEventListener("change", showPendingWorld);
+  $("#world-seed").addEventListener("input", showPendingWorld);
+  $("#world-seed").addEventListener("change", showPendingWorld);
+  // The garage swaps the car in the live scene (ROADMAP R3.2): paint at once, the vehicle once the car
+  // stands still in a free drive. A challenge or a watched benchmark keeps the car it was set up with.
   let selectedVehicle = garage.vehicle,
     selectedPaint = garage.paint;
+  const vehicleLocked = Boolean(challenge || replay);
   function updateGarage() {
     $("#vehicle-options").style.setProperty("--vehicle-paint", `#${selectedPaint}`);
     document.querySelectorAll("[data-vehicle]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.vehicle === selectedVehicle.id));
+      button.disabled = vehicleLocked && button.dataset.vehicle !== selectedVehicle.id;
     });
     document.querySelectorAll("[data-paint]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.paint === selectedPaint));
@@ -350,17 +396,89 @@ export async function boot() {
     $("#vehicle-spec").textContent =
       `${selectedVehicle.name} · ${spec.length.toFixed(2)} × ${spec.width.toFixed(2)} m · ${spec.mass.toLocaleString()} kg · ${Math.round(spec.power / 1000)} kW at wheels · ${selectedVehicle.drive}`;
   }
+  $("#garage-mode").textContent = vehicleLocked
+    ? `${challenge ? "This challenge" : "This replay"} keeps its car. Paint changes straight away.`
+    : "Changes apply to the car you are driving";
+  // Keep the car on reload and in shared links, without adding history entries.
+  function rememberGarage() {
+    if (vehicleLocked) return;
+    const next = new URL(location.href);
+    next.searchParams.set("car", selectedVehicle.id);
+    next.searchParams.set("paint", selectedPaint);
+    history.replaceState(history.state, "", next);
+  }
+  // Body geometry and paints are cached per style and colour (render/cars.js, marked shared); the
+  // car's own lamps, beam cones and wiper parts go with it, and its spot lights free their shadow maps.
+  function releaseCar(mesh) {
+    for (const light of mesh.userData.headlights || []) light.dispose?.();
+    retireActor(mesh);
+  }
+  function rebuildEgoMesh() {
+    const previous = egoMesh;
+    const next = createCarMesh(parseInt(selectedPaint, 16), "ego", selectedVehicle.id);
+    addHeadlights(next);
+    next.position.copy(previous.position);
+    next.rotation.copy(previous.rotation);
+    view.scene.remove(previous);
+    releaseCar(previous);
+    view.scene.add(next);
+    egoMesh = next;
+    view.vehicleCamera = next.userData.hoodCamera;
+    view.vehicleHeight = selectedVehicle.height;
+  }
+  function chooseVehicle(model) {
+    if (model.id === selectedVehicle.id || vehicleLocked) return false;
+    if (lab?.reviewing || photo?.active) {
+      hud.badge("Return to the live drive to change cars.", "safety", 1800);
+      return false;
+    }
+    if (Math.abs(world.ego.v) > 0.5) {
+      hud.badge("Stop the car, then choose the new vehicle.", "safety", 1800);
+      return false;
+    }
+    // A drive scored in one car does not continue in another (one barely begun is not saved).
+    if (drive && !drive.finished) {
+      const report = withDecidedBy(drive.finish("vehicle changed"));
+      if (drive.distance > 1) saveDrive(report);
+      driveReport.lastUpdate = -Infinity;
+      driveReport.update(drive);
+    }
+    if (autopilot.enabled) {
+      autopilot.setEnabled(false);
+      hud.setAutopilot(false);
+      overlays.setCandidates(null);
+    }
+    // A route is built for one car's size (Route checks controls within its front bumper's reach), so
+    // the new car starts without one rather than follow the old car's.
+    // (a route still loading for the old car is dropped too)
+    routeRequests.cancel();
+    const hadRoute = !!world.route;
+    if (hadRoute) replaceDriveRoute(null, null);
+    world.ego.spec = model.spec;
+    autopilot.bumpEpoch();
+    autopilot.executing = null;
+    recorder.reset(); // (a rewind cannot return to the previous car's frames)
+    selectedVehicle = model;
+    rebuildEgoMesh();
+    lastWeather = null; // (the conditions line names the car)
+    hud.badge(hadRoute ? `car: ${model.name} · choose the destination again` : `car: ${model.name}`, "", 1800);
+    return true;
+  }
   $("#vehicle-options").addEventListener("click", (ev) => {
     const button = ev.target.closest("[data-vehicle]");
     if (!button) return;
-    selectedVehicle = getVehicleModel(button.dataset.vehicle);
-    updateGarage();
+    if (chooseVehicle(getVehicleModel(button.dataset.vehicle))) {
+      updateGarage();
+      rememberGarage();
+    }
   });
   $("#paint-options").addEventListener("click", (ev) => {
     const button = ev.target.closest("[data-paint]");
-    if (!button || !PAINT_COLORS.includes(button.dataset.paint)) return;
+    if (!button || !PAINT_COLORS.includes(button.dataset.paint) || button.dataset.paint === selectedPaint) return;
     selectedPaint = button.dataset.paint;
+    rebuildEgoMesh();
     updateGarage();
+    rememberGarage();
   });
   updateGarage();
   $("#restart-world").addEventListener("click", () => {
@@ -397,14 +515,21 @@ export async function boot() {
     clearButton: $("#clear-route"),
     modeButton: $("#map-view-toggle"),
     onClearRoute: challenge || replay ? null : () => clearDestination(),
+    onModeChange: (expanded) => layout.set({ mapOverview: expanded }),
+    onZoom: (span) => minimapSpan.write(span),
   });
+  const minimapSpan = preference("minimap-span", 175, undefined, { valid: (v) => FOLLOW_SPANS_M.includes(v) });
+  minimap.setFollowSpan(minimapSpan.read());
   bindMapPicker($("#minimap"), $("#minimap-cursor"), {
     openOverview: () => minimap.setExpanded(true),
     fromCar: () => minimap.toPx(world.ego.x, world.ego.y),
     bounds: () => minimap.pxBounds(),
     onSelect: (x, y) => minimap.pickKeyboard(x, y),
+    size: () => minimap.logicalSize(),
+    onZoom: (step) => minimap.zoomBy(step),
   });
   $("#feature-switches").hidden = Boolean(challenge || replay);
+  $("#feature-switches-locked").hidden = !(challenge || replay);
   const showMapNote = () =>
     hud.setMapNote(
       pack.synthetic
@@ -570,7 +695,10 @@ export async function boot() {
   const cockpit = new Cockpit();
   function cameraChanged() {
     const orbit = view.mode === "orbit";
-    $("#camera-view").textContent = `View: ${orbit ? "360°" : view.mode}`;
+    // (the button names the camera; its accessible name says what the name is)
+    const camera = orbit ? "360°" : view.mode[0].toUpperCase() + view.mode.slice(1);
+    $("#camera-view").textContent = camera;
+    $("#camera-view").setAttribute("aria-label", `Camera view: ${orbit ? "360°" : view.mode}`);
     if (photo?.active) photo.setCamera(view.mode);
     $("#camera-orbit").setAttribute("aria-pressed", String(orbit));
     $("#orbit-actions").hidden = !orbit;
@@ -610,6 +738,9 @@ export async function boot() {
     pinch: (scale) => {
       enableOrbit();
       view.orbit.setDistance(view.orbit.distance * scale, world.ego.spec);
+    },
+    recenter: () => {
+      if (view.mode === "orbit") view.orbit.reset();
     },
   });
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -663,6 +794,8 @@ export async function boot() {
       if (photo.active) applySky(photoHour, photoWeather, true);
     },
     getWeather: () => world.weather,
+    orbit: (dx, dy) => view.orbit.rotate(dx, dy),
+    zoom: (delta) => view.orbit.zoom(delta, world.ego.spec),
     setWeather: (value) => {
       photoWeather = value;
       if (!photo.active) return;
@@ -714,10 +847,11 @@ export async function boot() {
     shortcutsEnabled: () => shortcutSetting.checked,
     interceptKey: (key, repeat) => {
       if (photo.active) {
-        if ([" ", "h"].includes(key)) {
+        if ([" ", "h", "g"].includes(key)) {
           if (!repeat) photo.handleKey(key);
           return true;
         }
+        if (key.startsWith("arrow") || ["+", "=", "-", "_"].includes(key)) return photo.handleKey(key) || true;
         // Hold back driving and other shortcuts; Tab, Enter and other navigation keys reach the panel.
         const shortcut = /^[a-z0-9/?]$/.test(key) || key.startsWith("arrow");
         return shortcut && !["o", "m", "c"].includes(key);
@@ -730,10 +864,23 @@ export async function boot() {
     camera: switchCamera,
     signalLeft: () => signal("left"),
     signalRight: () => signal("right"),
-    horn: () => audio.horn(),
+    horn: () => {
+      if (audio.enabled) audio.horn();
+      else hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+    },
+    status: () =>
+      assists.speakStatus({
+        speedMps: world.ego.v,
+        limitMps: world._road?.limit,
+        driver: $("#drive-mode")?.textContent,
+        paused: world.paused,
+        navDistance: $("#nav-distance")?.textContent,
+        navText: $("#nav")?.textContent,
+        conditions: conditionsReadout.textContent,
+      }),
     inspector: () => panel.toggle(),
     perception: () => lab.toggleEyes(),
-    telemetry: () => lab.toggleTelemetry(),
+    telemetry: () => insights.toggle("pilot"),
     sound: () => audio.toggle(),
     explorer: () => explorer.open(),
     lab: () => lab.home(),
@@ -758,7 +905,8 @@ export async function boot() {
       }
       if (!hud.el.keysHelp.hidden) hud.toggleKeys(false);
       else if (!panel.el.hidden) panel.toggle(false);
-      else hud.toggleSettings(false);
+      else if (!hud.el.settings.hidden) hud.toggleSettings(false);
+      else insights.close();
     },
   });
   shortcutSetting.addEventListener("change", () => {
@@ -766,22 +914,51 @@ export async function boot() {
     input.refreshShortcutHints();
   });
   input.refreshShortcutHints();
+  const assists = new DriveAssists({ input, audio, getTouch: () => touch });
   // A gamepad and, on touch screens, the on-screen controls drive through the same input (ui/gamepad.js,
   // ui/touch.js); they change nothing in the simulation.
-  input.addSource(
+  // While a dialog or photo mode holds the drive, the pad moves through its controls (ui/focus-nav.js).
+  // The Settings sheet is a section, not a native dialog: while it is open the pad moves through it
+  // (B closes it) rather than driving.
+  const settingsSheet = $("#settings");
+  const settingsOpen = () => !!settingsSheet && !settingsSheet.hidden;
+  const navigationRoot = () =>
+    photo.active
+      ? photo.panel.hidden
+        ? photo.reveal
+        : photo.panel
+      : [...document.querySelectorAll("dialog[open]")].at(-1) || (settingsOpen() ? settingsSheet : null);
+  assists.gamepad = input.addSource(
     new GamepadInput({
       actions: input.actions,
-      blocked: () => input.isBlocked() || photo.active,
-      onConnect: (pad) =>
-        hud.badge(
-          `GAMEPAD CONNECTED · ${String(pad.id || "pad")
-            .split("(")[0]
-            .trim()
-            .slice(0, 32)} · RT go, LT brake, Y autopilot`,
-          "",
-          3500,
-        ),
-      onDisconnect: () => hud.badge("GAMEPAD DISCONNECTED", "", 1500),
+      blocked: () => input.isBlocked() || photo.active || settingsOpen(),
+      navigate: (action) => {
+        if (document.hidden || !input.windowFocused) return;
+        const root = navigationRoot();
+        if (!root) return;
+        const onBack = photo.active
+          ? () => photo.exit()
+          : root === settingsSheet
+            ? () => hud.toggleSettings(false)
+            : null;
+        if (photo.active && photo.panel.hidden && action !== "back") photo.collapse(false);
+        else navigateFocus(root, action, { onBack });
+      },
+      canLook: () => !input.isBlocked() && !settingsOpen() && !lab?.reviewing,
+      look: (dx, dy) => {
+        if (!photo.active) enableOrbit();
+        else if (view.mode !== "orbit") photo.setCamera("orbit");
+        view.orbit.rotate(dx, dy);
+      },
+      onConnect: (pad, { switched } = {}) =>
+        hud.badge(switched ? connectMessage(pad).replace("CONNECTED", "SWITCHED") : connectMessage(pad), "", 3500),
+      onDisconnect: (_id, { driving } = {}) => {
+        // A pad lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
+        if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
+          togglePause();
+          hud.badge("GAMEPAD DISCONNECTED · PAUSED", "alert", 3000);
+        } else hud.badge("GAMEPAD DISCONNECTED", "", 1500);
+      },
     }),
   );
   let touch = null;
@@ -808,7 +985,7 @@ export async function boot() {
   const showTouch = () => {
     const on = touchSetting.value === "auto" ? touchWanted("", coarsePointer?.matches) : touchSetting.value === "show";
     if (on && !touch) {
-      touch = input.addSource(new TouchControls({ actions: input.actions }));
+      touch = input.addSource(new TouchControls({ actions: input.actions, range: assists.touchRange() }));
       input.refreshShortcutHints(touch.el);
     }
     if (touch) {
@@ -820,14 +997,7 @@ export async function boot() {
       if (!on) touch.release();
     }
     document.body.classList.toggle("touch-driving", on);
-    // (the HUD stands above the drive replay deck too, which sits on the controls: app.css --replay-h)
-    const deck = document.querySelector(".replay-deck");
-    if (on && deck && !showTouch.deck && typeof ResizeObserver === "function") {
-      showTouch.deck = new ResizeObserver(() =>
-        document.body.style.setProperty("--replay-h", `${deck.offsetHeight ? deck.offsetHeight + 8 : 0}px`),
-      );
-      showTouch.deck.observe(deck);
-    }
+    layout.set({ touch: on }); // (the HUD, and the replay deck docked in it, stand above the controls)
   };
 
   let pausedBeforeReport = false;
@@ -846,6 +1016,18 @@ export async function boot() {
     onClose: () => {
       world.paused = lab?.reviewing ? true : pausedBeforeReport;
     },
+  });
+  insights.adopt("coach", driveReport.card); // (the drive coach lives in the insights drawer)
+  $("#reset-hud-layout").addEventListener("click", () => {
+    hud.resetLayout();
+    insights.close();
+    panel.selectTab("state");
+    minimap.resetZoom();
+    hud.badge("HUD layout reset", "", 900);
+  });
+  const insightsFinish = $("#insights-finish");
+  insightsFinish.addEventListener("click", () => {
+    if (!driveReport.finishButton.disabled) driveReport.finishButton.click();
   });
   function startDrive(title, route = null) {
     if (challenge && drive) challengeModified = true; // Only the original authored attempt counts.
@@ -905,7 +1087,7 @@ export async function boot() {
           weather: world.weather,
           time: formatClock(hour),
           clock: clock.rate,
-          car: garage.vehicle.id,
+          car: selectedVehicle.id,
         };
     report.branched = recorder.branched;
     report.recording_id = recorder.recordingId;
@@ -1101,7 +1283,7 @@ export async function boot() {
               ...(pack.synthetic ? { synthetic: true } : {}),
               from: { x: world.ego.x, y: world.ego.y, heading: world.ego.psi },
             },
-            { signal },
+            { signal, timeoutMs: ROUTE_TIMEOUT_MS },
           );
           if (!drives.length) throw new Error("Try another position or city in Explore cities.");
           return drives[0];
@@ -1182,11 +1364,27 @@ export async function boot() {
     },
     onPerception: (on) => {
       perception.setEnabled(on);
+      $("#insights-eyes-off").hidden = on;
+      if (on) insights.open("eyes");
       overlays.showCandidates = on || panel.candidateToggle.checked;
       overlays.setCandidates(autopilot.lastDecision?.candidates, autopilot.lastDecision?.chosenId);
     },
   });
-  // (after the drive lab, whose replay deck the touch layout makes room for)
+  // The drive lab builds its own parts of the HUD (ui/lab.js); each goes to its docked region: agent
+  // controls to the Agents settings tab, AI eyes to its insights tab, the lab shortcuts behind More and
+  // the replay deck to the bottom dock under the instrument cluster.
+  hud.adoptSettings("agents");
+  insights.adopt("eyes", lab.perception);
+  $("#insights-eyes-off").hidden = !lab.perception.hidden;
+  $("#insights-eyes-on").addEventListener("click", () => lab.toggleEyes(true));
+  const labActions = $(".hud-top-left > .lab-actions");
+  if (labActions) $("#trip-more").append(labActions);
+  $("#dock-bottom").append(lab.replay);
+  watchReplayDeck(lab.replay, layout);
+  // The lab's Telemetry button opens the drawer on the pilot tab; the drawer keeps the button in step.
+  const labTelemetry = lab.toggleTelemetry.bind(lab);
+  lab.toggleTelemetry = (force) => insights.toggle("pilot", force);
+  layout.subscribe((state) => labTelemetry(state.insights && state.insightsTab === "pilot"));
   showTouch();
   coarsePointer?.addEventListener?.("change", showTouch);
 
@@ -1264,13 +1462,21 @@ export async function boot() {
     clock,
     driveReport,
     explorer,
-    egoMesh,
-    vehicle: garage.vehicle,
+    minimap,
+    insights,
+    layout,
+    get egoMesh() {
+      return egoMesh;
+    },
+    get vehicle() {
+      return selectedVehicle;
+    },
     recorder,
     lab,
     perception,
     photo,
     input,
+    assists,
     get touch() {
       return touch;
     },
@@ -1380,6 +1586,7 @@ export async function boot() {
           arrivalPending = false;
           finishDrive("arrived");
         }
+        assists.events(world.events);
         for (const ev of world.events) {
           recorder.mark(world.t, ev.type);
           if (ev.type === "collision") {
@@ -1418,7 +1625,7 @@ export async function boot() {
       lastWeather = world.weather;
       lastClockLabel = clockLabel;
       lastSight = sight;
-      const conditions = `${garage.vehicle.name} · ${clockLabel} · ${world.weather[0].toUpperCase() + world.weather.slice(1)} · ${sight} m sight`;
+      const conditions = `${selectedVehicle.name} · ${clockLabel} · ${world.weather[0].toUpperCase() + world.weather.slice(1)} · ${sight} m sight`;
       conditionsReadout.textContent = conditions;
     }
     touch?.setPressed("pause", world.paused);
@@ -1467,21 +1674,26 @@ export async function boot() {
         manualSignal = null;
       }
     }
-    const lightsOn = syncCarLights(lighting.night.value, weatherView.name !== "dry");
+    const lightsOn = syncCarLights(lighting.night.value, weatherView.name !== "dry", weatherView.name);
     const actorDt = (world.paused || photo.active) && !lab.playing ? 0 : dt;
     const renderTime = actorTime(world.t, replayNext?.world.t, replayAlpha);
     const drawnEgo = actors.updateEgo(egoMesh, renderEgo, actorDt, lightsOn, renderTime);
+    syncBeamCones(egoMesh, lightsOn, !!world.ego.highBeam);
     featureViews.updateSignals();
     roads.streetLights.setOutage?.(!!world.streetLightsOut);
-    if (roads.streetLights.lights) roads.streetLights.lights.update(view.camera, dt);
     view.updateCamera(renderEgo, dt);
+    // (lamps are chosen from where the camera is this frame, not where it was the last)
+    if (roads.streetLights.lights) roads.streetLights.lights.update(view.camera, dt);
     const spray = weatherView.spray;
     if (spray) {
       spray.begin(view.camera, renderTime);
       spray.add(drawnEgo);
     }
-    actors.updateVehicles(actorDt, lightsOn, alpha, replayNext, replayAlpha, spray?.add);
+    beams.begin(view.camera, lightsOn);
+    beams.add(drawnEgo);
+    actors.updateVehicles(actorDt, lightsOn, alpha, replayNext, replayAlpha, visitRoadVehicle);
     spray?.end();
+    beams.end();
     announceFeatureNotices("first", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // a vehicle stopped at a crosswalk ahead in the next lane, that the car must not pass: say so once
     const cw = world.crowd.marked.find((c) => {
@@ -1528,13 +1740,23 @@ export async function boot() {
       hud.badge(`${ZONE_NAMES[zone.kind].toUpperCase()} · ${Math.round(world._road.limit * 3.6)} KM/H`, "", 2500);
     announcedZone = zone?.id ?? null;
     actors.updatePeople(alpha, replayNext, replayAlpha, weatherView.name);
-    overlays.tick(world.t);
+    overlays.tick(world.t, view.camera);
     lab.showPerception(perception.update(world, now, autopilot.lastDecision, autopilot.executing));
     weatherView.update(dt);
     featureViews.update(fleet, actors.people, actorDt, lightsOn);
-    if (!graphicsLost) view.render(dt, photo.active);
+    if (!graphicsLost) {
+      frameStats?.begin();
+      view.render(dt, photo.active);
+      frameStats?.end(now);
+    }
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
     audio.update(world.ego, world.weather, world.paused, view.mode === "hood");
+    assists.frame({
+      speed: world.ego.v,
+      limit: world._road?.limit,
+      manual: !autopilot.enabled && !lab.reviewing,
+      paused: world.paused || photo.active,
+    });
     const blink = world.ego.signal && world.t % 0.8 < 0.45;
     if (blink && !indicatorLit && !world.paused) audio.tick();
     indicatorLit = blink;
@@ -1559,11 +1781,16 @@ export async function boot() {
         paused: world.paused,
         autopilot: autopilot.enabled,
         hasRoute: !!world.route,
+        routeLength: world.route?.length ?? null,
+        score: driveReport.current?.qualified ? driveReport.current.score : null,
       },
       now,
     );
     panel.render(now);
     driveReport.update(drive, now);
+    // (the collapsed drawer offers Finish whenever the coach card would)
+    if (insightsFinish.hidden !== driveReport.finishButton.disabled)
+      insightsFinish.hidden = driveReport.finishButton.disabled;
     examinerPrompt?.update(world, drive, now);
     if (lab.reviewing) driveReport.finishButton.disabled = true;
   }

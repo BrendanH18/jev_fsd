@@ -296,3 +296,25 @@ export const moneyText = (value) =>
     : value
       ? `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
       : "$0";
+
+// The challenges a published model failed, for the practice library's "Beat the AI" badges: the
+// newest guarded and open-track run of each model driver (not Rules or a built-in agent) in the suite
+// the leaderboard opens on. Keyed by challenge id; each value lists who failed it and on which track.
+export function modelFailures(data, version = defaultSuite(data)) {
+  const failed = new Map();
+  for (const suite of ["challenges", "open"]) {
+    const matrix = challengeMatrix(data, suite, version);
+    matrix.runs.forEach((run, index) => {
+      const driver = Object.hasOwn(data.drivers, run.driver) ? data.drivers[run.driver] : null;
+      if (!driver?.kind || BUILT_IN_KINDS.has(driver.kind)) return;
+      const track = suite === "open" ? "open" : (run.track ?? "guarded");
+      for (const row of matrix.rows) {
+        if (row.cells[index]?.pass !== false) continue;
+        const list = failed.get(row.id) ?? [];
+        list.push(`${driverDisplayName(data, run.driver)} failed this challenge on the ${track} track`);
+        failed.set(row.id, list);
+      }
+    });
+  }
+  return new Map([...failed].map(([id, lines]) => [id, lines.join(". ")]));
+}

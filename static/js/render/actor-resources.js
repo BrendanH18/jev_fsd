@@ -22,7 +22,8 @@ export function retireActor(root) {
   const geometry = new Set();
   const materials = replaceableMaterials.get(root) ?? new Set();
   root.traverse((object) => {
-    if (object.geometry && !shared.has(object.geometry)) geometry.add(object.geometry);
+    // (every Sprite shares one geometry three.js owns: leave it for the sprites still drawn)
+    if (object.geometry && !object.isSprite && !shared.has(object.geometry)) geometry.add(object.geometry);
     if (object.material) {
       for (const material of Array.isArray(object.material) ? object.material : [object.material])
         if (!shared.has(material)) materials.add(material);

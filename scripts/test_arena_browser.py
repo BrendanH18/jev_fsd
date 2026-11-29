@@ -134,6 +134,10 @@ def check(url, chromium=None, output=None):
         before = page.locator("#arena-history option").count()
         baseline = int(page.locator("#arena-baseline").input_value())
         page.locator("#arena-delete").click()
+        # the first press arms the deletion; the run stays until it is confirmed
+        expect(page.locator("#arena-delete")).to_have_text("Confirm delete?")
+        expect(page.locator("#arena-history option")).to_have_count(before)
+        page.locator("#arena-delete").click()
         expect(page.locator("#arena-history option")).to_have_count(before - 1)
         expect(page.locator("#history-status")).to_contain_text("deleted")
         expect(page.locator("#arena-baseline")).to_have_value(str(baseline - 1))

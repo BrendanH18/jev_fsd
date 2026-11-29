@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Build 500 improvements in 10 areas, most of them in the 3D scene and HUD rewrite
+  ([inventory](docs/validation/five-hundred/README.md)):
+  - Asphalt, sidewalks, curbs, roofs and facades gain procedural normal and roughness maps, worn
+    wheel paths, crack sealing, drains and lids. Buildings get three facade styles per kind, rooms
+    behind their windows, rooftop units, cornices and awnings. Signs and skylines light up at night.
+  - The sun casts three shadow cascades. At night nearby lamps and headlights light the streets per
+    pixel, with halos and beams in mist. The sky and fog follow Rayleigh and Mie scattering with
+    aerial perspective.
+  - Where the browser has multi-draw, scenery, parked cars, traffic, road layers and buildings draw
+    in shared batches. The wet-road mirror skips what it cannot show, raindrops ripple standing
+    water, and Ultra keeps MSAA beside its ambient occlusion.
+  - Cars are lofted through rounded sections, with curved glass, a recessed trunk lid, a diffuser,
+    arch liners and shut lines. Actors, overlays and cameras gain night lighting, smoother motion
+    and clearer cues.
+  - The driving HUD docks into a compact trip card, minimap, bottom instrument cluster and a
+    collapsible insights drawer. Settings is a tabbed sheet whose garage repaints or swaps your car
+    without a reload.
+  - The arena keeps its filters in the address and exports each attempt's identifiers. The drive
+    history sorts, filters and exports CSV, Beat-the-AI badges come from the published results, and
+    leaderboard cells open the replay gallery, whose player loops and steps decisions by key.
+  - Drivers can remap the driving keys, steer and move through dialogs with a gamepad (with rumble
+    and a right-stick camera), tune touch steering, hear new sound cues with an alert volume, use
+    photo presets, and press K for a spoken driving status.
+  - The simulation can inspect itself without changing a drive, step errors name the stage and
+    feature that threw them, and the decision trace explains, exports and lists manoeuvre switches.
+  - The local server says why a route or drive suggestion came back empty, `verify_jev.py` checks
+    every snapshot before any paid call, endpoint files report typos and clamped timeouts, and the
+    offline map audit checks edge lengths, connectivity, signal approaches and roundabout rings.
+  - Benchmark and arena runs write Markdown summaries and compare themselves field by field with a
+    saved or committed baseline, and CI reports each leg's verdicts and baseline differences.
+
 - Join traffic's lanes the way the router does, and allow a turn of exactly 130° on both sides, so the
   Python and JavaScript routing checks agree with no known differences. Results under suite `v1`'s
   conditions changed, so suite `v2` (the same drives) is now the active suite; `v1` artifacts still

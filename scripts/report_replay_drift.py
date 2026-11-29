@@ -107,6 +107,23 @@ def replay_matrix(rows: list[dict], *, driver=None, track=None, suite=None, map_
     return {"include": [job for tape, job in jobs.items() if tape in selected]}
 
 
+def matrix_markdown(data: dict) -> str:
+    """The replay jobs as a Markdown table: tape, runner, drives, Node and published revision."""
+    jobs = data["include"]
+    if not jobs:
+        return "No published replay tapes were found.\n"
+    lines = [
+        f"{len(jobs)} published {'tape' if len(jobs) == 1 else 'tapes'} to replay on main and on the published revision.",
+        "",
+        "| Tape | Runner | Drives | Node | Published revision |",
+        "|---|---|---:|---|---|",
+    ]
+    for job in jobs:
+        tape = re.sub(r"([\\`*_{}\[\]<>#!|])", r"\\\1", job["tape"])
+        lines.append(f"| {tape} | {job['runner']} | {job['count']} | {job['node']} | `{job['tree'][:12]}` |")
+    return "\n".join(lines) + "\n"
+
+
 def replay_status(stdout: str, returncode: int, count: int) -> tuple[str, str]:
     if returncode:
         return "Error", f"Replay runner exited with status {returncode}"
@@ -200,6 +217,16 @@ def run_replay(checkout: Path, tape: Path, runner: str, count: int, *, timeout=1
             print(server_log.read(), end="")
 
 
+def duration_text(seconds: float) -> str:
+    """12.3 s, 4 min 5 s or 1 h 2 min, for a replay's wall time."""
+    whole = int(seconds)
+    if whole < 60:
+        return f"{seconds:.1f} s"
+    if whole < 3600:
+        return f"{whole // 60} min {whole % 60} s"
+    return f"{whole // 3600} h {whole % 3600 // 60} min"
+
+
 def positive_int(value):
     try:
         number = int(value)
@@ -221,6 +248,7 @@ def main(argv=None) -> int:
     matrix.add_argument("--track", choices=("guarded", "open"), help="select a replay track")
     matrix.add_argument("--suite-version", help="select a numbered, legacy or custom suite")
     matrix.add_argument("--map", dest="map_id", help="select benchmark replays for a map preset")
+    matrix.add_argument("--markdown", action="store_true", help="print the jobs as a Markdown table instead of JSON")
     run = modes.add_parser("run", help="report the result of a tape replay on a checkout")
     run.add_argument("checkout", type=Path)
     run.add_argument("tape", type=Path)
@@ -250,10 +278,14 @@ def main(argv=None) -> int:
             if missing:
                 parser.error(f"no matching replay jobs for: {', '.join(sorted(missing))}")
             data["include"] = [job for job in data["include"] if job["tape"] in requested]
-        print(json.dumps(data, separators=(",", ":")))
+        if args.markdown:
+            sys.stdout.write(matrix_markdown(data))
+        else:
+            print(json.dumps(data, separators=(",", ":")))
         return 0
 
     tape = ROOT / args.tape
+    elapsed = None
     try:
         if not tape.is_file():
             raise FileNotFoundError(f"Replay tape does not exist: {tape}")
@@ -263,7 +295,9 @@ def main(argv=None) -> int:
             raise FileNotFoundError(f"Replay runner is missing from the checkout: {args.runner}")
         redirect = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
         with redirect:
+            started = time.monotonic()
             status, detail = run_replay(args.checkout, tape, args.runner, args.count, timeout=args.timeout)
+            elapsed = round(time.monotonic() - started, 1)
     except OSError as error:
         status, detail = "Error", str(error)
     try:
@@ -272,7 +306,9 @@ def main(argv=None) -> int:
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         revision = "unknown revision"
-    summary = f"{tape.name} on {args.target} ({revision}) — {status}. {detail}"
+    # (how long the replay took, server start included, to set the job's timeout by)
+    took = "" if elapsed is None else f" ({duration_text(elapsed)})"
+    summary = f"{tape.name} on {args.target} ({revision}) — {status}. {detail}{took}"
     annotation = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     if args.json:
         print(
@@ -285,6 +321,7 @@ def main(argv=None) -> int:
                     "revision": revision,
                     "runner": args.runner,
                     "count": args.count,
+                    "seconds": elapsed,
                 }
             )
         )

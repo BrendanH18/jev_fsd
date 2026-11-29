@@ -320,11 +320,17 @@ const parent = new THREE.Group();
 parent.add(camera);
 lighting.night.value = 1;
 streetLights.lights.update(camera, 0);
-const first = streetLights.lights.lights[0];
+// Each real light is a slot that fades between lamps (citylights.js NearLights).
+const slots = streetLights.lights.lights;
+const first = slots[0].light;
 assert.equal(first.position.x, 0);
 parent.position.x = 80;
 streetLights.lights.update(camera, 0);
-assert.equal(first.position.x, 80, "camera teleports reselect lamps even on a paused frame");
+assert.equal(
+  slots.some((slot) => slot.light.position.x === 80 && slot.weight === 1),
+  true,
+  "camera teleports reselect lamps even on a paused frame",
+);
 streetLights.setOutage(true);
 assert.equal(first.parent.visible, false);
 streetLights.setOutage(false);
@@ -492,19 +498,20 @@ assert.equal(
 );
 assert.equal(direct.pos.every(Number.isFinite), true);
 
+// Silhouette parts merge into one mesh per material (test_500_render-surface_world.mjs covers more).
 const identity = buildCityIdentity({ extent: [-700, -700, 300, 800] }, "saskatoon");
-const arches = identity.children.filter((mesh) => mesh.geometry.type === "TorusGeometry");
-assert.equal(arches.length, 5);
-assert.equal(new Set(arches.map((mesh) => mesh.geometry)).size, 1);
-assert.equal(
-  arches.every((mesh) => mesh.position.z === -1280),
-  true,
-);
+const bounds = (group) => {
+  const box = new THREE.Box3();
+  for (const mesh of group.children) {
+    mesh.geometry.computeBoundingBox();
+    box.union(mesh.geometry.boundingBox);
+  }
+  return box;
+};
+assert.equal(identity.userData.parts > 20, true, "the five river arches are among the parts");
+assert.equal(Math.abs(bounds(identity).max.z + 1280 - 60) < 80, true);
 const toronto = buildCityIdentity({ extent: [-100, -100, 100, 100] }, "toronto");
-assert.equal(
-  toronto.children.some((mesh) => mesh.position.y > 190),
-  true,
-);
+assert.equal(bounds(toronto).max.y > 190, true, "the needle still tops the skyline");
 assert.equal(toronto.userData.decorative, true);
 const house = buildBuildings({ pack: { buildings: [{ h: 8, pts: ring }] } });
 const roofs = house.children.filter((mesh) => mesh.material.userData.surface === "roof");

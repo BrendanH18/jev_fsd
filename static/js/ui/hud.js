@@ -7,7 +7,15 @@ import { pillarOf } from "../brain/registry.js";
 import { FEATURES } from "../sim/features/index.js";
 import { freeDriveOptions } from "../sim/free-drive.js";
 import { getDeadZone, setDeadZone } from "./gamepad.js";
-import { displaySource, formatDistance as distance, noticePriority, orderedProbabilities } from "./readouts.js";
+import {
+  displaySource,
+  formatDistance as distance,
+  noticeHoldMs,
+  noticePriority,
+  orderedProbabilities,
+} from "./readouts.js";
+import { HUD_DEFAULTS, SETTINGS_TABS, createStore, insightsSummary, routeProgress, tabAfter } from "./hud-layout.js";
+import { preference } from "./preferences.js";
 
 const TURN_ARROWS = {
   left: "↰",
@@ -76,8 +84,10 @@ export function freeDriveSwitchList() {
 }
 
 export class Hud {
-  constructor(root = document) {
+  // `layout` is the HUD's layout store (ui/hud-layout.js); a detached HUD (ui-tests.js) gets its own.
+  constructor(root = document, { layout = createStore(HUD_DEFAULTS), storage } = {}) {
     const find = (selector) => $(selector, root);
+    this.layout = layout;
     this.el = {
       cluster: find(".cluster"),
       speedDisplay: find(".speed"),
@@ -94,6 +104,7 @@ export class Hud {
       navArrow: find("#nav-arrow"),
       navDistance: find("#nav-distance"),
       navRemaining: find("#nav-remaining"),
+      navAnnounce: find("#nav-announce"),
       brainButtons: [...root.querySelectorAll("[data-brain]")],
       menus: { decision: find("#decision-menu-toggle"), llm: find("#llm-menu-toggle") },
       weather: find("#weather"),
@@ -111,6 +122,13 @@ export class Hud {
       autopilotLabel: find("#autopilot span"),
       settingsToggle: find("#settings-toggle"),
       settings: find("#settings"),
+      settingsClose: find("#settings-close"),
+      settingsTabs: [...root.querySelectorAll("[data-settings-tab]")],
+      settingsPanels: [...root.querySelectorAll("[data-settings-panel]")],
+      tripMore: find("#trip-more"),
+      tripMoreToggle: find("#trip-more-toggle"),
+      routeProgress: find("#route-progress"),
+      insightsSummary: find("#insights-summary"),
       keysToggle: find("#keys-toggle"),
       keysHelp: find("#keys-help"),
       keysClose: find("#keys-close"),
@@ -155,6 +173,9 @@ export class Hud {
       event.stopPropagation();
       this.toggleSettings(false);
     });
+    this.el.settingsClose?.addEventListener("click", () => this.toggleSettings(false));
+    this.initSettingsTabs(storage);
+    this.initTripMore(storage);
     this.el.keysToggle.addEventListener("click", () => this.toggleKeys());
     this.el.keysClose?.addEventListener("click", () => this.toggleKeys(false));
     this.el.randomizeSeed?.addEventListener("click", () => {
@@ -247,7 +268,106 @@ export class Hud {
       this.el.settingsToggle.focus({ preventScroll: true });
     this.el.settings.hidden = !force;
     this.el.settingsToggle.setAttribute("aria-expanded", String(force));
-    if (force && this._settingsKeyboard) this.el.settings.querySelector("select:not([disabled])")?.focus();
+    this.layout.set({ settings: force });
+    if (force && this._settingsKeyboard) {
+      const panel = this.settingsPanel(this.layout.get().settingsTab);
+      (
+        panel?.querySelector("select:not([disabled]), input:not([disabled]), button:not([disabled])") ||
+        this.el.settingsTabs.find((tab) => tab.getAttribute("aria-selected") === "true")
+      )?.focus();
+    }
+  }
+
+  settingsPanel(name) {
+    return this.el.settingsPanels.find((panel) => panel.dataset.settingsPanel === name) || null;
+  }
+
+  // Settings tabs: World, Garage, Controls, Agents and Features, with the last one used remembered. A
+  // change made inside a hidden tab (a script, assistive technology) brings that tab forward first, so
+  // focus and the result stay visible.
+  initSettingsTabs(storage) {
+    const tabs = this.el.settingsTabs;
+    if (!tabs.length) return;
+    this.settingsTab = preference("settings-tab", "world", storage, { valid: (v) => SETTINGS_TABS.includes(v) });
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => this.selectSettingsTab(tab.dataset.settingsTab));
+      tab.addEventListener("keydown", (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+        const visible = tabs.filter((t) => !t.hidden);
+        const next = tabAfter(visible, tab, event.key);
+        if (!next) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.selectSettingsTab(next.dataset.settingsTab);
+        next.focus();
+      });
+    }
+    const reveal = (event) => {
+      const panel = event.target?.closest?.("[data-settings-panel]");
+      if (panel?.hidden) this.selectSettingsTab(panel.dataset.settingsPanel);
+    };
+    this.el.settings.addEventListener("change", reveal, true);
+    this.el.settings.addEventListener("input", reveal, true);
+    this.selectSettingsTab(this.settingsTab.read(), false);
+  }
+
+  selectSettingsTab(name, remember = true) {
+    const tab = this.el.settingsTabs.find((t) => t.dataset.settingsTab === name && !t.hidden);
+    if (!tab) return false;
+    for (const t of this.el.settingsTabs) {
+      const selected = t === tab;
+      t.setAttribute("aria-selected", String(selected));
+      t.tabIndex = selected ? 0 : -1;
+    }
+    for (const panel of this.el.settingsPanels) panel.hidden = panel.dataset.settingsPanel !== name;
+    this.layout.set({ settingsTab: name });
+    if (remember) this.settingsTab?.write(name);
+    return true;
+  }
+
+  // Hides a settings tab that does not apply (Features in a challenge); its panel cannot stay selected.
+  setSettingsTabAvailable(name, available) {
+    const tab = this.el.settingsTabs.find((t) => t.dataset.settingsTab === name);
+    if (!tab) return;
+    tab.hidden = !available;
+    if (!available && this.layout.get().settingsTab === name) this.selectSettingsTab("world", false);
+  }
+
+  // The drive lab appends its agent controls to #settings (ui/lab.js); they belong on the Agents tab.
+  adoptSettings(name = "agents") {
+    const panel = this.settingsPanel(name);
+    if (!panel) return 0;
+    const strays = [...this.el.settings.children].filter((node) => !node.hasAttribute("data-settings-part"));
+    panel.append(...strays);
+    return strays.length;
+  }
+
+  // Settings > Controls > Reset HUD layout: every remembered region back to its first view.
+  resetLayout() {
+    this.toggleTripMore(false);
+    this.selectSettingsTab("world");
+  }
+
+  // The trip card keeps guidance, the pilot and the toolbar in view; the world conditions and the drive
+  // lab's shortcuts fold behind More, remembered between visits.
+  initTripMore(storage) {
+    const { tripMore, tripMoreToggle } = this.el;
+    if (!tripMore || !tripMoreToggle) return;
+    this.tripMorePreference = preference("trip-more", false, storage);
+    tripMoreToggle.addEventListener("click", () => this.toggleTripMore());
+    this.toggleTripMore(this.tripMorePreference.read(), false);
+  }
+
+  toggleTripMore(force, remember = true) {
+    const { tripMore, tripMoreToggle } = this.el;
+    if (!tripMore) return;
+    const open = force === undefined ? tripMore.hidden : !!force;
+    if (!open && tripMore.contains(globalThis.document?.activeElement)) tripMoreToggle.focus({ preventScroll: true });
+    tripMore.hidden = !open;
+    tripMoreToggle.setAttribute("aria-expanded", String(open));
+    setText(tripMoreToggle, open ? "Less" : "More");
+    this.layout.set({ tripMore: open });
+    if (remember) this.tripMorePreference?.write(open);
   }
 
   toggleKeys(force) {
@@ -372,7 +492,10 @@ export class Hud {
     this.decisionTimes.push(now);
   }
 
-  update({ ego, road, nav, violations, decision, totals, paused, autopilot, hasRoute }, now = performance.now()) {
+  update(
+    { ego, road, nav, violations, decision, totals, paused, autopilot, hasRoute, routeLength = null, score = null },
+    now = performance.now(),
+  ) {
     if (now - this.lastUpdate < 100) return;
     this.lastUpdate = now;
     let expired = 0;
@@ -382,6 +505,8 @@ export class Hud {
     const limit = Number.isFinite(road?.limit) && road.limit > 0 ? road.limit : null;
     const speeding = speed !== null && limit !== null && speed > limit + SPEED_GRACE_MPS;
     if (this.el.speedWarning.hidden === speeding) this.el.speedWarning.hidden = !speeding;
+    // (how far over, so the warning says by how much to slow down)
+    if (speeding) setText(this.el.speedWarning, `Slow down · ${Math.max(1, Math.round((speed - limit) * 3.6))} over`);
     this.el.speedDisplay.classList.toggle("speeding", speeding);
     this.el.cluster.classList.toggle("speeding", speeding);
     setText(
@@ -407,6 +532,14 @@ export class Hud {
     if (this.el.limitSign.title !== title) this.el.limitSign.title = title;
     setText(this.el.street, road?.name || (road?.on_road === false ? "off road" : "unnamed road"));
     this.updateNav(nav, paused, hasRoute);
+    this.updateProgress(nav && hasRoute ? nav.remaining_m : null, routeLength);
+    if (this.el.insightsSummary) {
+      const summary = insightsSummary(violations, score);
+      setText(this.el.insightsSummary, summary);
+      const hit = !summary.startsWith("No incidents");
+      if (this.el.insightsSummary.classList.contains("hit") !== hit)
+        this.el.insightsSummary.classList.toggle("hit", hit);
+    }
     this.updateDecision(decision, autopilot);
     setText(this.el.p50, this.p50 === null ? "–" : ms(this.p50));
     setText(this.el.cost, usd(totals.cost));
@@ -418,6 +551,18 @@ export class Hud {
     this.counter(this.el.yields, violations.failed_to_yield || 0);
     this.counter(this.el.offroad, Math.round(violations.off_road_s), "hit", " s");
     this.counter(this.el.safety, violations.safety_brakes);
+  }
+
+  // A thin bar along the cluster: how much of the route is behind the car.
+  updateProgress(remaining, length) {
+    const bar = this.el.routeProgress;
+    if (!bar) return;
+    const done = routeProgress(remaining, length);
+    if (bar.hidden !== (done === null)) bar.hidden = done === null;
+    if (done === null || bar.getAttribute("aria-valuenow") === String(done)) return;
+    bar.setAttribute("aria-valuenow", String(done));
+    bar.setAttribute("aria-valuetext", `${done}% of the route driven`);
+    bar.style.setProperty("--progress", `${done}%`);
   }
 
   counter(el, value, severity = "hit", unit = "") {
@@ -444,13 +589,16 @@ export class Hud {
           : TURN_ACTIONS[nav.next_turn] || "Follow the route";
       const onto = turning && nav.turn_street ? ` onto ${nav.turn_street}` : "";
       setText(detail, `${action}${onto}`);
+      this.announceNav(`${action}${onto}`);
     } else if (nav?.arrived) {
       setClass(navCard, "nav-card arrived");
       setText(navArrow, "✓");
       setText(navDistance, "Arrived");
       setText(detail, "Explore drives for another route");
+      this.announceNav("Arrived at the destination");
     } else {
       setClass(navCard, "nav-card idle");
+      this.announcedNav = null;
       setText(navArrow, paused ? "Ⅱ" : "◎");
       setText(navDistance, paused ? "Paused" : hasRoute ? "Route set" : "No destination");
       setText(
@@ -462,6 +610,13 @@ export class Hud {
             : "Choose a destination on the minimap or in Explore",
       );
     }
+  }
+
+  // Screen readers hear each new instruction once, not every distance update.
+  announceNav(text) {
+    if (!this.el.navAnnounce || this.announcedNav === text) return;
+    this.announcedNav = text;
+    setText(this.el.navAnnounce, text);
   }
 
   // The card only rebuilds when a new decision arrives or autopilot switches.
@@ -566,11 +721,17 @@ export class Hud {
     this.badgePriority = priority;
     setText(b, text);
     setClass(b, `badge ${kind}`);
+    // (a collision or a rule broken interrupts a screen reader; other notices wait their turn)
+    const live = kind === "alert" ? "assertive" : "polite";
+    if (b.getAttribute("aria-live") !== live) b.setAttribute("aria-live", live);
     b.hidden = false;
     clearTimeout(this.badgeTimer);
-    this.badgeTimer = setTimeout(() => {
-      b.hidden = true;
-    }, holdMs);
+    this.badgeTimer = setTimeout(
+      () => {
+        b.hidden = true;
+      },
+      noticeHoldMs(text, holdMs),
+    );
   }
 
   flash() {

@@ -43,6 +43,8 @@ class SnapshotVerificationTests(unittest.TestCase):
         problems = check({"motion": "stop", "motion_min_p": 0.7, "vector_not_in": ["hard_brake"]}, answers)
         self.assertEqual(len(problems), 2)
         self.assertTrue(check({"motion_absent": True}, answers))
+        # `motion_absent: false` asks for nothing, as the offline check reads it.
+        self.assertEqual(check({"motion_absent": False}, {"motion": answers["motion"]}), [])
 
     def test_null_probabilities_fail_expectations_without_raising(self):
         from jev.client import chosen, ranked

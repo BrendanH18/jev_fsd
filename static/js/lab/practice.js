@@ -407,3 +407,55 @@ export function resetPractice(storage) {
     return { available: false };
   }
 }
+
+// The drive lab's footer line from the map catalog (`/api/maps`): how many neighbourhoods and cities
+// are bundled, so it cannot drift from the maps that ship. Null when the catalog has none.
+export function placesText(maps) {
+  if (!Array.isArray(maps)) return null;
+  const places = maps.filter((m) => m && typeof m === "object" && typeof m.id === "string");
+  if (!places.length) return null;
+  const cities = new Set(places.map((m) => (typeof m.city === "string" && m.city.trim() ? m.city.trim() : m.id)));
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  return `${plural(places.length, "neighbourhood")} · ${cities.size} Canadian ${cities.size === 1 ? "city" : "cities"}`;
+}
+
+// A challenge chosen at random from those not yet tried (or, once every one has been, from those not
+// completed cleanly), for the library's "Surprise me". `random` is injectable for tests.
+export function surpriseChallenge(challenges, records = {}, random = Math.random) {
+  const untried = challenges.filter((c) => practiceStatus(c, records) === "untried");
+  const pool = untried.length
+    ? untried
+    : challenges.filter((c) => practiceStatus(c, records) !== "completed").length
+      ? challenges.filter((c) => practiceStatus(c, records) !== "completed")
+      : challenges;
+  if (!pool.length) return null;
+  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+}
+
+// The challenge library's filters, kept for the browser tab (sessionStorage) so they survive the page
+// reload that starting a challenge causes. Only the known keys, as bounded strings.
+export const LIBRARY_FILTERS_KEY = "jev-fsd-library-filters-v1";
+export const LIBRARY_FILTER_KEYS = ["query", "city", "province", "skill", "weather", "time", "progress", "sort"];
+export function readLibraryFilters(storage) {
+  let raw;
+  try {
+    raw = JSON.parse((storage ?? globalThis.sessionStorage)?.getItem(LIBRARY_FILTERS_KEY) || "null");
+  } catch {
+    raw = null;
+  }
+  const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return Object.fromEntries(
+    LIBRARY_FILTER_KEYS.map((key) => [key, typeof source[key] === "string" ? source[key].slice(0, 160) : ""]),
+  );
+}
+export function writeLibraryFilters(filters, storage) {
+  try {
+    (storage ?? globalThis.sessionStorage)?.setItem(
+      LIBRARY_FILTERS_KEY,
+      JSON.stringify(Object.fromEntries(LIBRARY_FILTER_KEYS.map((key) => [key, String(filters[key] ?? "")]))),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}

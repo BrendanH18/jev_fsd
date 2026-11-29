@@ -1,19 +1,37 @@
 // Street lights. Cobra heads on tall poles along the arterials (both sides, about every 38 m) and
 // shorter LED davit poles along residential streets (alternating sides, about every 45 m), the way
-// Vancouver lights its streets. After dark the heads glow (and bloom), each throws a pool of light
-// on the road and sidewalk below it, and the few lamps nearest the camera are real lights, so cars,
-// walls, and trees close by are lit by them too.
+// Vancouver lights its streets. After dark the heads glow (and bloom). The lamps nearest the camera
+// light the road, sidewalks, lawns and cars analytically, per pixel (night-lights.js), fading in and
+// out as they join or leave that set; further lamps keep a cheap pool of light on the ground that
+// fades in where the analytic light fades out. The few lamps nearest of all are also real lights,
+// so walls, trees and people close by are lit by them too. In mist, rain and snow each head wears
+// a soft halo.
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { sceneryFor } from "../map/scenery.js";
 import { LAYER } from "./scene.js";
 import { lampPoolTexture } from "./textures.js";
+import { skipInMirror } from "./reflection.js";
 import { glowsAtNight, lighting } from "./atmosphere.js";
+import { LAMP_COLOR, LAMP_SLOTS, nightLights } from "./night-lights.js";
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const LAMP_COLOR = 0xffe4bf; // 4000 K LED, a touch warm
 const REAL_LIGHTS = 6;
+export const LAMP_FADE_S = 0.6; // seconds for a lamp to fade fully in or out of the analytic set
+// Lamps wanted in the analytic set; the remaining slots hold lamps while they fade out.
+export const LAMP_WANTED = LAMP_SLOTS - 4;
+const RESELECT_S = 0.25;
+// Analytic intensity and reach (m) of each design: the reach matches the old pools' sizes.
+export const LAMP_LIGHT = { tall: { intensity: 120, reach: 27 }, short: { intensity: 95, reach: 21 } };
+const POINT_INTENSITY = 28;
+
+// Each lamp's colour temperature differs a little (older heads run warmer), from its index.
+export function lampWarmth(i) {
+  const x = Math.sin((i + 1) * 12.9898) * 43758.5453;
+  return 2 * (x - Math.floor(x)) - 1;
+}
+const warmthTint = (w, out) => out.setRGB(1 + 0.05 * w, 1, 1 - 0.08 * w);
 
 // Pole, arm, and head of each design, in the lamp's frame: +x along the street, -z toward the road.
 function design(tall) {
@@ -67,6 +85,16 @@ export function buildStreetLights(map, group) {
     0.26,
     "opacity",
   );
+  // (each pool fades out while its lamp lights the ground analytically)
+  poolMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float poolFade;\nvarying float vPoolFade;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPoolFade = poolFade;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vPoolFade;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vPoolFade;");
+  };
+  poolMat.customProgramCacheKey = () => "lamp-pool-fade";
   const q = new THREE.Quaternion(),
     position = new THREE.Vector3(),
     scale = new THREE.Vector3(1, 1, 1),
@@ -93,81 +121,260 @@ export function buildStreetLights(map, group) {
   // pools of light on the ground under each head
   const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const pools = new THREE.InstancedMesh(poolGeo, poolMat, lamps.length);
+  const tint = new THREE.Color();
   lamps.forEach((l, i) => {
     const r = l.tall ? 22 : 17;
     pools.setMatrixAt(i, m.compose(position.set(l.lx, 0.035, -l.ly), q.identity(), scale.set(r, 1, r)));
+    pools.setColorAt(i, warmthTint(lampWarmth(i), tint));
   });
+  poolGeo.setAttribute(
+    "poolFade",
+    new THREE.InstancedBufferAttribute(new Float32Array(lamps.length).fill(1), 1).setUsage(THREE.DynamicDrawUsage),
+  );
   pools.renderOrder = LAYER.pool;
+  skipInMirror(pools); // facing up, away from the wet-road mirror
   pools.computeBoundingSphere();
   luminous.add(pools);
   pools.matrixAutoUpdate = false;
-  const lights = new NearLights(luminous, lamps, pools);
+  const halos = lampHalos(lamps);
+  luminous.add(halos);
+  const lights = new NearLights(luminous, lamps, pools, halos);
   return {
     lamps,
     lights,
     setOutage: (out) => {
       luminous.visible = !out;
-      if (out) lights.next = 0;
+      if (out && (lights.weights.size || nightLights.nightLampCount.value)) lights.clear();
     },
   };
 }
 
-// A handful of real point lights, moved to the lamps nearest the camera.
-class NearLights {
-  constructor(group, lamps, pools) {
+// A soft glow around each lamp head: faint on a clear night, wider and brighter in mist, rain and
+// snow (lighting.mist), faded close to the camera and with distance into the fog. One draw.
+function lampHalos(lamps) {
+  const quad = new THREE.PlaneGeometry(1, 1);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { haloNight: lighting.night, haloMist: lighting.mist, haloColor: { value: new THREE.Color(LAMP_COLOR) } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float haloNight, haloMist;
+      varying vec2 vHaloUV;
+      varying vec3 vHaloColor;
+      varying float vHaloFade;
+      void main() {
+        vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float depth = -center.z;
+        center.xy += position.xy * mix(1.6, 4.2, haloMist);
+        vHaloUV = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vHaloColor = instanceColor;
+        #else
+          vHaloColor = vec3(1.0);
+        #endif
+        vHaloFade = haloNight * mix(0.06, 0.5, haloMist) * smoothstep(3.0, 14.0, depth)
+          * exp(-pow(0.024 * haloMist * depth, 2.0));
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `
+      uniform vec3 haloColor;
+      varying vec2 vHaloUV;
+      varying vec3 vHaloColor;
+      varying float vHaloFade;
+      void main() {
+        vec2 q = vHaloUV * 2.0 - 1.0;
+        float r2 = dot(q, q);
+        float glow = (exp(-r2 * 6.0) + 0.25 * exp(-r2 * 40.0)) * (1.0 - smoothstep(0.6, 1.0, r2));
+        gl_FragColor = vec4(haloColor * vHaloColor * glow * vHaloFade, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const halos = new THREE.InstancedMesh(quad, material, lamps.length);
+  const m = new THREE.Matrix4(),
+    tint = new THREE.Color();
+  lamps.forEach((l, i) => {
+    halos.setMatrixAt(i, m.makeTranslation(l.lx, l.h - 0.12, -l.ly));
+    halos.setColorAt(i, warmthTint(lampWarmth(i), tint));
+  });
+  halos.name = "lamp-halos";
+  halos.renderOrder = 5;
+  halos.computeBoundingSphere();
+  halos.matrixAutoUpdate = false;
+  halos.visible = lighting.night.value > 0;
+  return halos;
+}
+
+// The lamps nearest the camera, chosen a few times a second (and at once after a camera jump). The
+// nearest LAMP_WANTED light the weather surfaces analytically (with spare slots for lamps fading out); the nearest REAL_LIGHTS of those are
+// also real point lights for everything else. Lamps fade in and out of both sets rather than popping,
+// and a real light fades out before it moves to another lamp.
+export class NearLights {
+  constructor(group, lamps, pools, halos = null, uniforms = nightLights) {
     this.lamps = lamps;
     this.group = group;
     this.pools = pools;
+    this.halos = halos;
+    this.uniforms = uniforms;
     this.pools.visible = lighting.night.value > 0;
     this.lights = [];
     for (let i = 0; i < Math.min(REAL_LIGHTS, lamps.length); i++) {
       const l = new THREE.PointLight(LAMP_COLOR, 0, 24, 1.8);
       group.add(l);
-      this.lights.push(l);
+      this.lights.push({ light: l, lamp: -1, weight: 0 });
     }
     this.next = 0;
+    this.jumped = true;
     this.dir = new THREE.Vector3();
     this.lastDir = new THREE.Vector3();
     this.position = new THREE.Vector3();
     this.lastPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
-    this.distances = new Float64Array(this.lights.length);
-    this.nearest = new Array(this.lights.length);
+    this.order = [];
+    this.wanted = new Set();
+    this.weights = new Map(); // lamp index -> analytic weight (0..1)
+    this.distances = new Float64Array(LAMP_WANTED);
+    this.nearest = new Int32Array(LAMP_WANTED);
+    this.fade = pools.geometry.getAttribute("poolFade");
+  }
+
+  // Lights out (daylight or a power cut): no lamp lights anything, every pool is restored.
+  clear() {
+    this.next = 0;
+    this.jumped = true;
+    this.uniforms.nightLampCount.value = 0;
+    for (const slot of this.lights) {
+      slot.light.intensity = 0;
+      slot.weight = 0;
+      slot.lamp = -1;
+    }
+    this.restorePools();
+    this.weights.clear();
+  }
+
+  restorePools() {
+    if (!this.fade) return;
+    for (const i of this.weights.keys()) this.fade.array[i] = 1;
+    this.fade.needsUpdate = true;
+  }
+
+  select(center, dir) {
+    this.distances.fill(Infinity);
+    let count = 0;
+    this.lamps.forEach((lamp, index) => {
+      const dx = lamp.lx - center.x,
+        dy = lamp.ly + center.z;
+      const score = Math.hypot(dx, dy) - 0.3 * Math.max(0, dx * dir.x - dy * dir.z);
+      let i = Math.min(count, LAMP_WANTED - 1);
+      if (count === LAMP_WANTED && score >= this.distances[i]) return;
+      if (count < LAMP_WANTED) count++;
+      while (i > 0 && score < this.distances[i - 1]) {
+        this.distances[i] = this.distances[i - 1];
+        this.nearest[i] = this.nearest[i - 1];
+        i--;
+      }
+      this.distances[i] = score;
+      this.nearest[i] = index;
+    });
+    this.order = Array.from(this.nearest.subarray(0, count));
+    this.wanted = new Set(this.order);
   }
 
   update(camera, dt) {
     if (!this.group.visible) return;
     const k = lighting.night.value;
     this.pools.visible = k > 0;
+    if (this.halos) this.halos.visible = k > 0;
     if (k <= 0.01) {
-      this.next = 0;
-      for (const l of this.lights) l.intensity = 0;
+      if (this.weights.size || this.uniforms.nightLampCount.value) this.clear();
       return;
     }
-    if (Number.isFinite(dt) && dt > 0) this.next -= dt;
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.next -= step;
     const center = camera.getWorldPosition(this.position);
     const dir = camera.getWorldDirection(this.dir);
-    // Reselect immediately when changing views or jumping in a replay.
-    if (this.next <= 0 || center.distanceToSquared(this.lastPosition) > 24 ** 2 || dir.dot(this.lastDir) < 0.85) {
-      this.next = 0.25;
+    // Reselect immediately when changing views or jumping in a replay, and snap rather than fade.
+    const jumped = this.jumped || center.distanceToSquared(this.lastPosition) > 24 ** 2 || dir.dot(this.lastDir) < 0.85;
+    if (this.next <= 0 || jumped) {
+      this.next = RESELECT_S;
       this.lastPosition.copy(center);
       this.lastDir.copy(dir);
-      this.distances.fill(Infinity);
-      for (const lamp of this.lamps) {
-        const dx = lamp.lx - center.x,
-          dy = lamp.ly + center.z;
-        const score = Math.hypot(dx, dy) - 0.3 * Math.max(0, dx * dir.x - dy * dir.z);
-        let i = this.lights.length - 1;
-        if (score >= this.distances[i]) continue;
-        while (i > 0 && score < this.distances[i - 1]) {
-          this.distances[i] = this.distances[i - 1];
-          this.nearest[i] = this.nearest[i - 1];
-          i--;
-        }
-        this.distances[i] = score;
-        this.nearest[i] = lamp;
-      }
-      this.nearest.forEach((l, i) => this.lights[i].position.set(l.lx, l.h - 0.3, -l.ly));
+      this.select(center, dir);
     }
-    for (const l of this.lights) l.intensity = k * 28;
+    this.jumped = false;
+    this.fadeLamps(jumped ? Infinity : step / LAMP_FADE_S);
+    this.fadeRealLights(jumped ? Infinity : step / LAMP_FADE_S, k);
+    this.writeUniforms(k);
+  }
+
+  fadeLamps(rate) {
+    for (const i of this.wanted) if (!this.weights.has(i)) this.weights.set(i, 0);
+    for (const [i, w] of this.weights) {
+      const next = this.wanted.has(i) ? Math.min(1, w + rate) : Math.max(0, w - rate);
+      if (next <= 0 && !this.wanted.has(i)) {
+        this.weights.delete(i);
+        if (this.fade) this.fade.array[i] = 1;
+      } else this.weights.set(i, next);
+    }
+    // More lamps fading than slots: let the dimmest outgoing ones go at once.
+    if (this.weights.size > LAMP_SLOTS) {
+      const outgoing = [...this.weights].filter(([i]) => !this.wanted.has(i)).sort((a, b) => a[1] - b[1]);
+      for (const [i] of outgoing.slice(0, this.weights.size - LAMP_SLOTS)) {
+        this.weights.delete(i);
+        if (this.fade) this.fade.array[i] = 1;
+      }
+    }
+    if (this.fade) {
+      for (const [i, w] of this.weights) this.fade.array[i] = 1 - w;
+      this.fade.needsUpdate = true;
+    }
+  }
+
+  fadeRealLights(rate, k) {
+    const nearest = this.order.slice(0, this.lights.length);
+    const held = new Set(this.lights.map((slot) => slot.lamp));
+    for (const slot of this.lights) {
+      if (nearest.includes(slot.lamp)) slot.weight = Math.min(1, slot.weight + rate);
+      else {
+        slot.weight = Math.max(0, slot.weight - rate);
+        if (slot.weight === 0) {
+          const free = nearest.find((lamp) => !held.has(lamp));
+          held.delete(slot.lamp);
+          slot.lamp = free ?? -1;
+          if (free !== undefined) {
+            held.add(free);
+            const lamp = this.lamps[free];
+            slot.light.position.set(lamp.lx, lamp.h - 0.3, -lamp.ly);
+            if (rate === Infinity) slot.weight = 1;
+          }
+        }
+      }
+      slot.light.intensity = slot.lamp < 0 ? 0 : k * POINT_INTENSITY * slot.weight;
+    }
+  }
+
+  writeUniforms(k) {
+    const p = this.uniforms.nightLamps.value,
+      a = this.uniforms.nightLampAims.value;
+    let n = 0;
+    for (const [i, w] of this.weights) {
+      if (n === LAMP_SLOTS) break;
+      const lamp = this.lamps[i];
+      const light = lamp.tall ? LAMP_LIGHT.tall : LAMP_LIGHT.short;
+      const ax = lamp.lx - lamp.x,
+        ay = lamp.ly - lamp.y;
+      const reach = Math.hypot(ax, ay);
+      const o = n * 4;
+      p[o] = lamp.lx;
+      p[o + 1] = lamp.h - 0.2;
+      p[o + 2] = -lamp.ly;
+      p[o + 3] = k * light.intensity * w;
+      a[o] = reach > 1e-3 ? ax / reach : 0;
+      a[o + 1] = reach > 1e-3 ? -ay / reach : 0;
+      a[o + 2] = light.reach;
+      a[o + 3] = lampWarmth(i);
+      n++;
+    }
+    this.uniforms.nightLampCount.value = n;
   }
 }

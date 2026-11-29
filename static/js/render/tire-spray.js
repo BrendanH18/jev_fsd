@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { rng } from "../common.js";
-import { particleQuads } from "./weather-particles.js";
+import { airLightAt, particleQuads } from "./weather-particles.js";
 
 const MAX_VEHICLES = 24;
 const DROPLETS = 20;
@@ -39,6 +39,8 @@ export class TireSpray {
           vec2 p = axle.xy - forward * trail + across * side * (axle.z + spread);
           float height = 0.09 + (0.12 + 0.52 * heat) * sin(2.5 * age) * spraySeed.z;
           vec4 mvPosition = viewMatrix * vec4(p.x, height, p.y, 1.0);
+          // spray thrown up in a lamp's or another car's beam catches the light
+          vAirLight = ${airLightAt("vec3(p.x, height, p.y)")};
           mvPosition.xy += position.xy * mix(0.13, 0.95, age) * mix(0.45, 1.0, heat);
           vParticleUV = uv;
           vOpacity = 0.31 * heat * smoothstep(0.0, 0.1, age) * (1.0 - age)

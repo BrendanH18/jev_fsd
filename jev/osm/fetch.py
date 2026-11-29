@@ -19,13 +19,15 @@ from math import isfinite
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
+from .. import VERSION
 from .cache import write_bytes
 from .parse import OsmData, parse_xml
 
 Bbox = Tuple[float, float, float, float]  # W, S, E, N
 
 FETCH_VERSION = "1"
-USER_AGENT = "jev-fsd/0.1 (local driving demo; https://docs.typesafe.ai)"
+# OSM's usage policy asks for an identifying User-Agent; it names this release.
+USER_AGENT = "jev-fsd/%s (local driving demo; https://docs.typesafe.ai)" % VERSION
 OSM_MAP_URL = "https://api.openstreetmap.org/api/0.6/map?bbox={w},{s},{e},{n}"
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
@@ -37,6 +39,14 @@ MAX_AREA_DEG2 = 0.25  # the main API's hard limit
 
 class FetchError(Exception):
     pass
+
+
+class NoStreets(FetchError):
+    """A download that parsed but holds no street at all: not worth caching or retrying from that source."""
+
+
+def _has_streets(data: OsmData) -> bool:
+    return any("highway" in way["tags"] for way in data.ways)
 
 
 def cache_key(bbox: Bbox) -> str:
@@ -143,7 +153,13 @@ def fetch_osm_xml(
             try:
                 log("map: fetching %s (attempt %d)" % (name, attempt + 1))
                 raw = http(url, data, timeout)
-                read_xml(raw)
+                if not _has_streets(read_xml(raw)):
+                    # (an empty extract, say from a mirror that dropped the query, would otherwise be
+                    # cached and reused by every later build of this box)
+                    raise NoStreets("the reply holds no streets")
+            except NoStreets as err:
+                errors.append("%s: %s" % (name, err))
+                break
             except urllib.error.HTTPError as err:
                 errors.append("%s: HTTP %s" % (name, err.code))
                 if err.code in (400, 401, 403, 404, 405, 410, 413, 414, 422):  # retry other sources

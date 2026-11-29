@@ -10,7 +10,10 @@ import { hash01 } from "./geo.js";
 import { macroTexture } from "./textures.js";
 
 const CITY_RADIUS = 2600;
-const CHUNK = 500;
+// Out here a chunk is only a culling unit: each holds cheap boxes, prisms and blobs, so a wide one
+// costs little extra vertex work off screen and saves a draw per kind for every chunk in view (the
+// 500 m chunks were about one draw call in nine of the dry High frame).
+const CHUNK = 1500;
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -59,7 +62,18 @@ export function isWater(x, y) {
 const isDowntown = (x, y) => x > 1600 && x < 4150 && y > 1330 && y < 2700 && !isWater(x, y);
 const isPark = (x, y) => ((x - 1450) / 1400) ** 2 + ((y - 4050) / 900) ** 2 < 0.92;
 
-// Standard materials with a world-space facade pattern and the distance haze.
+// Window patterns, as instance attributes (facadeA, facadeB, facadeC): bay width, floor height,
+// ground-floor height and glass tint; the window's extent within its bay and floor; the share of
+// windows lit after dark, their glow, and the wall's roughness and metalness.
+const FACADES = {
+  house: [3, 3, 0.9, 0.85, 0.25, 0.75, 0.3, 0.75, 0.62, 0.9, 0.85, 0],
+  apartment: [3, 3, 0.5, 0.85, 0.15, 0.85, 0.3, 0.8, 0.55, 1.0, 0.85, 0],
+  tower: [1.6, 3.6, 0, 0.7, 0.08, 0.95, 0.18, 0.92, 0.5, 1.3, 0.4, 0.3],
+};
+
+// Standard materials with a world-space facade pattern and the distance haze. `facade: true` reads
+// the window pattern from each instance (FACADES), so houses, apartment blocks and towers share one
+// material and one draw per chunk.
 function sceneryMaterial({ facade = null, roughness = 0.85, metalness = 0 } = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness, fog: false });
   mat.onBeforeCompile = (shader) => {
@@ -79,7 +93,12 @@ function sceneryMaterial({ facade = null, roughness = 0.85, metalness = 0 } = {}
           wn = mat3( instanceMatrix ) * wn;
         #endif
         vWP = ( modelMatrix * wp ).xyz;
-        vWN = normalize( mat3( modelMatrix ) * wn );`,
+        vWN = normalize( mat3( modelMatrix ) * wn );${facade ? "\n        vFacadeA = facadeA;\n        vFacadeB = facadeB;\n        vFacadeC = facadeC;" : ""}`,
+      );
+    if (facade)
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <common>",
+        "#include <common>\nattribute vec4 facadeA, facadeB, facadeC;\nvarying vec4 vFacadeA, vFacadeB, vFacadeC;",
       );
     let frag = shader.fragmentShader.replace(
       "#include <common>",
@@ -89,26 +108,29 @@ function sceneryMaterial({ facade = null, roughness = 0.85, metalness = 0 } = {}
       // windows on the walls: floor height and bay width in meters; glass is darker and shinier,
       // and after dark some of it glows
       frag = frag
+        .replace("#include <common>", "#include <common>\nvarying vec4 vFacadeA, vFacadeB, vFacadeC;")
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
+          float bay = vFacadeA.x, storey = vFacadeA.y, base = vFacadeA.z;
           float wall = 1.0 - abs( vWN.y );
           float along = abs( vWN.x ) > abs( vWN.z ) ? vWP.z : vWP.x;
-          vec2 cell = vec2( floor( along / ${facade.bay.toFixed(2)} ), floor( ( vWP.y - ${facade.base.toFixed(2)} ) / ${facade.floor.toFixed(2)} ) );
-          vec2 f = vec2( fract( along / ${facade.bay.toFixed(2)} ), fract( ( vWP.y - ${facade.base.toFixed(2)} ) / ${facade.floor.toFixed(2)} ) );
-          float glass = wall * step( 0.0, vWP.y - ${facade.base.toFixed(2)} ) * step( ${facade.x0.toFixed(2)}, f.x ) * step( f.x, ${facade.x1.toFixed(2)} ) * step( ${facade.y0.toFixed(2)}, f.y ) * step( f.y, ${facade.y1.toFixed(2)} );
-          diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.09, 0.12, 0.15 ), glass * ${facade.glassMix.toFixed(2)} );`,
+          vec2 cell = vec2( floor( along / bay ), floor( ( vWP.y - base ) / storey ) );
+          vec2 f = vec2( fract( along / bay ), fract( ( vWP.y - base ) / storey ) );
+          float glass = wall * step( 0.0, vWP.y - base ) * step( vFacadeB.x, f.x ) * step( f.x, vFacadeB.y ) * step( vFacadeB.z, f.y ) * step( f.y, vFacadeB.w );
+          diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.09, 0.12, 0.15 ), glass * vFacadeA.w );`,
         )
         .replace(
           "#include <roughnessmap_fragment>",
-          "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.12, glass );",
+          "#include <roughnessmap_fragment>\nroughnessFactor = mix( vFacadeC.z, 0.12, glass );",
         )
+        .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFacadeC.w;")
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
-          float lit = step( ${facade.litAbove.toFixed(2)}, h21( cell + floor( vWP.xz / 40.0 ) * 17.0 ) );
+          float lit = step( vFacadeC.x, h21( cell + floor( vWP.xz / 40.0 ) * 17.0 ) );
           vec3 tone = mix( vec3( 1.0, 0.72, 0.42 ), vec3( 0.75, 0.85, 1.0 ), step( 0.6, h21( cell * 1.7 ) ) );
-          totalEmissiveRadiance += tone * glass * lit * uNight * ${facade.glow.toFixed(2)};`,
+          totalEmissiveRadiance += tone * glass * lit * uNight * vFacadeC.y;`,
         );
     }
     frag = frag.replace(
@@ -119,11 +141,11 @@ function sceneryMaterial({ facade = null, roughness = 0.85, metalness = 0 } = {}
     );
     shader.fragmentShader = frag;
   };
-  mat.customProgramCacheKey = () => `scenery-${facade ? JSON.stringify(facade) : "plain"}`;
+  mat.customProgramCacheKey = () => `scenery-${facade ? "facades" : "plain"}`;
   return mat;
 }
 
-function instanced(group, geo, mat, items, { shadow = false } = {}) {
+function instanced(group, geo, mat, items, { shadow = false, name = "" } = {}) {
   // chunked so the camera can skip what is behind it
   if (!items.length) return;
   const chunks = new Map();
@@ -139,12 +161,23 @@ function instanced(group, geo, mat, items, { shadow = false } = {}) {
     scale = new THREE.Vector3(),
     color = new THREE.Color();
   for (const list of chunks.values()) {
-    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    // Facade boxes carry their window pattern per instance, so each chunk's boxes get their own
+    // copy of the (tiny) box geometry to hold those attributes.
+    const facades = list[0].facade !== undefined;
+    const mesh = new THREE.InstancedMesh(facades ? geo.clone() : geo, mat, list.length);
+    if (facades) {
+      for (const [k, name] of ["facadeA", "facadeB", "facadeC"].entries()) {
+        const data = new Float32Array(list.length * 4);
+        list.forEach((it, i) => data.set(FACADES[it.facade].slice(k * 4, k * 4 + 4), i * 4));
+        mesh.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(data, 4));
+      }
+    }
     list.forEach((it, i) => {
       q.setFromAxisAngle(Y, it.rot || 0);
       mesh.setMatrixAt(i, m.compose(position.set(it.x, it.z || 0, -it.y), q, scale.set(it.sx, it.sy, it.sz)));
       if (it.color !== undefined) mesh.setColorAt(i, color.set(it.color));
     });
+    mesh.name = name;
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
@@ -155,6 +188,7 @@ function instanced(group, geo, mat, items, { shadow = false } = {}) {
 
 export function buildSurroundings(map) {
   const group = new THREE.Group();
+  group.name = "Surroundings";
   const [ex0, ey0, ex1, ey1] = map.extent;
   const insideMap = (x, y, margin = 12) => x > ex0 - margin && x < ex1 + margin && y > ey0 - margin && y < ey1 + margin;
   // geography queries in the Kitsilano frame; outside Vancouver there is only land
@@ -330,70 +364,19 @@ export function buildSurroundings(map) {
   })();
   const blob = new THREE.IcosahedronGeometry(1, 1);
   const cone = new THREE.ConeGeometry(1, 1, 7).translate(0, 0, 0);
-  instanced(
-    group,
-    box,
-    sceneryMaterial({
-      facade: {
-        bay: 3,
-        floor: 3,
-        base: 0.9,
-        x0: 0.25,
-        x1: 0.75,
-        y0: 0.3,
-        y1: 0.75,
-        glassMix: 0.85,
-        litAbove: 0.62,
-        glow: 0.9,
-      },
-    }),
-    houses,
-    { shadow: true },
-  );
-  instanced(group, prism, sceneryMaterial(), roofs, { shadow: true });
-  instanced(
-    group,
-    box,
-    sceneryMaterial({
-      facade: {
-        bay: 3,
-        floor: 3,
-        base: 0.5,
-        x0: 0.15,
-        x1: 0.85,
-        y0: 0.3,
-        y1: 0.8,
-        glassMix: 0.85,
-        litAbove: 0.55,
-        glow: 1.0,
-      },
-    }),
-    blocks,
-    { shadow: true },
-  );
-  instanced(group, blob, sceneryMaterial({ roughness: 0.9 }), trees);
-  instanced(
-    group,
-    box,
-    sceneryMaterial({
-      facade: {
-        bay: 1.6,
-        floor: 3.6,
-        base: 0,
-        x0: 0.08,
-        x1: 0.95,
-        y0: 0.18,
-        y1: 0.92,
-        glassMix: 0.7,
-        litAbove: 0.5,
-        glow: 1.3,
-      },
-      roughness: 0.4,
-      metalness: 0.3,
-    }),
-    towers,
-  );
-  instanced(group, cone, sceneryMaterial({ roughness: 0.95 }), forest);
+  // Houses, apartment blocks and downtown towers: one facade material, the pattern per instance.
+  const buildings = [
+    ...houses.map((it) => ({ ...it, facade: "house" })),
+    ...blocks.map((it) => ({ ...it, facade: "apartment" })),
+    ...towers.map((it) => ({ ...it, facade: "tower" })),
+  ];
+  instanced(group, box, sceneryMaterial({ facade: true }), buildings, {
+    shadow: true,
+    name: "Surrounding buildings",
+  });
+  instanced(group, prism, sceneryMaterial(), roofs, { shadow: true, name: "Surrounding roofs" });
+  instanced(group, blob, sceneryMaterial({ roughness: 0.9 }), trees, { name: "Surrounding trees" });
+  instanced(group, cone, sceneryMaterial({ roughness: 0.95 }), forest, { name: "Stanley Park forest" });
 
   // filler streets: flat asphalt strips along the grid, under everything
   const spos = [];

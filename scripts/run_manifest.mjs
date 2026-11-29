@@ -2,9 +2,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { CUSTOM_SUITE } from "../static/js/bench/suite-version.js";
 import { OPEN_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../static/js/brain/llm-prompt.js";
 import { canonicalJson, driverKind, hashText, mapFingerprint } from "../static/js/brain/recording.js";
+import { isMain, readJson } from "./cli_tools.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const git = (...args) =>
@@ -170,3 +172,66 @@ export function benchRunName(savedAt, driver) {
 }
 
 export const benchRouteFingerprint = (suite) => hashText(canonicalJson(suite));
+
+// What this checkout and Node need to change before a saved report or tape can replay exactly: its
+// manifest's source commit, Node release and V8 build, and a clean tree on both sides. `current` is
+// this process's provenance (source(), engine, engine_version); `issues` is empty when they agree.
+export function replayReadiness(
+  artifact,
+  current = { ...source(), engine: `node ${process.version}`, engine_version: process.versions.v8 },
+) {
+  const manifest = artifact?.header?.manifest ?? artifact?.manifest;
+  if (!object(manifest)) throw new Error("Expected a report or recording with a run manifest.");
+  const issues = [];
+  if (manifest.source_dirty !== false)
+    issues.push("The run was made on a checkout with uncommitted changes, so no checkout reproduces it exactly.");
+  if (!/^[0-9a-f]{40}$/.test(manifest.source_commit ?? ""))
+    issues.push("The manifest names no full source commit to check out.");
+  else if (current.source_commit !== manifest.source_commit)
+    issues.push(
+      `Check out ${manifest.source_commit} (this checkout is at ${current.source_commit ?? "an unknown commit"}).`,
+    );
+  if (current.source_dirty) issues.push("Commit or stash the uncommitted changes in this checkout.");
+  if (!text(manifest.engine)) issues.push("The manifest names no JavaScript engine.");
+  else if (manifest.engine !== current.engine)
+    issues.push(
+      `Use ${manifest.engine.replace(/^node /, "Node ")} (running ${current.engine.replace(/^node /, "Node ")}).`,
+    );
+  else if (text(manifest.engine_version) && manifest.engine_version !== current.engine_version)
+    issues.push(`Use the V8 build ${manifest.engine_version} (running ${current.engine_version}).`);
+  return {
+    driver: manifest.driver ?? null,
+    model: manifest.model ?? null,
+    track: manifest.track ?? null,
+    suite_version: manifest.suite_version ?? artifact?.suite_version ?? artifact?.header?.suite_version ?? null,
+    suite: manifest.suite?.kind ?? null,
+    source_commit: manifest.source_commit ?? null,
+    engine: manifest.engine ?? null,
+    engine_version: manifest.engine_version ?? null,
+    maps: object(manifest.maps) ? Object.keys(manifest.maps).sort() : [],
+    cost_usd: manifest.cost_usd ?? null,
+    ready: issues.length === 0,
+    issues,
+  };
+}
+
+if (isMain(import.meta.url)) {
+  const usage =
+    "Usage: node --experimental-default-type=module scripts/run_manifest.mjs [--check] REPORT.json[.gz]|TAPE.json[.gz]";
+  try {
+    const { values, positionals } = parseArgs({
+      options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+      allowPositionals: true,
+    });
+    if (values.help) console.log(usage);
+    else {
+      if (positionals.length !== 1) throw new Error(usage);
+      const readiness = replayReadiness(readJson(positionals[0]));
+      console.log(JSON.stringify(readiness, null, 2));
+      if (values.check && !readiness.ready) process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

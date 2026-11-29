@@ -13,6 +13,43 @@ export const LOOK_RANGES = {
   vignette: { min: -0.3, max: 0.6, step: 0.02, label: "Vignette" },
 };
 
+// One-press looks. Each sets all four grades; contrast, saturation and vignette need High or Ultra
+// graphics (the post-processing pass), exposure works everywhere.
+export const LOOK_PRESETS = Object.freeze({
+  natural: { label: "Natural", look: { exposure: 0, contrast: 0, saturation: 0, vignette: 0 } },
+  vivid: { label: "Vivid", look: { exposure: 0.2, contrast: 0.12, saturation: 0.3, vignette: 0.08 } },
+  moody: { label: "Moody", look: { exposure: -0.5, contrast: 0.2, saturation: -0.25, vignette: 0.35 } },
+  muted: { label: "Muted", look: { exposure: 0.1, contrast: -0.12, saturation: -0.6, vignette: 0.2 } },
+  faded: { label: "Faded", look: { exposure: 0.3, contrast: -0.24, saturation: -0.2, vignette: -0.1 } },
+});
+
+// Which preset a look matches, or null for a custom grade.
+export function matchPreset(look) {
+  for (const [name, preset] of Object.entries(LOOK_PRESETS))
+    if (Object.entries(preset.look).every(([key, value]) => Math.abs(clampLook(key, look?.[key]) - value) < 1e-6))
+      return name;
+  return null;
+}
+
+// Composition guides drawn over the frame (only the canvas is captured, so they never show in the
+// photo). The crops mark the frame a square or a 4:5 portrait post would keep.
+export const GUIDES = Object.freeze({
+  none: "No guides",
+  thirds: "Rule of thirds",
+  phi: "Golden ratio",
+  centre: "Centre cross",
+  square: "Square crop",
+  portrait: "4:5 crop",
+});
+
+// The photo field of view: 0 keeps the camera's own, otherwise degrees.
+export const FOV_RANGE = Object.freeze({ min: 20, max: 100, step: 1 });
+export function clampFov(value) {
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return Math.min(FOV_RANGE.max, Math.max(FOV_RANGE.min, Math.round(v)));
+}
+
 export function clampLook(key, value) {
   const range = LOOK_RANGES[key];
   const v = Number(value);
@@ -37,9 +74,14 @@ export function photoFilename(place, date = new Date()) {
   return `jev-${slug}-${stamp}.png`;
 }
 
+const canCopyImages = () =>
+  typeof navigator !== "undefined" &&
+  typeof navigator.clipboard?.write === "function" &&
+  typeof globalThis.ClipboardItem === "function";
+
 export class PhotoMode {
-  constructor({ view, place, getHour, setHour, getWeather, setWeather, onEnter, onExit }) {
-    Object.assign(this, { view, place, getHour, setHour, getWeather, setWeather, onEnter, onExit });
+  constructor({ view, place, getHour, setHour, getWeather, setWeather, onEnter, onExit, orbit, zoom }) {
+    Object.assign(this, { view, place, getHour, setHour, getWeather, setWeather, onEnter, onExit, orbit, zoom });
     this.active = false;
     this.session = 0;
     this.inputs = {};
@@ -56,6 +98,7 @@ export class PhotoMode {
           const value = clampLook(key, ev.target.value);
           this.view.setLook({ [key]: value });
           this.updateLookLabel(key, value);
+          this.showPreset();
         },
       });
       this.inputs[key] = { input, output };
@@ -82,14 +125,43 @@ export class PhotoMode {
         )
       : null;
     this.grid = h("div", { class: "photo-grid", "aria-hidden": "true", hidden: true });
-    const gridPreference = preference("photo-grid", false);
-    this.gridToggle = h("input", {
-      type: "checkbox",
-      checked: gridPreference.read(),
-      onchange: (ev) => {
-        this.grid.hidden = !ev.target.checked;
-        gridPreference.write(ev.target.checked);
+    // (an earlier version saved only whether the thirds grid was on)
+    const legacyGrid = preference("photo-grid", false);
+    this.guidePreference = preference("photo-guide", legacyGrid.read() ? "thirds" : "none", undefined, {
+      valid: (value) => Object.hasOwn(GUIDES, value),
+    });
+    this.guide = h(
+      "select",
+      {
+        "aria-label": "Composition guide",
+        onchange: (ev) => this.setGuide(ev.target.value),
       },
+      Object.entries(GUIDES).map(([value, label]) => h("option", { value }, label)),
+    );
+    this.guide.value = this.guidePreference.read();
+    this.presetButtons = Object.entries(LOOK_PRESETS).map(([name, preset]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip-button",
+          "data-photo-preset": name,
+          "aria-pressed": "false",
+          onclick: () => this.applyPreset(name),
+        },
+        preset.label,
+      ),
+    );
+    this.fovOutput = h("output", { class: "photo-value" }, "Auto");
+    this.fovInput = h("input", {
+      type: "range",
+      min: 0,
+      max: FOV_RANGE.max,
+      step: FOV_RANGE.step,
+      value: 0,
+      "aria-label": "Field of view",
+      "aria-valuetext": "Automatic",
+      oninput: (ev) => this.setFov(ev.target.value),
     });
     this.cameraButtons = ["orbit", "cinematic", "chase", "hood"].map((mode) =>
       h(
@@ -137,7 +209,15 @@ export class PhotoMode {
         ),
       ),
       h("div", { class: "photo-cameras", role: "group", "aria-label": "Photo camera" }, ...this.cameraButtons),
+      h("div", { class: "photo-presets", role: "group", "aria-label": "Look presets" }, ...this.presetButtons),
       ...sliders,
+      h(
+        "label",
+        { class: "photo-slider" },
+        h("span", { class: "label" }, "Field of view"),
+        this.fovInput,
+        this.fovOutput,
+      ),
       h(
         "label",
         { class: "photo-slider" },
@@ -146,8 +226,13 @@ export class PhotoMode {
         this.timeOutput,
       ),
       this.weather && h("label", { class: "photo-weather" }, "Weather ", this.weather),
-      h("label", { class: "check" }, this.gridToggle, "Composition grid"),
+      h("label", { class: "photo-weather" }, "Guides ", this.guide),
       (this.hint = h("p", { class: "photo-status" })),
+      h(
+        "p",
+        { class: "photo-status photo-keys" },
+        "Keys: Space saves, H hides the panel, G changes the guide, arrows orbit, + and − zoom.",
+      ),
       this.status,
       h(
         "div",
@@ -163,9 +248,24 @@ export class PhotoMode {
           "Reset conditions",
         ),
         h("button", { type: "button", class: "toggle", onclick: () => this.exit() }, "Done"),
+        (this.copyButton = h(
+          "button",
+          {
+            type: "button",
+            class: "chip-button",
+            hidden: !canCopyImages(),
+            onclick: () => this.copy(),
+          },
+          "Copy",
+        )),
         (this.captureButton = h(
           "button",
-          { type: "button", class: "toggle photo-capture", onclick: () => this.capture() },
+          {
+            type: "button",
+            class: "toggle photo-capture",
+            "aria-keyshortcuts": "Space",
+            onclick: () => this.capture(),
+          },
           "Save photo",
         )),
       ),
@@ -202,7 +302,8 @@ export class PhotoMode {
     document.body.classList.add("photo-mode");
     this.panel.hidden = false;
     this.collapse(false);
-    this.grid.hidden = !this.gridToggle.checked;
+    this.setGuide(this.guide.value);
+    this.setFov(0);
     this.syncConditions();
     this.syncLook(this.previousLook);
     this.setCamera(this.previousCamera === "cinematic" ? "cinematic" : "orbit");
@@ -213,6 +314,7 @@ export class PhotoMode {
     this.active = false;
     this.session++;
     this.view.setLook(this.previousLook);
+    this.view.photoFov = 0;
     this.grid.hidden = true;
     this.panel.hidden = true;
     this.reveal.hidden = true;
@@ -234,12 +336,60 @@ export class PhotoMode {
     (hidden ? this.reveal : this.panel).focus({ preventScroll: true });
   }
 
+  // Keys photo mode takes while the view (not a control) has focus.
   handleKey(key) {
     if (!this.active) return false;
+    const orbitKey = { arrowleft: [-24, 0], arrowright: [24, 0], arrowup: [0, -24], arrowdown: [0, 24] }[key];
     if (key === " ") this.capture();
     else if (key === "h") this.collapse(!this.panel.hidden);
-    else return false;
+    else if (key === "g") this.cycleGuide();
+    else if (orbitKey && this.orbit) {
+      if (this.view.mode !== "orbit") this.setCamera("orbit");
+      this.orbit(...orbitKey);
+    } else if ((key === "+" || key === "=" || key === "-" || key === "_") && this.zoom) {
+      if (this.view.mode !== "orbit") this.setCamera("orbit");
+      this.zoom(key === "-" || key === "_" ? 160 : -160);
+    } else return false;
     return true;
+  }
+
+  setGuide(name) {
+    const guide = Object.hasOwn(GUIDES, name) ? name : "none";
+    this.guide.value = guide;
+    this.guidePreference.write(guide);
+    this.grid.className = `photo-grid photo-guide-${guide}`;
+    this.grid.hidden = !this.active || guide === "none";
+    return guide;
+  }
+
+  cycleGuide() {
+    const names = Object.keys(GUIDES);
+    const guide = this.setGuide(names[(names.indexOf(this.guide.value) + 1) % names.length]);
+    this.status.textContent = `Guide: ${GUIDES[guide]}`;
+    return guide;
+  }
+
+  setFov(value) {
+    const fov = clampFov(value);
+    this.view.photoFov = fov;
+    this.fovInput.value = String(fov);
+    this.fovOutput.textContent = fov ? `${fov}°` : "Auto";
+    this.fovInput.setAttribute("aria-valuetext", fov ? `${fov} degrees` : "Automatic");
+    return fov;
+  }
+
+  applyPreset(name) {
+    const preset = LOOK_PRESETS[name];
+    if (!preset) return;
+    const look = this.view.setLook({ ...preset.look });
+    this.syncLook(look);
+    this.status.textContent = `${preset.label} look${this.view.post ? "" : " (exposure only at this graphics quality)"}`;
+  }
+
+  showPreset() {
+    const current = matchPreset(this.view.look);
+    for (const button of this.presetButtons)
+      button.setAttribute("aria-pressed", String(button.dataset.photoPreset === current));
   }
 
   setCamera(mode) {
@@ -283,11 +433,38 @@ export class PhotoMode {
       input.value = String(value);
       this.updateLookLabel(key, value);
     }
+    this.showPreset();
   }
 
   resetLook() {
     const defaults = this.view.setLook({ exposure: 0, contrast: 0, saturation: 0, vignette: 0 });
     this.syncLook(defaults);
+  }
+
+  // Render a fresh frame and put it on the clipboard as a PNG (where the browser allows images there).
+  copy() {
+    const canvas = this.view.renderer.domElement;
+    if (!this.active || this.copyButton.disabled || !canCopyImages()) return;
+    const session = this.session;
+    this.copyButton.disabled = true;
+    this.status.textContent = "Copying photo…";
+    const done = (message) => {
+      this.copyButton.disabled = false;
+      if (session === this.session) this.status.textContent = message;
+    };
+    try {
+      this.view.render(0, true);
+      const blob = new Promise((resolve, reject) =>
+        canvas.toBlob((b) => (b?.size ? resolve(b) : reject(new Error("empty frame"))), "image/png"),
+      );
+      // (the item takes the pending blob, so Safari keeps the click's permission to write)
+      navigator.clipboard
+        .write([new ClipboardItem({ "image/png": blob })])
+        .then(() => done("Photo copied to the clipboard"))
+        .catch(() => done("This browser could not copy the photo. Use Save photo instead."));
+    } catch {
+      done("This browser could not copy the photo. Use Save photo instead.");
+    }
   }
 
   // Render a fresh frame and read it back in the same task, before the browser clears the buffer.
@@ -316,7 +493,7 @@ export class PhotoMode {
           link = h("a", { href: url, download: photoFilename(this.place) });
           document.body.append(link);
           link.click();
-          this.status.textContent = `Saved ${width} × ${height} photo`;
+          this.status.textContent = `Saved ${width} × ${height} photo as ${link.download}`;
         } catch {
           failed();
         } finally {

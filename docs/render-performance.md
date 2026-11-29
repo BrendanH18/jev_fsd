@@ -56,7 +56,9 @@ stable for occlusion and avoids interpolated depth seams between overlapping tri
 
 The high preset now renders at a maximum 1x pixel ratio with 2048 shadows, quarter-size
 reflections, bloom and SMAA. Ambient occlusion, 4096 shadows, higher pixel ratios and half-size
-reflections remain in ultra. This intentionally trades distant detail and AO for a lower GPU cost.
+reflections remain in ultra. This intentionally trades distant detail and AO for a lower GPU cost. (Since the
+five-hundred batch every preset draws three shadow cascades instead, 1024² on Low and 2048² on High
+and Ultra; see [graphics](reference/graphics.md).)
 
 Hardware timer queries measured the following GPU render times against the first distance-detail
 implementation, at the same 1280 × 800 CSS viewport and frozen spawn poses. Each case warmed up
@@ -280,6 +282,64 @@ compared across 72 poses, including walking, falling, cycling and carrying a gua
 Chromium also rendered all twelve combinations of Low, High and Ultra with dry weather, rain,
 fog and snow without WebGL errors.
 
+## Multi-draw batches and the wet-road mirror (2026-11-28)
+
+Where the browser offers `WEBGL_multi_draw`, static scenery and traffic draw through `BatchedMesh`
+batches ([`render/batching.js`](../static/js/render/batching.js)): one draw per material for a 1 km
+cell instead of one per chunk and variant, with every instance culled against each camera on its
+own. `SceneView` records the extension before the scenery is built; without it
+the instanced chunks above stay. What changed:
+
+- **Detail per object.** `BatchLOD` gives each tree and parked car its own detail level by its
+  distance from the camera, with the same 10% hysteresis (trees and parked bodies switch at 180 m
+  out, 200 m in; parked wheels keep their spokes within 12 m, until 16 m). A chunk no longer
+  switches a whole 180 or 360 m block at once. A parked car's four wheels are one instance (they
+  never turn), and a pull-out hides the car at every level.
+- **Trees and parked cars** share one batch per material and cell, whatever the variant or body
+  style. **Road layers and building walls** fold every chunk mesh of a material into one batch
+  (`batchStaticMeshes`); each chunk stays its own culled instance.
+- **Moving traffic** shares one batch per material for every car in the fleet, the driven car
+  included. The rear lamps join them: each car's brake and light glow rides in its instance
+  colour's alpha. Contact-shadow decals of one size share a batch. Past 150 m a car leaves out its
+  plates and brightwork.
+- **Street signs** merge their 250 m chunks into one instanced mesh per atlas page (with or without
+  multi-draw), and the outskirts' houses, apartment blocks and towers share one facade material, with
+  the window pattern per instance, in 1.5 km chunks.
+- **Daylight headlamps.** The driven car's unlit spot lights stay out of the frame, so no daytime
+  frame renders the headlamp's shadow map (about 90 draws).
+- **The mirror** draws no ground layer (they face away from it: they now sit on a layer only the main
+  camera renders), nothing wholly beyond the fog's reach (2% of a surface's colour left), no prop
+  narrower than one of its texels, and no contact shadow or light pool. Rain rings the reflections
+  in standing water near the camera.
+- **Post-processing.** The display pass adds the half-size composited bloom as it tone-maps, so the
+  bloom no longer copies itself onto the full-size scene target. Ultra multisamples like High: its
+  ambient occlusion reads a half-size depth prepass (opaque surfaces with one colourless material;
+  leaves with their swaying shadow-depth material), so leaf edges keep alpha to coverage.
+
+Matched profiles: Boat Chromium (SwiftShader, which offers `WEBGL_multi_draw`) at 1440 × 900,
+Kitsilano, drive seed 1, afternoon, simulation time zero, the ego car 12 m behind the first
+pedestrian (`ped_1`) facing the same way, chase camera snapped; `profileRendering` with one warm-up
+and two sampled frames, measured by `scripts/render_compare.sh` against `52461513` with each tree on
+its own server. Counts include shadows, the mirror, the Ultra prepass and post-processing.
+
+| Case | Draw calls before → after | Triangles before → after |
+|---|---:|---:|
+| High, dry | 1,100 → 290 (−74%) | 3,004,083 → 1,682,578 (−44%) |
+| High, rain | 1,951 → 468 (−76%) | 4,873,241 → 2,874,783 (−41%) |
+| Ultra, dry | 1,104 → 457 (−59%) | 3,004,087 → 2,820,896 (−6%) |
+| Low, dry | 1,083 → 274 (−75%) | 3,004,066 → 1,682,562 (−44%) |
+
+In the dry High frame the main pass went from 837 draws to 207 and the shadow pass from 159 to 67;
+the headlamp shadow pass is gone. In rain the mirror pass went from 841 draws to 138, so rain no
+longer doubles the frame. Ultra's 183 post-pass draws include the new depth prepass. Triangles fall
+because detail is chosen per object rather than per chunk. The remaining dry draws are mostly the
+road layers and road furniture (63), two cyclists (35), feature scenery (32), the outskirts (28),
+parked cars (28) and street trees (20). The software-rendered frame's CPU submission time fell in
+every matched case, by 29–63% over two runs, but SwiftShader rasterises on the CPU, so these are
+not GPU timings or frame rates; check those in a visible browser with `?stats=1`. The frames before
+and after look the same in each case (the screenshots, at 640 × 400 after profiling, are in
+[`validation/five-hundred/shots/03-render-pipeline/`](validation/five-hundred/shots/03-render-pipeline/)).
+
 ## Reproduce and test
 
 Start `uv run server.py`, open `/?quality=high&weather=dry&time=afternoon`, and pause with `P`.
@@ -296,6 +356,20 @@ runRenderTests(); // each result should have ok: true
 ```
 
 The profiler restores the pause state and renderer statistics configuration after sampling.
+`profileDrawCalls()` breaks one frame's draws down by pass (shadow, mirror, main, post) and by the
+scene object that submitted them, `setProfilePose(app, "pedestrian")` places the matched pose above
+(also `spawn` and `traffic`), and `profileScene()` counts the scene's meshes, batches, instances,
+materials and programs. `?stats=1` shows the live frame rate, draw calls and triangles of the whole
+frame while driving. For a matched before-and-after comparison on Boat:
+
+```sh
+scripts/boat-check.sh -- scripts/render_compare.sh <base commit> --case high:dry --case high:rain \
+    --pose pedestrian --out data/runs/render-compare.json --shots data/runs/render-shots
+```
+
+`scripts/render_profile.py` (which the comparison runs) prints each case's draws by pass and its
+busiest draw sources, the change against the first server, and fails on a WebGL or page error, or
+when a case on the last server (the "after") submits more than `--fail-above DRAWS`.
 Renderer tests cover world transforms, paint, detail selection, hysteresis, geometry reduction,
 nearby shadows, removal of a parked car from both detail levels without removing its neighbor,
 reflection clipping, sampler/state restoration, quality changes and actual wet WebGL draws

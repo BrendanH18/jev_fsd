@@ -1,13 +1,17 @@
 # Monthly, grouped update pull requests for the workflow actions (pinned to commit SHAs), the
 # uv-locked Python dependencies and Biome (package.json, package-lock.json). The Playwright version
 # CI installs is pinned by hand in the PLAYWRIGHT env var of .github/workflows/demo.yml (it is not a
-# project dependency), so Dependabot does not track it.
+# project dependency), so Dependabot does not track it. Each ecosystem waits a week after a release
+# before proposing it (cooldown), so a version pulled or found compromised in its first days never
+# reaches a pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ['*']
@@ -16,6 +20,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       python:
         patterns: ['*']
@@ -24,6 +30,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       npm:
         patterns: ['*']

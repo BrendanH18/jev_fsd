@@ -9,8 +9,9 @@ situation, available manoeuvres, model probabilities, latency and API cost.
 
 Choose a suggested route, take the wheel, and review your drive for safety, road rules,
 smoothness and control. Traffic parks and pulls out, car doors open, pedestrians cross, and
-weather changes both visibility and grip. The driving HUD keeps turn guidance, speed, live
-coaching and the pilot's latest decision visible while you drive.
+weather changes both visibility and grip. The driving HUD keeps turn guidance, speed and the
+minimap in view while you drive, with live coaching and the pilot's latest decision one key (`T`)
+away in the insights drawer.
 
 ![Rules driving in Kitsilano with the redesigned trip card, live drive coach, pilot decision card and speed instruments](../drive-hud.jpg)
 

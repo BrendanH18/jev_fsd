@@ -11,20 +11,24 @@ import {
 } from "../lab/practice.js";
 import { examinerSheet, roadTestNote } from "./road-test.js";
 import { decidedByText } from "../bench/metrics.js";
+import {
+  HISTORY_CSV_HEADERS,
+  HISTORY_SORTS,
+  comparisonHeadline,
+  filterHistory,
+  historyCsvRows,
+  sortHistory,
+} from "../lab/drive-history.js";
 
 import { driveScores } from "../bench/scores.js";
 import { CHALLENGE_SCORE_METHOD } from "../lab/score-inputs.js";
 import { checkResults, compatibleChallengeDrive, driverDisplayName } from "../lab/results.js";
-import { incidentDrive, loadPublishedDrive } from "./published-replay.js";
+import { incidentDrive, loadPublishedDrive, publishedReplayFor } from "./published-replay.js";
+import { downloadCsv, downloadJson } from "./export.js";
 
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const labels = { safety: "Safety", legality: "Road rules", comfort: "Smoothness", control: "Control" };
 const signed = (n, digits = 1) => `${n > 0 ? "+" : ""}${n.toFixed(digits)}`;
-const norm = (value) =>
-  String(value || "")
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
 
 let cachedResultsPromise = null;
 
@@ -264,13 +268,21 @@ export class DriveReport {
     );
     const body = h("tbody", {}, manual);
     const status = h("p", { class: "muted", role: "status" }, "Loading published drives…");
+    const headline = h("p", { class: "comparison-headline", hidden: true });
     const resultsPage = document.querySelector('meta[name="jev-demo"]') ? "results.html" : "results";
     const leaderboard = new URL(appUrl(resultsPage, { "challenges-query": challenge.id }));
     leaderboard.hash = "challenges-heading";
+    // (the browser replays in the leaderboard's gallery of this challenge: ui/published-replay.js)
+    const gallery = publishedReplayFor(challenge.id).map(([id, title]) => {
+      const url = new URL(appUrl(resultsPage, { replay: id }));
+      url.hash = "replay-heading";
+      return h("a", { href: url.href }, `Watch ${title}`);
+    });
     const section = h(
       "section",
       { class: "drive-comparison", "aria-label": "Same-drive comparison" },
       h("h3", {}, "Your drive beside theirs"),
+      headline,
       h(
         "table",
         {},
@@ -289,7 +301,12 @@ export class DriveReport {
       ),
       challenge.roadTest ? h("p", { class: "muted" }, "The examiner’s sheet determines road-test completion.") : null,
       status,
-      h("a", { href: leaderboard.href }, "Find this drive on the leaderboard"),
+      h(
+        "p",
+        { class: "comparison-links" },
+        h("a", { href: leaderboard.href }, "Find this drive on the leaderboard"),
+        gallery.flatMap((link) => [" · ", link]),
+      ),
     );
     this.resultsRequest?.abort();
     if (!report.config?.map_sha) {
@@ -302,9 +319,11 @@ export class DriveReport {
       .then((data) => {
         if (request.signal.aborted || !body.isConnected) return;
         let matched = 0;
+        const theirs = [];
         for (const id of ["rules", "jev", "llm:claude-haiku-5-5"]) {
           const cell = compatibleChallengeDrive(data, id, report.config);
           const label = driverDisplayName(data, id);
+          theirs.push({ label, pass: cell ? cell.pass : null });
           if (!cell) {
             body.append(row(label, "No matching published drive", null, "—", "—"));
             continue;
@@ -333,6 +352,8 @@ export class DriveReport {
             }),
           );
         }
+        headline.textContent = comparisonHeadline(reasons === null ? null : !reasons.length, theirs);
+        headline.hidden = false;
         status.textContent = matched
           ? "Published rows use the guarded track. Deltas show your drive minus theirs. Scores here use measurements from the car’s path."
           : "No guarded results match this challenge version and map.";
@@ -433,7 +454,7 @@ export class DriveReport {
     return row;
   }
 
-  show(report, saved = true) {
+  show(report, saved = true, fromHistory = false) {
     this.cancelComparisons();
     const challenge = challengeById(report.config?.challenge);
     const records = challenge ? readPractice().records : {};
@@ -450,6 +471,9 @@ export class DriveReport {
           "div",
           { class: "dialog-header" },
           h("span", { class: "label" }, "DRIVE REPORT"),
+          fromHistory
+            ? h("button", { class: "text-button", type: "button", onclick: () => this.showHistory() }, "← Your drives")
+            : null,
           h("button", { class: "toggle", "aria-label": "Close report", onclick: () => this.dialog.close() }, "×"),
         ),
         h("h2", {}, report.title),
@@ -573,7 +597,7 @@ export class DriveReport {
   showHistory() {
     this.cancelComparisons();
     let history = readHistory();
-    const state = { query: "", type: "", city: "", driver: "" };
+    const state = (this.historyState ||= { query: "", type: "", city: "", driver: "", sort: "newest" });
     const trendEl = h("div", { class: "history-trend" });
     const listWrap = h("div", { class: "history-list" });
     const statusEl = h("p", { class: "muted", role: "status", "aria-live": "polite" });
@@ -583,6 +607,7 @@ export class DriveReport {
 
     const searchInput = h("input", {
       type: "search",
+      value: state.query,
       placeholder: "Search drives…",
       "aria-label": "Search drive history",
       oninput: () => {
@@ -600,8 +625,37 @@ export class DriveReport {
         },
       },
       h("option", { value: "" }, "All types"),
-      h("option", { value: "challenge" }, "Challenges"),
+      h("option", { value: "challenge" }, "Challenges and road tests"),
+      h("option", { value: "road-test" }, "Road tests"),
       h("option", { value: "free" }, "Free drives"),
+    );
+    const sortSelect = h(
+      "select",
+      {
+        "aria-label": "Sort drive history",
+        onchange: () => {
+          state.sort = sortSelect.value;
+          renderList();
+        },
+      },
+      Object.entries(HISTORY_SORTS).map(([value, label]) => h("option", { value }, label)),
+    );
+    const exportCsv = h(
+      "button",
+      {
+        type: "button",
+        class: "chip-button",
+        onclick: () => {
+          const shown = sortHistory(filterHistory(history, state, challengeById), state.sort);
+          downloadCsv(
+            `jev-drive-history-${new Date().toISOString().slice(0, 10)}.csv`,
+            HISTORY_CSV_HEADERS,
+            historyCsvRows(shown, challengeById),
+          );
+          statusEl.textContent = `Exported ${shown.length} drive${shown.length === 1 ? "" : "s"} as CSV.`;
+        },
+      },
+      "Export CSV",
     );
     const citySelect = h(
       "select",
@@ -665,16 +719,7 @@ export class DriveReport {
     );
 
     const renderList = () => {
-      const terms = norm(state.query).trim().split(/\s+/).filter(Boolean);
-      const filtered = history.filter((r) => {
-        if (state.type === "challenge" && !r.config?.challenge) return false;
-        if (state.type === "free" && r.config?.challenge) return false;
-        if (state.city && r.map !== state.city) return false;
-        if (state.driver && r.driver !== state.driver) return false;
-        if (!terms.length) return true;
-        const hay = norm(`${r.title} ${r.map} ${r.driver} ${r.status}`);
-        return terms.every((t) => hay.includes(t));
-      });
+      const filtered = sortHistory(filterHistory(history, state, challengeById), state.sort);
 
       const qualified = filtered.filter((r) => r.qualified && Number.isFinite(r.score));
       const avg = qualified.length
@@ -688,6 +733,7 @@ export class DriveReport {
         h("span", {}, "Best score: ", h("strong", {}, best !== null ? `${best}/100` : "—")),
       );
       clearBtn.disabled = !history.length;
+      exportCsv.disabled = !filtered.length;
 
       if (!history.length) {
         listWrap.replaceChildren(
@@ -710,7 +756,7 @@ export class DriveReport {
             { class: "history-row" },
             h(
               "button",
-              { type: "button", class: "history-entry", onclick: () => this.show(r) },
+              { type: "button", class: "history-entry", onclick: () => this.show(r, true, true) },
               h("strong", {}, r.qualified ? `${r.score} / ${r.grade}` : "Practice"),
               h(
                 "span",
@@ -719,7 +765,7 @@ export class DriveReport {
                 h(
                   "small",
                   {},
-                  `${r.map} · ${r.driver} · ${(r.distance_m / 1000).toFixed(2)} km · ${new Date(r.started_at).toLocaleDateString()}`,
+                  `${r.map} · ${r.driver} · ${(r.distance_m / 1000).toFixed(2)} km${Number.isFinite(r.elapsed_s) ? ` · ${time(r.elapsed_s)}` : ""} · ${new Date(r.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`,
                 ),
               ),
             ),
@@ -764,11 +810,30 @@ export class DriveReport {
       h("p", { class: "muted" }, "Your last 20 drives, saved on this device."),
       trendEl,
       history.length
-        ? h("div", { class: "history-filters" }, searchInput, typeSelect, citySelect, driverSelect, clearBtn)
+        ? h(
+            "div",
+            { class: "history-filters" },
+            searchInput,
+            typeSelect,
+            citySelect,
+            driverSelect,
+            sortSelect,
+            exportCsv,
+            clearBtn,
+          )
         : null,
       statusEl,
       listWrap,
     );
+    for (const [select, key] of [
+      [typeSelect, "type"],
+      [citySelect, "city"],
+      [driverSelect, "driver"],
+      [sortSelect, "sort"],
+    ]) {
+      if ([...select.options].some((option) => option.value === state[key])) select.value = state[key];
+      else state[key] = key === "sort" ? "newest" : "";
+    }
     renderList();
     this.open();
   }
@@ -781,10 +846,7 @@ export class DriveReport {
   }
 
   export(report) {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
-    const a = h("a", { href: url, download: exportFilename(report, "json", "jev-report") });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadJson(exportFilename(report, "json", "jev-report"), report);
   }
   async share(action, success) {
     try {

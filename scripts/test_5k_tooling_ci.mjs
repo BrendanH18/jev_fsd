@@ -61,7 +61,7 @@ try {
   const replay = yaml.get("replay-drift.yml");
   assert.match(replay, /if: needs\.tapes\.outputs\.count != '0'/);
   assert.match(replay, /count=\$\(jq -er/);
-  assert.match(replay, /No published replay tapes were found/);
+  assert.match(replay, /report_replay_drift\.py matrix --markdown >> "\$GITHUB_STEP_SUMMARY"/);
   assert.match(replay, /steps\.main-replay\.outcome == 'failure'/);
   assert.match(replay, /steps\.published\.outcome == 'success'/);
   assert.match(demo, /build:[\s\S]*?needs: \[python, node, browser\]/);

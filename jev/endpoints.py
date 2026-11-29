@@ -421,12 +421,15 @@ def is_local_host(base_url: str) -> bool:
     except ValueError:
         return False
     host = host.rstrip(".")
-    if host in ("localhost", "host.docker.internal") or host.endswith(".local"):
+    # (RFC 6761 keeps every *.localhost name on this machine)
+    if host in ("localhost", "host.docker.internal") or host.endswith((".local", ".localhost")):
         return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped  # ::ffff:127.0.0.1 is 127.0.0.1
     return not (address.is_unspecified or address.is_multicast) and (
         address.is_loopback or address.is_private or address.is_link_local
     )
@@ -517,12 +520,22 @@ def check_common(raw: Any, where: str, problems: List[str], example_url: str, ex
     }
 
 
+def _config_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            # json.loads would keep the last copy silently, so a pasted second "model" would win
+            raise ValueError("field %r appears twice in one object" % key[:40])
+        obj[key] = value
+    return obj
+
+
 def read_config(path):
     with path.open("rb") as handle:
         raw = handle.read(MAX_CONFIG_BYTES + 1)
     if len(raw) > MAX_CONFIG_BYTES:
         raise ValueError("file is larger than %d bytes" % MAX_CONFIG_BYTES)
-    data = json.loads(raw.decode("utf-8-sig"))
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_config_object)
     if deeper_than(data, MAX_CONFIG_DEPTH):
         raise ValueError("is nested more than %d levels" % MAX_CONFIG_DEPTH)
     return data
@@ -554,6 +567,51 @@ def unique(configs: list, problems: List[str]) -> list:
         seen.add(config.name)
         out.append(config)
     return out
+
+
+COMMON_FIELDS = frozenset(
+    {
+        "name",
+        "label",
+        "base_url",
+        "model",
+        "api_key_env",
+        "timeout_s",
+        "rpm",
+        "max_parallel",
+        "max_request_bytes",
+        "check_timeout_s",
+        "check_ttl_s",
+        "retry_after_max_s",
+        "price_per_mtok_input",
+        "price_per_mtok_output",
+    }
+)
+TIMEOUT_RANGE_S = (1.0, 60.0)
+
+
+def config_notes(raw: Any, known: frozenset, where: str, problems: List[str]) -> None:
+    """Notes on a hand-edited entry that still loads: a field nothing reads (a typo such as
+    "max_token" would otherwise be ignored silently) and a timeout_s outside the range calls use.
+    Fields starting with "_" are comments. Only registry loads report these; setup keeps them."""
+    if not isinstance(raw, dict):
+        return
+    name = raw.get("name")
+    label = "endpoint %r" % name if isinstance(name, str) and NAME_RE.fullmatch(name) else where
+    unknown = sorted(str(k)[:40] for k in raw if not (isinstance(k, str) and k.startswith("_")) and k not in known)
+    if unknown:
+        problems.append(
+            "%s: ignoring unknown field%s %s" % (label, "s" if len(unknown) > 1 else "", ", ".join(unknown))
+        )
+    try:
+        timeout = number(raw.get("timeout_s"))
+    except (TypeError, ValueError, OverflowError):
+        return
+    low, high = TIMEOUT_RANGE_S
+    if timeout is not None and not low <= timeout <= high:
+        problems.append(
+            "%s: timeout_s %g is outside %g-%g s; using %g" % (label, timeout, low, high, min(high, max(low, timeout)))
+        )
 
 
 # Replies
@@ -825,12 +883,20 @@ class Endpoint:
                     url, headers=headers_for(self.api_key, api=getattr(self.config, "api", "openai"))
                 )
                 req.watchdog = watchdog = _Watchdog(time.monotonic() + limit)
+                probe_started = time.perf_counter()
                 with _OPENER.open(req, timeout=limit) as resp:
                     read_reply(resp, MAX_RESPONSE_BYTES)
                     late = watchdog.cancel()
                 if late:
                     raise TimeoutError("no reply within %g s" % limit)
-                out = {"name": name, "status": "ready", "reachable": True, "detail": "reachable"}
+                out = {
+                    "name": name,
+                    "status": "ready",
+                    "reachable": True,
+                    "detail": "reachable",
+                    # (the round trip, so a slow endpoint shows before its first timed-out decision)
+                    "latency_ms": round((time.perf_counter() - probe_started) * 1000, 1),
+                }
             except urllib.error.HTTPError as err:
                 err.close()
                 if err.code in (401, 403):

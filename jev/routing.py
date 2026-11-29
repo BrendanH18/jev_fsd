@@ -449,6 +449,41 @@ class Router:
             out.append(route)
         return out
 
+    def no_route_reason(
+        self,
+        start: dict,
+        goal: dict,
+        *,
+        restrictions=False,
+        hour=15.5,
+        weekday=0,
+        avoid: Optional[Sequence[str]] = None,
+    ) -> str:
+        """Why `routes` found nothing for these arguments, in words for the person who asked. It only
+        reads the map: call it after an empty result, so a found route is never affected."""
+        _pose(start, "from")
+        _pose(goal, "to")
+        _clock(restrictions, hour, weekday)
+        avoid = _avoid_edges(avoid)
+        s = self.snap(start["x"], start["y"], start.get("heading"))
+        if s is None:
+            return "the start is not within 60 m of a drivable lane"
+        goals = self.snap_all(goal["x"], goal["y"])
+        if not goals:
+            return "the destination is not within 60 m of a drivable lane"
+        open_goals = [c for c in goals if not avoid or c["edge"] not in avoid]
+        if not open_goals:
+            return "the destination is only on closed streets"
+
+        def reachable(candidates, **options) -> bool:
+            return any(self.astar(s["edge"], s["s"], c["edge"], c["s"], **options) for c in candidates)
+
+        if avoid and reachable(goals, restrictions=restrictions, hour=hour, weekday=weekday):
+            return "closed streets cut off every way to the destination"
+        if restrictions and reachable(open_goals, avoid=avoid):
+            return "turn restrictions in effect at this hour forbid every way to the destination"
+        return "no drivable path leads from the start to the destination (one-way streets or dead ends)"
+
     # Geometry
 
     def _roundabout_turn(self, path: Sequence[str], first: int, at: float) -> dict:

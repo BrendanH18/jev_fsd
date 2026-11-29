@@ -1,5 +1,8 @@
 import {
   addActorDetails,
+  addBeaconSpill,
+  litLensColor,
+  syncBeaconSpill,
   boxDetail as detail,
   mirroredDetails as sides,
   RUBBER,
@@ -313,6 +316,7 @@ export function createEmergencyMesh(kind, id = kind) {
     spin: 0,
     lenses,
     phase: hash01(id, 7) * FLASH_S,
+    spill: addBeaconSpill(g, spec.length + 5, spec.width + 6, spec.length / 2 - spec.rearOverhang),
   };
   return g;
 }
@@ -358,6 +362,8 @@ export function syncEmergency(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
   rollWheels(u, vehicle, dt, u.tire);
   flashLights(u.lenses, !!vehicle.siren, t, u.phase);
+  // (the bars' colours wash over the road round the vehicle as they flash)
+  syncBeaconSpill(u.spill, litLensColor(t, u.lenses.left, u.lenses.right), lightsOn);
 }
 
 const emergencyVehicle = {

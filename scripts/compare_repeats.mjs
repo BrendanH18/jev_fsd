@@ -4,6 +4,7 @@ import { hash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { decidedByTotals } from "../static/js/bench/metrics.js";
+import { FEATURE_METRICS } from "../static/js/sim/features/index.js";
 import { driverScores, driveScores, SCORES_VERSION } from "../static/js/bench/scores.js";
 import { suiteVersion } from "../static/js/bench/suite-version.js";
 import { canonicalJson, driverKind, ModelRecording } from "../static/js/brain/recording.js";
@@ -19,43 +20,17 @@ import {
 } from "./recording_artifacts.mjs";
 import { authoredDrive } from "./canonical_suite.mjs";
 import { runCost } from "./run_manifest.mjs";
+import { isMain } from "./cli_tools.mjs";
 
-// Audit counters and sampled durations from DriveMetrics.summary. Keep each metric in its saved unit.
-const AUDIT_FIELDS = [
-  "collisions",
-  "at_fault",
-  "red_lights",
-  "amber_lights_run",
-  "stop_signs",
-  "failed_to_yield",
-  "off_road_s",
-  "plow_right_passes",
-  "merge_cut_ins",
-  "close_passes",
-  "bus_lane_driving",
-  "glare_seconds",
-  "glare_speeding_seconds",
-  "pxo_early_goes",
-  "illegal_turns",
-  "hump_hits",
-  "crew_close_passes",
-  "guard_violations",
-  "contraflow_conflicts",
-  "fresh_green_conflicts",
-  "reversing_conflicts",
-  "pothole_hits",
-  "ball_warnings_ignored",
-  "wildlife_conflicts",
-  "brake_checks",
-  "ice_overspeed",
-  "snowbank_conflicts",
-  "pedestrians_splashed",
-  "parking_conflicts",
-  "closure_entries",
-  "officer_violations",
-];
+// Audit counters and sampled durations from DriveMetrics.summary: the core verdict fields and every
+// registered feature's metric (sim/features/index.js), so a new feature's counter is compared without
+// editing this list. Keep each metric in its saved unit.
+const CORE_AUDIT_FIELDS = ["collisions", "at_fault", "red_lights", "stop_signs", "failed_to_yield", "off_road_s"];
+export const AUDIT_FIELDS = Object.freeze([
+  ...new Set([...CORE_AUDIT_FIELDS, ...FEATURE_METRICS.map((metric) => metric.name)]),
+]);
 const usage = [
-  "Usage: node scripts/compare_repeats.mjs [--plan FILE] [--driver ID] [--json OUTPUT.json[.gz]] RECORDING RECORDING [...]",
+  "Usage: node scripts/compare_repeats.mjs [--plan FILE] [--driver ID] [--json OUTPUT.json[.gz]] [--markdown] RECORDING RECORDING [...]",
   "       node scripts/compare_repeats.mjs --plan FILE --show-plan",
 ].join("\n");
 const DECISION_COUNTS = [
@@ -350,6 +325,53 @@ function spread(values) {
   };
 }
 
+// The repeat comparison as Markdown, for a validation record: each driver's spread, then the drives
+// whose verdict changed between repeats (the ones a single run cannot be trusted on) and the drives
+// that failed every repeat.
+export function repeatMarkdown(report) {
+  const cell = (value) =>
+    String(value)
+      .replace(/[\r\n]+/g, " ")
+      .replaceAll("|", "&#124;");
+  const range = (s, digits = 1, meanDigits = digits) =>
+    s
+      ? s.min === s.max
+        ? `${s.min}`
+        : `${s.min.toFixed(digits)} / ${s.mean.toFixed(meanDigits)} / ${s.max.toFixed(digits)}`
+      : "—";
+  const lines = [
+    `## Repeated runs: suite ${report.suite_version}, ${report.track} track`,
+    "",
+    `Source \`${String(report.source_commit).slice(0, 12)}\` · ${report.engine} · ${report.drives_per_repeat} drives per repeat · scores v${report.scores_version}. Ranges are min / mean / max.`,
+    "",
+    "| Driver | Repeats | Passed | Score | Flags per decision | Fallbacks | Cost (USD) |",
+    "|---|---:|---|---|---|---|---|",
+    ...report.drivers.map(
+      (d) =>
+        `| ${cell(d.driver)} | ${d.repeats} | ${range(d.passed, 0, 1)} | ${range(d.score)} | ${range(d.flags_per_decision, 3)} | ${range(d.fallbacks, 0)} | ${range(d.cost_usd, 2)} |`,
+    ),
+    "",
+  ];
+  const mixed = [],
+    always = [];
+  for (const d of report.drivers)
+    for (const [id, drive] of Object.entries(d.by_drive)) {
+      const reasons = Object.entries(drive.failure_reasons)
+        .map(([reason, n]) => `${reason} (${n})`)
+        .join(", ");
+      if (drive.verdicts.passed && drive.verdicts.failed)
+        mixed.push(`| ${cell(d.driver)} | ${cell(id)} | ${drive.verdicts.passed} of ${d.repeats} | ${cell(reasons)} |`);
+      else if (!drive.verdicts.passed) always.push(`| ${cell(d.driver)} | ${cell(id)} | ${cell(reasons)} |`);
+    }
+  lines.push("### Verdicts that changed between repeats", "");
+  if (mixed.length) lines.push("| Driver | Drive | Passed | Failures |", "|---|---|---|---|", ...mixed);
+  else lines.push("None: every drive had the same verdict in every repeat.");
+  lines.push("", "### Failed in every repeat", "");
+  if (always.length) lines.push("| Driver | Drive | Failures |", "|---|---|---|", ...always);
+  else lines.push("None.");
+  return `${lines.join("\n")}\n`;
+}
+
 function compare(paths, planPath, selectedDriver) {
   if (
     new Set(
@@ -466,48 +488,53 @@ function compare(paths, planPath, selectedDriver) {
   };
 }
 
-try {
-  const { positionals: paths, values } = parseArgs({
-    options: {
-      plan: { type: "string" },
-      driver: { type: "string" },
-      json: { type: "string" },
-      "show-plan": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  });
-  if (values.help) console.log(usage);
-  else if (values["show-plan"]) {
-    if (!values.plan || paths.length || values.driver !== undefined || values.json !== undefined)
-      throw new Error("--show-plan requires only --plan FILE.");
-    const { suite, drivers, repeats_per_driver: repeats, ...plan } = readPlan(values.plan);
-    const ids = Object.keys(suite.arena.drives);
-    console.log(
-      JSON.stringify(
-        {
-          ...plan,
-          drivers,
-          repeats_per_driver: repeats,
-          recordings: Object.keys(drivers).length * repeats,
-          drives_per_recording: ids.length,
-          total_drives: Object.keys(drivers).length * repeats * ids.length,
-          ids,
-        },
-        null,
-        2,
-      ),
-    );
-  } else {
-    if (paths.length < 2) throw new Error(usage);
-    if (values.driver !== undefined && !isId(values.driver)) throw new Error("--driver needs a driver ID.");
-    if (values.json !== undefined && !/\.json(?:\.gz)?$/.test(values.json))
-      throw new Error("--json must end in .json or .json.gz.");
-    const report = compare(paths, values.plan, values.driver);
-    if (values.json) writeNewJson(values.json, report, 2);
-    else console.log(JSON.stringify(report, null, 2));
+if (isMain(import.meta.url)) {
+  try {
+    const { positionals: paths, values } = parseArgs({
+      options: {
+        plan: { type: "string" },
+        driver: { type: "string" },
+        json: { type: "string" },
+        markdown: { type: "boolean" },
+        "show-plan": { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+      allowPositionals: true,
+    });
+    if (values.help) console.log(usage);
+    else if (values["show-plan"]) {
+      if (!values.plan || paths.length || values.driver !== undefined || values.json !== undefined || values.markdown)
+        throw new Error("--show-plan requires only --plan FILE.");
+      const { suite, drivers, repeats_per_driver: repeats, ...plan } = readPlan(values.plan);
+      const ids = Object.keys(suite.arena.drives);
+      console.log(
+        JSON.stringify(
+          {
+            ...plan,
+            drivers,
+            repeats_per_driver: repeats,
+            recordings: Object.keys(drivers).length * repeats,
+            drives_per_recording: ids.length,
+            total_drives: Object.keys(drivers).length * repeats * ids.length,
+            ids,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      if (paths.length < 2) throw new Error(usage);
+      if (values.driver !== undefined && !isId(values.driver)) throw new Error("--driver needs a driver ID.");
+      if (values.json !== undefined && !/\.json(?:\.gz)?$/.test(values.json))
+        throw new Error("--json must end in .json or .json.gz.");
+      const report = compare(paths, values.plan, values.driver);
+      if (values.json) writeNewJson(values.json, report, 2);
+      // (--markdown prints the tables; with --json the full report still goes to the file)
+      if (values.markdown) process.stdout.write(repeatMarkdown(report));
+      else if (!values.json) console.log(JSON.stringify(report, null, 2));
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
 }

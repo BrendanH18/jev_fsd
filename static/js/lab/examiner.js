@@ -340,6 +340,15 @@ export function instructionAt(script, s) {
   return nearest;
 }
 
+// How far ahead the announced manoeuvre is, rounded to 10 m, for the HUD beside the examiner's words;
+// null for lines that are not a manoeuvre at a place (the start, zones) or once the car is within 10 m.
+const DISTANCE_KINDS = new Set(["turn", "straight", "lane"]);
+export function instructionDistance(line, s) {
+  if (!line || !DISTANCE_KINDS.has(line.kind) || !Number.isFinite(s) || !Number.isFinite(line.at)) return null;
+  const ahead = line.at - s;
+  return ahead >= 10 ? Math.round(ahead / 10) * 10 : null;
+}
+
 // How each failure reason and examiner remark is grouped. Failure reasons are the strings
 // bench/metrics.js `failures()` returns; one this does not know goes under "other".
 const CORE_FAIL_CATEGORY = {

@@ -21,6 +21,17 @@ export function orderedProbabilities(probabilities) {
     .sort((a, b) => b[1] - a[1]);
 }
 
+// How long a HUD notice stays up: at least what its caller asked, and long enough to read at about 250
+// words a minute (capped at 8 s), so a long routing error does not vanish mid-sentence.
+export function noticeHoldMs(text, holdMs = 900) {
+  const words = String(text ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  const reading = Math.min(8000, 600 + words * 240);
+  return Math.max(Number.isFinite(holdMs) ? holdMs : 900, words ? reading : 0);
+}
+
 export function noticePriority(kind) {
   if (kind === "alert") return 3;
   if (kind === "safety") return 2;

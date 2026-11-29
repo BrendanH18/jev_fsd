@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jev.config import MAPS_DIR, PRESET_BBOXES, Settings, parse_bbox  # noqa: E402
+from jev.config import MAPS_DIR, PRESET_BBOXES, Settings, parse_bbox, preset_key  # noqa: E402
 from jev.osm import fetch  # noqa: E402
 from jev.osm.audit import audit_map, valid_bbox
 from jev.osm.audit_report import render
@@ -64,6 +64,28 @@ LAYER_OPTIONS = {
 }
 
 
+def list_presets(maps_dir: Path) -> str:
+    """Each bundled preset with its box, whether its street pack is prepared, and its layers on disk."""
+    lines = []
+    for name, bbox in PRESET_BBOXES.items():
+        prepared = pack_path(maps_dir, bbox).is_file()
+        layers = []
+        for layer, (_, layer_path, _) in LAYERS.items():
+            paths = [layer_path(maps_dir, bbox, version=v) for v in ("2", "1")] if layer == "crossings" else []
+            if any(p.is_file() for p in paths or [layer_path(maps_dir, bbox)]):
+                layers.append(layer)
+        lines.append(
+            "%-15s %s  %s  %s"
+            % (
+                name,
+                ",".join("%.4f" % v for v in bbox),
+                "pack" if prepared else "no pack",
+                ", ".join(layers) if layers else "no layers",
+            )
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -82,6 +104,9 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--refresh-osm", action="store_true", help="download fresh raw OSM before rebuilding")
     parser.add_argument("--offline", action="store_true", help="use only saved packs, layers and raw OSM")
+    parser.add_argument(
+        "--list", action="store_true", help="list the presets, their boxes and which prepared files exist, then stop"
+    )
     parser.add_argument(
         "--osm-file", type=Path, help="rebuild from local OSM XML or .osm.gz without updating the raw download cache"
     )
@@ -106,11 +131,19 @@ def main(argv: list[str]) -> int:
             for token in argv[1:]
         ]
     )
+    if args.list:
+        others = [args.area is not None, args.audit, args.force, args.refresh_osm, args.osm_file is not None]
+        if any(others) or any(getattr(args, option) for option in LAYER_OPTIONS):
+            parser.error("--list takes only --maps-dir")
+        print(list_presets(args.maps_dir))
+        return 0
     bbox = parse_bbox(args.area) if args.area is not None else None
     if not args.all and args.area is None:
         bbox = Settings().bbox
     if not args.all and (bbox is None or not valid_bbox(bbox)):
-        parser.error("AREA must be ordered W,S,E,N in degrees or a preset name")
+        parser.error("AREA must be ordered W,S,E,N in degrees or a preset name (%s)" % ", ".join(PRESET_BBOXES))
+    if args.osm_file is not None and not args.osm_file.is_file():
+        parser.error("--osm-file must name an existing OSM XML or .osm.gz file")
     if args.audit and (args.force or args.refresh_osm or args.osm_file is not None):
         parser.error("--audit cannot be combined with --force, --refresh-osm or --osm-file")
     if not args.audit and (args.all or args.json or args.require_rail or args.against is not None):
@@ -133,7 +166,8 @@ def main(argv: list[str]) -> int:
     if args.audit:
         if not maps_dir.is_dir():
             parser.error("--maps-dir must name an existing directory for audit")
-        label = args.area.strip().lower() if args.area is not None else "configured"
+        label = "configured" if args.area is None else args.area.strip().lower()
+        label = preset_key(label) if preset_key(label) in PRESET_BBOXES else label
         areas = PRESET_BBOXES if args.all else {label: bbox}
         if args.require_rail and selected and "rail" not in selected:
             parser.error("--require-rail needs rail in the selected layers")

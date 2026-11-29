@@ -10,6 +10,8 @@ export const lighting = {
   wet: { value: 0 }, // 0 dry, 1 soaked: puddles, shine
   time: { value: 0 }, // seconds, for anything animated in a shader (wind in the trees)
   sunDir: { value: new THREE.Vector3(0, 1, 0) },
+  mist: { value: 0 }, // 0 in clear air, 1 in thick fog: how strongly lamps and headlights show halos and beams
+  clouds: { value: 0 }, // cover of a broken cloud deck whose shadows drift over the ground (0 for none)
 };
 
 // Materials that glow after dark (lamp heads, light pools): their emissive intensity (or opacity)
@@ -68,22 +70,36 @@ const KEYS = [
 
 // How the weather changes the sky: cloud cover hides the sun and greys the sky; fog closes in.
 // `deck` is how much of the visible sky the drawn cloud layer covers (fog hides it entirely).
+// `haze` scales the aerosol (Mie) scattering of the clear-sky model; `mist` is how much the air
+// shows light beams and halos.
 const WEATHER = {
-  dry: { cloud: 0, deck: 0.38, fog: 0.0009, overcast: null, wet: 0 },
+  dry: { cloud: 0, deck: 0.38, fog: 0.0009, overcast: null, wet: 0, haze: 1, mist: 0.12 },
   rain: {
     cloud: 1,
     deck: 0.96,
     fog: 0.0065,
     overcast: { zenith: 0x5f6a76, horizon: 0x98a2ab, ground: 0x5d655c },
     wet: 1,
+    haze: 2.5,
+    mist: 0.6,
   },
-  fog: { cloud: 1, deck: 0, fog: 0.022, overcast: { zenith: 0xaab2b9, horizon: 0xc4c9cd, ground: 0x9aa09a }, wet: 0.4 },
+  fog: {
+    cloud: 1,
+    deck: 0,
+    fog: 0.022,
+    overcast: { zenith: 0xaab2b9, horizon: 0xc4c9cd, ground: 0x9aa09a },
+    wet: 0.4,
+    haze: 4,
+    mist: 1,
+  },
   snow: {
     cloud: 0.9,
     deck: 0.9,
     fog: 0.007,
     overcast: { zenith: 0x8f9cab, horizon: 0xd3dae1, ground: 0xc9cfd6 },
     wet: 0,
+    haze: 2,
+    mist: 0.45,
   },
 };
 
@@ -92,6 +108,46 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const col = (hex) => new THREE.Color(hex);
+
+// Clear-sky single scattering, mirrored from the sky shader (scene.js) so that the fog the ground
+// fades into matches the sky behind it. Directions are unit vectors in Three.js axes (y up).
+const BETA_R = [5.8e-6, 13.5e-6, 33.1e-6]; // Rayleigh scattering of air at sea level, per metre
+const BETA_M = 8e-6; // Mie scattering of clear-day haze, per metre
+const LUMA = [0.2126, 0.7152, 0.0722];
+// Relative air mass along a direction (Kasten and Young): 1 at the zenith, about 38 at the horizon.
+export function airMass(cosZenith) {
+  const c = Math.max(0, Math.min(1, Number.isFinite(cosZenith) ? cosZenith : 0));
+  const z = (Math.acos(c) * 180) / Math.PI;
+  return 1 / (c + 0.50572 * Math.max(96.07995 - z, 1e-3) ** -1.6364);
+}
+export function skyScatter(d, s, haze = 1, out = new THREE.Color()) {
+  const betaM = BETA_M * haze;
+  const c = d.x * s.x + d.y * s.y + d.z * s.z;
+  const phaseR = 0.0596831 * (1 + c * c);
+  const phaseM = (0.0795775 * 0.4224) / (1.5776 - 1.52 * c) ** 1.5;
+  const view = airMass(d.y),
+    sun = airMass(s.y);
+  const [r, g, b] = BETA_R.map((betaR) => {
+    const tau = betaR * 8000 + betaM * 1200;
+    return ((Math.exp(-tau * sun) * (betaR * phaseR + betaM * phaseM)) / (betaR + betaM)) * (1 - Math.exp(-tau * view));
+  });
+  return out.setRGB(r, g, b);
+}
+const luma = (c) => c.r * LUMA[0] + c.g * LUMA[1] + c.b * LUMA[2];
+
+// The colour of the horizon a quarter-turn from the sun: the keyframed brightness with the hue of
+// the scattering model, as the sky shader draws it there.
+function scatteredHorizon(horizon, sunDir, haze, weight) {
+  const flat = Math.hypot(sunDir.x, sunDir.z) || 1;
+  const side = new THREE.Vector3(-sunDir.z / flat, 0.02, sunDir.x / flat).normalize();
+  const lit = skyScatter(side, sunDir, haze);
+  const level = luma(horizon);
+  const hue = horizon
+    .clone()
+    .multiplyScalar(1 / Math.max(level, 1e-5))
+    .lerp(lit.multiplyScalar(1 / Math.max(luma(lit), 1e-9)), 0.6);
+  return horizon.clone().lerp(hue.multiplyScalar(level), weight);
+}
 
 function keyed(elDeg) {
   let i = 0;
@@ -103,6 +159,9 @@ function keyed(elDeg) {
   for (const k of ["zenith", "horizon", "ground", "glow", "sun"]) out[k] = col(a[k]).lerp(col(b[k]), t);
   return out;
 }
+
+// The moon stands high in the south-east (the sky shader draws it where its light comes from).
+export const MOON_DIR = new THREE.Vector3(0.35, 0.72, 0.6).normalize();
 
 // Everything the renderer needs for one time of day and weather.
 export function atmosphereFor(hour, weather = "dry", location = null) {
@@ -134,7 +193,7 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
   const sunIntensity = 3.2 * sunUp * (1 - 0.82 * cloud) * (0.55 + 0.45 * smooth(2, 20, elDeg));
   // moonlight: a cool, faint key light from high in the south-east when the sun is down
   const moonUp = 1 - sunUp;
-  const moonDir = new THREE.Vector3(0.35, 0.72, 0.6).normalize();
+  const moonDir = MOON_DIR.clone();
   const key =
     sunUp > 0.02
       ? { dir: sun.dir, color: sky.sun.clone(), intensity: sunIntensity }
@@ -165,9 +224,26 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
       .lerp(col(0xd8e4ff), 0.35 * night),
     vignette: 0.22 + 0.08 * night,
   };
+  // The clear-sky scattering model takes over from the keyframes as the sun clears the horizon
+  // and gives way to the overcast greys under cloud. Twilight adds the Belt of Venus while the sun
+  // is just below the horizon. A clear night sky glows faintly over the city.
+  // A dry morning carries a ground haze that burns off by mid-morning.
+  const morning = weather === "dry" ? smooth(4.5, 6.5, hour) * (1 - smooth(8.5, 10.5, hour)) : 0;
+  const fogDensity = W.fog * (weather === "dry" ? 1 + night * 0.4 + 1.2 * morning : 1);
+  const physical = smooth(-3, 4, elDeg) * (1 - cloud);
+  const scatter = {
+    physical,
+    haze: W.haze,
+    twilight: smooth(-7, -2, elDeg) * (1 - smooth(1, 6, elDeg)) * (1 - cloud),
+    hazeHeight: 0.04 + 60 * fogDensity,
+    cityGlow: col(0x3a2a22).multiplyScalar(night * 0.35 * (1 - cloud)),
+  };
   return {
     hour,
     weather,
+    scatter,
+    moon: { dir: moonDir.clone() },
+    mist: W.mist + 0.2 * morning,
     sun,
     elevationDeg: elDeg,
     day,
@@ -176,8 +252,8 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
     clouds,
     grade,
     sky,
-    fogDensity: W.fog * (weather === "dry" ? 1 + night * 0.4 : 1),
-    fogColor: sky.horizon.clone(),
+    fogDensity,
+    fogColor: scatteredHorizon(sky.horizon, sun.dir, W.haze, physical),
     key,
     sunGlow: sunUp * (1 - cloud),
     stars: (1 - smooth(-10, -3, elDeg)) * (1 - cloud),
@@ -186,9 +262,11 @@ export function atmosphereFor(hour, weather = "dry", location = null) {
         .clone()
         .lerp(col(0xcfe0f2), 0.6 * day)
         .lerp(col(0x4a5a80), 0.5 * night),
+      // (snow on the ground throws back a cool, bright light from below)
       ground: col(0x6c7358)
         .multiplyScalar(0.2 + 0.8 * day)
-        .lerp(col(0x3a3028), 0.6 * night),
+        .lerp(col(0x3a3028), 0.6 * night)
+        .lerp(col(0xdfe4ea).multiplyScalar(0.15 + 0.85 * day), weather === "snow" ? 0.55 : 0),
       intensity: 0.12 + 0.43 * day + 0.45 * cloud * day + 0.35 * night,
     },
     env: 0.2 + 0.35 * day + 0.25 * cloud * day,

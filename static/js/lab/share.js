@@ -1,4 +1,5 @@
 import { appUrl, copyText } from "../common.js";
+import { downloadBlob } from "../ui/export.js";
 
 export function exportFilename(report, ext = "json", prefix = "jev") {
   const raw = report?.config?.challenge || report?.title || "drive";
@@ -106,10 +107,5 @@ export async function exportDriveCard(report, config = {}) {
   ctx.fillText("github.com/BrendanH18/jev_fsd · Simulation coaching model v1", 74, 630);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("Could not create the image.");
-  const url = URL.createObjectURL(blob),
-    a = document.createElement("a");
-  a.href = url;
-  a.download = exportFilename(report, "png", "jev-card");
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(exportFilename(report, "png", "jev-card"), blob);
 }

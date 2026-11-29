@@ -356,7 +356,10 @@ class PackTests(unittest.TestCase):
             calls.append(url)
             if urlparse(url).hostname == "api.openstreetmap.org":
                 raise OSError("down")
-            return b'<?xml version="1.0"?><osm></osm>'
+            return (
+                b'<?xml version="1.0"?><osm><node id="1" lat="0" lon="0"/><node id="2" lat="0.001" lon="0"/>'
+                b'<way id="3"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way></osm>'
+            )
 
         small = (-0.01, -0.01, 0.01, 0.01)
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,6 +9,7 @@ import { TouchControls, STEER_RANGE_PX } from "../js/ui/touch.js";
 import { bindMapPicker } from "../js/ui/map-picker.js";
 import { clampLook, photoFilename, PhotoMode } from "../js/ui/photo-mode.js";
 import { Input } from "../js/ui/input.js";
+import { Insights } from "../js/ui/insights.js";
 
 export async function runUiTests() {
   const html = await fetch("/").then((r) => r.text());
@@ -294,6 +295,11 @@ export async function runUiTests() {
   hud.badge("Weather changed");
   check("A lower-priority notice cannot immediately overwrite an alert", hud.el.badge.textContent === "Collision");
   clearTimeout(hud.badgeTimer);
+  try {
+    checkHudRegions(root, hud, check);
+  } catch (error) {
+    check(`The HUD regions run without errors: ${error?.stack || error}`, false);
+  }
 
   const cockpit = new Cockpit();
   try {
@@ -831,6 +837,162 @@ function checkPhotoControls(check) {
     photo.grid.remove();
     photo.reveal.remove();
   }
+}
+
+// The settings sheet, the trip card and the insights drawer (ROADMAP R3), on the page's own markup.
+function checkHudRegions(root, hud, check) {
+  const memory = new Map();
+  const storage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, String(value)),
+    removeItem: (key) => memory.delete(key),
+  };
+  const $ = (id) => root.querySelector(`#${id}`);
+  const tab = (name) => $(`settings-tab-${name}`);
+  hud.selectSettingsTab("world", false);
+  check(
+    "Settings open on the World tab with one visible panel",
+    tab("world").getAttribute("aria-selected") === "true" &&
+      hud.el.settingsPanels
+        .filter((panel) => !panel.hidden)
+        .map((panel) => panel.id)
+        .join() === "settings-panel-world",
+  );
+  tab("world").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  check(
+    "Arrow keys move along the settings tabs and show the matching panel",
+    tab("garage").getAttribute("aria-selected") === "true" &&
+      !$("settings-panel-garage").hidden &&
+      $("settings-panel-world").hidden,
+  );
+  tab("garage").dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+  check("End selects the last settings tab", tab("features").getAttribute("aria-selected") === "true");
+  const touchSetting = $("touch-setting");
+  touchSetting.dispatchEvent(new Event("change", { bubbles: true }));
+  check(
+    "A change inside a hidden settings tab brings that tab forward",
+    tab("controls").getAttribute("aria-selected") === "true" && !$("settings-panel-controls").hidden,
+  );
+  const stray = document.createElement("p");
+  hud.el.settings.append(stray);
+  check(
+    "Controls another module appends to Settings land on the Agents tab",
+    hud.adoptSettings("agents") === 1 && stray.parentElement === $("settings-panel-agents"),
+  );
+  hud.setSettingsTabAvailable("controls", false);
+  check(
+    "Hiding the selected settings tab falls back to World",
+    tab("controls").hidden && tab("world").getAttribute("aria-selected") === "true",
+  );
+  hud.setSettingsTabAvailable("controls", true);
+  hud.toggleSettings(true);
+  check(
+    "Opening Settings records it in the layout store",
+    !hud.el.settings.hidden &&
+      hud.layout.get().settings &&
+      hud.el.settingsToggle.getAttribute("aria-expanded") === "true",
+  );
+  $("settings-close").click();
+  check("The settings close button hides the sheet", hud.el.settings.hidden && !hud.layout.get().settings);
+
+  hud.toggleTripMore(false, false);
+  check(
+    "The trip card folds its secondary rows behind More",
+    $("trip-more").hidden &&
+      hud.el.tripMoreToggle.getAttribute("aria-expanded") === "false" &&
+      hud.el.tripMoreToggle.textContent === "More",
+  );
+  hud.el.tripMoreToggle.click();
+  check(
+    "More reveals the folded rows and offers Less",
+    !$("trip-more").hidden && hud.el.tripMoreToggle.textContent === "Less",
+  );
+  hud.toggleTripMore(false, false);
+
+  const insights = new Insights(root, hud.layout, { storage });
+  check(
+    "The insights drawer starts closed on a fresh profile",
+    $("insights-body").hidden && !hud.layout.get().insights,
+  );
+  insights.toggle("pilot");
+  check(
+    "The telemetry toggle opens the drawer on the pilot tab",
+    !$("insights-body").hidden &&
+      !$("insights-pilot").hidden &&
+      $("insights-incidents").hidden &&
+      $("insights-toggle").getAttribute("aria-expanded") === "true",
+  );
+  insights.select("coach");
+  insights.toggle("pilot", false);
+  check("Turning telemetry off leaves another open tab alone", !$("insights-body").hidden && insights.tab === "coach");
+  check("The drawer remembers its open tab", storage.getItem("jev-fsd-ui-insights") === '"coach"');
+  $("insights-tab-coach").dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+  );
+  check("Arrow keys move along the insights tabs", insights.tab === "eyes" && !$("insights-eyes").hidden);
+  $("insights-close").click();
+  check(
+    "The drawer header button closes it and says Show",
+    $("insights-body").hidden &&
+      $("insights-close").textContent === "Show" &&
+      storage.getItem("jev-fsd-ui-insights") === '"closed"',
+  );
+  hud.lastUpdate = -Infinity;
+  hud.update(
+    {
+      ego: { v: 10 },
+      road: { limit: 13.9 },
+      nav: { next_turn: "none", remaining_m: 250 },
+      violations: { collisions: 1, red_lights_run: 1 },
+      decision: null,
+      totals: {},
+      paused: false,
+      autopilot: false,
+      hasRoute: true,
+      routeLength: 1000,
+      score: 84.4,
+    },
+    1e9,
+  );
+  check(
+    "The collapsed drawer summarises incidents and the score",
+    hud.el.insightsSummary.textContent === "2 incidents · score 84",
+  );
+  check(
+    "The cluster shows how much of the route is behind the car",
+    !hud.el.routeProgress.hidden && hud.el.routeProgress.getAttribute("aria-valuenow") === "75",
+  );
+  check("Each new guidance instruction is announced once", $("nav-announce").textContent === "Continue to destination");
+  hud.lastUpdate = -Infinity;
+  hud.update(
+    {
+      ego: { v: 20 },
+      road: { limit: 13.9 },
+      nav: null,
+      violations: {},
+      decision: null,
+      totals: {},
+      paused: false,
+      autopilot: false,
+      hasRoute: false,
+    },
+    2e9,
+  );
+  check(
+    "The speeding warning says how far over the limit",
+    hud.el.speedWarning.textContent === "Slow down · 22 over" && hud.el.routeProgress.hidden,
+  );
+  hud.badge("Collision", "alert");
+  const assertive = hud.el.badge.getAttribute("aria-live") === "assertive";
+  hud.badgePriority = 0;
+  hud.el.badge.hidden = true;
+  hud.badge("Weather changed");
+  check(
+    "Alerts interrupt a screen reader; other notices wait",
+    assertive && hud.el.badge.getAttribute("aria-live") === "polite",
+  );
+  clearTimeout(hud.badgeTimer);
+  insights.unsubscribe();
 }
 
 export async function checkPhotoRoutes(app) {

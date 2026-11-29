@@ -90,8 +90,10 @@ a map in the static build. Use the pack filename above to inspect or restore it 
 ### Rebuild and verify maps offline
 
 Use a separate `--maps-dir` when working on an extract. `AREA` is a preset name or the bounding
-box in west, south, east, north order. A local extract uses the supplied area's coordinate frame,
-so use its corresponding box.
+box in west, south, east, north order. Preset names ignore case, spaces and hyphens (`"Mount
+Pleasant"`, `mount-pleasant`), as do `JEV_FSD_BBOX` and the app's `?bbox=`. A local extract uses
+the supplied area's coordinate frame, so use its corresponding box. `--list` prints every preset
+with its box, whether its pack is prepared and which layers are on disk, without building anything.
 
 ```sh
 uv run scripts/fetch_map.py kitsilano --maps-dir /tmp/jev-maps --osm-file /path/to/kitsilano.osm
@@ -99,7 +101,9 @@ uv run scripts/fetch_map.py kitsilano --maps-dir /tmp/jev-maps --offline
 uv run scripts/fetch_map.py kitsilano --maps-dir /tmp/jev-maps --crossings --osm-file /path/to/kitsilano.osm
 ```
 
-`--osm-file` reads the XML in place and leaves the raw download cache alone. The first command builds
+`--osm-file` reads the XML in place and leaves the raw download cache alone; a path that is not a
+file is refused before anything is built. A download that holds no streets at all is never cached:
+the next source is tried at once, so a mirror's empty reply cannot become the box's raw cache. The first command builds
 every layer against the new pack. The second command reports on the prepared files. Add `--force`
 to rebuild from raw XML saved under its cache name in the maps directory. `--offline` also keeps
 layer flags such as `--transit` and `--restrictions` from refreshing the source online. For an
@@ -116,6 +120,12 @@ can stage migrated packs in a separate directory while preserving the source fil
 uv run scripts/migrate_packs.py --maps-dir /path/to/v5 --output-dir /tmp/v6 --check
 uv run scripts/migrate_packs.py --maps-dir /path/to/v5 --output-dir /tmp/v6
 ```
+
+The read-only audit (`uv run scripts/fetch_map.py --audit --all`) also checks that each edge's
+stored length matches its points, that every edge lies in the one strongly connected street network
+the importer keeps, that each signal approach ends at one of its signal's vertices and that each
+roundabout's edges name it as their ring. Its text report opens each map with a
+`PASS (N files, M issues)` or `FAIL` line.
 
 The [bundled map checks](../tests/test_map_data_quality.py) validate coordinate frames, graph and
 control references, and how committed layers attach to the packs. They read the prepared JSON

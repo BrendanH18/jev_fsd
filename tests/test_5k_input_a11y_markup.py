@@ -68,6 +68,7 @@ DRIVE_SHORTCUTS = {
     "photo-mode": "O",
     "pause-world": "P",
     "panel-toggle": "I",
+    "insights-toggle": "T",
 }
 
 
@@ -99,7 +100,7 @@ ELEMENTS = {
             "minimap",
             "canvas",
             {
-                "aria-keyshortcuts": "Enter Home ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Escape"
+                "aria-keyshortcuts": "Enter Home ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Escape + -"
             },
             None,
         ),
@@ -108,7 +109,9 @@ ELEMENTS = {
         ("clear-route", "button", {"aria-description": "Removes the current destination and route guidance."}, None),
         ("nav-card", "div", {"role": "group", "aria-label": "Route guidance"}, None),
         ("decision-options", "div", {"role": "group", "aria-label": "Manoeuvre options"}, None),
-        ("settings", "div", {"role": "region", "aria-label": "Driving settings"}, None),
+        ("settings", "section", {"role": "dialog", "aria-modal": "false", "aria-labelledby": "settings-title"}, None),
+        ("settings-title", "h2", {}, "Settings"),
+        ("insights-toggle", "button", {"aria-controls": "insights-body", "aria-expanded": "false"}, "Insights"),
         ("feature-switches-all", "button", {"aria-label": "All on, enable every free-drive feature"}, None),
         ("feature-switches-none", "button", {"aria-label": "All off, disable every free-drive feature"}, None),
         ("feature-switches-apply", "button", {"aria-label": "Apply switches for free drive"}, None),
@@ -200,9 +203,10 @@ class AccessibleMarkupTests(unittest.TestCase):
             page = self.pages[name]
             for field in fields.split():
                 with self.subTest(page=name, field=field):
-                    description = page.ids[field]["attrs"].get("aria-describedby")
-                    self.assertEqual(description, f"{field}-help")
-                    self.assertTrue(page.ids[description]["text"].strip(), "The description is empty")
+                    # The help comes first; a live count may follow it (the arena's drive list).
+                    description = page.ids[field]["attrs"].get("aria-describedby", "").split()
+                    self.assertEqual(description[:1], [f"{field}-help"])
+                    self.assertTrue(page.ids[description[0]]["text"].strip(), "The description is empty")
 
     def test_shortcut_hints(self):
         page = self.pages["index"]
@@ -271,7 +275,13 @@ class AccessibleMarkupTests(unittest.TestCase):
         page = self.pages["index"]
         self.assertIn("hidden", page.ids["panel"]["attrs"])
         self.assertEqual(page.ids["panel-body"]["attrs"]["role"], "tabpanel")
-        tabs = [node for node in page.elements if node["attrs"].get("role") == "tab"]
+        # (the settings sheet and the insights drawer have tablists of their own)
+        tabs = [
+            node
+            for node in page.elements
+            if node["attrs"].get("role") == "tab" and node["attrs"].get("aria-controls") == "panel-body"
+        ]
+        self.assertEqual(len(tabs), 4)
         selected = [node for node in tabs if node["attrs"].get("aria-selected") == "true"]
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0]["attrs"]["id"], "inspector-state")

@@ -55,6 +55,10 @@ const OPTIONS = [
   "skip",
   "limit",
   "expect-drives",
+  "start-at",
+  "summary",
+  "checkpoint",
+  "baseline",
 ];
 
 const USAGE = [
@@ -66,7 +70,8 @@ const USAGE = [
   "  --track <guarded|open>       rule enforcement track (default: guarded)",
   "  --port <port>                local server port (default: PORT or 8331)",
   "  --json <path[.gz]>           write per-drive JSON report, compressed with a .gz suffix",
-  "  --check <0|1|replay|submission>  exit 1 on failure, replay drift, or submission mismatch",
+  "  --check <0|1|replay|submission|baseline>  exit 1 on failure, replay drift, submission mismatch or baseline difference",
+  "  --baseline <path[.gz]>       compare each drive with a saved --json report by the same driver and track",
   "  --record <path[.gz]>         record model or local agent answers",
   "  --replay <path[.gz]>         replay from a recording",
   "  --reserve <usd>              stop recording when remaining budget falls below USD",
@@ -78,12 +83,15 @@ const USAGE = [
   "  --hazard <id,id>             restrict drives by authored hazard",
   "  --difficulty <name,name>     restrict drives by difficulty",
   "  --skip <id,id>               exclude drive IDs",
+  "  --start-at <id>              start from this drive in set order, inclusive (resume a run)",
   "  --parking-only              select drives with destination parking",
   "  --limit <N>                 run at most N drives after filtering",
   "  --list                      list matching drives as JSON without a server",
   "  --quiet                     emit only the final JSON to stdout",
   "  --progress                  report drive starts to stderr",
   "  --expect-drives <N>         require exactly N selected drives",
+  "  --summary <path>             append a Markdown summary of the run (for example, GITHUB_STEP_SUMMARY)",
+  "  --checkpoint <path[.gz]>     save a partial per-drive report after each finished drive",
   "  --details                   include authored conditions in --list output",
   "  --tape-info                 inspect answer counts for a recording without replaying",
   "  --help, -h                   show this help",
@@ -136,7 +144,7 @@ const say = args.quiet ? () => {} : console.log;
 const FILTERS = ["map", "region", "weather", "hazard", "difficulty"];
 let only, skip, limit, filters, expected;
 try {
-  checkMode(args.check, ["0", "1", "replay", "submission"]);
+  checkMode(args.check, ["0", "1", "replay", "submission", "baseline"]);
   only = commaList("only", args.only);
   skip = commaList("skip", args.skip);
   limit = wholeNumber("limit", args.limit, Number.MAX_SAFE_INTEGER, { min: 1 });
@@ -144,18 +152,22 @@ try {
     expected = wholeNumber("expect-drives", args["expect-drives"], undefined, { min: 1 });
   filters = FILTERS.flatMap((name) => (args[name] ? [[name, commaList(name, args[name])]] : []));
   checkFiles(
-    { replay: args.replay, agent: args.agent },
+    { replay: args.replay, agent: args.agent, baseline: args.baseline },
     {
       record: args.record,
       json: args.json,
       "browser-replay": args["browser-replay"],
       "comparison-json": args["comparison-json"],
+      summary: args.summary,
+      checkpoint: args.checkpoint,
     },
   );
+  if (args["start-at"] !== undefined && !args["start-at"].trim()) throw new Error("--start-at needs a drive ID.");
 } catch (error) {
   fail(error.message);
 }
-const partial = Boolean(only || skip || filters.length || args.limit || args["parking-only"]);
+const startAt = args["start-at"]?.trim();
+const partial = Boolean(only || skip || filters.length || args.limit || args["parking-only"] || startAt);
 if (
   args.list &&
   (args.agent ||
@@ -164,6 +176,9 @@ if (
     args.json ||
     args["browser-replay"] ||
     args["comparison-json"] ||
+    args.summary ||
+    args.checkpoint ||
+    args.baseline ||
     args.reserve ||
     (args.check && args.check !== "0"))
 )
@@ -198,6 +213,7 @@ const reserve = args.reserve === undefined ? null : Number(args.reserve);
 if (reserve !== null && (!args.record || !Number.isFinite(reserve) || reserve <= 0))
   fail("--reserve needs --record and a positive number of dollars.");
 const checkSubmission = args.check === "submission";
+if (args.check === "baseline" && !args.baseline) fail("--check baseline requires --baseline.");
 const checkReplay = args.check === "replay" || checkSubmission;
 if (checkReplay && (!args.replay || args.reserve !== undefined))
   fail(`--check ${args.check} requires --replay without a budget reserve.`);
@@ -263,7 +279,7 @@ if (replayJson) {
 const localTape = replayJson?.format === LOCAL_RECORDING_FORMAT || Boolean(args.agent && args.record);
 if (localTape && (browserOutput || comparisonOutput)) fail("Replay exports currently require a model recording.");
 const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor } = await import("./canonical_suite.mjs");
-const { driverScores } = await import("../static/js/bench/scores.js");
+const { driverScores, driveScores } = await import("../static/js/bench/scores.js");
 const capture = args["browser-replay"] ? (await import("./browser_replay.mjs")).captureBrowserReplay() : null;
 
 let brain = String(args.brain || "rules");
@@ -285,7 +301,9 @@ if (replayJson) {
   if (gone.length) fail(`The recording has drives no longer in ${set}: ${gone.join(", ")}.`);
   drives = drives.filter((c) => c.id in replayJson.results);
 }
-const unknown = [...(only || []), ...(skip || [])].filter((id) => !drives.some((c) => c.id === id));
+const unknown = [...(only || []), ...(skip || []), ...(startAt ? [startAt] : [])].filter(
+  (id) => !drives.some((c) => c.id === id),
+);
 if (unknown.length) fail(`No drive ${unknown.join(", ")} in ${set}.`);
 const excluded = only?.filter((id) => skip?.includes(id)) ?? [];
 if (excluded.length) fail(`Drive IDs cannot be both selected and skipped: ${excluded.join(", ")}.`);
@@ -295,6 +313,7 @@ for (const [name, values] of filters) {
   if (unknown.length)
     fail(`Unknown --${name} value ${unknown.join(", ")} in ${set}. Available: ${available.join(", ")}.`);
 }
+if (startAt) drives = drives.slice(drives.findIndex((drive) => drive.id === startAt));
 drives = drives
   .filter(
     (drive) =>
@@ -360,6 +379,23 @@ if (!replayJson && selectedAgent?.available === false)
 if (reserve !== null && localTape) fail("--reserve applies to model recordings.");
 if ((args.record || args.replay) && !localTape && !rec.driverKind(brain))
   fail(`--record and --replay need a model or custom driver, not "${brain}".`);
+
+// (read before driving: a saved --json report by this driver on this track, compared drive by drive)
+let baseline = null;
+if (args.baseline) {
+  const { readJson } = await import("./cli_tools.mjs");
+  try {
+    baseline = readJson(args.baseline);
+  } catch (error) {
+    fail(error.message);
+  }
+  if (!Array.isArray(baseline?.results) || baseline.results.some((drive) => typeof drive?.challenge !== "string"))
+    fail(`${args.baseline} is not a saved arena report.`);
+  if (baseline.summary?.brain !== brain || (baseline.summary?.track ?? "guarded") !== track)
+    fail(
+      `${args.baseline} was driven by ${baseline.summary?.brain ?? "an unknown driver"} on the ${baseline.summary?.track ?? "guarded"} track, not ${brain} on the ${track} track.`,
+    );
+}
 
 const { evaluateChallenge } = await import("../static/js/lab/evaluation.js");
 
@@ -550,12 +586,41 @@ for (const [index, challenge] of drives.entries()) {
       writeJsonArtifact(browserOutput, text);
     }
   }
+  if (args.checkpoint) {
+    // (an explicitly partial report of the drives finished so far, so a stopped run keeps them;
+    // resume with --start-at and the next drive's ID)
+    const done = results.filter((result) => !result.stopped);
+    writeJsonArtifact(
+      args.checkpoint,
+      JSON.stringify(
+        {
+          suite_version: CUSTOM_SUITE,
+          stopped: "intermediate checkpoint",
+          summary: {
+            brain,
+            set,
+            ...(track === "open" ? { track } : {}),
+            drives: results.length,
+            passed: done.filter((result) => result.pass).length,
+            planned: drives.length,
+            next: drives[index + 1]?.id ?? null,
+            engine: `node ${process.version}`,
+          },
+          results: results.map((result) =>
+            Object.fromEntries(SUMMARY.filter((k) => result[k] !== undefined).map((k) => [k, result[k]])),
+          ),
+        },
+        null,
+        1,
+      ),
+    );
+  }
   const shares =
     r.model_share !== undefined ? ` model=${r.model_share} local=${r.local_share} fallback=${r.fallback_share}` : "";
   say(
     `${challenge.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} decisions=${r.decisions}${shares}${r.flagged_choices ? ` flagged=${r.flagged_choices}` : ""} cost=${r.cost_usd ?? 0}` +
       `${r.pass ? "" : ` failures=${(r.failures || []).join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}` +
-      `${r.model_recording ? ` rec=${JSON.stringify(r.model_recording)}` : ""}`,
+      `${r.model_recording ? ` rec=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`,
   );
 }
 // (progress, pace, comfort, margin and time lost, computed for display only: bench/scores.js)
@@ -627,8 +692,40 @@ if (replayJson)
       ? `replay: ${drifted.join(", ")} did not play out as recorded`
       : `replay: all ${results.length} drives played out as recorded`,
   );
+// Each drive against the baseline's, on the fields the baseline saved (its suite label and the
+// display-only comparison measurements aside).
+let baselineNote = null;
+let baselineDiffers = false;
+if (baseline) {
+  const saved = new Map(baseline.results.map((drive) => [drive.challenge, drive]));
+  const moved = [];
+  for (const r of results) {
+    if (!saved.has(r.challenge)) {
+      moved.push(r.challenge);
+      console.error(`  baseline ${r.challenge} new`);
+      continue;
+    }
+    const keys = Object.keys(saved.get(r.challenge)).filter(
+      (key) => !["suite_version", "comparison_score_inputs"].includes(key),
+    );
+    const pick = (drive) => Object.fromEntries(keys.map((key) => [key, drive[key] ?? null]));
+    const differences = jsonDifferences(pick(saved.get(r.challenge)), pick(r), rec.canonicalJson, { limit: 12 });
+    if (!differences.length) continue;
+    moved.push(r.challenge);
+    console.error(`  baseline ${r.challenge} changed`);
+    for (const line of differences) console.error(`    ${line}`);
+  }
+  // A baseline drive this run left out: every one in a full run, the selected ones in a partial run.
+  const driven = new Set(results.map((r) => r.challenge));
+  const selectedIds = new Set(drives.map((drive) => drive.id));
+  const missing = [...saved.keys()].filter((id) => !driven.has(id) && (!partial || selectedIds.has(id)));
+  for (const id of missing) console.error(`  baseline ${id} missing`);
+  baselineDiffers = moved.length + missing.length > 0;
+  baselineNote = `Baseline ${args.baseline.split(/[\\/]/).pop()}: ${results.length - moved.length} of ${results.length} drives identical${moved.length ? ` (${moved.join(", ")} differ)` : ""}${missing.length ? `; ${missing.length} baseline drives not driven (${missing.join(", ")})` : ""}`;
+  console.error(baselineNote);
+}
 const failed =
-  args.check && args.check !== "0" && !checkReplay
+  args.check && !["0", "baseline"].includes(args.check) && !checkReplay
     ? [...new Set([...results.filter((r) => !r.pass).map((r) => r.challenge), ...drifted])]
     : [];
 if (failed.length)
@@ -636,6 +733,35 @@ if (failed.length)
     `${failed.length} of ${results.length} drives failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
   );
 const failedReplay = checkReplay && drifted.length > 0;
+if (args.summary) {
+  const { appendSummary, runSummaryMarkdown } = await import("./run_summary.mjs");
+  try {
+    appendSummary(
+      args.summary,
+      runSummaryMarkdown({
+        title: `${replayJson ? "Arena replay" : "Arena"}: ${brain}`,
+        conditions: [set, `${track} track`, ...(partial ? ["partial selection"] : [])],
+        results,
+        kind: "drive",
+        idOf: (result) => result.challenge,
+        drifted,
+        stopped: budgetStop,
+        suiteVersion: suite_version,
+        notes: [
+          ...(track === "open" ? [`${summary.flagged_choices} flagged choices on the open track`] : []),
+          ...(baselineNote ? [baselineNote] : []),
+        ],
+      }),
+    );
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
 process.stdout.write(`${JSON.stringify({ ...summary, suite_version })}\n`, () =>
-  process.exit(failed.length || failedReplay || budgetStop ? 1 : 0),
+  process.exit(
+    failed.length || failedReplay || (args.check === "baseline" && baselineDiffers) || budgetStop || process.exitCode
+      ? 1
+      : 0,
+  ),
 );

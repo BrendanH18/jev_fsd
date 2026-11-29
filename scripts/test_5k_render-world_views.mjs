@@ -25,7 +25,7 @@ const { World } = await import("../static/js/sim/world.js");
 const { load } = await import("./drive_lab_maps.mjs");
 const { PostFX } = await import("../static/js/render/post.js");
 const { GroundReflection, reflection, wetReflective } = await import("../static/js/render/reflection.js");
-const { SceneView } = await import("../static/js/render/scene.js");
+const { SceneView, SUN_CASCADES } = await import("../static/js/render/scene.js");
 const { setMaxAnisotropy, withMacroVariation } = await import("../static/js/render/textures.js");
 const { snowable, WeatherView } = await import("../static/js/render/weather.js");
 
@@ -44,6 +44,9 @@ class Context {
   closePath() {}
   translate() {}
   rotate() {}
+  scale() {}
+  setTransform() {}
+  strokeText() {}
   setLineDash() {}
   drawImage() {}
   fill(rule) {
@@ -200,14 +203,15 @@ const planned = {
 };
 mini.draw({ route: planned, ego, destination: [NaN, 0], npcs: [{ x: NaN, y: 0 }] });
 assert.equal(clear.hidden, false);
+// The minimap sizes its canvas from its CSS size and the pixel ratio (HiDPI), not the other way round.
 const path = mini.routePath;
-canvas.width = 300;
+const roadsWidth = mini.roads.width;
+globalThis.devicePixelRatio = 2;
 mini.draw({ route: planned });
 assert.equal(mini.routePath === path, false, "resize invalidates projected route pixels");
-assert.equal(mini.roads.width, 300);
-assert.equal(mini.pick(74, 0), false);
-assert.equal(mini.pick(75, 0), true);
-canvas.height = 0;
+assert.equal(mini.roads.width > roadsWidth, true);
+delete globalThis.devicePixelRatio;
+mini.logical = [mini.logical[0], 0];
 mini.draw({ route: planned });
 assert.equal(clear.hidden, true);
 assert.equal(mini.pickKeyboard(0, 0), false);
@@ -220,7 +224,7 @@ canvas.height = 150;
 const click = new Event("click");
 Object.assign(click, { clientX: 60, clientY: 50 });
 canvas.dispatchEvent(click);
-assert.equal(picks.length, 2, "dispose removes the pointer listener");
+assert.equal(picks.length, 1, "dispose removes the pointer listener");
 assert.equal(mini.roads.width, 0);
 const invalid = new Minimap(new Canvas(), { ...map, extent: [0, 0, 0, 10] });
 assert.equal(invalid.pick(0, 0), false);
@@ -398,7 +402,7 @@ assert.equal(shader.uniforms.previous === material, true);
 assert.equal(shader.uniforms.uSnow === coverage, true);
 assert.equal(shader.uniforms.macroMap.value.anisotropy, 1);
 assert.match(shader.vertexShader, /transpose\(mat3\(viewMatrix\)\) \* transformedNormal/);
-assert.match(material.customProgramCacheKey(), /wet-0\.6-snow-macro0\.1:0\.2-prior$/);
+assert.match(material.customProgramCacheKey(), /wet-0\.6-snow-night-fixed-macro0\.1:0\.2-prior$/);
 assert.equal(shader.fragmentShader.match(/uniform float uSnow;/g).length, 1);
 
 const oldTarget = new THREE.WebGLRenderTarget(4, 4);
@@ -473,9 +477,9 @@ assert.equal(post.sceneRT.samples, 2);
 assert.equal(post.displayRT.depthBuffer, false);
 assert.equal(post.smaa._edgesRT.depthBuffer || post.smaa._weightsRT.depthBuffer, false);
 post.setAO(true);
-assert.equal(post.sceneRT.stencilBuffer, true);
-assert.equal(post.sceneRT.samples, 0);
-assert.equal(post.ao.depthTexture === post.sceneRT.depthTexture, true);
+assert.equal(post.depthRT.stencilBuffer, true);
+assert.equal(post.sceneRT.samples, 2, "occlusion keeps the colour pass multisampled");
+assert.equal(post.ao.depthTexture === post.depthRT.depthTexture, true);
 assert.equal(post.blendRT.depthBuffer, false);
 let gtaoReleased = 0;
 post.ao.gtaoMaterial.addEventListener("dispose", () => gtaoReleased++);
@@ -562,12 +566,11 @@ view.sun.shadow.map = shadowRT;
 view.sun.shadow.mapPass = shadowPass;
 view.setQuality("ultra");
 assert.equal(dpr, 2);
-assert.equal(view.sun.shadow.mapSize.x, 4096);
-assert.equal(shadowReleases, 2);
-assert.equal(view.sun.shadow.map === null && view.sun.shadow.mapPass === null, true);
+assert.equal(view.sun.shadow.mapSize.x, 2048, "Ultra keeps 2048 cascades rather than one 4096 map");
+assert.equal(shadowReleases, 0);
 assert.equal(view.reflection.resolutionScale, 0.5);
-assert.equal(view.reflection.rt.samples, 0);
-assert.equal(cover.alphaToCoverage, false);
+assert.equal(view.reflection.rt.samples, 2, "Ultra multisamples beside its depth prepass");
+assert.equal(cover.alphaToCoverage, true);
 assert.equal(view.post.ao.width, Math.ceil(view.post.sceneRT.width / 2));
 view.setQuality("ultra");
 assert.equal(pixelRatioCalls, 1);
@@ -575,6 +578,9 @@ assert.equal(resizeCalls, 1);
 window.devicePixelRatio = NaN;
 view.setQuality("low");
 assert.equal(dpr, 1);
+assert.equal(view.sun.shadow.mapSize.x, 1024);
+assert.equal(shadowReleases, 2);
+assert.equal(view.sun.shadow.map === null && view.sun.shadow.mapPass === null, true);
 assert.equal(view.post === null, true);
 assert.equal(view.reflection.enabled, false);
 assert.equal(cover.alphaToCoverage, true);
@@ -631,7 +637,10 @@ high.render = PostFX.prototype.render;
 const order = [];
 gl.render = () => order.push("scene");
 gl.toneMappingExposure = 0.84;
-high.bloom.render = () => order.push("bloom");
+high.renderBloom = () => {
+  order.push("bloom");
+  return null;
+};
 high.displayQuad.render = () => {
   assert.equal(gl.getRenderTarget(), high.displayRT);
   order.push("display");
@@ -645,12 +654,14 @@ high.render();
 assert.equal(high.display.uniforms.seed.value, 0);
 assert.equal(order.join(","), "scene,bloom,display,smaa");
 assert.equal(high.display.uniforms.tDiffuse.value, high.sceneRT.texture);
+assert.equal(high.display.uniforms.tBloom.value, high.noBloom, "no glow texture reads as black");
 assert.equal(high.display.uniforms.toneMappingExposure.value, 0.84);
 high.setAO(true);
 high.ao.render = () => order.push("ao");
+gl.render = () => order.push(gl.getRenderTarget() === high.depthRT ? "prepass" : "scene");
 order.length = 0;
 high.render();
-assert.equal(order.join(","), "scene,ao,bloom,display,smaa");
+assert.equal(order.join(","), "prepass,scene,ao,bloom,display,smaa");
 assert.equal(high.display.uniforms.tDiffuse.value, high.blendRT.texture);
 high.dispose();
 
@@ -712,7 +723,7 @@ const toLight = atmosphereView.sun.position.clone().sub(atmosphereView.sun.targe
 assert.equal(Math.abs(toLight.length() - 400) < 1e-8, true);
 assert.equal(keyDir.dot(toLight.normalize()) > 0.999999, true);
 const { right, up } = atmosphereView._basis;
-const texel = 140 / atmosphereView.sun.shadow.mapSize.x;
+const texel = (2 * SUN_CASCADES[0].half) / atmosphereView.sun.shadow.mapSize.x;
 for (const axis of [right, up]) {
   const steps = atmosphereView.sun.target.position.dot(axis) / texel;
   assert.equal(Math.abs(Math.round(steps) - steps) < 1e-8, true);
