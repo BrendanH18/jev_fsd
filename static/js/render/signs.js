@@ -24,7 +24,7 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
     const pageIndex = Math.floor(labels.size / (COLS * ROWS));
     if (!pages[pageIndex]) pages.push(makePage(anisotropy));
     const page = pages[pageIndex];
-    const { canvas, ctx } = page;
+    const { ctx } = page;
     const index = labels.size % (COLS * ROWS),
       x = (index % COLS) * TILE_W,
       y = Math.floor(index / COLS) * TILE_H;

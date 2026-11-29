@@ -166,6 +166,11 @@ export function runRenderPipelineTests(check, app = window.__jev) {
       shownSprites.every((sprite) => sprite.layers.mask === 0),
       { lit: shownSprites.length },
     );
+    if (hasMultiDraw) {
+      const paints = [];
+      view.scene.traverse((o) => o.isBatchedMesh && o.material.userData?.batchTinted === "car-paint" && paints.push(o));
+      check("every colour of moving traffic's paint draws through one batch", paints.length <= 1);
+    }
     check(
       "the road furniture's sign faces share one atlas mesh",
       view.scene.getObjectsByProperty("name", "Sign faces").length <= 1,

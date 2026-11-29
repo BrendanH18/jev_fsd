@@ -41,7 +41,12 @@ arena workflow. Install the browser once with
 `uv run --with playwright python -m playwright install chromium`, or pass `--chromium /path/to/chromium`
 to use an existing browser. Use `--url http://127.0.0.1:PORT` for a different application port.
 The Arena check takes the full page URL including `/arena`. The main browser check's `--group ui`
-runs just driving controls and startup recovery.
+runs just driving controls and startup recovery. `--group render-matrix` (never part of the default
+run) runs the renderer assertions in each of Low, High and Ultra in dry weather, rain, fog and snow
+and fails on any WebGL error; `--case high:rain` reruns one case and `--record FILE` writes each
+case's results. Render cost is measured with `scripts/render_compare.sh` and
+`scripts/render_profile.py` ([rendering performance](../render-performance.md#measuring)); run both
+on Boat.
 CI runs all of the above on every pull request, and it is the full check: agents run only the
 checks that cover their change, through [Boat checks](#boat-checks), and leave the rest to CI.
 

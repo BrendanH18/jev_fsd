@@ -115,7 +115,31 @@ class SeveralPoses(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rp.print_deltas(rows)
         draws = [line for line in out.getvalue().splitlines() if "draw calls" in line]
-        self.assertEqual(draws, ["high:dry draw calls base 300 -> head 250 (-16.7%)", "high:dry draw calls base 350 -> head 280 (-20.0%)"])
+        self.assertEqual(
+            draws,
+            ["high:dry draw calls base 300 -> head 250 (-16.7%)", "high:dry draw calls base 350 -> head 280 (-20.0%)"],
+        )
+
+
+class Printout(unittest.TestCase):
+    def test_draw_range_only_when_frames_differ(self):
+        steady = record("head", draws=250)
+        steady["profile"]["draw_calls_range"] = [250, 250]
+        self.assertIn(" 250 draws multi", rp.summary({**steady, "multi_draw": True}))
+        varying = record("head", draws=250)
+        varying["profile"]["draw_calls_range"] = [241, 250]
+        self.assertIn("250 draws (241-250)", rp.summary(varying))
+        self.assertIn("250 draws", rp.summary(record("base", draws=250)), "older records have no range")
+
+    def test_largest_textures(self):
+        rec = record("head", total_bytes=1)
+        rec["memory_estimate"]["largest_textures"] = [
+            {"name": "sign atlas", "width": 2048, "height": 256, "bytes": 2.5 * 1024 * 1024},
+            {"name": "grass", "width": 512, "height": 512, "bytes": 1024 * 1024},
+        ]
+        self.assertEqual(rp.largest_textures(rec), ["sign atlas 2048x256 2.5 MB", "grass 512x512 1.0 MB"])
+        self.assertEqual(rp.largest_textures(rec, 1), ["sign atlas 2048x256 2.5 MB"])
+        self.assertEqual(rp.largest_textures(record("base")), [])
 
 
 class MemoryBudget(unittest.TestCase):

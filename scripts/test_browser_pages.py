@@ -756,8 +756,9 @@ RENDER_MATRIX_JS = """async () => {
   const app = window.__jev, gl = app.view.renderer.getContext();
   const queued = [];
   for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
   return { results, queued, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
-    lost: gl.isContextLost() };
+    lost: gl.isContextLost(), renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
 }"""
 
 
@@ -765,50 +766,62 @@ def is_webgl_message(text):
     return "WebGL" in text or "GL_" in text or "GL ERROR" in text
 
 
-def check_render_matrix(browser, url, record=None):
+def matrix_cases(only=None):
+    """The (quality, weather) cases to run: all twelve, or those named as QUALITY:WEATHER."""
+    every = [(q, w) for q in MATRIX_QUALITIES for w in MATRIX_WEATHERS]
+    if not only:
+        return every
+    wanted = [tuple(case.split(":", 1)) for case in only]
+    unknown = [":".join(case) for case in wanted if case not in every]
+    if unknown:
+        raise SystemExit(f"unknown render-matrix case(s): {', '.join(unknown)}")
+    return [case for case in every if case in wanted]
+
+
+def check_render_matrix(browser, url, record=None, only=None):
     """The renderer assertions in every quality and weather, each in a fresh page, with no WebGL error."""
     ok, cases = True, []
-    for quality in MATRIX_QUALITIES:
-        for weather in MATRIX_WEATHERS:
-            messages, page_errors = [], []
-            page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
-            page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
-            page.on(
-                "console",
-                lambda message, messages=messages: (
-                    messages.append(message.text) if is_webgl_message(message.text) else None
-                ),
-            )
-            page.goto(
-                f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
-                wait_until="domcontentloaded",
-                timeout=TIMEOUT_MS,
-            )
-            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-            page.evaluate("window.__jev.advance(1)")
-            run = page.evaluate(RENDER_MATRIX_JS)
-            page.close()
-            label = f"renderer tests, {quality}, {weather}"
-            passed = report(label, run["results"])
-            right_case = run["quality"] == quality and run["weather"] == weather
-            clean = not messages and not page_errors and not run["queued"] and not run["lost"]
-            if not right_case:
-                print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
-            if not clean:
-                print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
-            ok &= passed and right_case and clean
-            cases.append(
-                {
-                    "quality": quality,
-                    "weather": weather,
-                    "assertions": len(run["results"]),
-                    "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
-                    "webgl_messages": messages[:20],
-                    "gl_errors": run["queued"],
-                    "page_errors": page_errors[:20],
-                    "multi_draw": run["multiDraw"],
-                }
-            )
+    for quality, weather in matrix_cases(only):
+        messages, page_errors = [], []
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+        page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message, messages=messages: (
+                messages.append(message.text) if is_webgl_message(message.text) else None
+            ),
+        )
+        page.goto(
+            f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
+            wait_until="domcontentloaded",
+            timeout=TIMEOUT_MS,
+        )
+        page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+        page.evaluate("window.__jev.advance(1)")
+        run = page.evaluate(RENDER_MATRIX_JS)
+        page.close()
+        label = f"renderer tests, {quality}, {weather}"
+        passed = report(label, run["results"])
+        right_case = run["quality"] == quality and run["weather"] == weather
+        clean = not messages and not page_errors and not run["queued"] and not run["lost"]
+        if not right_case:
+            print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
+        if not clean:
+            print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
+        ok &= passed and right_case and clean
+        cases.append(
+            {
+                "quality": quality,
+                "weather": weather,
+                "assertions": len(run["results"]),
+                "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
+                "webgl_messages": messages[:20],
+                "gl_errors": run["queued"],
+                "page_errors": page_errors[:20],
+                "multi_draw": run["multiDraw"],
+                "renderer": run["renderer"],
+            }
+        )
     print(
         f"render matrix: {sum(not c['failed'] and not c['webgl_messages'] and not c['gl_errors'] for c in cases)}"
         f"/{len(cases)} cases clean",
@@ -1137,7 +1150,7 @@ def check_startup_preferences(page, url):
     return ok
 
 
-def check(url, chromium=None, groups=GROUPS, record=None):
+def check(url, chromium=None, groups=GROUPS, record=None, only=None):
     ok = True
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -1162,7 +1175,7 @@ def check(url, chromium=None, groups=GROUPS, record=None):
             return page
 
         if "render-matrix" in groups:
-            ok &= check_render_matrix(browser, url, record)
+            ok &= check_render_matrix(browser, url, record, only)
 
         if "pages" in groups:
             page = open_page(None)
@@ -1391,5 +1404,12 @@ if __name__ == "__main__":
     parser.add_argument("--chromium")
     parser.add_argument("--group", choices=(*GROUPS, "ui", "render-matrix"), help="run only this part")
     parser.add_argument("--record", help="with --group render-matrix: write each case's results here as JSON")
+    parser.add_argument(
+        "--case",
+        action="append",
+        metavar="QUALITY:WEATHER",
+        help="with --group render-matrix: run only this case (repeat for more), say to rerun one that failed",
+    )
     args = parser.parse_args()
-    sys.exit(0 if check(args.url, args.chromium, [args.group] if args.group else GROUPS, args.record) else 1)
+    groups = [args.group] if args.group else GROUPS
+    sys.exit(0 if check(args.url, args.chromium, groups, args.record, args.case) else 1)

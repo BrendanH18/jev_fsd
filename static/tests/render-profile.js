@@ -200,7 +200,8 @@ export function profileDrawCalls(app = window.__jev, { top = 40 } = {}) {
   };
 }
 
-// The matched poses in docs/render-performance.md. Each pauses the drive, places the ego, snaps
+// The matched poses in docs/render-performance.md (and "cyclist", 10 m behind the first bicycle).
+// Each pauses the drive, places the ego, snaps
 // the camera and draws one frame so the actor views catch up. "traffic" first runs the drive for
 // one second, so call it on a freshly loaded drive (sim time zero) for a matched pose.
 export function setProfilePose(app = window.__jev, pose = "spawn") {
@@ -217,11 +218,16 @@ export function setProfilePose(app = window.__jev, pose = "spawn") {
     const car = fleet?.vehicles?.find((v) => /^car_\d+$/.test(v.id ?? "") && v.v > 0.2);
     if (!car) throw new Error("No ordinary moving car to stand behind");
     behind(car, 12);
+  } else if (pose === "cyclist") {
+    // (bicycles ride in the fleet from the start: no need to run the drive)
+    const bike = fleet?.vehicles?.find((v) => v.kind === "bike");
+    if (!bike) throw new Error("No bicycle in this drive");
+    behind(bike, 10);
   } else if (pose === "pedestrian") {
     const ped = world.crowd?.list?.find((p) => p.id === "ped_1");
     if (!ped) throw new Error("No ped_1 in this drive");
     behind(ped, 12);
-  } else if (pose !== "spawn") throw new Error(`Unknown pose ${pose}: use spawn, pedestrian or traffic`);
+  } else if (pose !== "spawn") throw new Error(`Unknown pose ${pose}: use spawn, pedestrian, traffic or cyclist`);
   world.paused = true;
   view.snapCamera = true;
   app.advance(1 / 30);
@@ -237,7 +243,8 @@ export function profileScene(app = window.__jev) {
   // `batch_sources`: meshes kept only as animation targets while a batch draws them (no layer left).
   const counts = { objects: 0, meshes: 0, instanced: 0, batched: 0, skinned: 0, lods: 0, lights: 0, batch_sources: 0 };
   let instances = 0,
-    batchedInstances = 0;
+    batchedInstances = 0,
+    batchedCapacity = 0;
   const materials = new Set(),
     geometries = new Set();
   view.scene.traverse((o) => {
@@ -256,6 +263,7 @@ export function profileScene(app = window.__jev) {
     } else if (o.isBatchedMesh) {
       counts.batched++;
       batchedInstances += o.instanceCount;
+      batchedCapacity += o.maxInstanceCount;
     } else if (o.isSkinnedMesh) counts.skinned++;
   });
   const info = view.renderer.info;
@@ -264,11 +272,20 @@ export function profileScene(app = window.__jev) {
     .map((program) => ({ name: program.name, used: program.usedTimes }))
     .sort((a, b) => b.used - a.used)
     .slice(0, 10);
+  // Each shadow-casting light and the size of its map (the sun's cascades, the driven car's headlamp).
+  const shadows = [];
+  view.scene.traverse((o) => {
+    if (o.isLight && o.castShadow && o.shadow)
+      shadows.push({ name: o.name || o.type, map: o.shadow.mapSize.x, visible: o.visible });
+  });
   return {
     ...counts,
+    shadow_lights: shadows,
     top_programs: programs,
     instances,
     batched_instances: batchedInstances,
+    // (instances the batches have room for: the moving ones keep spare room to grow into)
+    batched_capacity: batchedCapacity,
     materials: materials.size,
     geometries: geometries.size,
     programs: info.programs?.length ?? null,

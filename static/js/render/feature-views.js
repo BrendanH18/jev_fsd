@@ -46,6 +46,7 @@ import {
   createDoorMesh,
   syncDoor,
 } from "./cars.js";
+import { Vector3 } from "three";
 import { capturePose, interpolatePose } from "../sim/interpolate.js";
 import { FEATURE_VIEWS } from "../sim/features/index.js";
 
@@ -207,6 +208,22 @@ function createParkedActor(car, world) {
   return mesh;
 }
 
+// People farther from the camera than this stop casting a shadow (and start again inside the nearer
+// distance): past it a person's shadow falls in the far cascade, a few texels wide, while each caster
+// costs a draw in every cascade that holds it.
+export const PEOPLE_SHADOW_M = [72, 80];
+const shadowDefaults = new WeakMap();
+export function setShadowCasting(root, on) {
+  if ((root.userData.castsShadow ?? true) === on) return false;
+  root.userData.castsShadow = on;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!shadowDefaults.has(o)) shadowDefaults.set(o, o.castShadow);
+    o.castShadow = on && shadowDefaults.get(o);
+  });
+  return true;
+}
+
 const lookKeys = ["kind", "color", "style", "ref", "headsign"];
 const vehicleLook = (vehicle) => lookKeys.map((key) => vehicle[key]);
 const sameVehicleLook = (look, vehicle) => lookKeys.every((key, i) => look[i] === vehicle[key]);
@@ -229,6 +246,7 @@ function actorPose(actor, previous, alpha, next, replayAlpha) {
   return interpolatePose(actor, previous.get(actor.id), alpha);
 }
 
+const cameraAt = new Vector3();
 export function mountActorViews(view, world, fleet) {
   // (a parked car a feature draws itself gets a mesh each, below)
   const batched = world.parked.list.filter((car) => !hasIndividualMesh(car));
@@ -413,6 +431,8 @@ export function mountActorViews(view, world, fleet) {
     updatePeople(alpha, replayNext, replayAlpha, weather = world.weather) {
       const here = new Set();
       const next = indexReplay(replayNext?.world.crowd.list);
+      const eye = view.camera.getWorldPosition(cameraAt);
+      const [inward, outward] = PEOPLE_SHADOW_M;
       for (const p of world.crowd.list) {
         here.add(p.id);
         const mesh = pedMesh(p);
@@ -424,6 +444,9 @@ export function mountActorViews(view, world, fleet) {
           world.t,
         );
         for (const carried of VIEWS.person) carried.sync(mesh, p);
+        const d2 = mesh.position.distanceToSquared(eye);
+        const casting = mesh.userData.castsShadow ?? true;
+        if (casting ? d2 > outward * outward : d2 < inward * inward) setShadowCasting(mesh, !casting);
       }
       for (const [id, m] of pedMeshes)
         if (!here.has(id)) {

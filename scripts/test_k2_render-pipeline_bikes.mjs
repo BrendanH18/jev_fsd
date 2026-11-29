@@ -319,5 +319,53 @@ const shown = (batch) => {
   batch.dispose();
 }
 
+// 10. Car paint: every colour in one batch, coloured per instance, with the paint's own shader hooks
+// (snow and the analytic night lights) and its finish.
+{
+  const { WeatherView } = await import("../static/js/render/weather.js");
+  const scene = new THREE.Scene();
+  const batches = new TrafficCarBatches(scene, { multiDraw: true });
+  const cars = [0x335577, 0xaa2211].map((color, i) => {
+    const car = createCarMesh(color, `car_${i}`, 0);
+    scene.add(car);
+    syncCar(car, { x: i * 8, y: 0, psi: 0, v: 5, ax: 0, spec: CAR }, 0.1, 0, 0);
+    return car;
+  });
+  const draw = () => {
+    for (const car of cars) batches.add(car);
+    batches.flush();
+  };
+  draw();
+  const paint = batchesIn(scene).find((b) => b.material.userData.batchTinted === "car-paint");
+  assert.ok(paint, "one paint batch");
+  const source = cars[0].getObjectByName("bodywork").material;
+  assert.equal(paint.material.onBeforeCompile === source.onBeforeCompile, true, "the snow and light hooks");
+  assert.equal(paint.material.customProgramCacheKey(), source.customProgramCacheKey());
+  assert.equal(paint.material.userData.surface, undefined, "the weather leaves the batch's own colour alone");
+  // Snow on the paint: the batch's hook binds the source paint's own snow uniform, which the weather
+  // sets, and the batch's colour stays white whatever the weather does to the sources.
+  const view = { scene, quality: "high" };
+  const weather = Object.assign(Object.create(WeatherView.prototype), { view });
+  weather.setParticles = () => {};
+  weather.apply("snow");
+  draw();
+  assert.ok(source.userData.snow.value > 0, "snow settles on the paint");
+  const shader = {
+    uniforms: {},
+    vertexShader: THREE.ShaderLib.physical.vertexShader,
+    fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+  };
+  paint.material.onBeforeCompile(shader, null);
+  assert.equal(shader.uniforms.uSnow === source.userData.snow, true, "the batch shows the same snow");
+  assert.equal(paint.material.color.getHex(), 0xffffff);
+  assert.equal(paint.material.roughness, source.roughness, "the batch takes the paint's finish");
+  const c = new THREE.Color();
+  paint.getColorAt(0, c);
+  assert.equal(c.getHex(), 0x335577);
+  paint.getColorAt(1, c);
+  assert.equal(c.getHex(), 0xaa2211);
+  weather.apply("dry");
+}
+
 console.log("Bicycle batching checks passed.");
 process.exit(0);

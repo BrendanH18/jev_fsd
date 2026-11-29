@@ -24,6 +24,7 @@ import { buildBuildings } from "./render/buildings.js";
 import { buildTrees } from "./render/trees.js";
 import { batchStaticMeshes, mergeInstancedChunks } from "./render/batching.js";
 import { FrameStats } from "./render/frame-stats.js";
+import { AdaptiveResolution } from "./render/adaptive-resolution.js";
 import { boxNotice } from "./sim/junction-box.js";
 import { ZONE_NAMES, mapClock } from "./sim/speed-zones.js";
 import { frontTo, looked, stoppedAt } from "./sim/crosswalk.js";
@@ -148,6 +149,8 @@ export async function boot() {
   }
   // `?stats=1`: live frame rate, draw calls and triangles (render/frame-stats.js)
   const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer, { view }) : null;
+  // `?adaptive=1`: the pixel ratio steps down while frames run long (render/adaptive-resolution.js)
+  const adaptive = params.get("adaptive") === "1" ? new AdaptiveResolution(view) : null;
   loadingText.textContent = "Building the neighbourhood…";
   const graphicsNotice = h(
     "div",
@@ -1752,6 +1755,7 @@ export async function boot() {
       frameStats?.begin();
       view.render(dt, photo.active);
       frameStats?.end(now);
+      adaptive?.update(dt * 1000);
     }
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
     audio.update(world.ego, world.weather, world.paused, view.mode === "hood");

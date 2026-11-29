@@ -180,6 +180,29 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   assert.equal(timer.take(), null, "a disjoint clock's sample is dropped");
   assert.equal(new GPUTimer(null).ext, null);
   assert.equal(info.autoReset, true);
+  // With a renderer's shadow maps and Ultra's prepass: each pass's share, the rest as the view's.
+  const shadowInfo = { autoReset: true, render: { calls: 0, triangles: 0 }, reset() { this.render.calls = 0; } };
+  const shadowMap = {
+    render() {
+      shadowInfo.render.calls += 40;
+    },
+  };
+  const ultraView = { scene: new THREE.Scene(), post: { prepassDraws: 70 } };
+  const shadowed = new FrameStats({ info: shadowInfo, shadowMap }, { view: ultraView });
+  const ultraFrame = (now) => {
+    shadowed.begin();
+    shadowInfo.render.calls += 10;
+    shadowMap.render();
+    shadowInfo.render.calls += 200;
+    return shadowed.end(now);
+  };
+  ultraFrame(0);
+  const ultra = ultraFrame(600).split("\n");
+  assert.equal(ultra[4], "shadow 40  prepass 70  view 140 draws");
+  assert.equal(shadowed.snapshot().shadow_draws, 40);
+  const wrapped = shadowMap.render;
+  shadowed.dispose();
+  assert.notEqual(shadowMap.render, wrapped, "the shadow map's own render comes back");
   globalThis.document.createElement = realCreate;
 }
 

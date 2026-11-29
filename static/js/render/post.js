@@ -257,10 +257,14 @@ export class PostFX {
       override = this.scene.overrideMaterial;
     r.shadowMap.autoUpdate = false;
     this.scene.overrideMaterial = this.prepassMaterial;
+    // (while the renderer's counters add up over the frame, as `?stats=1` keeps them, the prepass's share)
+    const counting = r.info?.autoReset === false,
+      before = counting ? r.info.render.calls : 0;
     try {
       r.setRenderTarget(this.depthRT);
       r.clear();
       r.render(this.scene, this.camera);
+      this.prepassDraws = counting ? r.info.render.calls - before : null;
     } finally {
       this.scene.overrideMaterial = override;
       r.shadowMap.autoUpdate = shadows;

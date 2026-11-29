@@ -5,6 +5,7 @@
 // Québec, SENS UNIQUE and EXCEPTÉ VÉLOS).
 
 import * as THREE from "three";
+import { mergeByMaterial } from "./batching.js";
 import { cumulative, headingAt, pointAt } from "../map/mapdata.js";
 import { groundLayer, LAYER } from "./scene.js";
 import { LANE_M, contraLine, contraflowOf, rideLateral } from "../sim/contraflow.js";
@@ -197,7 +198,9 @@ export function buildContraflow(map) {
       group.add(plate);
     }
   }
-  return group;
+  // (a lane line is a mesh every 2 m, and each symbol, post and plate one more: merged, the whole map's
+  // markings and signs draw as a mesh per material)
+  return mergeByMaterial(group);
 }
 
 export const view = {

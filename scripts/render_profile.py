@@ -18,7 +18,7 @@ memory estimate, and the comparison prints each pass's change and the memory's.
 
 The JSON lists one record per server and case. A server that logs a WebGL error or a page error
 fails the run (exit 1), as does a case on the last server over --fail-above draw calls. Screenshots
-are PNGs of the canvas at --shot-size, drawn after profiling.
+are PNGs of the canvas at --shot-size, drawn after profiling (JPEGs with --shot-format jpeg).
 """
 
 import argparse
@@ -110,11 +110,13 @@ def profile_case(browser, source, name, url, case, args, pose="spawn"):
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("() => { window.dispatchEvent(new Event('resize')); window.__jev.view.resize(); }")
         page.evaluate("() => window.__jev.view.render(0)")
-        path = Path(args.shots) / f"{name}-{quality}-{weather}-{pose}.png"
+        jpeg = args.shot_format == "jpeg"
+        path = Path(args.shots) / f"{name}-{quality}-{weather}-{pose}.{'jpg' if jpeg else 'png'}"
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             # Software WebGL can take a while to draw a rainy frame at this size.
-            page.locator("#view").screenshot(path=str(path), timeout=TIMEOUT_MS)
+            extra = {"type": "jpeg", "quality": args.shot_quality} if jpeg else {}
+            page.locator("#view").screenshot(path=str(path), timeout=TIMEOUT_MS, **extra)
             record["screenshot"] = str(path)
         except Exception as error:
             record["screenshot_error"] = str(error).splitlines()[0]
@@ -142,12 +144,21 @@ def summary(record):
     profile, breakdown = record["profile"], record["breakdown"]
     passes = ", ".join(f"{p} {v['draws']}" for p, v in sorted(breakdown["passes"].items()))
     mb = megabytes(record)
+    low, high = profile.get("draw_calls_range") or (profile["draw_calls"], profile["draw_calls"])
+    # (frames of one frozen pose differ when the far shadow cascades take turns refreshing)
+    spread = f" ({low}-{high})" if low != high else ""
     return (
-        f"{record['server']:>8} {record['quality']}:{record['weather']:<5} {profile['draw_calls']:>6} draws "
+        f"{record['server']:>8} {record['quality']}:{record['weather']:<5} {profile['draw_calls']:>6} draws{spread} "
         f"{'multi-draw ' if record.get('multi_draw') else ''}"
         f"{profile['triangles']:>10,} triangles {profile['cpu_ms']['p50']:6.1f} ms"
         f"{f'  {mb:.0f} MB' if mb is not None else ''}  {passes}"
     )
+
+
+def largest_textures(record, n=3):
+    """The case's biggest textures by estimated GPU memory, as `name WxH MB` strings."""
+    textures = (record.get("memory_estimate") or {}).get("largest_textures") or []
+    return [f"{t['name']} {t['width']}x{t['height']} {t['bytes'] / (1024 * 1024):.1f} MB" for t in textures[:n]]
 
 
 def markdown_table(records):
@@ -190,7 +201,7 @@ def main():
     parser.add_argument(
         "--pose",
         action="append",
-        choices=("spawn", "pedestrian", "traffic"),
+        choices=("spawn", "pedestrian", "traffic", "cyclist"),
         help="the matched pose (default spawn); repeat it to profile several poses in one run",
     )
     parser.add_argument("--time", default="afternoon")
@@ -200,6 +211,13 @@ def main():
     parser.add_argument("--out", help="write the records here as JSON")
     parser.add_argument("--shots", help="directory for PNG screenshots")
     parser.add_argument("--shot-size", type=parse_size, default=(640, 400))
+    parser.add_argument(
+        "--shot-format",
+        choices=("png", "jpeg"),
+        default="png",
+        help="jpeg keeps screenshots small enough to commit (with --shot-quality, default 82)",
+    )
+    parser.add_argument("--shot-quality", type=int, default=82, choices=range(1, 101), metavar="1-100")
     parser.add_argument("--show", type=int, default=12, help="print this many of the busiest draw labels per case")
     parser.add_argument(
         "--fail-above",
@@ -248,6 +266,9 @@ def main():
                         f"    {row['draws']:>5} {row.get('triangles', 0):>10,}  {row['label']}  {row['passes']}",
                         flush=True,
                     )
+                biggest = largest_textures(record)
+                if biggest:
+                    print("    largest textures: " + ", ".join(biggest), flush=True)
                 roots = record["breakdown"]["roots"][:10]
                 print("    roots: " + ", ".join(f"{r['root']} {r['draws']}" for r in roots), flush=True)
                 if args.out:  # written after every case, so a later failure keeps what was measured

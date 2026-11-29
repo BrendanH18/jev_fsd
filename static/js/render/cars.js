@@ -658,6 +658,9 @@ function paint(hex = 0x2f7cff) {
         "car",
       ),
     );
+    // (every colour's paint is the same finish: the traffic batches draw them all with one material
+    // and the colour per instance)
+    paints.get(hex).userData.batchTint = "car-paint";
     shareActorResources([paints.get(hex)]);
   }
   return paints.get(hex);

@@ -416,6 +416,7 @@ export function mergeByMaterial(root, { keep = () => false } = {}) {
     sets.get(key).push(mesh);
   });
   const m = new THREE.Matrix4();
+  const emptied = new Set();
   for (const meshes of sets.values()) {
     if (meshes.length < 2) continue;
     const [first] = meshes;
@@ -444,8 +445,20 @@ export function mergeByMaterial(root, { keep = () => false } = {}) {
     mesh.layers.mask = first.layers.mask;
     mesh.frustumCulled = first.frustumCulled;
     mesh.userData.sources = meshes.length;
-    for (const source of meshes) source.removeFromParent();
+    for (const source of meshes) {
+      const parent = source.parent;
+      source.removeFromParent();
+      emptied.add(parent);
+    }
     root.add(mesh);
+  }
+  // (and the groups that held only merged meshes go too: fewer objects to walk every frame)
+  for (let group of emptied) {
+    while (group && group !== root && group.isGroup && !group.children.length) {
+      const parent = group.parent;
+      group.removeFromParent();
+      group = parent;
+    }
   }
   return root;
 }

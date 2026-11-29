@@ -118,10 +118,29 @@ export class FrameStats {
     this.autoReset = this.info.autoReset;
     this.info.autoReset = false;
     if (view) view.passDraws = {};
+    // The shadow maps' share: Three renders them inside the frame's scene passes, so count around them.
+    this.shadowDraws = null;
+    const shadowMap = renderer.shadowMap;
+    if (view && typeof shadowMap?.render === "function") {
+      const original = shadowMap.render;
+      this.shadowDraws = 0;
+      shadowMap.render = (...args) => {
+        const before = this.info.render.calls;
+        try {
+          return original.apply(shadowMap, args);
+        } finally {
+          this.shadowDraws += this.info.render.calls - before;
+        }
+      };
+      this.unwrapShadows = () => {
+        shadowMap.render = original;
+      };
+    }
   }
 
   begin() {
     this.info.reset();
+    if (this.shadowDraws !== null) this.shadowDraws = 0;
     this.gpu.begin();
     this.renderStart = performance.now();
   }
@@ -163,6 +182,9 @@ export class FrameStats {
     const timing = [`CPU ${cpu.toFixed(1)} ms`];
     if (gpu !== null) timing.push(`GPU ${gpu.toFixed(1)} ms`);
     if (this.longTasks !== null) timing.push(`${this.longTasks} long tasks`);
+    // (`?adaptive=1` has lowered the resolution: render/adaptive-resolution.js)
+    const scale = this.view?.resolutionScale;
+    if (scale > 0 && scale < 1) timing.push(`resolution ${Math.round(scale * 100)}%`);
     const lines = [
       `${fps.toFixed(0)} fps  ${(elapsed / this.frames).toFixed(1)} ms`,
       `${this.calls} draws  ${(this.triangles / 1e6).toFixed(2)} M tris${this.calls > DRAW_BUDGET ? `  over ${DRAW_BUDGET}` : ""}`,
@@ -170,8 +192,16 @@ export class FrameStats {
       `render ${timing.join("  ")}`,
     ];
     const passes = this.view?.passDraws;
-    if (passes && Number.isFinite(passes.mirror) && passes.mirror > 0)
-      lines.push(`mirror ${passes.mirror}  view ${this.calls - passes.mirror} draws`);
+    const mirror = passes && Number.isFinite(passes.mirror) ? passes.mirror : 0,
+      prepass = this.view?.post?.prepassDraws ?? 0;
+    if (mirror > 0 || this.shadowDraws !== null || prepass > 0) {
+      const parts = [];
+      if (mirror > 0) parts.push(`mirror ${mirror}`);
+      if (this.shadowDraws !== null) parts.push(`shadow ${this.shadowDraws}`);
+      if (prepass > 0) parts.push(`prepass ${prepass}`);
+      const rest = this.calls - mirror - (this.shadowDraws ?? 0) - prepass;
+      lines.push(`${parts.join("  ")}  view ${rest} draws`);
+    }
     const memory = this.sampleMemory(now);
     if (memory) {
       const { renderer } = memory;
@@ -192,7 +222,10 @@ export class FrameStats {
       cpu_ms: cpu,
       gpu_ms: gpu,
       long_tasks: this.longTasks,
+      resolution_scale: this.view?.resolutionScale ?? 1,
       mirror_draws: passes?.mirror ?? null,
+      shadow_draws: this.shadowDraws,
+      prepass_draws: prepass,
       gpu_memory_bytes: memory?.total_bytes ?? null,
       heap_bytes: memory?.heap_bytes ?? null,
     };
@@ -213,6 +246,7 @@ export class FrameStats {
     this.info.autoReset = this.autoReset;
     this.gpu.dispose();
     this.observer?.disconnect();
+    this.unwrapShadows?.();
     if (this.view) delete this.view.passDraws;
     this.el.remove();
   }

@@ -355,6 +355,10 @@ furniture. What changed:
   batch. Every bicycle shares one copy of each shape, and past 150 m a bicycle leaves out its spokes,
   cranks and mudguards while its rider stops casting a shadow. The rider's skinned body keeps its
   own draw.
+- **Car paint.** Every paint colour is the same finish, so moving traffic's bodywork draws as one
+  batch with the colour per instance instead of one batch per colour (seven draws a pass in the
+  matched frame). The batch keeps the paint's own shader hooks, so snow and the analytic night
+  lights reach it through the same uniforms, and it takes the paint's finish each frame.
 - **Brake glows.** Every braking car's two glow sprites became one instanced draw of camera-facing
   quads for the fleet (additive light adds up in any order), each glow's opacity in its colour.
 - **Uploads.** Batched parts write their instance matrix and colour only when they change, so a

@@ -190,26 +190,39 @@ export class BrakeGlows {
   flush() {
     const count = this.sprites.length;
     if (!count && !this.mesh) return;
+    const rebuilt = !this.mesh || count > this.mesh.instanceMatrix.count;
     const mesh = this.prepare(count);
     const colors = mesh.geometry.getAttribute("signalColor");
+    const matrices = mesh.instanceMatrix.array,
+      tints = colors.array,
+      f = Math.fround;
+    // (only what moved or changed brightness since the last frame is uploaded)
+    let moved = rebuilt || count !== mesh.count,
+      tinted = moved;
     for (let i = 0; i < count; i++) {
       const sprite = this.sprites[i];
       sprite.updateWorldMatrix(true, false);
       this.position.setFromMatrixPosition(sprite.matrixWorld);
       const size = sprite.scale.x * this.axis.setFromMatrixColumn(sprite.parent.matrixWorld, 0).length();
-      mesh.setMatrixAt(i, this.matrix.makeScale(size, size, size).setPosition(this.position));
+      const e = this.matrix.makeScale(size, size, size).setPosition(this.position).elements;
+      for (let k = 0; k < 16 && !moved; k++) moved = matrices[i * 16 + k] !== f(e[k]);
+      mesh.setMatrixAt(i, this.matrix);
       const { color, opacity } = sprite.material;
       this.color.copy(color).multiplyScalar(opacity / GLOW_OPACITY);
+      const c = i * 3;
+      if (!tinted) tinted = tints[c] !== f(this.color.r) || tints[c + 1] !== f(this.color.g) || tints[c + 2] !== f(this.color.b);
       colors.setXYZ(i, this.color.r, this.color.g, this.color.b);
       this.masks.set(sprite, sprite.layers.mask);
       sprite.layers.mask = 0;
     }
     mesh.count = count;
     mesh.visible = count > 0;
-    if (count) {
+    if (count && moved) {
       mesh.instanceMatrix.clearUpdateRanges();
       mesh.instanceMatrix.addUpdateRange(0, count * 16);
       mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (count && tinted) {
       colors.clearUpdateRanges();
       colors.addUpdateRange(0, count * 3);
       colors.needsUpdate = true;
@@ -253,6 +266,7 @@ class MultiDrawTraffic {
         continue;
       }
       if (part.material === tail) this.addTail(part, tail);
+      else if (part.material.userData.batchTint) this.addTinted(part);
       else this.addPart(part, part.material, part.geometry);
     }
     for (const { wheel } of wheels) {
@@ -270,10 +284,19 @@ class MultiDrawTraffic {
     }
     // (the driven car's wiper blades sweep on their own mounts, outside the body's own parts)
     for (const arm of car.userData.wipers ?? []) this.addPart(arm, arm.material, arm.geometry);
-    // The soft contact shadow under each car: one transparent decal, the same for a body style.
-    const { blob } = car.userData;
-    if (blob?.isMesh)
-      this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
+    // The soft contact shadow under each car: one transparent decal, the same for a body style. Past
+    // the detail distance it is a smudge a few pixels across under a car of a dozen, and is left out.
+    this.addBlob(car.userData.blob, far);
+  }
+
+  addBlob(blob, far) {
+    if (!blob?.isMesh) return;
+    if (far) {
+      this.restore(blob);
+      this.hide(blob);
+      return;
+    }
+    this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
   }
 
   addBike(bike) {
@@ -291,13 +314,11 @@ class MultiDrawTraffic {
       if (part.material.userData.batchTint) this.addTinted(part);
       else this.addPart(part, part.material, part.geometry);
     }
-    const { blob } = bike.userData;
-    if (blob?.isMesh)
-      this.addPart(blob, blob.material, this.canonical(blob.geometry), `blob:${blob.material.id}:${blob.renderOrder}`);
+    this.addBlob(bike.userData.blob, far);
   }
 
-  // Parts whose material says `batchTint` (bicycle frames, one material per paint colour) share one
-  // white material per tint and carry their colour in the instance colour.
+  // Parts whose material says `batchTint` (car paint and bicycle frames, one material per colour)
+  // share one white material per tint and carry their colour in the instance colour.
   addTinted(part) {
     this.restore(part);
     const source = part.material;
@@ -305,6 +326,13 @@ class MultiDrawTraffic {
     if (!this.entries.has(key)) {
       const material = source.clone();
       material.color.set(0xffffff);
+      // (a clone leaves the shader hooks behind: keep the source's, so snow and the analytic night
+      // lights reach the batch through the same uniforms)
+      material.onBeforeCompile = source.onBeforeCompile;
+      material.customProgramCacheKey = source.customProgramCacheKey;
+      // (and no surface of its own: the weather wets the sources, whose darkened colours become the
+      // instance colours, and the batch takes their wet finish in flush, instead of being darkened twice)
+      material.userData = { batchTinted: source.userData.batchTint };
       const entry = this.entry(key, material, part);
       entry.owned = true;
       entry.colors = [];
@@ -435,6 +463,12 @@ class MultiDrawTraffic {
         continue;
       }
       entry.idle = 0;
+      if (entry.colors) {
+        const finish = parts[0].material;
+        entry.material.roughness = finish.roughness;
+        entry.material.metalness = finish.metalness;
+        entry.material.envMapIntensity = finish.envMapIntensity;
+      }
       const batch = this.prepare(entry, count);
       const ids = batch.userData.geometryIds;
       for (let i = 0; i < count; i++) {
