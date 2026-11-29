@@ -77,7 +77,7 @@ import { preference } from "./ui/preferences.js";
 import { describeClock } from "./ui/readouts.js";
 import { readWatchReplay } from "./ui/replay-link.js";
 import { ROUTE_TIMEOUT_MS, RouteRequest } from "./ui/route-request.js";
-import { PhotoMode } from "./ui/photo-mode.js";
+import { PHOTO_KEYS, PhotoMode } from "./ui/photo-mode.js";
 import { challengeById, challengeConfig } from "./lab/challenges.js";
 import { practiceEligible, savePractice } from "./lab/practice.js";
 import { saveRoadTest } from "./lab/practice.js";
@@ -761,8 +761,14 @@ export async function boot() {
   const cameraMotion = $("#camera-motion");
   cameraMotion.closest("label").after(resetMotion);
   let motionOverride = motionPreference.read();
+  // (the Accessibility setting's interface motion, once applied, decides the default; ui/a11y-settings.js)
   const applyMotion = () => {
-    cameraMotion.checked = motionOverride ? motionOverride === "on" : !motionQuery.matches;
+    const reduced = document.body.classList.contains("reduce-motion")
+      ? true
+      : document.body.classList.contains("full-motion")
+        ? false
+        : motionQuery.matches;
+    cameraMotion.checked = motionOverride ? motionOverride === "on" : !reduced;
     view.cameraMotion = cameraMotion.checked;
     resetMotion.hidden = !motionOverride;
   };
@@ -796,6 +802,10 @@ export async function boot() {
     getWeather: () => world.weather,
     orbit: (dx, dy) => view.orbit.rotate(dx, dy),
     zoom: (delta) => view.orbit.zoom(delta, world.ego.spec),
+    setCarVisible: (on) => {
+      egoMesh.visible = on;
+    },
+    onShutter: () => assists.shutter(),
     setWeather: (value) => {
       photoWeather = value;
       if (!photo.active) return;
@@ -847,7 +857,7 @@ export async function boot() {
     shortcutsEnabled: () => shortcutSetting.checked,
     interceptKey: (key, repeat) => {
       if (photo.active) {
-        if ([" ", "h", "g"].includes(key)) {
+        if (PHOTO_KEYS.includes(key)) {
           if (!repeat) photo.handleKey(key);
           return true;
         }
@@ -865,8 +875,14 @@ export async function boot() {
     signalLeft: () => signal("left"),
     signalRight: () => signal("right"),
     horn: () => {
-      if (audio.enabled) audio.horn();
-      else hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+      if (!assists.horn()) hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+    },
+    recenter: () => {
+      if (view.mode === "orbit") view.orbit.reset();
+      else if (!photo.active) {
+        view.setCamera("chase");
+        cameraChanged();
+      }
     },
     status: () =>
       assists.speakStatus({
@@ -874,6 +890,9 @@ export async function boot() {
         limitMps: world._road?.limit,
         driver: $("#drive-mode")?.textContent,
         paused: world.paused,
+        street: world._road?.name,
+        heading: world.ego.psi,
+        violations: world.violations,
         navDistance: $("#nav-distance")?.textContent,
         navText: $("#nav")?.textContent,
         conditions: conditionsReadout.textContent,
@@ -914,7 +933,14 @@ export async function boot() {
     input.refreshShortcutHints();
   });
   input.refreshShortcutHints();
-  const assists = new DriveAssists({ input, audio, getTouch: () => touch });
+  const assists = new DriveAssists({
+    input,
+    audio,
+    getTouch: () => touch,
+    blocked: () => photo.active || settingsOpen(),
+  });
+  assists.onMotionChange = applyMotion;
+  applyMotion();
   // A gamepad and, on touch screens, the on-screen controls drive through the same input (ui/gamepad.js,
   // ui/touch.js); they change nothing in the simulation.
   // While a dialog or photo mode holds the drive, the pad moves through its controls (ui/focus-nav.js).
@@ -952,15 +978,17 @@ export async function boot() {
       },
       onConnect: (pad, { switched } = {}) =>
         hud.badge(switched ? connectMessage(pad).replace("CONNECTED", "SWITCHED") : connectMessage(pad), "", 3500),
-      onDisconnect: (_id, { driving } = {}) => {
-        // A pad lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
-        if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
-          togglePause();
-          hud.badge("GAMEPAD DISCONNECTED · PAUSED", "alert", 3000);
-        } else hud.badge("GAMEPAD DISCONNECTED", "", 1500);
-      },
+      onDisconnect: (_id, { driving } = {}) => deviceLost(driving, "GAMEPAD"),
     }),
   );
+  // A pad or wheel lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
+  function deviceLost(driving, what) {
+    if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
+      togglePause();
+      hud.badge(`${what} DISCONNECTED · PAUSED`, "alert", 3000);
+    } else hud.badge(`${what} DISCONNECTED`, "", 1500);
+  }
+  assists.connect({ badge: (text) => hud.badge(text, "", 3500), lost: deviceLost });
   let touch = null;
   const coarsePointer = window.matchMedia?.("(pointer: coarse)");
   const touchSetting = $("#touch-setting");
@@ -986,6 +1014,7 @@ export async function boot() {
     const on = touchSetting.value === "auto" ? touchWanted("", coarsePointer?.matches) : touchSetting.value === "show";
     if (on && !touch) {
       touch = input.addSource(new TouchControls({ actions: input.actions, range: assists.touchRange() }));
+      assists.applyTouch(touch);
       input.refreshShortcutHints(touch.el);
     }
     if (touch) {
@@ -1032,6 +1061,7 @@ export async function boot() {
   function startDrive(title, route = null) {
     if (challenge && drive) challengeModified = true; // Only the original authored attempt counts.
     if (drive && !drive.finished && drive.distance > 1) saveDrive(withDecidedBy(drive.finish("replaced")));
+    assists.resetDrive();
     drive = new DriveScore(world, {
       title,
       route,
@@ -1730,9 +1760,12 @@ export async function boot() {
     announceFeatureNotices("afterTurnNotice", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     announceFeatureNotices("end", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // (a siren, a level crossing's gong: each feature's sound from its nearest source)
-    if (audio.enabled)
-      for (const sound of FEATURE_SOUNDS)
-        audio[sound.name](sound.distance(world, fleet), world.t, world.paused || document.hidden);
+    if (audio.enabled || assists.captions.enabled)
+      for (const sound of FEATURE_SOUNDS) {
+        const distance = sound.distance(world, fleet);
+        if (audio.enabled) audio[sound.name](distance, world.t, world.paused || document.hidden);
+        assists.sound(sound.name, distance, world.t);
+      }
     announceFeatureNotices("beforeZone", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // into a school or playground zone in effect: say so once
     const zone = world._road?.zone;
@@ -1750,15 +1783,27 @@ export async function boot() {
       frameStats?.end(now);
     }
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
-    audio.update(world.ego, world.weather, world.paused, view.mode === "hood");
+    audio.update(
+      world.ego,
+      world.weather,
+      world.paused,
+      view.mode === "hood",
+      assists.soundScene(world, input.throttle),
+    );
     assists.frame({
       speed: world.ego.v,
       limit: world._road?.limit,
       manual: !autopilot.enabled && !lab.reviewing,
       paused: world.paused || photo.active,
+      ego: world.ego,
+      signal: world.ego.signal,
+      nav: autopilot.enabled ? autopilot.snap?.nav : routeNav(now),
+      autopilot: autopilot.enabled,
+      finished: !!drive?.finished,
+      reversing: world.ego.v < -0.3,
     });
-    const blink = world.ego.signal && world.t % 0.8 < 0.45;
-    if (blink && !indicatorLit && !world.paused) audio.tick();
+    const blink = !!world.ego.signal && world.t % 0.8 < 0.45;
+    if (blink !== indicatorLit && !world.paused) assists.blink(blink, world.ego.signal);
     indicatorLit = blink;
     leftIndicator.classList.toggle("active", !!blink && world.ego.signal === "left");
     rightIndicator.classList.toggle("active", !!blink && world.ego.signal === "right");

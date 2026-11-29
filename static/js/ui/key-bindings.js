@@ -21,6 +21,39 @@ export const DEFAULT_BINDINGS = Object.freeze({
   right: Object.freeze(["d", "arrowright"]),
   hardBrake: Object.freeze([" "]),
 });
+// Ready-made tables: the standard keys, the arrows alone (W A S D left free), and the number pad for
+// driving with one hand on the right of the keyboard (8 4 5 6 with Num Lock on, 0 or Space to
+// brake hard).
+export const BINDING_PRESETS = Object.freeze({
+  standard: Object.freeze({ label: "WASD and arrows", bindings: DEFAULT_BINDINGS }),
+  arrows: Object.freeze({
+    label: "Arrows only",
+    bindings: Object.freeze({
+      throttle: Object.freeze(["arrowup"]),
+      brake: Object.freeze(["arrowdown"]),
+      left: Object.freeze(["arrowleft"]),
+      right: Object.freeze(["arrowright"]),
+      hardBrake: Object.freeze([" "]),
+    }),
+  }),
+  numpad: Object.freeze({
+    label: "Number pad (one hand)",
+    bindings: Object.freeze({
+      throttle: Object.freeze(["8", "arrowup"]),
+      brake: Object.freeze(["5", "arrowdown"]),
+      left: Object.freeze(["4", "arrowleft"]),
+      right: Object.freeze(["6", "arrowright"]),
+      hardBrake: Object.freeze(["0", " "]),
+    }),
+  }),
+});
+// The preset a table matches, or null for a custom one.
+export function matchBindingPreset(bindings) {
+  for (const [name, preset] of Object.entries(BINDING_PRESETS))
+    if (sameBindings(bindings, preset.bindings)) return name;
+  return null;
+}
+
 // Keys a driving control may use besides single printable characters. Escape, Tab, Enter, the
 // help keys and the function keys keep their meaning, so they can never be bound.
 const NAMED_KEYS = new Set([
@@ -128,7 +161,9 @@ export function bindingConflict(bindings, action, slot, key, shortcutKeys = []) 
 
 // A new table with `key` in `slot` (0 or 1) of `action`, or `{ error }`. A null key clears the
 // second slot; the first slot can never be empty.
-export function rebind(bindings, action, slot, key, shortcutKeys = []) {
+// With `swap`, a key that already drives another control trades places with this slot's key (when
+// that would leave a first key empty, the change is refused).
+export function rebind(bindings, action, slot, key, shortcutKeys = [], { swap = false } = {}) {
   if (!DRIVE_ACTIONS.includes(action) || (slot !== 0 && slot !== 1)) return { error: "Unknown driving control." };
   const next = copyBindings(bindings);
   if (key == null) {
@@ -137,6 +172,18 @@ export function rebind(bindings, action, slot, key, shortcutKeys = []) {
     return { bindings: next };
   }
   const conflict = bindingConflict(bindings, action, slot, key, shortcutKeys);
+  if (conflict?.kind === "drive" && swap) {
+    const normal = normalizeKey(key);
+    const otherSlot = next[conflict.action].indexOf(normal);
+    const mine = next[action][slot] ?? null;
+    if (mine == null && otherSlot === 0)
+      return { error: `${keyLabel(normal)} is the only key for ${ACTION_LABELS[conflict.action].toLowerCase()}.` };
+    if (mine == null) next[conflict.action].splice(otherSlot, 1);
+    else next[conflict.action][otherSlot] = mine;
+    if (slot === 1 && next[action].length < 1) next[action].push(normal);
+    else next[action][Math.min(slot, next[action].length)] = normal;
+    return { bindings: next, swapped: conflict.action };
+  }
   if (conflict) return { error: conflict.message, conflict };
   const normal = normalizeKey(key);
   const keys = next[action];
@@ -195,9 +242,11 @@ export function drivingKeysSettings({ getBindings, setBindings, shortcutKeys = [
       });
     }
   };
+  let pendingSwap = null;
   const stop = (message) => {
     capturing = null;
-    refresh();
+    pendingSwap = null;
+    refreshAll();
     if (message != null) status.textContent = message;
   };
   const start = (action, slot, button) => {
@@ -215,14 +264,24 @@ export function drivingKeysSettings({ getBindings, setBindings, shortcutKeys = [
     if (ev.key === "Escape") return stop("Key change cancelled.");
     const clear = ev.key === "Backspace" || (ev.key === "Delete" && slot === 1);
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return stop("Keys with Ctrl, Alt or Command stay with the browser.");
-    const result = rebind(getBindings(), action, slot, clear ? null : ev.key, shortcutKeys);
+    const pressed = clear ? null : normalizeKey(ev.key);
+    const swap = pressed != null && pendingSwap === pressed;
+    const result = rebind(getBindings(), action, slot, clear ? null : ev.key, shortcutKeys, { swap });
+    if (result.conflict?.kind === "drive") {
+      // (keep listening: the same key again swaps the two controls' keys)
+      pendingSwap = pressed;
+      status.textContent = `${result.error} Press ${spokenKey(pressed)} again to swap, or another key.`;
+      return;
+    }
     if (result.error) return stop(result.error);
     setBindings(result.bindings);
     const key = result.bindings[action][slot];
     stop(
-      key == null
-        ? `${ACTION_LABELS[action]} now uses only ${spokenKey(result.bindings[action][0])}.`
-        : `${ACTION_LABELS[action]}: ${spokenKey(key)}.`,
+      result.swapped
+        ? `Swapped: ${ACTION_LABELS[action]} ${spokenKey(key)}, ${ACTION_LABELS[result.swapped].toLowerCase()} ${spokenKey(result.bindings[result.swapped][0])}${result.bindings[result.swapped][1] ? ` and ${spokenKey(result.bindings[result.swapped][1])}` : ""}.`
+        : key == null
+          ? `${ACTION_LABELS[action]} now uses only ${spokenKey(result.bindings[action][0])}.`
+          : `${ACTION_LABELS[action]}: ${spokenKey(key)}.`,
     );
   };
   const table = h(
@@ -262,9 +321,29 @@ export function drivingKeysSettings({ getBindings, setBindings, shortcutKeys = [
     },
     "Reset driving keys",
   );
-  refresh();
+  const preset = h(
+    "select",
+    {
+      class: "binding-preset",
+      "aria-label": "Driving key preset",
+      onchange: (ev) => {
+        const chosen = BINDING_PRESETS[ev.target.value];
+        if (!chosen) return;
+        setBindings(copyBindings(chosen.bindings));
+        stop(`Driving keys set to ${chosen.label}.`);
+      },
+    },
+    Object.entries(BINDING_PRESETS).map(([name, p]) => h("option", { value: name }, p.label)),
+    h("option", { value: "custom", disabled: true }, "Custom"),
+  );
+  const baseRefresh = refresh;
+  const refreshAll = () => {
+    baseRefresh();
+    preset.value = matchBindingPreset(getBindings()) ?? "custom";
+  };
+  refreshAll();
   return {
-    el: h("div", { class: "binding-settings" }, table, h("div", { class: "binding-footer" }, reset), status),
-    refresh,
+    el: h("div", { class: "binding-settings" }, table, h("div", { class: "binding-footer" }, preset, reset), status),
+    refresh: refreshAll,
   };
 }
