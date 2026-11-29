@@ -95,6 +95,10 @@ jobs:
             script: scripts/test_browser_pages.py --group parking
           - title: arena evaluation, history and comparisons
             script: scripts/test_arena_browser.py
+          - title: drive lab, arena and leaderboard additions
+            script: scripts/test_500_lab_arena_browser.py
+          - title: input and accessibility additions
+            script: scripts/test_500_input-a11y_browser.py
     env:
       PLAYWRIGHT: playwright==1.65.2
     steps:

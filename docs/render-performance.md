@@ -56,7 +56,9 @@ stable for occlusion and avoids interpolated depth seams between overlapping tri
 
 The high preset now renders at a maximum 1x pixel ratio with 2048 shadows, quarter-size
 reflections, bloom and SMAA. Ambient occlusion, 4096 shadows, higher pixel ratios and half-size
-reflections remain in ultra. This intentionally trades distant detail and AO for a lower GPU cost.
+reflections remain in ultra. This intentionally trades distant detail and AO for a lower GPU cost. (Since the
+five-hundred batch every preset draws three shadow cascades instead, 1024² on Low and 2048² on High
+and Ultra; see [graphics](reference/graphics.md).)
 
 Hardware timer queries measured the following GPU render times against the first distance-detail
 implementation, at the same 1280 × 800 CSS viewport and frozen spawn poses. Each case warmed up
