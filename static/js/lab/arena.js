@@ -1,4 +1,4 @@
-import { api, $, h, usd, appUrl } from "../common.js";
+import { api, $, h, usd, appUrl, copyText } from "../common.js";
 import { downloadCsv, downloadJson } from "../ui/export.js";
 import { MapData } from "../map/mapdata.js";
 import { CHALLENGES, CHALLENGE_VERSION } from "./challenges.js";
@@ -22,10 +22,37 @@ import { driveScores, rankDrivers, scoresText } from "../bench/scores.js";
 import { CUSTOM_SUITE, suiteVersion } from "../bench/suite-version.js";
 import { examine } from "./examiner.js";
 import {
+  agentTallies,
   arenaCsv,
   arenaDrives,
   arenaOutcome,
+  agentsOnDrive,
+  attemptSummary,
+  baselineChanges,
+  baselineChangesText,
+  baselineCsvColumns,
+  filterDecisions,
+  flaggedByCheck,
+  runDescription,
+  sharedDrives,
+  SUMMARY_CSV_HEADERS,
+  summaryCsvRows,
+  unfinishedDrives,
   durationText,
+  evaluationPlan,
+  evaluationPlanText,
+  failedDrives,
+  failureBreakdown,
+  failureBreakdownText,
+  filterArenaFacets,
+  headToHeadText,
+  passSplit,
+  readArenaFacets,
+  resultMaps,
+  runSetup,
+  tableTotals,
+  timelineTypeCounts,
+  writeArenaFacets,
   evaluationEta,
   filterArenaResults,
   filterTimeline,
@@ -35,13 +62,12 @@ import {
   readArenaView,
   sortArenaRows,
   subsetLabel,
-  timelineTypes,
   writeArenaPrefs,
   writeArenaView,
 } from "./arena-view.js";
 import { challengeConfig } from "./challenge-config.js";
 import { driveLink } from "./share.js";
-import { challengeCity, challengeNeighbourhood } from "./practice.js";
+import { challengeCity, challengeFailures, challengeNeighbourhood } from "./practice.js";
 
 // Version saved browser comparisons. The evaluator's version is also part of recording hashes.
 const HISTORY_ENGINE_VERSION = "drive-lab-4"; // Time limits now start when driving begins.
@@ -54,6 +80,7 @@ let running = false,
   saved = [],
   history = null,
   detailsTrigger = null,
+  openResult = null,
   deleteArmed = null;
 const PAGE_TITLE = document.title;
 // (the module's `history` is the saved-evaluation store: lab/history.js)
@@ -72,6 +99,12 @@ const roadTestVerdict = (r) => {
         `${sheet.pass ? "Licensed" : "Not licensed"} · ${sheet.demerits} demerit${sheet.demerits === 1 ? "" : "s"}${sheet.fails.length ? ` · ${sheet.fails.map((f) => f.remark).join("; ")}` : ""}`,
       )
     : null;
+};
+// A map's place for labels: "Ottawa · Centretown", or the city alone where they match.
+const placeName = (c) => {
+  const city = challengeCity(c),
+    area = challengeNeighbourhood(c);
+  return area && area.toLowerCase() !== city.toLowerCase() ? `${city} · ${area}` : city;
 };
 const percent = (n) => `${Math.round(n * 100)}%`;
 const signed = (n, digits = 0) => `${n > 0 ? "+" : ""}${n.toFixed(digits)}`;
@@ -96,11 +129,43 @@ const COLUMNS = [
 let tableSort = null;
 let sortDirection = 1;
 
-const ARENA_FILTERS = ["#arena-search", "#arena-filter-agent", "#arena-filter-outcome", "#arena-filter-track"];
+const ARENA_FILTERS = [
+  "#arena-search",
+  "#arena-filter-agent",
+  "#arena-filter-outcome",
+  "#arena-filter-track",
+  "#arena-filter-map",
+  "#arena-filter-failure",
+];
+const ARENA_CHECKS = ["#arena-filter-split", "#arena-filter-changed"];
+const isRoadTest = (id) => ROAD_TESTS.some((t) => t.id === id);
+
+// Attempts whose outcome differs from their match in the chosen baseline (lab/history.js compareResult).
+function changedResults(shown) {
+  const baseline = baselineRun(),
+    brain = $("#arena-baseline-agent").value;
+  if (!baseline) return new Set();
+  return new Set(
+    shown.filter((r) => {
+      const before = compareResult(r, baseline, brain).before;
+      return before && arenaOutcome(before) !== arenaOutcome(r);
+    }),
+  );
+}
 
 function filteredResults(shown) {
-  const list = filterArenaResults(
+  const faceted = filterArenaFacets(
     shown,
+    {
+      map: $("#arena-filter-map").value,
+      failure: $("#arena-filter-failure").value,
+      split: $("#arena-filter-split").checked,
+      changed: $("#arena-filter-changed").checked && baselineRun() ? changedResults(shown) : null,
+    },
+    shown,
+  );
+  const list = filterArenaResults(
+    faceted,
     {
       query: $("#arena-search").value,
       agent: $("#arena-filter-agent").value,
@@ -123,15 +188,27 @@ function saveView() {
     sort: tableSort,
     direction: sortDirection,
   });
+  writeArenaFacets(url.searchParams, {
+    map: $("#arena-filter-map").value,
+    failure: $("#arena-filter-failure").value,
+    split: $("#arena-filter-split").checked,
+    changed: $("#arena-filter-changed").checked,
+  });
   if (url.href !== location.href) pageHistory.replaceState(pageHistory.state, "", url);
 }
 let pendingAgentFilter = "";
+// (the map and failure options come from the attempts shown, so a restored choice waits for them)
+let pendingFacets = { map: "", failure: "" };
 function restoreView() {
   const view = readArenaView(new URL(location.href).searchParams, COLUMNS.length);
   $("#arena-search").value = view.query;
   $("#arena-filter-outcome").value = view.verdict;
   $("#arena-filter-track").value = view.track;
   pendingAgentFilter = view.agent;
+  const facets = readArenaFacets(new URL(location.href).searchParams);
+  pendingFacets = { map: facets.map, failure: facets.failure };
+  $("#arena-filter-split").checked = facets.split;
+  $("#arena-filter-changed").checked = facets.changed;
   tableSort = view.sort;
   sortDirection = view.direction;
 }
@@ -221,6 +298,27 @@ function render() {
     agentFilter.value = wanted;
     pendingAgentFilter = "";
   }
+  // (map and failure facets list what the attempts shown contain; lab/arena-view.js)
+  const facetOptions = (select, all, options, pendingKey, name = (v) => v) => {
+    const value = pendingFacets[pendingKey] || select.value;
+    select.replaceChildren(h("option", { value: "" }, all), ...options.map((v) => h("option", { value: v }, name(v))));
+    if (options.includes(value)) {
+      select.value = value;
+      pendingFacets[pendingKey] = "";
+    }
+  };
+  facetOptions($("#arena-filter-map"), "All maps", resultMaps(shown), "map", (map) =>
+    subsetLabel(map, [...CHALLENGES, ...ROAD_TESTS], placeName),
+  );
+  const failureCounts = failureBreakdown(shown);
+  facetOptions(
+    $("#arena-filter-failure"),
+    "Any failure",
+    failureCounts.map(([f]) => f),
+    "failure",
+    (f) => `${f} (${failureCounts.find(([g]) => g === f)[1]})`,
+  );
+  $("#arena-filter-changed").disabled = !baseline;
   const focus = document.activeElement?.dataset.arenaSort;
   $("#arena-columns").replaceChildren(
     h(
@@ -258,7 +356,9 @@ function render() {
             before = comparison.before;
           return h(
             "tr",
-            {},
+            ((open) => ({ class: open ? "current" : null, "aria-current": open ? "true" : null }))(
+              r === openResult && !$("#arena-details").hidden,
+            ),
             h(
               "td",
               {},
@@ -266,6 +366,7 @@ function render() {
                 "button",
                 {
                   class: "result-button",
+                  "data-result-index": shown.indexOf(r),
                   onclick: (event) => details(r, event.currentTarget),
                   "aria-label": `Inspect ${agentLabel(r.brain)} on ${challengeLabel(r.challenge)}`,
                 },
@@ -356,13 +457,55 @@ function render() {
         ]),
   );
   $("#arena-match-count").textContent = `${filtered.length} of ${shown.length} attempts`;
-  $("#arena-clear-filters").disabled = !ARENA_FILTERS.some((id) => $(id).value);
+  // (totals of the rows shown: lab/arena-view.js tableTotals)
+  const totals = tableTotals(filtered, incidentCount);
+  $("#arena-totals").replaceChildren(
+    ...(filtered.length > 1
+      ? [
+          h(
+            "tr",
+            { class: "arena-totals" },
+            h("th", { scope: "row" }, `${totals.attempts} attempts shown`),
+            h("td", {}, `${totals.passed}/${totals.attempts} pass`),
+            h("td", { colspan: 2 }),
+            h("td", {}, totals.mean_time_s == null ? "—" : `${totals.mean_time_s.toFixed(1)}s mean`),
+            h("td", { colspan: 2 }),
+            h("td", {}, totals.incidents),
+            h("td", {}, totals.hard_brakes),
+            h("td", {}),
+            h("td", {}, usd(totals.cost_usd)),
+          ),
+        ]
+      : []),
+  );
+  $("#arena-clear-filters").disabled =
+    !ARENA_FILTERS.some((id) => $(id).value) && !ARENA_CHECKS.some((id) => $(id).checked);
+  $("#arena-repeat").disabled = !shown.length || running || editingHistory;
+  $("#arena-run-description").textContent = runDescription(run, agentLabel);
+  $("#arena-summary-csv").disabled = !shown.length;
+  const unfinished =
+    run && ["stopped", "error"].includes(run.status)
+      ? unfinishedDrives(
+          run,
+          [...CHALLENGES, ...ROAD_TESTS].map((d) => d.id),
+        )
+      : [];
+  $("#arena-unfinished").hidden = !unfinished.length;
+  $("#arena-unfinished").disabled = running || editingHistory;
+  // (each saved baseline names how many drives it shares with the evaluation shown)
+  for (const option of $("#arena-baseline").options) {
+    const other = option.value === "" ? null : saved[Number(option.value)];
+    if (other) option.textContent = `${runLabel(other)} · ${sharedDrives(run, other)} shared drives`;
+  }
+  renderManualAttempts(shown);
+  $("#arena-rerun-failed").disabled = !failedDrives(run).length || running || editingHistory;
   $("#arena-csv").disabled = !filtered.length;
   $("#arena-export").disabled = !shown.length || running || editingHistory;
   $("#arena-delete").disabled = $("#arena-history").value === "current" || running || editingHistory;
   const matched = comparisons.filter((c) => c.before).length;
+  const changes = baselineChangesText(baselineChanges(shown.map((r) => ({ r, before: byResult.get(r).before }))));
   $("#comparison-status").textContent = baseline
-    ? `${matched}/${shown.length} attempts match ${agentLabel(brain)} in the baseline. Deltas use matching conditions only; negative incidents, braking, latency and cost mean less. Imported results are self-reported.`
+    ? `${matched}/${shown.length} attempts match ${agentLabel(brain)} in the baseline.${changes ? ` ${changes}` : ""} Deltas use matching conditions only; negative incidents, braking, latency and cost mean less. Imported results are self-reported.`
     : "Choose a saved baseline to compare matching challenge conditions. Imported results are self-reported.";
   // (drivers ranked on the challenges they all finished: more passes first, then the mean score)
   const ids = [...new Set(shown.map((r) => r.brain))];
@@ -381,7 +524,38 @@ function render() {
         "article",
         { class: "agent-summary" },
         h("h3", {}, agentLabel(id)),
+        ids.length > 1
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "toggle agent-only",
+                "aria-pressed": String($("#arena-filter-agent").value === id),
+                onclick: () => {
+                  const filter = $("#arena-filter-agent");
+                  filter.value = filter.value === id ? "" : id;
+                  pendingAgentFilter = "";
+                  render();
+                  saveView();
+                },
+              },
+              $("#arena-filter-agent").value === id ? "Show every agent" : "Show only its attempts",
+            )
+          : null,
         h("p", {}, `${percent(summary.pass_rate)} passes · ${summary.count} attempts · ${summary.incidents} incidents`),
+        // (challenges and road tests apart, when the evaluation has both)
+        ((split) =>
+          split.roadTests.total && split.challenges.total
+            ? h(
+                "p",
+                {},
+                `Challenges ${split.challenges.passed}/${split.challenges.total} · road tests ${split.roadTests.passed}/${split.roadTests.total}`,
+              )
+            : null)(passSplit(rows, isRoadTest)),
+        failureBreakdownText(rows)
+          ? h("p", { class: "agent-failures" }, `Failures: ${failureBreakdownText(rows)}`)
+          : null,
+        ...headToHeadText(shown, id, ids, agentLabel).map((line) => h("p", { class: "agent-h2h" }, line)),
         ((median) => (median == null ? null : h("p", {}, `Median clean arrival ${median.toFixed(1)} s`)))(
           medianPassTime(rows),
         ),
@@ -485,6 +659,32 @@ function detailsNavigation(result) {
     index >= 0 ? h("span", { class: "details-position" }, `${index + 1} of ${rows.length} in the table`) : null,
   );
 }
+let detailsCopyStatus = null;
+// Every recorded decision, which can be narrowed to the fallbacks and errors or the flagged choices.
+function decisionsSection(trace) {
+  const list = h("div", {});
+  const shownCount = h("span", { role: "status" });
+  const kind = h(
+    "select",
+    { "aria-label": "Recorded decisions to list", onchange: () => fill() },
+    h("option", { value: "" }, "Every decision"),
+    h("option", { value: "fallback" }, "Fallbacks and errors"),
+    h("option", { value: "flagged" }, "Flagged choices"),
+  );
+  const fill = () => {
+    const picked = filterDecisions(trace, kind.value);
+    shownCount.textContent = ` ${picked.length} of ${trace.length} records`;
+    list.replaceChildren(...picked.map((d) => decisionDetails(d)));
+  };
+  fill();
+  return h(
+    "details",
+    {},
+    h("summary", {}, `All ${trace.reduce((n, d) => n + (d.repeats || 1), 0)} recorded decisions`),
+    h("label", {}, "Show ", kind, shownCount),
+    list,
+  );
+}
 function detailsLinks(result) {
   const drive = authoredDrive(result.challenge);
   return h(
@@ -500,18 +700,47 @@ function detailsLinks(result) {
       },
       "Download this attempt",
     ),
+    " ",
+    ((status) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "toggle",
+          onclick: async () => {
+            const text = attemptSummary(result, { agent: agentLabel, challenge: challengeLabel });
+            status.textContent = (await copyText(text)) ? "Summary copied." : "Could not copy the summary.";
+          },
+        },
+        "Copy summary",
+      ))((detailsCopyStatus = h("span", { class: "details-copy-status", role: "status" }))),
+    detailsCopyStatus,
     drive
       ? [
           " ",
           h("a", { href: driveLink({ ...challengeConfig(drive), drive: "manual" }) }, "Drive it yourself"),
           " · ",
           h("a", { href: driveLink({ ...challengeConfig(drive), drive: "rules" }) }, "Watch Rules drive it"),
+          // (and the attempt's own agent, where this browser has it)
+          result.brain !== "rules" && agentDefinitions().some((a) => a.id === result.brain && a.available !== false)
+            ? [
+                " · ",
+                h(
+                  "a",
+                  { href: driveLink({ ...challengeConfig(drive), drive: result.brain }) },
+                  `Watch ${agentLabel(result.brain)} drive it`,
+                ),
+              ]
+            : null,
           result.version !== (drive.version || 1) ? " (current version)" : "",
         ]
       : null,
   );
 }
+let detailsTriggerIndex = null;
 function details(result, trigger) {
+  // (the row that opened the details, found again after the table is drawn anew)
+  if (trigger?.isConnected) detailsTriggerIndex = trigger.dataset?.resultIndex ?? null;
   detailsTrigger = trigger;
   const trace = result.decisions_trace || [];
   const events = result.events || result.report.incidents;
@@ -539,9 +768,10 @@ function details(result, trigger) {
   const eventType = h(
     "select",
     { onchange: () => renderTimeline(eventType.value) },
-    h("option", { value: "" }, "All events"),
-    timelineTypes(events).map((type) => h("option", { value: type }, type.replaceAll("_", " "))),
+    h("option", { value: "" }, `All events (${events.length})`),
+    timelineTypeCounts(events).map(([type, n]) => h("option", { value: type }, `${type.replaceAll("_", " ")} (${n})`)),
   );
+  const drive = authoredDrive(result.challenge);
   $("#details-heading").textContent = `${agentLabel(result.brain)} · ${challengeLabel(result.challenge)}`;
   $("#details-content").replaceChildren(
     ...[
@@ -551,6 +781,8 @@ function details(result, trigger) {
         {},
         `${result.mode} · challenge v${result.version} · map pack ${result.pack} · seed ${result.seed} · ${result.weather} · ${result.time} · ${result.car}`,
       ),
+      drive?.description ? h("p", { class: "details-lesson" }, drive.description) : null,
+      drive?.lesson ? h("p", { class: "details-lesson" }, h("strong", {}, "The lesson: "), drive.lesson) : null,
       decidedByText(result)
         ? h(
             "p",
@@ -577,25 +809,62 @@ function details(result, trigger) {
       result.trace_truncated
         ? h("p", {}, "Recording reached its size limit; some later events or decisions are unavailable.")
         : null,
-      events.length > 1 ? h("label", {}, "Event type ", eventType, eventCount) : null,
-      events.length ? timeline : h("p", {}, "No incidents recorded."),
-      trace.length
+      flaggedByCheck(result).length
         ? h(
-            "details",
-            {},
-            h("summary", {}, `All ${trace.reduce((n, d) => n + (d.repeats || 1), 0)} recorded decisions`),
-            ...trace.map((d) => decisionDetails(d)),
+            "p",
+            { class: "details-flags" },
+            `Flagged choices by check: ${flaggedByCheck(result)
+              .map(([check, n]) => `${check.replaceAll("_", " ")} ×${n}`)
+              .join(" · ")}`,
           )
         : null,
+      events.length > 1 ? h("label", {}, "Event type ", eventType, eventCount) : null,
+      events.length ? timeline : h("p", {}, "No incidents recorded."),
+      trace.length ? decisionsSection(trace) : null,
     ].filter(Boolean),
   );
   $("#arena-details").hidden = false;
+  openResult = result;
+  render();
   $("#details-heading").focus();
   $("#arena-details").scrollIntoView({ behavior: "instant", block: "start" });
 }
+// Your saved challenge drives (sim/drive-score.js history), each with its own verdict from the
+// challenge's audit (lab/practice.js challengeFailures) and how the agents shown did on the same drive.
+let manualAttempts = [];
+function renderManualAttempts(shown) {
+  $("#manual-attempts").replaceChildren(
+    ...(manualAttempts.length
+      ? manualAttempts.map((r) => {
+          const drive = authoredDrive(r.config.challenge);
+          const failed = drive ? challengeFailures(drive, r) : null;
+          const others = agentsOnDrive(shown, r.config.challenge, agentLabel);
+          return h(
+            "p",
+            {},
+            h("a", { href: appUrl("", { challenge: r.config.challenge, drive: "manual" }) }, r.title),
+            Array.isArray(failed)
+              ? h(
+                  "span",
+                  { class: failed.length ? "fail" : "pass" },
+                  failed.length ? ` · failed: ${failed.join(", ")}` : " · passed",
+                )
+              : null,
+            ` · ${r.driver} · ${r.status} · ${r.qualified ? `${r.score}/100` : "practice"}${Number.isFinite(r.elapsed_s) ? ` · ${r.elapsed_s.toFixed(1)} s` : ""}${Number.isFinite(Date.parse(r.started_at)) ? ` · ${new Date(r.started_at).toLocaleString()}` : ""}${r.branched ? " · replay branch" : ""}${r.modified ? " · modified challenge" : ""}`,
+            others ? h("small", { class: "delta" }, `In the evaluation shown: ${others}`) : null,
+          );
+        })
+      : [h("p", {}, "Complete a challenge in the simulator to see your drive here.")]),
+  );
+}
 function closeDetails() {
   $("#arena-details").hidden = true;
-  (detailsTrigger?.isConnected ? detailsTrigger : $("#arena-search")).focus();
+  openResult = null;
+  render();
+  // (the table is drawn again, so the row that opened the details is found by its attempt)
+  const row = detailsTriggerIndex != null ? $(`[data-result-index="${detailsTriggerIndex}"]`) : null;
+  detailsTriggerIndex = null;
+  (row || (detailsTrigger?.isConnected ? detailsTrigger : $("#arena-search"))).focus();
   detailsTrigger = null;
 }
 function busy(value) {
@@ -631,7 +900,45 @@ function savePrefs(selected) {
     mode: $("#arena-mode").value,
     track: $("#arena-track").value,
     roadTests: $("#arena-road-tests").checked,
+    subset: $("#arena-subset").value,
+    drives: [...$("#arena-custom").selectedOptions].map((option) => option.value),
   });
+}
+// The drives Run evaluation would run now, and the plan line under the controls.
+function chosenDrives() {
+  return arenaDrives(CHALLENGES, ROAD_TESTS, {
+    subset: $("#arena-subset").value,
+    includeRoadTests: $("#arena-road-tests").checked,
+    selected: new Set([...$("#arena-custom").selectedOptions].map((option) => option.value)),
+  });
+}
+const paidAgent = (id) => {
+  const a = agentDefinitions().find((d) => d.id === id);
+  return !!(a?.decision || a?.llm);
+};
+function updatePlan() {
+  if (running) return;
+  const selected = [...$("#agents").querySelectorAll("input:checked")].map((i) => i.value);
+  $("#arena-plan").textContent = evaluationPlanText(evaluationPlan(chosenDrives().length, selected, paidAgent));
+}
+// Select the agents, clock, track and drives of a saved evaluation (lab/arena-view.js runSetup).
+function applySetup(setup, what) {
+  if (running || editingHistory) return;
+  const available = setup.agents.filter((id) => agentDefinitions().some((a) => a.id === id && a.available !== false));
+  for (const input of $("#agents").querySelectorAll("input"))
+    if (!input.disabled) input.checked = available.includes(input.value);
+  $("#arena-mode").value = setup.mode === "realtime" ? "realtime" : "lockstep";
+  $("#arena-track").value = setup.track === "open" ? "open" : "guarded";
+  $("#arena-subset").value = "custom";
+  $("#arena-custom-wrap").hidden = false;
+  const drives = new Set(setup.drives);
+  for (const option of $("#arena-custom").options) option.selected = drives.has(option.value);
+  $("#arena-custom").dispatchEvent(new Event("change"));
+  const missing = setup.agents.length - available.length;
+  $("#arena-status").textContent =
+    `${what}: ${$("#arena-custom").selectedOptions.length} drives with ${available.length} agent${available.length === 1 ? "" : "s"} selected${missing ? `; ${missing} agent${missing === 1 ? " is" : "s are"} not available here` : ""}. Press Run evaluation to start.`;
+  updatePlan();
+  $("#arena-run").focus();
 }
 function restorePrefs() {
   const prefs = readArenaPrefs();
@@ -717,8 +1024,9 @@ async function run() {
       for (const brain of selected) {
         if (stop) break;
         const eta = evaluationEta(results.length, total, performance.now() - startedAt);
+        const passedSoFar = results.filter((r) => r.pass).length;
         $("#arena-status").textContent =
-          `${challenge.title} · ${agentLabel(brain)} · ${results.length + 1}/${total}${eta ? ` · ${durationText(eta.elapsed_s)} elapsed, about ${durationText(eta.remaining_s)} left` : ""}`;
+          `${challenge.title} · ${agentLabel(brain)} · ${results.length + 1}/${total}${results.length ? ` · ${passedSoFar} passed so far` : ""}${eta ? ` · ${durationText(eta.elapsed_s)} elapsed, about ${durationText(eta.remaining_s)} left` : ""}`;
         document.title = `${results.length}/${total} · ${PAGE_TITLE}`;
         const result = await evaluateChallenge(map, challenge, { brain, mode, track, shouldStop: () => stop });
         results.push({ ...result, engine_version: HISTORY_ENGINE_VERSION, suite_version: current.suite_version });
@@ -728,7 +1036,7 @@ async function run() {
     }
     current.status = stop ? "stopped" : "complete";
     $("#arena-status").textContent =
-      `${stop ? "Stopped" : "Complete"} · ${results.filter((r) => r.pass).length}/${results.length} passes · ${mode}${track === "open" ? " · open track" : ""}`;
+      `${stop ? "Stopped" : "Complete"} · ${results.filter((r) => r.pass).length}/${results.length} passes · ${mode}${track === "open" ? " · open track" : ""}${selected.length > 1 ? ` · ${agentTallies(results, agentLabel)}` : ""}`;
   } catch (error) {
     current.status = "error";
     $("#arena-status").textContent = `Evaluation failed: ${error.message}. Completed attempts are retained.`;
@@ -745,7 +1053,18 @@ async function run() {
     $("#arena-run").textContent = "Run evaluation";
     progress.hidden = true;
     document.title = PAGE_TITLE;
+    // (a run that ends in a background tab says so in the tab title until the tab is shown)
+    if (document.hidden && results.length) {
+      document.title = `${current.status === "complete" ? "✓ Done" : "■ Stopped"} · ${PAGE_TITLE}`;
+      const back = () => {
+        if (document.hidden) return;
+        if (!running) document.title = PAGE_TITLE;
+        document.removeEventListener("visibilitychange", back);
+      };
+      document.addEventListener("visibilitychange", back);
+    }
     render();
+    updatePlan();
   }
 }
 async function importRun(file) {
@@ -782,20 +1101,16 @@ function disarmDelete() {
   $("#arena-delete").classList.remove("confirming");
 }
 async function boot() {
-  preferredAgents = restorePrefs()?.agents ?? [];
+  const prefs = restorePrefs();
+  preferredAgents = prefs?.agents ?? [];
   restoreView();
   history = await openEvaluationHistory();
   saved = await history.list();
   historyControls();
   $("#arena-run").addEventListener("click", run);
   const subset = $("#arena-subset");
-  const place = (c) => {
-    const city = challengeCity(c),
-      area = challengeNeighbourhood(c);
-    return area && area.toLowerCase() !== city.toLowerCase() ? `${city} · ${area}` : city;
-  };
   for (const map of new Set(CHALLENGES.map((challenge) => challenge.map)))
-    subset.append(h("option", { value: map }, `${subsetLabel(map, CHALLENGES, place)} challenges`));
+    subset.append(h("option", { value: map }, `${subsetLabel(map, CHALLENGES, placeName)} challenges`));
   $("#arena-custom").replaceChildren(
     ...[...CHALLENGES, ...ROAD_TESTS].map((challenge) => h("option", { value: challenge.id }, challenge.title)),
   );
@@ -810,19 +1125,32 @@ async function boot() {
   $("#arena-custom-all").addEventListener("click", () => selectAll(true));
   $("#arena-custom-none").addEventListener("click", () => selectAll(false));
   $("#arena-custom").addEventListener("change", customCount);
+  // (the remembered subset and drives, where they still exist)
+  if (prefs?.subset && [...subset.options].some((option) => option.value === prefs.subset)) subset.value = prefs.subset;
+  if (prefs?.drives.length) {
+    const drives = new Set(prefs.drives);
+    for (const option of $("#arena-custom").options) option.selected = drives.has(option.value);
+  }
+  $("#arena-custom-wrap").hidden = subset.value !== "custom";
   customCount();
   subset.addEventListener("change", () => {
     $("#arena-custom-wrap").hidden = subset.value !== "custom";
   });
-  for (const filter of ARENA_FILTERS)
+  for (const id of ["#arena-subset", "#arena-custom", "#arena-road-tests", "#agents"])
+    $(id).addEventListener("change", updatePlan);
+  for (const id of ["#arena-custom-all", "#arena-custom-none"]) $(id).addEventListener("click", updatePlan);
+  for (const filter of [...ARENA_FILTERS, ...ARENA_CHECKS])
     $(filter).addEventListener(filter === "#arena-search" ? "input" : "change", () => {
       pendingAgentFilter = "";
+      pendingFacets = { map: "", failure: "" };
       render();
       saveView();
     });
   $("#arena-clear-filters").addEventListener("click", () => {
     for (const filter of ARENA_FILTERS) $(filter).value = "";
+    for (const check of ARENA_CHECKS) $(check).checked = false;
     pendingAgentFilter = "";
+    pendingFacets = { map: "", failure: "" };
     render();
     saveView();
     $("#arena-search").focus();
@@ -832,7 +1160,68 @@ async function boot() {
     if (event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
       closeDetails();
+      return;
     }
+    // (← and → step through the table's attempts, as Previous and Next attempt do)
+    if (
+      (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+      !event.defaultPrevented &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.target.matches?.("select, input, textarea") &&
+      openResult
+    ) {
+      const rows = filteredResults(visibleRun()?.results || []);
+      const next = neighbourAttempt(rows, openResult, event.key === "ArrowLeft" ? -1 : 1);
+      if (next) {
+        event.preventDefault();
+        details(next, detailsTrigger);
+      }
+    }
+  });
+  // (/ focuses the table search from anywhere outside a field, as on the leaderboard and library)
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.key !== "/" ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.defaultPrevented ||
+      event.target.matches?.("select, input, textarea, [contenteditable]")
+    )
+      return;
+    event.preventDefault();
+    $("#arena-search").focus();
+    $("#arena-search").select();
+  });
+  $("#arena-copy-view").addEventListener("click", async () => {
+    saveView();
+    $("#arena-copy-status").textContent = (await copyText(location.href))
+      ? "Link copied."
+      : `Copy this link: ${location.href}`;
+  });
+  $("#arena-repeat").addEventListener("click", () => applySetup(runSetup(visibleRun()), "Set up again"));
+  $("#arena-rerun-failed").addEventListener("click", () => {
+    const run = visibleRun();
+    applySetup({ ...runSetup(run), drives: failedDrives(run) }, "Failed drives set up");
+  });
+  // (drop an exported evaluation on the saved-evaluations panel to import it, as Import JSON does)
+  const historyPanel = $(".arena-history");
+  historyPanel.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer?.types?.includes("Files") || running || editingHistory) return;
+    event.preventDefault();
+    historyPanel.classList.add("dropping");
+  });
+  historyPanel.addEventListener("dragleave", (event) => {
+    if (!historyPanel.contains(event.relatedTarget)) historyPanel.classList.remove("dropping");
+  });
+  historyPanel.addEventListener("drop", (event) => {
+    historyPanel.classList.remove("dropping");
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    event.preventDefault();
+    importRun(file);
   });
   // (leaving mid-run loses the attempts not yet saved)
   window.addEventListener("beforeunload", (event) => {
@@ -842,7 +1231,11 @@ async function boot() {
   });
   $("#arena-csv").addEventListener("click", () => {
     const run = visibleRun();
-    const csv = arenaCsv(filteredResults(run.results), COLUMNS);
+    const baseline = baselineRun(),
+      brain = $("#arena-baseline-agent").value;
+    // (with a baseline, its matched attempt's outcome and the deltas follow: lab/arena-view.js)
+    const extra = baseline ? baselineCsvColumns((r) => compareResult(r, baseline, brain).before, incidentCount) : [];
+    const csv = arenaCsv(filteredResults(run.results), COLUMNS, extra);
     downloadCsv(exportName(run, "csv"), csv.headers, csv.rows);
   });
   $("#arena-history").addEventListener("change", () => {
@@ -911,29 +1304,38 @@ async function boot() {
       $("#arena-status").textContent = error.message;
     }
   });
-  let attempts = [];
   try {
-    attempts = readHistory().filter((r) => r.config?.challenge);
+    manualAttempts = readHistory().filter((r) => r.config?.challenge);
   } catch {
     /* Storage can be unavailable in private or embedded browsers. */
   }
-  $("#manual-attempts").replaceChildren(
-    ...(attempts.length
-      ? attempts.map((r) =>
-          h(
-            "p",
-            {},
-            h("a", { href: appUrl("", { challenge: r.config.challenge, drive: "manual" }) }, r.title),
-            ` · ${r.driver} · ${r.status} · ${r.qualified ? `${r.score}/100` : "practice"}${Number.isFinite(r.elapsed_s) ? ` · ${r.elapsed_s.toFixed(1)} s` : ""}${Number.isFinite(Date.parse(r.started_at)) ? ` · ${new Date(r.started_at).toLocaleString()}` : ""}${r.branched ? " · replay branch" : ""}${r.modified ? " · modified challenge" : ""}`,
-          ),
-        )
-      : [h("p", {}, "Complete a challenge in the simulator to see your drive here.")]),
-  );
+  $("#arena-summary-csv").addEventListener("click", () => {
+    const run = visibleRun();
+    downloadCsv(
+      exportName(run, "summary.csv"),
+      SUMMARY_CSV_HEADERS,
+      summaryCsvRows(run.results, agentLabel, incidentCount),
+    );
+  });
+  $("#arena-unfinished").addEventListener("click", () => {
+    const run = visibleRun();
+    applySetup(
+      {
+        ...runSetup(run),
+        drives: unfinishedDrives(
+          run,
+          [...CHALLENGES, ...ROAD_TESTS].map((d) => d.id),
+        ),
+      },
+      "Unfinished drives set up",
+    );
+  });
   render();
   const status = await api("/api/status");
   registerDecisionAgents(status.decision, { demo: !!status.demo });
   registerLlmAgents(status.llm);
   agents();
+  updatePlan();
   const summary = () => {
     $("#llm-status").textContent = `${decisionSummary(status)} ${llmSummary(status)}`;
   };
@@ -943,6 +1345,7 @@ async function boot() {
   const refresh = () => {
     if (!running) agents();
     summary();
+    updatePlan();
   };
   if (status.decision?.endpoints?.length)
     checkDecisionEndpoints()
