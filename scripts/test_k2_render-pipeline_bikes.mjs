@@ -78,7 +78,11 @@ const shown = (batch) => {
   // Parts batch by material: tires with saddles and fittings, hubs with bars and cranks.
   for (const name of ["tire", "hub-and-spokes", "helmet", "bicycle-front-lamp"])
     assert.ok(byName(scene, `moving traffic ${name}`), `${name} batch`);
-  assert.equal(byName(scene, "moving traffic bicycle-rear-reflector"), undefined, "the blinking rear lamp draws itself");
+  assert.equal(
+    byName(scene, "moving traffic bicycle-rear-reflector"),
+    undefined,
+    "the blinking rear lamp draws itself",
+  );
   const ofShape = (batch, shape) => {
     const id = batch.userData.geometryIds.get(shape);
     let n = 0;
@@ -94,8 +98,10 @@ const shown = (batch) => {
   for (const bike of bikes) {
     bike.traverse((o) => {
       if (!o.isMesh) return;
-      if (o.isSkinnedMesh) assert.notEqual(o.layers.mask, 0, "the rider draws itself");
-      else if (o === bike.userData.rear) assert.notEqual(o.layers.mask, 0, "the blinking rear lamp draws itself");
+      // The rider's skinned body, the blinking rear lamp and the transparent lamp pool keep their own
+      // draws; the contact shadow joins the decal batch.
+      const own = o.isSkinnedMesh || o === bike.userData.rear || (o.material.transparent && o !== bike.userData.blob);
+      if (own) assert.notEqual(o.layers.mask, 0, `${o.name || o.type} draws itself`);
       else assert.equal(o.layers.mask, 0, `${o.name || o.type} is drawn by a batch`);
     });
   }
