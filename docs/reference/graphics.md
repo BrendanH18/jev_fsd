@@ -8,6 +8,76 @@ a continuous low deck in rain or snow; fog hides it. At dusk the clouds take the
 at night they reflect the city's glow. Wet roads and car paint reflect the same clouds through the
 environment map.
 
+## Sky and aerial perspective
+
+In clear daylight the sky's colour and its variation around the sky come from single scattering
+of sunlight by air (Rayleigh) and haze (Mie), using the air mass along each ray (`scatterSky` in
+`static/js/render/scene.js`, mirrored by `skyScatter` in `atmosphere.js`). The tuned keyframes keep
+the brightness from horizon to zenith; scattering makes the sky deepest blue a quarter-turn from
+the sun, whiter and brighter toward it, and red toward a low sun. Haze is heavier in rain, snow and
+fog. Cloud and night hand back to the keyframed greys and blues. While the sun is just below the
+horizon, the pink Belt of Venus stands over the Earth's blue shadow opposite it; a clear night
+glows faintly orange over the city; stars scintillate, and the moon wears a soft corona in haze.
+The sun is a limb-darkened disk.
+
+Fog is aerial perspective. The fog colour is the sky's own horizon, and the sky turns to that
+colour near the horizon (more so in thicker fog), so distant streets fade into the sky behind
+them and distant clouds sink into the haze. Fog thins with height, so towers and hilltops rise
+out of a fog bank (the thicker the fog, the shallower its layer), and in lit materials the fog
+toward the sun or moon glows with its light. A dry morning carries a light haze that burns off by
+mid-morning. These are patches to Three's fog shader chunks in `scene.js` and apply to every
+fogged material.
+
+When the light changes (a new weather, a jump of the clock) the exposure adapts over about a
+second instead of jumping.
+
+## Shadows
+
+The sun (or moon) casts three cascaded shadow maps around the car: a crisp near cascade 36 m
+across, a mid cascade 100 m across and a far one 260 m across, each placed ahead of the car along
+the camera's view (`SUN_CASCADES` in `scene.js`). Their sizes are fixed and their centres snap to
+whole texels, so they neither shimmer as the camera turns nor crawl as the car moves. Each pixel
+takes its shadow from the finest cascade that covers it, blends across a band at each cascade's
+edge, and the far cascade fades out instead of cutting off. The near cascade is redrawn every
+frame, the mid every second frame and the far every fourth; any cascade that jumps (a camera
+change or a replay seek) or whose light turns is redrawn at once. Filter width and normal offset
+follow each cascade's texel size, so the penumbra is equally soft in all three. Under cloud the
+penumbra widens and shadows pale; when the key light is too faint to show a shadow (moonlight
+behind cloud) no shadow passes are drawn. Under a broken fair-weather deck, cloud shadows drift
+across the streets, roofs and cars with the wind the sky's clouds move on.
+
+The cascades are three directional lights sharing one direction; the first carries all the light.
+A patch to Three's `lights_fragment_begin` chunk picks the cascade per pixel in any scene with
+exactly three shadowed directional lights, and leaves other scenes on Three's own path.
+
+## Night lighting and weather
+
+After dark the nearest street lamps (up to 20) and the headlights of the 8 road vehicles nearest
+the camera (the driven car's among them) are evaluated per pixel in the road, sidewalk, curb, paint, lawn, roof, foliage and car-paint
+materials (`static/js/render/night-lights.js`), through each material's own BRDF, so wet asphalt
+shows real highlights instead of being washed out by flat additive decals. A lamp throws its light
+down and out over the street; a dipped beam spreads wide below the horizon and a high beam reaches
+further, and the road takes a beam at no less than half its head-on strength so the lit road ahead
+reads as it does from a driver's seat. Lamps fade into and out of this set as the camera moves (`citylights.js`); further lamps
+keep a cheap pool of light on the ground that fades in only where the per-pixel light fades out.
+The six nearest lamps are also real point lights for walls, trees and people, and each fades out
+before it moves to another lamp. Lamps differ a little in colour temperature. A power cut puts all
+of it out at once.
+
+In mist, rain and snow each lamp head wears a soft halo, the driven car's headlights show as faint
+beams in the air, and rain, snow and tyre spray glitter where a lamp or headlight shines through
+them (drops between the eye and a low sun glitter too). Precipitation takes the light of the sky
+it falls through, so it is dim at night except where it is lit, and the wind gusts slowly. Low
+draws half the drops and flakes; Ultra draws more. Rain darkens and glosses roofs, lawns and
+foliage as well as paving. Snow lies in drifts and bare patches on fixed surfaces (most thinly on
+plowed roads) and throws a cool, bright light back up.
+
+`scripts/render_looks.py` screenshots the driving view at a list of times and weathers (for
+example `--looks night:rain,golden:dry`) against any running server, for before-and-after
+comparisons.
+
+## Grading, cameras and detail
+
 On High and Ultra, a grade pass after tone mapping sets contrast, saturation, a time-of-day tint
 (warm at golden hour, cool at night) and a soft vignette. It also adds a ±½-step dither that removes
 8-bit banding in smooth sky gradients.
@@ -40,9 +110,9 @@ reduce DOM work while physics and pilot decisions keep their existing cadence.
 
 | Preset | Rendering |
 |---|---|
-| Low | Direct rendering at 1× pixel ratio, 2048 shadows, no post-processing or wet reflections |
-| High | 1× pixel ratio, 2048 shadows, bloom, SMAA and quarter-size wet reflections |
-| Ultra | Up to 2× pixel ratio, 4096 shadows, ambient occlusion and half-size wet reflections |
+| Low | Direct rendering at 1× pixel ratio, three 1024² shadow cascades, half the rain and snow, no post-processing or wet reflections |
+| High | 1× pixel ratio, three 2048² shadow cascades, bloom, SMAA and quarter-size wet reflections |
+| Ultra | Up to 2× pixel ratio, three 2048² shadow cascades, more rain and snow, ambient occlusion and half-size wet reflections |
 
 High is the default. URL options also work, for example
 [Victoria in rain at night](http://127.0.0.1:8322/?map=victoria&weather=rain&time=night&quality=high).
