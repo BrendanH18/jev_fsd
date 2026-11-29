@@ -10,6 +10,7 @@ import {
   STALE_MS,
   enqueue,
   formatStamp,
+  logRows,
   noticeShown,
   takeNext,
 } from "../static/js/ui/notices.js";
@@ -104,6 +105,20 @@ test("alerts count as unseen until the log is looked at, and clearing empties it
   assert.equal(log.clear(), true);
   assert.equal(log.entries.length, 0);
   assert.equal(log.clear(), false);
+});
+
+test("Alerts only lists just the alerts, newest first, without copying the log", () => {
+  const log = new NoticeLog();
+  log.add("Weather: rain", "", 1);
+  log.add("Collision", "alert", 2);
+  log.add("Stop", "stop", 3);
+  log.add("Ran a red light", "alert", 4);
+  assert.deepEqual(
+    logRows(log.entries, true).map((e) => e.text),
+    ["Ran a red light", "Collision"],
+  );
+  assert.equal(logRows(log.entries, false), log.entries);
+  assert.deepEqual(logRows(null, true), []);
 });
 
 console.log(`${passed} passed`);

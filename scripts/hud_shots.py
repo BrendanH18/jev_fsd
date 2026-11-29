@@ -29,6 +29,7 @@ STATES = [
     ("tablet-settings", (860, 900), "settings"),
     ("phone", (390, 844), ""),
     ("phone-insights", (390, 844), "insights"),
+    ("desktop-light", (1440, 900), "light"),
 ]
 
 # Software WebGL draws a frame in seconds, and each queued frame holds up the page, so the 3D view stops
@@ -59,6 +60,14 @@ SETUP = """async () => {
 OPEN = {
     "insights": """() => { const app = window.__jev; app.insights.open(app.insights.tab); window.__jev.advance(0.2, 5); }""",
     "map": """() => { window.__jev.minimap.setExpanded(true); window.__jev.advance(0.2, 5); }""",
+    # (the light HUD theme with the insights drawer open, where the page has the theme choice)
+    "light": """() => {
+      const app = window.__jev, theme = document.querySelector('#hud-theme');
+      if (theme) { theme.value = 'light'; theme.dispatchEvent(new Event('change')); }
+      app.insights.open(app.insights.tab);
+      if (app.minimap) app.minimap.lastDrawAt = -Infinity;
+      app.advance(0.2, 5);
+    }""",
     "settings": """() => {
       document.querySelector('#settings-toggle').click();
       const tab = document.querySelector('[data-settings-tab="features"]');

@@ -10,6 +10,7 @@ import {
   followLoading,
   loadingStep,
   startupHint,
+  slowNote,
   startupReport,
 } from "../static/js/ui/loading.js";
 
@@ -77,6 +78,12 @@ test("the copied report has the message, its causes, the page and the browser", 
   assert.equal(startupReport(undefined, { href: "", userAgent: "" }), "Could not start the simulator: loading failed");
 });
 
+test("the slow-start note names the step still running", () => {
+  assert.equal(slowNote(2).split(".")[0], "Still loading streets (step 2 of 6)");
+  assert.equal(slowNote(3).split(".")[0], "Still building (step 3 of 6)");
+  assert.equal(slowNote(0).split(".")[0], "Still working");
+});
+
 test("following the message fills the meter, names the step and shows the slow note on time", () => {
   const style = new Map();
   const text = { textContent: "Starting 3D graphics…" };
@@ -105,6 +112,10 @@ test("following the message fills the meter, names the step and shows the slow n
   assert.equal(delay, SLOW_START_MS);
   fire();
   assert.equal(slow.hidden, false);
+  assert.equal(
+    slow.textContent,
+    "Still starting 3D graphics (step 4 of 6). Large maps and software graphics can take a minute to start.",
+  );
   stop();
   assert.equal(cleared, true);
   assert.equal(slow.hidden, true);

@@ -5,6 +5,8 @@ const loading = document.querySelector("#loading");
 const mark = document.querySelector(".loading-mark");
 const message = document.querySelector("#loading-text");
 retry.addEventListener("click", () => location.reload());
+// (the remembered HUD theme and size before anything draws, so a light HUD does not start dark)
+import("./ui/hud-look.js").then(({ applyStoredLook }) => applyStoredLook()).catch(() => {});
 // (a step meter and a note if startup runs slow; ui/loading.js)
 let stopFollowing = () => {};
 const loadingHelpers = import("./ui/loading.js")

@@ -3,6 +3,7 @@
 // and the garage's spec line and comparisons (ui/garage.js).
 // node --experimental-default-type=module scripts/test_k2_hud-ui_settings.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { FEATURES } from "../static/js/sim/features/index.js";
 import { VEHICLE_MODELS, getVehicleModel, PAINT_COLORS } from "../static/js/sim/vehicle-models.js";
 import { freeDriveSwitchList } from "../static/js/ui/hud.js";
@@ -12,6 +13,7 @@ import {
   groupCount,
   groupSwitches,
   switchMatches,
+  switchTip,
 } from "../static/js/ui/feature-groups.js";
 import { PAINT_NAMES, paintName, specDelta, specLine } from "../static/js/ui/garage.js";
 
@@ -84,6 +86,12 @@ test("the filter matches every word, in the label, flag or group", () => {
   assert.equal(switchMatches("WEATHER snow", "Snowbanks snowbanks Weather and light"), true);
   assert.equal(switchMatches("snow bus", "Snowbanks snowbanks Weather and light"), false);
   assert.equal(switchMatches("cyclistpass", "Cyclist passing", "cyclistpass"), true);
+});
+
+test("each switch's tooltip names the link flag that turns it off", () => {
+  assert.equal(switchTip("cyclistpass"), "Link flag: ?cyclistpass=0 turns this off");
+  const hud = readFileSync(new URL("../static/js/ui/hud.js", import.meta.url), "utf8");
+  assert.ok(/title:\s*switchTip\(flag\)/.test(hud), "the Features tab no longer gives switches their flag tooltip");
 });
 
 test("group counts say all, none or how many", () => {

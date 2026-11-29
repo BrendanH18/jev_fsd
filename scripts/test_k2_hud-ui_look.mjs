@@ -2,12 +2,14 @@
 // the system theme followed live, and the browser toolbar colour, with fake elements and storage.
 // node --experimental-default-type=module scripts/test_k2_hud-ui_look.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   HUD_SCALES,
   HUD_SURFACES,
   HUD_THEMES,
   LOOK_DEFAULTS,
   THEME_COLOURS,
+  applyStoredLook,
   bindHudLook,
   lookAttributes,
   resolveTheme,
@@ -139,6 +141,30 @@ test("reset returns every choice to its default and forgets it", () => {
 
 test("binding survives a page without media queries or a root", () => {
   assert.doesNotThrow(() => bindHudLook({ storage: storage(), root: null, matchMedia: () => null }));
+});
+
+test("start.js applies the remembered look before the app binds it", () => {
+  const { root, metas } = page();
+  const store = storage();
+  store.setItem("jev-fsd-ui-hud-theme", '"system"');
+  store.setItem("jev-fsd-ui-hud-scale", '"compact"');
+  store.setItem("jev-fsd-ui-hud-surface", '"neon"');
+  const attributes = applyStoredLook({ storage: store, root, matchMedia: () => media(true) });
+  assert.deepEqual(attributes, {
+    "data-hud-scale": "compact",
+    "data-hud-surface": "glass",
+    "data-hud-theme": "light",
+  });
+  assert.equal(root.getAttribute("data-hud-theme"), "light");
+  assert.equal(metas["theme-color"].getAttribute("content"), THEME_COLOURS.light);
+  assert.equal(metas["color-scheme"].getAttribute("content"), "light");
+  // (nothing stored: the defaults, and no root is no harm)
+  const plain = page();
+  applyStoredLook({ storage: storage(), root: plain.root, matchMedia: () => null });
+  assert.equal(plain.root.getAttribute("data-hud-theme"), "dark");
+  assert.equal(applyStoredLook({ storage: storage(), root: null }), null);
+  const start = readFileSync(new URL("../static/js/start.js", import.meta.url), "utf8");
+  assert.ok(start.indexOf("applyStoredLook") < start.indexOf('import("./main.js")'));
 });
 
 console.log(`${passed} passed`);

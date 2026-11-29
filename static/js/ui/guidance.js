@@ -115,11 +115,14 @@ const THEN_WORDS = {
 };
 export const THEN_WITHIN_M = 120;
 
-// "Then turn right" when the turn after the next one follows it within `withinM` metres, else "".
-// `turns` are the route's turns ({ dir, at_m }) and `nextAt` the next turn's place along the route.
+// "Then turn right 80 m later" when the turn after the next one follows it within `withinM` metres, else
+// "". `turns` are the route's turns ({ dir, at_m }) and `nextAt` the next turn's place along the route.
+// The gap reads to 10 m; a turn straight after the next one (under 15 m) says "straight after".
 export function thenLine(turns, nextAt, withinM = THEN_WITHIN_M) {
   if (!Array.isArray(turns) || !Number.isFinite(nextAt)) return "";
   const after = turns.find((turn) => Number.isFinite(turn?.at_m) && turn.at_m > nextAt + 1);
   if (!after || after.at_m - nextAt > withinM || !Object.hasOwn(THEN_WORDS, after.dir)) return "";
-  return `Then ${THEN_WORDS[after.dir]}`;
+  const gap = after.at_m - nextAt;
+  const when = gap < 15 ? "straight after" : `${Math.round(gap / 10) * 10} m later`;
+  return `Then ${THEN_WORDS[after.dir]} ${when}`;
 }

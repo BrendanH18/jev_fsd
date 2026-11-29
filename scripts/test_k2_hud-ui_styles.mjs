@@ -105,6 +105,24 @@ test("the new Settings controls and help pieces are in the page", () => {
     assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(/viewport-fit=cover/.test(html), "the page opts into the safe-area insets");
   assert.ok(/<ol class="keys-start"/.test(html), "the shortcut help starts with getting started");
+  assert.ok(
+    html.includes('id="notice-log-alerts"') && html.includes('id="gear"'),
+    "the log filter and the R are in the page",
+  );
+});
+
+test("reduced transparency draws panels and notices solid", () => {
+  const rule = strip(hud).match(/@media \(prefers-reduced-transparency: reduce\) \{([\s\S]*?)\n\}/);
+  assert.ok(rule, "hud.css has no reduced-transparency rule");
+  assert.ok(/--panel:\s*var\(--panel-solid\)/.test(rule[1]));
+  assert.ok(/\.badge\s*\{[^}]*backdrop-filter:\s*none/.test(rule[1]));
+});
+
+test("the full map's key marks each kind with the minimap's own colour", () => {
+  for (const key of ["ego", "traffic", "transit", "emergency", "bike", "destination"])
+    assert.ok(html.includes(`<i class="key-${key}"></i>`), key);
+  for (const token of ["--map-traffic", "--map-transit", "--map-emergency", "--map-bike"])
+    assert.ok(new RegExp(`\\.map-legend \\.key-[a-z]+ \\{[^}]*var\\(${token}\\)`).test(hud), token);
 });
 
 console.log(`${passed} passed`);

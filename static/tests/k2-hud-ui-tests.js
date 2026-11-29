@@ -97,11 +97,21 @@ async function runChecks(check) {
   );
   update({ autopilot: false, target: 13.9 });
   check("the set speed hides when driving by hand", $("set-speed").hidden);
+  update({ ego: { v: -2, psi: 0 } });
+  const reversing = !$("gear").hidden && $("speed").textContent === "7";
+  update({ ego: { v: -0.1, psi: 0 } });
+  check("an R shows beside the speed while reversing, not while settling", reversing && $("gear").hidden);
   update({ ego: { v: 10, psi: Math.PI / 2 } });
   check("the trip card says which way the car is heading", $("street-heading").textContent === "heading N");
 
   // Guidance
   const nav = { next_turn: "left", turn_in_m: 150, remaining_m: 900, turn_street: "Yew Street" };
+  update({ nav, hasRoute: true, clockHour: 15.5, routeLength: 1200 });
+  check(
+    "the trip card's More section says how much of the route is driven",
+    / · 25% driven$/.test($("trip-arrival").textContent),
+    $("trip-arrival").textContent,
+  );
   update({ nav, hasRoute: true, clockHour: 15.5 });
   check(
     "guidance adds the time to go",
@@ -136,7 +146,7 @@ async function runChecks(check) {
   update({ nav: { next_turn: "left", turn_in_m: 150, remaining_m: 900 }, hasRoute: true, routeLength: 1000, turns });
   check(
     "a turn close behind the next one is named under it",
-    !$("nav-then").hidden && $("nav-then").textContent === "Then turn right",
+    !$("nav-then").hidden && $("nav-then").textContent === "Then turn right 80 m later",
   );
   update({ nav: { next_turn: "right", turn_in_m: 230, remaining_m: 900 }, hasRoute: true, routeLength: 1000, turns });
   check("the preview hides when no turn follows closely", $("nav-then").hidden);
@@ -177,6 +187,17 @@ async function runChecks(check) {
   );
   hud.el.badge.click();
   check("a click dismisses a notice", hud.el.badge.hidden);
+  hud.badge("Lane ends");
+  hud.el.badge.dispatchEvent(new PointerEvent("pointerenter"));
+  hud.badgeTimer = null;
+  hud.badge("Lane ends");
+  const held = hud.badgeTimer === null && !hud.el.badge.hidden;
+  hud.el.badge.dispatchEvent(new PointerEvent("pointerleave"));
+  check(
+    "a pointer resting on a notice holds it, and it leaves after the pointer",
+    held && hud.badgeTimer !== null && !hud.el.badge.hidden,
+  );
+  hud.expireBadge(true);
   const hidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
   Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
   hud.badge("Signal ahead");
@@ -228,6 +249,29 @@ async function runChecks(check) {
   );
   check("the log colours alerts", rows[0].classList.contains("alert"));
   check("Copy is offered while the log has notices", !$("notice-log-copy").disabled);
+  hud.setSettingsSubtitle("Test world · seed 7");
+  $("notice-log-copy").click();
+  const copiedLines = String(hud.lastCopiedLog).split("\n");
+  check(
+    "the copied log names the world first, then its rows oldest first",
+    copiedLines[0] === "Notices · Test world · seed 7" &&
+      copiedLines.length === hud.noticeLog.entries.length + 1 &&
+      copiedLines.at(-1).endsWith("Ran a red light"),
+    copiedLines.slice(0, 2).join(" | "),
+  );
+  const alertsOnly = $("notice-log-alerts");
+  alertsOnly.checked = true;
+  alertsOnly.dispatchEvent(new Event("change"));
+  const alertRows = [...$("notice-log").children];
+  check(
+    "Alerts only lists just the alerts, and is remembered",
+    alertRows.length > 0 &&
+      alertRows.length < rows.length &&
+      alertRows.every((row) => row.classList.contains("alert")) &&
+      storage.getItem("jev-fsd-ui-notice-log-alerts") === "true",
+  );
+  alertsOnly.checked = false;
+  alertsOnly.dispatchEvent(new Event("change"));
   $("notice-log-clear").click();
   check(
     "Clear empties the log and shows its empty state",
@@ -293,6 +337,15 @@ async function runChecks(check) {
   check(
     "with a filter, the bulk buttons act on the shown switches",
     $("feature-switches-none").textContent === "Shown off",
+  );
+  check(
+    "the count line says how many switches the filter shows",
+    hud.featureCount.textContent.includes(` · ${shown.length} shown`),
+    hud.featureCount.textContent,
+  );
+  check(
+    "each switch's tooltip names its link flag",
+    shown.every((box) => box.parentElement.title === `Link flag: ?${box.dataset.featureFlag}=0 turns this off`),
   );
   $("feature-switches-none").click();
   const changedCount = boxes().filter((box) => box.checked !== box.defaultChecked).length;
@@ -508,7 +561,7 @@ function minimapChecks(check) {
   const [tx, ty] = minimap.toPx(70, 50);
   check("the next turn is ringed on the route", pixel(tx, ty) === hex(MAP_PALETTE.routeHalo), pixel(tx, ty));
   const drawnAt = minimap.lastDrawAt;
-  minimap.draw({ route, progress: 41 });
+  minimap.draw({ route: ring, progress: 41 });
   const capped = minimap.lastDrawAt === drawnAt;
   const next = { pts, cum: cumulative(pts) };
   minimap.draw({ route: next, progress: 41 });
@@ -523,6 +576,19 @@ function minimapChecks(check) {
     pixel(ex, ey - 20) !== pixel(ex, ey + 20),
     `${pixel(ex, ey - 20)} ${pixel(ex, ey + 20)}`,
   );
+  const nKey = new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true });
+  canvas.dispatchEvent(nKey);
+  const byKey = minimap.northUp && north === true && nKey.defaultPrevented;
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "N", bubbles: true, cancelable: true }));
+  check("N on the focused driving map switches north up and back", byKey && !minimap.northUp);
+  minimap.setExpanded(true);
+  minimap.describe(minimap.toPx(80, 52));
+  check(
+    "the full map's readout says how far the spot is from the car",
+    hoverLabel.textContent === "Destination near Main Street · 30 m away",
+    hoverLabel.textContent,
+  );
+  minimap.setExpanded(false);
   minimap.dispose();
   // The keyboard marker reports where it moves, for the full map's readout.
   const keys = document.createElement("canvas");

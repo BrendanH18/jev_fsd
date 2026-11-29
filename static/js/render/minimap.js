@@ -98,6 +98,15 @@ export function nearestStreet(edges, x, y, maxM = 30) {
   return best;
 }
 
+// The full map's readout for a spot: the nearest named street and, when the car's place is known, its
+// straight-line distance from the car ("Destination near Yew Street · 420 m away", "1.3 km away").
+export function spotLine(street, metres = null) {
+  const base = street ? `Destination near ${street}` : "Destination off the street grid";
+  if (!Number.isFinite(metres) || metres < 0) return base;
+  const away = metres < 1000 ? `${Math.max(10, Math.round(metres / 10) * 10)} m` : `${(metres / 1000).toFixed(1)} km`;
+  return `${base} · ${away} away`;
+}
+
 // The part of a route still ahead of `s` metres along it, as points from the car's place on it.
 export function routeAhead(pts, cum, s) {
   if (!Array.isArray(pts) || !Array.isArray(cum) || cum.length !== pts.length || !Number.isFinite(s)) return null;
@@ -192,6 +201,13 @@ export class Minimap {
         if (ev.key === "Escape" && this.setExpanded(false)) {
           ev.preventDefault();
           ev.stopPropagation();
+        }
+        // (N, while the driving map has focus, switches between heading up and north up)
+        const plain = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+        if (plain && (ev.key === "n" || ev.key === "N") && ev.target === canvas && !this.expanded && this.northButton) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.setNorthUp(!this.northUp);
         }
       },
       { signal },
@@ -303,8 +319,11 @@ export class Minimap {
       else {
         // (within about 12 pixels of the point, whatever the map's scale)
         const reach = Math.min(80, Math.max(15, 12 / this.scale));
-        const street = nearestStreet(this.map.edges, ...this.toWorld(px, py), reach);
-        text = street ? `Destination near ${street}` : "Destination off the street grid";
+        const [wx, wy] = this.toWorld(px, py);
+        const street = nearestStreet(this.map.edges, wx, wy, reach);
+        // (and how far it is from the car, as the crow flies)
+        const car = this.lastPose;
+        text = spotLine(street, car ? Math.hypot(wx - car[0], wy - car[1]) : null);
       }
     }
     if (label.textContent !== text) label.textContent = text;
@@ -569,6 +588,7 @@ export class Minimap {
     }
     if (!c || !this.scale) return;
     const hasPose = ego && [ego.x, ego.y, ego.psi].every(Number.isFinite);
+    if (hasPose) this.lastPose = [ego.x, ego.y]; // (the full map's readout measures from here)
     const follow = !this.expanded && hasPose;
     // (heading up turns the map with the car and keeps more of the road ahead in view; north up centres it)
     const rotation = follow && !this.northUp ? ego.psi - Math.PI / 2 : 0;

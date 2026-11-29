@@ -33,6 +33,12 @@ export function takeNext(queue, now, staleMs = STALE_MS) {
   return [best, fresh.filter((item) => item !== best)];
 }
 
+// The log rows to list: every entry, or with `alertsOnly` just the alerts (collisions and rules broken).
+export function logRows(entries, alertsOnly = false) {
+  if (!Array.isArray(entries)) return [];
+  return alertsOnly ? entries.filter((entry) => entry.kind === "alert") : entries;
+}
+
 // m:ss, or h:mm:ss past an hour, for the log's drive-time stamps.
 export function formatStamp(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "–";

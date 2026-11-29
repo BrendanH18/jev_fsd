@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cumulative } from "../static/js/map/mapdata.js";
-import { MAP_PALETTE, nearestStreet, readPalette, routeAhead } from "../static/js/render/minimap.js";
+import { MAP_PALETTE, nearestStreet, readPalette, routeAhead, spotLine } from "../static/js/render/minimap.js";
 
 let passed = 0;
 const test = (name, fn) => {
@@ -95,6 +95,14 @@ test("the full map names the nearest named street within reach", () => {
   assert.equal(nearestStreet(edges, 500, 500), "");
   assert.equal(nearestStreet(edges, 500, 0, 1000), "West 4th Avenue");
   assert.equal(nearestStreet(null, 0, 0), "");
+});
+
+test("the full map's readout adds the straight-line distance from the car", () => {
+  assert.equal(spotLine("Yew Street", 417), "Destination near Yew Street · 420 m away");
+  assert.equal(spotLine("Yew Street", 3), "Destination near Yew Street · 10 m away");
+  assert.equal(spotLine("", 1260), "Destination off the street grid · 1.3 km away");
+  assert.equal(spotLine("Yew Street", null), "Destination near Yew Street");
+  assert.equal(spotLine("Yew Street", Number.NaN), "Destination near Yew Street");
 });
 
 test("the route ahead starts at the car's place on it and keeps the points still to come", () => {

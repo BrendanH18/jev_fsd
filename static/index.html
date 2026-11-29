@@ -105,7 +105,7 @@
           <span id="minimap-cursor" hidden aria-hidden="true"></span>
         </div>
         <span id="route-status" role="status" hidden></span>
-        <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map. Plus and minus zoom the driving map in and out.</span>
+        <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map. Plus and minus zoom the driving map in and out. N keeps north up or turns the map with the car.</span>
         <span id="map-hover" class="map-hover" hidden></span>
         <ul class="map-legend" aria-label="Map key">
           <li><i class="key-ego"></i>Your car</li>
@@ -171,7 +171,7 @@
             <p id="insights-eyes-off" class="muted insights-hint">AI eyes draws what the driver can and cannot see. <button id="insights-eyes-on" type="button" class="chip-button">Turn on AI eyes</button></p>
           </div>
           <div id="insights-log" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-log" data-insights-panel="log" hidden>
-            <div class="notice-log-head"><span class="label">Recent notices</span><span class="notice-log-actions"><button id="notice-log-copy" type="button" class="chip-button" disabled>Copy</button><button id="notice-log-clear" type="button" class="chip-button" disabled>Clear</button></span></div>
+            <div class="notice-log-head"><span class="label">Recent notices</span><span class="notice-log-actions"><label class="check"><input id="notice-log-alerts" type="checkbox"> Alerts only</label><button id="notice-log-copy" type="button" class="chip-button" disabled>Copy</button><button id="notice-log-clear" type="button" class="chip-button" disabled>Clear</button></span></div>
             <ol id="notice-log" class="notice-log"></ol>
             <p id="notice-log-empty" class="muted insights-hint">Notices appear here as they happen, so one you missed can still be read.</p>
           </div>
@@ -184,7 +184,7 @@
       <div id="instrument-group" class="cluster panel" role="group" aria-label="Driving instruments">
         <span id="left-indicator" class="indicator" aria-hidden="true">◀</span>
         <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b><span id="limit-was" class="limit-was" hidden></span></div>
-        <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="speed">0</span><small>km/h</small></div>
+        <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="gear" class="gear" title="Reversing" hidden>R</span><span id="speed">0</span><small>km/h</small></div>
         <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="set-speed" class="set-speed" hidden></span><span id="speed-warning" hidden>Slow down</span></div>
         <span id="right-indicator" class="indicator" aria-hidden="true">▶</span>
       <div id="route-progress" class="route-progress" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
@@ -413,6 +413,7 @@
         <dt><kbd>T</kbd></dt><dd>Show or hide the insights drawer</dd>
         <dt><kbd>I</kbd></dt><dd>Toggle inspector drawer</dd>
         <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the driving minimap while it has focus</dd>
+        <dt><kbd>N</kbd></dt><dd>Keep north up on the focused driving minimap, or turn it with the car</dd>
         <dt><kbd>X</kbd></dt><dd>Explore cities</dd>
         <dt><kbd>L</kbd></dt><dd>Open Drive Lab</dd>
         <dt><kbd>M</kbd></dt><dd>Sound on / mute</dd>

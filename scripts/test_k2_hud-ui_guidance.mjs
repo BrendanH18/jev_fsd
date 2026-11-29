@@ -146,10 +146,13 @@ test("a turn close behind the next one is named under it", () => {
     { dir: "right", at_m: 280 },
     { dir: "roundabout", at_m: 520 },
   ];
-  assert.equal(thenLine(turns, 200), "Then turn right");
+  assert.equal(thenLine(turns, 200), "Then turn right 80 m later");
+  // (the gap reads to 10 m, and a turn right behind the next one says so)
+  assert.equal(thenLine([{ dir: "left", at_m: 254 }], 200), "Then turn left 50 m later");
+  assert.equal(thenLine([{ dir: "left", at_m: 210 }], 200), "Then turn left straight after");
   assert.equal(thenLine(turns, 280), "");
-  assert.equal(thenLine(turns, 280, 300), "Then the roundabout");
-  assert.equal(thenLine([{ dir: "future", at_m: 210 }], 200), "");
+  assert.equal(thenLine(turns, 280, 300), "Then the roundabout 240 m later");
+  assert.equal(thenLine([{ dir: "future", at_m: 230 }], 200), "");
   assert.equal(thenLine(null, 200), "");
   assert.equal(thenLine(turns, Number.NaN), "");
 });

@@ -89,11 +89,15 @@ K2_HUD_LIVE = """() => {
   $('#settings-toggle').click();
   app.hud.selectSettingsTab('controls');
   const controls = $('#settings-panel-controls');
+  // (short enough to scroll at any viewport, as on a phone)
+  const height = controls.style.maxHeight, flow = controls.style.overflowY;
+  controls.style.maxHeight = '160px'; controls.style.overflowY = 'auto';
   controls.scrollTop = 120;
   const scrolledTo = controls.scrollTop;
   app.hud.selectSettingsTab('world');
   app.hud.selectSettingsTab('controls');
   const scrolled = scrolledTo > 0 && controls.scrollTop === scrolledTo;
+  controls.style.maxHeight = height; controls.style.overflowY = flow;
   app.hud.selectSettingsTab('world');
   $('#settings-close').click();
   app.hud.badge('K2 live notice');
@@ -608,6 +612,7 @@ def check_published_debrief(page, url):
 def check_hud_viewports(page):
     """The HUD's landscape-phone and big-monitor layouts and the phone tab strips (area 04)."""
     results = []
+    page.evaluate("() => { window.__jev.view.render = () => {}; }")  # (no 3D frames at each new size)
     page.set_viewport_size({"width": 844, "height": 390})
     results += page.evaluate("""() => {
       const $ = s => document.querySelector(s);
@@ -1184,9 +1189,12 @@ def check(url, chromium=None, groups=GROUPS):
             ok &= report("HUD layout", page.evaluate(PILOT_ROW_FITS))
             ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
             ok &= report("live garage", page.evaluate(LIVE_GARAGE))
+            check_snapshot_form(page)
+            # (after the snapshot form, which stops the 3D view drawing: resized software-WebGL
+            # frames would otherwise queue up behind its checks)
+            page.evaluate("() => document.querySelector('#panel-close')?.click()")
             ok &= report("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
             ok &= check_hud_viewports(page)
-            check_snapshot_form(page)
             page.close()  # Release the renderer's software-WebGL workload before the finish fixtures.
 
         if "pages" in groups or "ui" in groups:

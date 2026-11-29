@@ -44,6 +44,7 @@
 .limit-sign.limit-changed { animation: limit-pulse 0.5s ease-out 3; }
 @keyframes limit-pulse { 50% { transform: scale(1.12); } }
 .set-speed { color: var(--accent); letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.gear { align-self: center; margin-right: 2px; padding: 1px 5px; border-radius: 4px; font-size: 12px; font-weight: 700; letter-spacing: 0; color: var(--accent-ink); background: var(--warn); }
 
 /* Guidance: "now" emphasis and the bar that fills over the last 300 m before a turn. */
 .nav-card { position: relative; overflow: hidden; }

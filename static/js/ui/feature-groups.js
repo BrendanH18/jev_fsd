@@ -87,6 +87,11 @@ export function switchMatches(query, ...texts) {
   return words.every((word) => haystack.includes(word));
 }
 
+// A switch's tooltip: the query flag that turns its feature off in a free-drive link.
+export function switchTip(flag) {
+  return `Link flag: ?${flag}=0 turns this off`;
+}
+
 // "3 of 8", or "all 8" / "none of 8" at the ends.
 export function groupCount(enabled, total) {
   if (enabled === total) return `all ${total}`;

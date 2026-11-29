@@ -71,22 +71,37 @@ export function startupReport(
   return lines.join("\n");
 }
 
-// Follows the loading message: a step meter and "Step n of 5", then a note once startup runs slow.
+// The slow-start note, naming the step still running: "Still loading streets (step 2 of 6). …".
+export function slowNote(n) {
+  const start = LOADING_STEPS[n - 1];
+  const doing = start
+    ? ` ${start.charAt(0).toLowerCase()}${start.slice(1)} (step ${n} of ${LOADING_STEPS.length})`
+    : "";
+  return `Still${doing ? doing : " working"}. Large maps and software graphics can take a minute to start.`;
+}
+
+// Follows the loading message: a step meter and "Step n of 6", then a note once startup runs slow.
 // Returns a function that stops following (start.js calls it on success or failure).
 export function followLoading({ text, meter, step, slow, setTimer = setTimeout, clearTimer = clearTimeout }) {
   if (!text) return () => {};
+  let current = 0;
   const sync = () => {
     const n = loadingStep(text.textContent);
     if (!n) return;
+    current = n;
     if (meter) meter.style.setProperty("--loading", String(n / LOADING_STEPS.length));
     if (step) step.textContent = `Step ${n} of ${LOADING_STEPS.length}`;
+    // (the slow note names the step still running, and follows it to the next)
+    if (slow && !slow.hidden) slow.textContent = slowNote(n);
   };
   sync();
   const Observer = globalThis.MutationObserver;
   const observer = Observer ? new Observer(sync) : null;
   observer?.observe(text, { childList: true, characterData: true, subtree: true });
   const timer = setTimer(() => {
-    if (slow) slow.hidden = false;
+    if (!slow) return;
+    slow.textContent = slowNote(current);
+    slow.hidden = false;
   }, SLOW_START_MS);
   return () => {
     observer?.disconnect();

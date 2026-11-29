@@ -24,8 +24,8 @@ import {
   tabAfter,
 } from "./hud-layout.js";
 import { bindHudLook } from "./hud-look.js";
-import { SWITCH_LABELS, groupCount, groupSwitches, switchMatches } from "./feature-groups.js";
-import { NOTICE_LEVELS, NoticeLog, enqueue, formatStamp, noticeShown, takeNext } from "./notices.js";
+import { SWITCH_LABELS, groupCount, groupSwitches, switchMatches, switchTip } from "./feature-groups.js";
+import { NOTICE_LEVELS, NoticeLog, enqueue, formatStamp, logRows, noticeShown, takeNext } from "./notices.js";
 import { preference } from "./preferences.js";
 import {
   arrivalClock,
@@ -43,6 +43,10 @@ import {
   turnImminent,
 } from "./guidance.js";
 
+// How long a notice stays once the pointer that held it leaves.
+const HOVER_RELEASE_MS = 1500;
+// Backwards faster than this shows the cluster's R (a car settling at a stop rocks a few cm/s).
+const REVERSE_MPS = 0.3;
 // How long the cluster shows the previous limit beside a new one.
 const LIMIT_WAS_MS = 4000;
 
@@ -131,6 +135,7 @@ export class Hud {
       limitLabel: find("#limit-sign small"),
       limitWas: find("#limit-was"),
       setSpeed: find("#set-speed"),
+      gear: find("#gear"),
       navApproach: find("#nav-approach"),
       navPick: find("#nav-pick"),
       navThen: find("#nav-then"),
@@ -203,6 +208,7 @@ export class Hud {
       noticeLogEmpty: find("#notice-log-empty"),
       noticeLogClear: find("#notice-log-clear"),
       noticeLogCopy: find("#notice-log-copy"),
+      noticeLogAlerts: find("#notice-log-alerts"),
       logCount: find("#insights-log-count"),
       logTab: find("#insights-tab-log"),
       incidentsCount: find("#insights-incidents-count"),
@@ -307,7 +313,8 @@ export class Hud {
           ...group.items.map(([flag, label]) =>
             h(
               "label",
-              { class: "check", "data-switch": `${label} ${flag} ${group.title}` },
+              // (the tooltip names the switch's own query flag, for links that turn a feature off)
+              { class: "check", "data-switch": `${label} ${flag} ${group.title}`, title: switchTip(flag) },
               h("input", { type: "checkbox", "data-feature-flag": flag, checked: params.get(flag) !== "0" }),
               label,
             ),
@@ -329,7 +336,9 @@ export class Hud {
       if (controls[1]) controls[1].disabled = shownOn === 0;
       if (controls[2]) controls[2].disabled = !dirty;
       if (this.el.featureSwitchesReset) this.el.featureSwitchesReset.disabled = !dirty;
-      this.featureCount.textContent = `${enabled} of ${entries.length} enabled${dirty ? " · apply to restart" : ""}`;
+      // (with a filter typed, how many switches it shows)
+      const filtered = !!this.el.featureFilter?.value.trim();
+      this.featureCount.textContent = `${enabled} of ${entries.length} enabled${filtered ? ` · ${shown.length} shown` : ""}${dirty ? " · apply to restart" : ""}`;
       for (const box of entries) box.parentElement.classList.toggle("changed", box.checked !== box.defaultChecked);
       for (const group of container.querySelectorAll("[data-feature-group]")) {
         const inside = [...group.querySelectorAll("[data-feature-flag]")];
@@ -745,6 +754,9 @@ export class Hud {
             : "MANUAL",
     );
     setClass(this.el.mode, paused ? "paused" : autopilot ? "auto" : "");
+    // (an R before the figure while the car rolls backwards: the figure itself is always positive)
+    const reversing = Number.isFinite(ego.v) && ego.v < -REVERSE_MPS;
+    if (this.el.gear && this.el.gear.hidden === reversing) this.el.gear.hidden = !reversing;
     // (the shown figure holds until the speed moves 0.7 km/h past it, so it does not flicker)
     this.shownKmh = steadyKmh(speed, this.shownKmh);
     setText(this.el.speed, this.shownKmh === null ? "–" : this.shownKmh);
@@ -872,7 +884,11 @@ export class Hud {
     // (the trip card's More section says it in words, with the time to go)
     if (this.el.tripArrival) {
       const eta = nav && !nav.arrived ? formatEta(etaSeconds(nav.remaining_m, speed, limit)) : "";
-      const line = arrive ? `Arrive about ${arrive}${eta ? ` · ${eta} to go` : ""}` : "";
+      // (and how much of the route is behind the car, in words for the cluster's hairline)
+      const driven = nav && !nav.arrived ? routeProgress(nav.remaining_m, routeLength) : null;
+      const line = arrive
+        ? `Arrive about ${arrive}${eta ? ` · ${eta} to go` : ""}${driven !== null ? ` · ${driven}% driven` : ""}`
+        : "";
       setText(this.el.tripArrival, line);
       if (this.el.tripArrival.hidden !== !line) this.el.tripArrival.hidden = !line;
     }
@@ -1088,7 +1104,7 @@ export class Hud {
     b.hidden = false;
     clearTimeout(this.badgeTimer);
     this.badgeHold = noticeHoldMs(text, holdMs);
-    this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
+    if (!this.badgeHover) this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
   }
 
   // Hides the notice and shows the next waiting one. A notice that runs out while the tab is hidden
@@ -1134,14 +1150,39 @@ export class Hud {
     });
     // (Copy puts the whole log on the clipboard, oldest first, for a bug report or a note)
     this.el.noticeLogCopy?.addEventListener("click", async () => {
-      const text = [...this.noticeLog.entries]
-        .reverse()
-        .map((entry) => `${formatStamp(entry.t)}  ${entry.text}${entry.count > 1 ? ` ×${entry.count}` : ""}`)
-        .join("\n");
+      const rows = logRows(this.noticeLog.entries, this.logAlertsOnly)
+        .toReversed()
+        .map((entry) => `${formatStamp(entry.t)}  ${entry.text}${entry.count > 1 ? ` ×${entry.count}` : ""}`);
+      // (headed by the running world, as Settings names it, so a pasted log says which drive it was)
+      const world = this.el.settingsSubtitle?.textContent.trim();
+      const text = [`Notices · ${world || "Jev FSD drive"}`, ...rows].join("\n");
+      this.lastCopiedLog = text;
       const copied = await copyText(text);
       setText(this.el.noticeLogCopy, copied ? "Copied" : "Blocked");
       clearTimeout(this.copyLogTimer);
       this.copyLogTimer = setTimeout(() => setText(this.el.noticeLogCopy, "Copy"), 2000);
+    });
+    // (Alerts only, remembered)
+    this.logAlertsSetting = preference("notice-log-alerts", false, storage);
+    this.logAlertsOnly = this.logAlertsSetting.read();
+    if (this.el.noticeLogAlerts) {
+      this.el.noticeLogAlerts.checked = this.logAlertsOnly;
+      this.el.noticeLogAlerts.addEventListener("change", () => {
+        this.logAlertsOnly = this.el.noticeLogAlerts.checked;
+        this.logAlertsSetting.write(this.logAlertsOnly);
+        this.renderNoticeLog(true);
+      });
+    }
+    // (a pointer resting on a notice holds it on screen; it leaves a moment after the pointer does)
+    this.el.badge?.addEventListener("pointerenter", () => {
+      this.badgeHover = true;
+      clearTimeout(this.badgeTimer);
+    });
+    this.el.badge?.addEventListener("pointerleave", () => {
+      this.badgeHover = false;
+      if (this.el.badge.hidden) return;
+      clearTimeout(this.badgeTimer);
+      this.badgeTimer = setTimeout(() => this.expireBadge(), HOVER_RELEASE_MS);
     });
     this.el.noticeLogClear?.addEventListener("click", () => {
       if (this.noticeLog.clear()) this.renderNoticeLog();
@@ -1168,14 +1209,21 @@ export class Hud {
       count.hidden = !log.unseen;
       setText(count, log.unseen ? String(Math.min(99, log.unseen)) : "");
     }
+    // (Alerts only narrows the list, the empty state and Copy to collisions and rules broken)
+    const rows = logRows(log.entries, this.logAlertsOnly);
     if (clear) clear.disabled = !log.entries.length;
-    if (this.el.noticeLogCopy) this.el.noticeLogCopy.disabled = !log.entries.length;
-    if (empty) empty.hidden = log.entries.length > 0;
+    if (this.el.noticeLogCopy) this.el.noticeLogCopy.disabled = !rows.length;
+    if (empty) {
+      empty.hidden = rows.length > 0;
+      this.logEmptyText ??= empty.textContent;
+      const text = log.entries.length && this.logAlertsOnly ? "No alerts so far on this drive." : this.logEmptyText;
+      if (empty.textContent !== text) empty.textContent = text;
+    }
     // (the list itself only while its tab shows; it catches up when the tab opens)
     if (!list || (!this.logShowing && !force)) return;
     this.renderedLogVersion = log.version;
     list.replaceChildren(
-      ...log.entries.map((entry) =>
+      ...rows.map((entry) =>
         h(
           "li",
           { class: `notice-entry ${entry.kind}`.trim() },
