@@ -246,6 +246,6 @@ assert.equal(gamepad.poll().steer, -1);
 console.log("Input accessibility and source lifecycle checks passed");
 
 // unittest discovery skips hyphenated modules. Run the markup checks under the batch slug.
-execFileSync("python3", [fileURLToPath(new URL("../tests/test_5k_input-a11y_markup.py", import.meta.url))], {
+execFileSync("python3", [fileURLToPath(new URL("../tests/test_5k_input_a11y_markup.py", import.meta.url))], {
   stdio: "inherit",
 });

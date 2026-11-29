@@ -18,7 +18,7 @@ The driving HUD moves to docked regions (ROADMAP R3): one semantic token layer n
 14. Remember the drawer and its open tab between visits. Validated by: `static/tests/ui-tests.js`.
 15. Summarise incidents and the qualified drive score in the collapsed drawer's header, in amber once something went wrong. Validated by: `scripts/test_500_hud_layout.mjs` and `static/tests/ui-tests.js`.
 16. Offer Finish in the collapsed drawer's header whenever the drive coach would, so a manual drive can still be reviewed in one click. Validated by: `scripts/test_browser_pages.py --group pages` (live garage).
-17. Add an Insights button with its `T` hint to the trip card's toolbar. Validated by: `tests/test_5k_input-a11y_markup.py` (run by path).
+17. Add an Insights button with its `T` hint to the trip card's toolbar. Validated by: `tests/test_5k_input_a11y_markup.py`.
 18. Fail the browser pages group if the default HUD covers more than a quarter of a 1440 × 900 viewport. Validated by: `scripts/test_browser_pages.py --group pages` (HUD road share).
 19. Show route progress as a hairline progress bar along the instrument cluster, with its percentage for assistive technology. Validated by: `scripts/test_500_hud_layout.mjs` and `static/tests/ui-tests.js`.
 20. Say how many km/h over the limit the car is in the speeding warning. Validated by: `static/tests/ui-tests.js`.
