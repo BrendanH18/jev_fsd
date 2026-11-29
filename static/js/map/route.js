@@ -43,6 +43,47 @@ function routeGeometry(data, map) {
   return cum;
 }
 
+function requireAhead(s, horizon, what) {
+  if (!Number.isFinite(s)) throw new RangeError(`${what} lookup requires a finite route distance`);
+  if (!Number.isFinite(horizon) || horizon < 0)
+    throw new RangeError(`${what} lookahead must be finite and nonnegative`);
+}
+
+// Read-only consistency checks on a built route (none of them changes it): the orders the planner and
+// the audit rely on. Each issue is { code, message, ...where }; an empty list means every check passed.
+export const ROUTE_ISSUES = Object.freeze({
+  route_hint: "The tracking hint is not a segment of the polyline.",
+  edge_starts: "Summed edge starts go backwards.",
+  lane_edge_starts: "Edge starts measured on the polyline go backwards or leave the route.",
+  controls_order: "Controls are not in order along the route.",
+  control_position: "A control's stop line is not a finite distance along the route.",
+  turn_position: "A turn is placed off the route.",
+  marks_order: "Traffic-calming marks are not in order along the route.",
+});
+export function routeIssues(route) {
+  const out = [];
+  const add = (code, where = {}) => out.push({ code, message: ROUTE_ISSUES[code], ...where });
+  const segments = route.pts.length - 1;
+  if (!Number.isInteger(route.hint) || route.hint < 0 || route.hint > Math.max(0, segments - 1))
+    add("route_hint", { hint: route.hint ?? null });
+  for (let i = 1; i < route.edgeStarts.length; i++)
+    if (!(route.edgeStarts[i] >= route.edgeStarts[i - 1])) add("edge_starts", { index: i });
+  const starts = route.laneEdgeStarts();
+  for (let i = 0; i < starts.length; i++)
+    if (!(starts[i] >= (i ? starts[i - 1] : 0)) || starts[i] > route.length + 1e-6)
+      add("lane_edge_starts", { index: i });
+  for (let i = 0; i < route.controls.length; i++) {
+    const c = route.controls[i];
+    if (!Number.isFinite(c.sRoute)) add("control_position", { index: i, edge: c.edge });
+    else if (i && c.sRoute < route.controls[i - 1].sRoute) add("controls_order", { index: i, edge: c.edge });
+  }
+  for (const [i, turn] of route.turns.entries())
+    if (!(turn.at_m >= -1) || turn.at_m > route.length + 1) add("turn_position", { index: i, at_m: turn.at_m });
+  for (let i = 1; i < route.calmingMarks.length; i++)
+    if (route.calmingMarks[i].at < route.calmingMarks[i - 1].at) add("marks_order", { index: i });
+  return out;
+}
+
 // How far right the polyline has moved at s through these moves (laneShifts, busMerges).
 function shiftSum(moves, s) {
   let sum = 0;
@@ -193,6 +234,10 @@ export class Route {
   // Without a hint this tracks the ego (and remembers where it is); with one it projects anything
   // else (other vehicles, candidate forward-simulations) and leaves the ego's hint alone.
   project(x, y, hint = null) {
+    // (a hint that is not a segment index, a NaN or a distance passed by mistake, say, would be dropped
+    // silently and the whole polyline searched: say so instead)
+    if (hint !== null && !(Number.isInteger(hint) && hint >= 0))
+      throw new TypeError("Route.project hint must be a whole segment index, or null to track the ego");
     const p = projectPoint(this.pts, this.cum, [x, y], hint === null ? this.hint : hint);
     if (p && hint === null) this.hint = p.index;
     return p;
@@ -215,13 +260,16 @@ export class Route {
 
   // Speed limits that start within `horizon` meters ahead of s: [{ at, limit }] in route arc length.
   limitsAhead(s, horizon = 80) {
+    requireAhead(s, horizon, "Speed limit");
     return this.limitMarks.filter((m) => m.at > s && m.at <= s + horizon);
   }
   // School and playground zone stretches that end past s and start within `horizon` meters of it.
   zonesAhead(s, horizon = 80) {
+    requireAhead(s, horizon, "Speed zone");
     return (this.zoneMarks || []).filter((m) => m.to > s && m.from <= s + horizon);
   }
   edgeIndexAt(s) {
+    if (Number.isNaN(s)) throw new RangeError("Route edge lookup requires a distance along the route");
     let i = 0;
     while (i + 1 < this.edgeStarts.length - 1 && this.edgeStarts[i + 1] <= s) i++;
     return i;
@@ -229,6 +277,8 @@ export class Route {
   // Curvature-limited comfortable speed a bit ahead: v = sqrt(a_lat * R)
   curveSpeedAt(s, lookahead = 15, aLat = 2.5) {
     if (!Number.isFinite(aLat) || aLat < 0) throw new RangeError("Lateral acceleration must be finite and nonnegative");
+    if (!Number.isFinite(s) || !Number.isFinite(lookahead))
+      throw new RangeError("Curve speed requires a finite route distance and lookahead");
     const s0 = Math.min(s + lookahead, this.length - 1);
     const h0 = this.headingAt(Math.max(0, s0 - 6));
     const h1 = this.headingAt(Math.min(this.length, s0 + 6));
@@ -265,6 +315,7 @@ export class Route {
     return (this._laneEdgeStarts = out);
   }
   laneEdgeAt(s) {
+    if (Number.isNaN(s)) throw new RangeError("Route lane lookup requires a distance along the route");
     const starts = this.laneEdgeStarts();
     let i = 0;
     while (i + 1 < this.edges.length && starts[i + 1] <= s) i++;

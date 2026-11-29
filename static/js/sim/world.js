@@ -16,6 +16,8 @@ import { approachTo, outranks, PEEK_AT_M } from "./priority.js";
 import { canStopShort, frontTo, hiddenByTraffic, looked, noteStop, stoppedAt } from "./crosswalk.js";
 import { zoneLimit } from "./speed-zones.js";
 import { boxBlocker, routeBoxAhead } from "./junction-box.js";
+import { inspectParking } from "./parking-inspection.js";
+import { inspectWorld } from "./world-inspection.js";
 
 import {
   FEATURES,
@@ -193,6 +195,15 @@ export class World {
     buildFeatures(this, features, seed, map, "afterSpawn");
     this.crowd = new Crowd(this, { seed, count: pedestrians });
     buildFeatures(this, features, seed, map);
+  }
+
+  // Read-only diagnostics (sim/world-inspection.js, sim/parking-inspection.js): pause a drive, then
+  // `window.__jev.world.inspect()`. Nothing is stepped and no random number is drawn.
+  inspect() {
+    return { world: inspectWorld(this), parking: inspectParking(this.parked, this.map) };
+  }
+  inspectParking() {
+    return inspectParking(this.parked, this.map);
   }
 
   // Dynamic/roadside objects near (x, y). Buildings use a separate footprint index so traffic
@@ -378,6 +389,15 @@ export class World {
 
   // Keep extra clock fields only while a registered feature uses them.
   setClock(clock) {
+    if (clock) {
+      if (typeof clock !== "object") throw new TypeError("World clock must be an object or null");
+      if (!Number.isFinite(clock.hour) || clock.hour < 0 || clock.hour > 24)
+        throw new RangeError("World clock hour must be a finite hour from 0 to 24");
+      if (clock.weekday !== undefined && (!Number.isInteger(clock.weekday) || clock.weekday < 0 || clock.weekday > 6))
+        throw new RangeError("World clock weekday must be a whole day from 0 (Monday) to 6");
+      if (clock.sun_deg !== undefined && !Number.isFinite(clock.sun_deg))
+        throw new RangeError("World clock sun elevation must be finite");
+    }
     this.clock = clock
       ? {
           hour: clock.hour,

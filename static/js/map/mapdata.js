@@ -394,6 +394,11 @@ export class MapData {
   // straight inside that junction (`nodes`), never on to the next junction: { turn, at }, where
   // ids[at] is the edge it turns onto.
   turnThrough(ids, k, nodes) {
+    if (!Array.isArray(ids) || !Number.isInteger(k) || k < 0 || k >= ids.length)
+      throw new RangeError("A turn through a junction needs an edge list and the index of an edge in it");
+    for (let i = k; i < ids.length && i <= k + 1; i++)
+      if (!this.edges.has(ids[i]))
+        throw new RangeError(`A turn through a junction names unknown road ${String(ids[i])}`);
     let j = k + 1,
       turn = j < ids.length ? this.classifyTurn(this.turnAngle(ids[k], ids[j])) : "straight";
     while (
@@ -402,6 +407,8 @@ export class MapData {
       this.edges.get(ids[j]).length < JUNCTION_LINK_M &&
       nodes.has(this.edges.get(ids[j]).to)
     ) {
+      if (!this.edges.has(ids[j + 1]))
+        throw new RangeError(`A turn through a junction names unknown road ${String(ids[j + 1])}`);
       j++;
       turn = this.classifyTurn(this.turnAngle(ids[k], ids[j]));
     }

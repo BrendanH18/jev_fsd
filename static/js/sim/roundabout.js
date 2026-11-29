@@ -9,7 +9,15 @@ const PASSING_M = 3.5; // a vehicle this close to the entry along the ring block
 // `extra` seconds widen the window for a driver still approaching the line, who will get there
 // later and must know now whether to slow down.
 export function ringBusy(rb, node, vehicles, self = null, extra = 0) {
-  if (!rb || !node) return false;
+  return ringBlocker(rb, node, vehicles, self, extra) !== null;
+}
+
+// Why `ringBusy` holds the entry: the first circulating vehicle that blocks it, with `reason`
+// "passing" (it is at the entry now, within PASSING_M either way round) or "due" (it reaches the entry
+// within the yield window), its arc to the entry and its time to get there. Null when the entry is free.
+export function ringBlocker(rb, node, vehicles, self = null, extra = 0) {
+  if (!rb || !node) return null;
+  if (!Number.isFinite(extra)) throw new RangeError("Roundabout yield window extension must be finite");
   const dir = rb.ccw === false ? -1 : 1;
   const entry = Math.atan2(node.y - rb.y, node.x - rb.x);
   for (const o of vehicles) {
@@ -22,10 +30,12 @@ export function ringBusy(rb, node, vehicles, self = null, extra = 0) {
     ahead = ((ahead % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
     const arc = ahead * rb.lane_r;
     const behind = (2 * Math.PI - ahead) * rb.lane_r;
-    if (arc < PASSING_M || behind < PASSING_M) return true;
-    if (arc / Math.max(1, Math.abs(o.v)) < YIELD_HORIZON_S + extra) return true;
+    const eta = arc / Math.max(1, Math.abs(o.v));
+    if (arc < PASSING_M || behind < PASSING_M)
+      return { vehicle: o, id: o.id ?? null, reason: "passing", arc_m: arc, eta_s: eta };
+    if (eta < YIELD_HORIZON_S + extra) return { vehicle: o, id: o.id ?? null, reason: "due", arc_m: arc, eta_s: eta };
   }
-  return false;
+  return null;
 }
 
 // A vehicle on its way into the ring at another entry, which will be in it before the car is: not yet
@@ -36,7 +46,14 @@ export function ringBusy(rb, node, vehicles, self = null, extra = 0) {
 // the audit go by `ringBusy` alone.
 const JOIN_LOOK_M = 15;
 export function ringJoining(rb, node, vehicles, extra = 0) {
-  if (!rb || !node) return false;
+  return ringJoiner(rb, node, vehicles, extra) !== null;
+}
+
+// Which vehicle `ringJoining` gives way to: the first one about to come into the ring at another entry,
+// with its distance to the ring, its arc round to this entry and its time to get here. Null when none.
+export function ringJoiner(rb, node, vehicles, extra = 0) {
+  if (!rb || !node) return null;
+  if (!Number.isFinite(extra)) throw new RangeError("Roundabout yield window extension must be finite");
   const dir = rb.ccw === false ? -1 : 1;
   const entry = Math.atan2(node.y - rb.y, node.x - rb.x);
   for (const o of vehicles) {
@@ -54,9 +71,10 @@ export function ringJoining(rb, node, vehicles, extra = 0) {
     ahead = ((ahead % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
     const arc = ahead * rb.lane_r;
     if (arc < PASSING_M || (2 * Math.PI - ahead) * rb.lane_r < PASSING_M) continue;
-    if ((out + arc) / o.v < YIELD_HORIZON_S + extra) return true;
+    const eta = (out + arc) / o.v;
+    if (eta < YIELD_HORIZON_S + extra) return { vehicle: o, id: o.id ?? null, out_m: out, arc_m: arc, eta_s: eta };
   }
-  return false;
+  return null;
 }
 
 // The point on the ring a vehicle circulating at `speed` would be at now to reach the entry at `node`
@@ -65,6 +83,10 @@ export function ringJoining(rb, node, vehicles, extra = 0) {
 // small traffic circle it is the far side of the ring (no further: beyond it a vehicle is nearer the
 // entry the other way round).
 export function ringLookPoint(rb, node, speed) {
+  if (!rb || !node) throw new TypeError("Roundabout look point requires a roundabout and an entry node");
+  if (!Number.isFinite(speed) || speed < 0)
+    throw new RangeError("Roundabout look point speed must be finite and nonnegative");
+  if (!(rb.lane_r > 0)) throw new RangeError("Roundabout look point requires a positive ring lane radius");
   const dir = rb.ccw === false ? -1 : 1;
   const entry = Math.atan2(node.y - rb.y, node.x - rb.x);
   const back = Math.min(Math.PI, (YIELD_HORIZON_S * speed) / rb.lane_r);
