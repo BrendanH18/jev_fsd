@@ -4,7 +4,12 @@ import { parseArgs } from "node:util";
 import hardCity from "../data/suites/hard-city-v1.json" with { type: "json" };
 import { driveScores } from "../static/js/bench/scores.js";
 import { checkFiles, readJson, writeArtifact } from "./cli_tools.mjs";
-import { failureCounts } from "./run_summary.mjs";
+import { ERROR_CHARS } from "../static/js/bench/report.js";
+import { failureCounts, markdownCell } from "./run_summary.mjs";
+
+// (a thrown step's message can be a stack trace: the table keeps its first ERROR_CHARS characters)
+const clipError = (text) =>
+  String(text).length > ERROR_CHARS ? `${String(text).slice(0, ERROR_CHARS - 1)}…` : String(text);
 
 const equalList = (left, right) =>
   Array.isArray(left) && left.length === right.length && right.every((value, index) => left[index] === value);
@@ -174,15 +179,6 @@ export function hardCityReport(reports) {
   };
 }
 
-function markdownCell(value) {
-  return String(value)
-    .replace(/[\r\n]+/g, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("|", "&#124;");
-}
-
 export function hardCityMarkdown(report) {
   // (failure reasons over every route the slice drove, and the legs that did not report a verdict)
   const reasons = failureCounts(report.legs.flatMap((leg) => leg.routes ?? []));
@@ -207,7 +203,7 @@ export function hardCityMarkdown(report) {
         leg.routes
           ?.map((route) => {
             const parking = route.no_space ? " · no parking space" : route.parked === true ? " · parked" : "";
-            return `${route.id} ${route.pass ? "passed" : route.failures.join(", ") || "failed"}${parking}${route.time_s === undefined ? "" : ` · ${route.time_s} s`}${route.simulation_error ? ` · ${route.simulation_error}` : ""}`;
+            return `${route.id} ${route.pass ? "passed" : route.failures.join(", ") || "failed"}${parking}${route.time_s === undefined ? "" : ` · ${route.time_s} s`}${route.simulation_error ? ` · ${clipError(route.simulation_error)}` : ""}`;
           })
           .join("; ") ??
         "";

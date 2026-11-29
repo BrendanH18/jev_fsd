@@ -215,20 +215,48 @@ export function replayReadiness(
   };
 }
 
+// The readiness of several artifacts as a Markdown table: driver, suite, commit, engine, whether it
+// replays here and what to change first.
+export function readinessMarkdown(entries) {
+  const cell = (text) =>
+    String(text ?? "—")
+      .replace(/[\r\n]+/g, " ")
+      .replaceAll("|", "&#124;");
+  const lines = [
+    "| Artifact | Driver | Suite | Commit | Engine | Replays here | To change |",
+    "|---|---|---|---|---|---|---|",
+  ];
+  for (const [file, r] of entries)
+    lines.push(
+      `| ${cell(file)} | ${cell(r.driver)} | ${cell(r.suite_version)} | ${cell(r.source_commit?.slice(0, 12))} | ${cell(r.engine)} | ${r.ready ? "yes" : "no"} | ${cell(r.issues?.length ? r.issues.join(" ") : "—")} |`,
+    );
+  return `${lines.join("\n")}\n`;
+}
+
 if (isMain(import.meta.url)) {
   const usage =
-    "Usage: node --experimental-default-type=module scripts/run_manifest.mjs [--check] REPORT.json[.gz]|TAPE.json[.gz]";
+    "Usage: node --experimental-default-type=module scripts/run_manifest.mjs [--check] [--markdown] REPORT.json[.gz]|TAPE.json[.gz] [...]";
   try {
     const { values, positionals } = parseArgs({
-      options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+      options: { check: { type: "boolean" }, markdown: { type: "boolean" }, help: { type: "boolean", short: "h" } },
       allowPositionals: true,
     });
     if (values.help) console.log(usage);
     else {
-      if (positionals.length !== 1) throw new Error(usage);
-      const readiness = replayReadiness(readJson(positionals[0]));
-      console.log(JSON.stringify(readiness, null, 2));
-      if (values.check && !readiness.ready) process.exitCode = 1;
+      if (!positionals.length) throw new Error(usage);
+      // (several artifacts are checked at once, keyed by path; one that cannot be read is listed with
+      // its error and is not ready)
+      const all = positionals.map((file) => {
+        try {
+          return [file, replayReadiness(readJson(file))];
+        } catch (error) {
+          if (positionals.length === 1 && !values.markdown) throw error;
+          return [file, { ready: false, error: error.message, issues: [error.message] }];
+        }
+      });
+      if (values.markdown) process.stdout.write(readinessMarkdown(all));
+      else console.log(JSON.stringify(all.length === 1 ? all[0][1] : Object.fromEntries(all), null, 2));
+      if (values.check && !all.every(([, readiness]) => readiness.ready)) process.exitCode = 1;
     }
   } catch (error) {
     console.error(error.message);

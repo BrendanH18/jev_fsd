@@ -145,13 +145,41 @@ export function explainSuite(report) {
   };
 }
 
+// The explanations as a Markdown table for a validation record: each report's declared and
+// eligible suite and the first issues that keep it from a numbered one.
+export function explanationsMarkdown(explanations, { issues = 5 } = {}) {
+  const cell = (text) =>
+    String(text)
+      .replace(/[\r\n]+/g, " ")
+      .replaceAll("|", "&#124;");
+  const lines = ["| Report | Declared | Eligible | Qualifies | Issues |", "|---|---|---|---|---|"];
+  for (const [file, e] of explanations) {
+    if (e.error) {
+      lines.push(`| ${cell(file)} | — | — | no | ${cell(e.error)} |`);
+      continue;
+    }
+    const qualifies = Boolean(suiteDefinition(e.eligible)) && e.declared === e.eligible;
+    const listed = e.issues.slice(0, issues).map((i) => i.path);
+    const more = e.issues.length > issues ? ` and ${e.issues.length - issues} more` : "";
+    lines.push(
+      `| ${cell(file)} | ${cell(e.declared)} | ${cell(e.eligible)} | ${qualifies ? "yes" : "no"} | ${listed.length ? cell(listed.join(", ") + more) : "—"} |`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const { values, positionals } = parseArgs({
-      options: { check: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+      options: {
+        check: { type: "boolean" },
+        markdown: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
       allowPositionals: true,
     });
-    const usage = "Usage: node scripts/canonical_suite.mjs [--check] REPORT.json[.gz] [REPORT.json[.gz] ...]";
+    const usage =
+      "Usage: node scripts/canonical_suite.mjs [--check] [--markdown] REPORT.json[.gz] [REPORT.json[.gz] ...]";
     if (values.help) console.log(usage);
     else {
       if (!positionals.length) throw new Error(usage);
@@ -162,14 +190,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         try {
           return [file, explainSuite(readJson(file))];
         } catch (error) {
-          if (positionals.length === 1) throw error;
+          if (positionals.length === 1 && !values.markdown) throw error;
           return [file, { error: error.message }];
         }
       });
       const qualifies = ([, e]) => !e.error && suiteDefinition(e.eligible) && e.declared === e.eligible;
-      console.log(
-        JSON.stringify(positionals.length === 1 ? explanations[0][1] : Object.fromEntries(explanations), null, 2),
-      );
+      if (values.markdown) process.stdout.write(explanationsMarkdown(explanations));
+      else
+        console.log(
+          JSON.stringify(positionals.length === 1 ? explanations[0][1] : Object.fromEntries(explanations), null, 2),
+        );
       if (values.check && !explanations.every(qualifies)) process.exitCode = 1;
     }
   } catch (error) {
