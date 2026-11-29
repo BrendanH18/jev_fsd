@@ -24,6 +24,7 @@ import {
   grassTexture,
 } from "./textures.js";
 import { buildingShapes, minRect } from "../map/building-scenery.js";
+import { NIGHT_LIGHT_FRAGMENT, NIGHT_LIGHT_PARS, nightLights, withoutPointLights } from "./night-lights.js";
 import { lighting } from "./atmosphere.js";
 
 const CHUNK = 180;
@@ -79,6 +80,7 @@ function wallMaterial(kind) {
     metalness: 0,
   });
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, nightLights);
     shader.uniforms.tintMask = { value: mask };
     shader.uniforms.detailMap = { value: detailMap };
     shader.uniforms.uNight = lighting.night;
@@ -86,7 +88,16 @@ function wallMaterial(kind) {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFacade;\nvarying float vFacade;")
       .replace("#include <uv_vertex>", "#include <uv_vertex>\nvFacade = aFacade;");
+    // The driven car's real spots cast shadows on walls. Only traffic needs analytic beams here.
     shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>\n#define FACADE_SPOTLIGHTS\nuniform int nightEgoBeam;\n${NIGHT_LIGHT_PARS}`,
+      )
+      .replace(
+        "#include <lights_fragment_begin>",
+        `${withoutPointLights(THREE.ShaderChunk.lights_fragment_begin)}\n${NIGHT_LIGHT_FRAGMENT}`,
+      )
       .replace(
         "#include <normalmap_pars_fragment>",
         `#include <normalmap_pars_fragment>

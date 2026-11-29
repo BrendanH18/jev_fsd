@@ -4,7 +4,7 @@
 // light the road, sidewalks, lawns and cars analytically, per pixel (night-lights.js), fading in and
 // out as they join or leave that set; further lamps keep a cheap pool of light on the ground that
 // fades in where the analytic light fades out. The few lamps nearest of all are also real lights,
-// so walls, trees and people close by are lit by them too. In mist, rain and snow each head wears
+// so other scenery and people close by are lit by them too. In mist, rain and snow each head wears
 // a soft halo.
 
 import * as THREE from "three";

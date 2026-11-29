@@ -29,14 +29,14 @@ the world is lit, shaded, batched and presented.
   distant cut-offs while removing the need for a `4096²` single map on Ultra.
   Done: three cascades (36, 100 and 260 m across, 1024² on Low and 2048² above) blend into each
   other, fade out at the far edge and refresh every 1, 2 and 4 frames.
-- [ ] **R1.3 Analytic multi-light night shading & volumetric beams.** (L) Replace the flat additive
+- [x] **R1.3 Analytic multi-light night shading & volumetric beams.** (L) Replace the flat additive
   `PlaneGeometry` headlight and streetlamp decals (`cars.js`, `citylights.js`), which wash out wet
   night asphalt and lane markings, with analytic evaluation of the nearest 16–24 streetlamps and
   vehicle headlights in the road/building shaders (smooth distance fade, zero light-popping). Add
   subtle Fresnel-faded volumetric headlight cones and streetlamp halos in rain, fog and night.
   Up to 20 street lamps and the 8 nearest vehicles' headlights now light the road, sidewalks,
   lawns, roofs, foliage and car paint per pixel without popping, with lamp halos, the driven car's
-  beam cones and lit rain. Building walls are still lit only by the six real point lights.
+  beam cones and lit rain. Facade walls and glass receive the analytic street lamps and traffic beams, with the driven car casting headlight shadows.
 - [x] **R1.4 Physical atmospheric sky & aerial perspective.** (M) Upgrade `skyMaterial`
   (`static/js/render/scene.js`) from a 2-stop gradient + flat 2D FBM plane to physical Rayleigh +
   Mie scattering with height-based aerial perspective fog so dawn, golden hour, fog and snow have
@@ -129,7 +129,7 @@ drop by more than 60% in each of the two matched profiles, and the default HUD m
 
 After the five-hundred batch (28 November) two parts of that test are met: draw calls dropped 68%
 (dry) and 73% (rain) in the matched High profiles, and the default HUD leaves 84% of the viewport.
-Still open: R1.3's building walls, R2.1's under-300 target, and a recorded pass of the suites
+Still open: R2.1's under-300 target and a recorded pass of the suites
 with zero WebGL errors across Low, High and Ultra in all four weathers (the batch profiled Low,
 High and Ultra dry and High in rain, snow and fog with none).
 

@@ -1690,7 +1690,7 @@ export async function boot() {
       spray.add(drawnEgo);
     }
     beams.begin(view.camera, lightsOn);
-    beams.add(drawnEgo);
+    beams.add(drawnEgo, true);
     actors.updateVehicles(actorDt, lightsOn, alpha, replayNext, replayAlpha, visitRoadVehicle);
     spray?.end();
     beams.end();
