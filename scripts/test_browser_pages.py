@@ -616,7 +616,7 @@ def check_published_debrief(page, url):
     page.get_by_text("committed runs,", exact=False).wait_for()
 
 
-def check_hud_viewports(page):
+def check_hud_viewports(page, report_check=report):
     """The HUD's landscape-phone and big-monitor layouts and the phone tab strips (area 04)."""
     results = []
     page.evaluate("() => { window.__jev.view.render = () => {}; }")  # (no 3D frames at each new size)
@@ -633,7 +633,7 @@ def check_hud_viewports(page):
     results += page.evaluate("""() => [{ name: 'Big monitors grow the standard HUD a tenth',
       ok: Math.abs(parseFloat(getComputedStyle(document.querySelector('#hud-left')).zoom) - 1.1) < 0.01 }]""")
     page.set_viewport_size({"width": 1440, "height": 900})
-    return report("HUD viewports", results)
+    return report_check("HUD viewports", results)
 
 
 def check_snapshot_form(page):
@@ -897,13 +897,13 @@ def matrix_cases(only=None):
 
 
 @contextmanager
-def record_matrix_case(cases, quality, weather):
+def record_matrix_case(cases, quality, weather, *, observations=None):
     try:
         yield
     except (AssertionError, PlaywrightError):
         detail = traceback.format_exc(limit=-3).rstrip()
         print(f"FAIL {quality}:{weather}\n{detail}", flush=True)
-        cases.append({"quality": quality, "weather": weather, "ok": False, "error": detail})
+        cases.append({**(observations or {}), "quality": quality, "weather": weather, "ok": False, "error": detail})
 
 
 def check_render_matrix(browser, url, record=None, only=None):
@@ -973,9 +973,9 @@ PRACTICE_KINDS = ["early", "arrived", "rules", "modified", "branched", "resume"]
 PARKING_KINDS = ["parked", "wide-kerb", "outside-space", "simulation-error"]
 
 
-def check_driving_ui(page):
+def check_driving_ui(page, report_check=report):
     """Exercise the wired controls without queueing extra software WebGL frames."""
-    ok = report(
+    ok = report_check(
         "driving app controls",
         page.evaluate("""async () => {
           const app = window.__jev, $ = id => document.getElementById(id);
@@ -1182,7 +1182,7 @@ def check_driving_ui(page):
     menu.click()
     expanded = menu.get_attribute("aria-expanded") == "true"
     menu.click()
-    ok &= report(
+    ok &= report_check(
         "model menu pointer",
         [
             {
@@ -1287,24 +1287,24 @@ def check_startup_preferences(page, url):
     return ok
 
 
-def check_live_hud(page):
+def check_live_hud(page, report_check=report):
     ok = True
-    ok &= report("HUD layout", page.evaluate(PILOT_ROW_FITS))
-    ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
-    ok &= report("live garage", page.evaluate(LIVE_GARAGE))
+    ok &= report_check("HUD layout", page.evaluate(PILOT_ROW_FITS))
+    ok &= report_check("HUD road share", page.evaluate(HUD_ROAD_SHARE))
+    ok &= report_check("live garage", page.evaluate(LIVE_GARAGE))
     check_snapshot_form(page)
     # (after the snapshot form, which stops the 3D view drawing: resized software-WebGL
     # frames would otherwise queue up behind its checks)
     page.evaluate("() => document.querySelector('#panel-close')?.click()")
-    ok &= report("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
-    ok &= check_hud_viewports(page)
+    ok &= report_check("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
+    ok &= check_hud_viewports(page, report_check)
     return ok
 
 
-def check_driving_controls(page, fixtures=True):
+def check_driving_controls(page, fixtures=True, report_check=report):
     ok = True
-    ok &= check_driving_ui(page)
-    ok &= report(
+    ok &= check_driving_ui(page, report_check)
+    ok &= report_check(
         "Photo Mode routing",
         page.evaluate("import('/tests/ui-tests.js').then(async m => [await m.checkPhotoRoutes(window.__jev)])"),
     )
@@ -1312,7 +1312,7 @@ def check_driving_controls(page, fixtures=True):
         skip_link = page.locator(f"#{skip_id}")
         skip_link.focus()
         skip_link.press("Enter")
-        ok &= report(
+        ok &= report_check(
             "keyboard bypass",
             [
                 {
@@ -1322,10 +1322,10 @@ def check_driving_controls(page, fixtures=True):
             ],
         )
     if fixtures:
-        ok &= report("UI fixtures", page.evaluate("import('/tests/ui-tests.js').then(m => m.runUiTests())"))
+        ok &= report_check("UI fixtures", page.evaluate("import('/tests/ui-tests.js').then(m => m.runUiTests())"))
     page.set_viewport_size({"width": 320, "height": 360})
     page.emulate_media(contrast="more", forced_colors="active")
-    ok &= report(
+    ok &= report_check(
         "compact and high-contrast controls",
         page.evaluate("""() => {
           const app = window.__jev, setting = document.querySelector('#touch-setting');
@@ -1349,7 +1349,7 @@ def check_driving_controls(page, fixtures=True):
     )
     page.emulate_media(contrast="no-preference", forced_colors="none")
     page.set_viewport_size({"width": 420, "height": 360})
-    ok &= report(
+    ok &= report_check(
         "short photo viewport",
         page.evaluate("""() => {
           const app = window.__jev;
@@ -1368,7 +1368,16 @@ def check_driving_controls(page, fixtures=True):
 def check_ui_matrix(browser, url, record=None, only=None):
     cases = []
     for quality, weather in matrix_cases(only):
-        with record_matrix_case(cases, quality, weather):
+        failures = []
+
+        def record_checks(label, results):
+            passed = report(label, results)
+            failures.extend({"group": label, **result} for result in results if not result.get("ok"))
+            if not results:
+                failures.append({"group": label, "name": "No assertions ran"})
+            return passed
+
+        with record_matrix_case(cases, quality, weather, observations={"failed": failures}):
             label = f"driving UI, {quality}, {weather}"
             print(label, flush=True)
             path = f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}"
@@ -1388,7 +1397,7 @@ def check_ui_matrix(browser, url, record=None, only=None):
                     page.goto(path, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
                     page.wait_for_function("window.__testFrameRendered === true", timeout=TIMEOUT_MS)
                     settings.append(page.evaluate("() => [window.__jev.view.quality, window.__jev.world.weather]"))
-                    ok &= check_ui(page)
+                    ok &= check_ui(page, report_check=record_checks)
                     errors = page.evaluate("""() => {
                       const gl = window.__jev.view.renderer.getContext();
                       return { error: gl.getError(), lost: gl.isContextLost() };
@@ -1409,6 +1418,7 @@ def check_ui_matrix(browser, url, record=None, only=None):
                     "quality": quality,
                     "weather": weather,
                     "ok": ok,
+                    "failed": failures,
                     "effective_settings": settings,
                     "webgl_messages": messages[:20],
                     "gl_errors": gl_errors,

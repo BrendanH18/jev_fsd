@@ -672,17 +672,8 @@ def record_assertions(case, name, results):
         case["failed"].extend([f"{name}: {r['name']}" for r in results if not r.get("ok")] or [name])
 
 
-def check_case(browser, url, quality, weather, *, matrix):
-    case = {
-        "quality": quality,
-        "weather": weather,
-        "assertions": 0,
-        "failed": [],
-        "webgl_messages": [],
-        "gl_errors": [],
-        "page_errors": [],
-        "pages": [],
-    }
+def check_case(browser, url, case, *, matrix):
+    quality, weather = case["quality"], case["weather"]
     label = f"input and accessibility, {quality}, {weather}"
     for name, checks, forced in (
         ("500/07", CHECKS, FORCED),
@@ -764,8 +755,18 @@ def main():
         if not args.shots_only:
             runs = []
             for quality, weather in cases:
-                with record_matrix_case(runs, quality, weather):
-                    runs.append(check_case(browser, args.url, quality, weather, matrix=matrix))
+                case = {
+                    "quality": quality,
+                    "weather": weather,
+                    "assertions": 0,
+                    "failed": [],
+                    "webgl_messages": [],
+                    "gl_errors": [],
+                    "page_errors": [],
+                    "pages": [],
+                }
+                with record_matrix_case(runs, quality, weather, observations=case):
+                    runs.append(check_case(browser, args.url, case, matrix=matrix))
             ok = all(run["ok"] for run in runs)
             if args.record:
                 args.record.write_text(json.dumps({"cases": runs, "ok": ok}, indent=1) + "\n", encoding="utf-8")
