@@ -271,7 +271,8 @@ export class Input {
   }
 
   // Every device's request now, for the controls test in Settings: the keyboard, each source by
-  // kind, and the combined controls the car receives.
+  // kind, and the combined controls the car receives. The test is open while the drive is blocked, so
+  // a source that can (`preview()`) is read afresh rather than from its blocked, idle state.
   describe() {
     const keyboard = {
       steer: this.steerRamp ? this.keySteer : Number(this.held("right")) - Number(this.held("left")),
@@ -280,7 +281,8 @@ export class Input {
       hardBrake: this.held("hardBrake"),
     };
     const sources = this.sources.map((source, i) => {
-      const s = this.samples?.[i] ?? source.state ?? null;
+      const s =
+        (typeof source.preview === "function" ? source.preview() : null) ?? this.samples?.[i] ?? source.state ?? null;
       return {
         kind: source.kind || "other",
         state: s

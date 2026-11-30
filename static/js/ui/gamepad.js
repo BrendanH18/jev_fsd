@@ -444,6 +444,18 @@ export class GamepadInput {
     return this.pad && this.rawAxes ? { axes: this.rawAxes.slice(0, 4) } : null;
   }
 
+  // The controls the pad gives now, read without driving anything or firing an action, for the
+  // controls test (which is open while the drive is blocked); null without a pad.
+  preview() {
+    if (!this.pad) return null;
+    try {
+      const pad = Array.from(this.getPads() || []).find((p) => p && p.connected !== false && padId(p) === this.pad);
+      return pad ? readPad(pad) : null;
+    } catch {
+      return null;
+    }
+  }
+
   // Use another button table (validated: an invalid one keeps the defaults).
   setButtonActions(table) {
     const { actions, errors } = validateButtonActions(table);

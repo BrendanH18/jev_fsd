@@ -58,6 +58,18 @@ assert.equal(d.lastDevice, "keyboard");
 up("a");
 assert.equal(monitorRows(d).length, 2);
 assert.equal(monitorRows(null).length, 0);
+// A source that can preview is read afresh: the controls test is open while the drive is blocked and
+// the source's own state is idle.
+const blockedWheel = {
+  kind: "wheel",
+  state: { steer: 0, throttle: 0, brake: 0, hardBrake: false },
+  preview: () => ({ steer: -0.5, throttle: 0.4, brake: 0, hardBrake: false }),
+};
+input.addSource(blockedWheel);
+const previewed = input.describe().sources.find((s) => s.kind === "wheel").state;
+assert.equal(previewed.steer, -0.5);
+assert.equal(previewed.throttle, 0.4);
+assert.equal(input.removeSource(blockedWheel), true);
 assert.equal(steerText(-0.35), "35% left");
 assert.equal(steerText(0), "centred");
 assert.equal(steerText(1), "100% right");

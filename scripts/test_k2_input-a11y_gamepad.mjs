@@ -133,6 +133,11 @@ tap(BUTTON.X);
 assert.equal(fired.at(-1), "camera");
 assert.equal(input.family(), "xbox");
 assert.deepEqual(input.raw().axes, [0, 0, 0, 0]);
+// The controls test reads the pad afresh (it is open while the drive is blocked): full right stick.
+pads = [pad({ axes: [1, 0, 0, 0] })];
+assert.equal(input.preview().steer, 1);
+pads = [pad()];
+assert.equal(new GamepadInput({ getPads: () => [] }).preview(), null, "no pad, nothing to preview");
 
 // Swapped triggers: LT accelerates, RT brakes.
 const both = pad({ buttons: { [BUTTON.RT]: button(0.8), [BUTTON.LT]: button(0.3) } });
