@@ -150,7 +150,8 @@ export function runRenderPipelineTests(check, app = window.__jev) {
     check("the prepass's culled meshes come back for the colour pass", view.post.prepassCulled.length === 0);
 
     // Moving road users: bicycles' rigid parts, brake glows and the driven car's wipers draw through
-    // the fleet's batches (each source mesh leaves every camera's layers).
+    // the fleet's batches (each source mesh leaves every camera's layers). A bike's blinking rear lamp
+    // and its transparent lamp pool keep their own draws.
     if (hasMultiDraw) {
       let bikeParts = 0,
         unbatched = 0;
@@ -158,6 +159,7 @@ export function runRenderPipelineTests(check, app = window.__jev) {
         if (!o.userData?.bike) return;
         o.traverse((part) => {
           if (!part.isMesh || part.isSkinnedMesh || part === o.userData.blob) return;
+          if (part === o.userData.rear || part.material.transparent) return;
           bikeParts++;
           if (part.layers.mask !== 0) unbatched++;
         });
