@@ -265,6 +265,7 @@
     "test_pxo.mjs": 1.2,
     "test_red_light_runners.mjs": 22.2,
     "test_red_turn_signs.mjs": 2.3,
+    "test_repeat_preflight.mjs": 1.7,
     "test_replay.mjs": 0.1,
     "test_reroute_lanes.mjs": 0.2,
     "test_restriction_approach.mjs": 0.1,

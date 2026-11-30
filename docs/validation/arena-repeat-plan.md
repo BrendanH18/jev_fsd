@@ -8,33 +8,38 @@ was recorded: `v2` has the same drives, and exists because the
 Each recording covers the 60 authored challenges and both road tests on the open track with the
 lockstep clock, for 372 drives in total. Claude uses the Claude Platform at low effort.
 
-Before recording, copy the plan outside the checkout and save the clean source commit as
-`source_commit`, the exact runtime string as `engine` (for example `node v22.23.4`), and the resolved
-Jev model as `drivers.jev.model`. Use those values for all six repeats and publish the copy with the
-report. The compare script checks the authored drives and map fingerprints against the suite and
-requires a common clean source and engine, and matching model, prompt and provider settings per driver.
-
-Use a dedicated live Boat sandbox and a loopback server for each repeat after the owner approves
-the repeat budget. Set the server budget and per-drive reserve in dollars before starting.
-Use a distinct output path for each attempt and keep every completed repeat, including drives that
-failed or fell back. If a reserve stops a run between drives, retain and disclose the incomplete
-attempt separately. Keep the total within the approved budget and verify recorded usage against the
-providers' charge. The repeat budget remains open in [D7](../../ROADMAP.md#open-decisions).
+Before recording, run the offline preflight from the clean checkout and exact Node 22 release you
+want all six repeats to use. Supply the resolved Jev model ID and the approved per-drive reserve.
+The preflight writes `repeat-plan.json` with the commit, Node and V8 versions, and both drivers'
+settings. It refuses to proceed if a planned output already exists and prints one recording
+command per repeat. It needs no server or credentials.
 
 ```sh
-node --experimental-default-type=module scripts/arena_node.mjs --port 8331 \
-  --set all --track open --brain "$driver" --reserve "$reserve_usd" \
-  --record "$recording" --json "$report"
+repeat_dir=$(mktemp -d)
+node --experimental-default-type=module scripts/preflight_repeats.mjs \
+  --dir "$repeat_dir" --jev-model "$jev_model" --reserve "$reserve_usd"
 ```
 
+Use a dedicated live Boat sandbox and a loopback server for each repeat after the owner approves
+the repeat budget. In each sandbox, check out the pinned commit, use the pinned Node release,
+configure the pinned driver, and set `JEV_FSD_BUDGET_USD` before starting the server on port 8331.
+Create the output directory at the same absolute path with the recording and summary paths still
+vacant, then run that repeat's printed command from the repository root. Collect the tapes and
+summaries in the preparation directory. Keep every completed repeat, including drives that failed
+or fell back. If the reserve stops a run between drives, retain and disclose the incomplete attempt
+separately. Keep the total within the approved budget and verify recorded usage against the
+providers' charge. The repeat budget remains open in [D7](../../ROADMAP.md#open-decisions).
+
 Replay all six recordings offline with `arena_node.mjs --replay "$recording" --check replay`
-on the declared tree and runtime. Then compare them with the pinned plan.
+on the declared tree and runtime. Then compare them with the pinned plan. The comparison checks
+the authored drives and map fingerprints against the suite, checks source and runtime provenance,
+and requires matching model, prompt and provider settings per driver. Publish the pinned plan with
+the report.
 
 ```sh
 node --experimental-default-type=module scripts/compare_repeats.mjs \
-  --plan /tmp/arena-open-repeats-pinned.json \
-  jev-1.json.gz jev-2.json.gz jev-3.json.gz haiku-1.json.gz haiku-2.json.gz haiku-3.json.gz \
-  > arena-open-repeat-report.json
+  --plan "$repeat_dir/repeat-plan.json" --json "$repeat_dir/repeat-report.json" \
+  "$repeat_dir"/*.tape.json.gz
 ```
 
 Publish each driver's score and pass count with its minimum, mean and maximum. Use `by_drive`
