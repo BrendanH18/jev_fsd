@@ -5,7 +5,7 @@
 // node --experimental-default-type=module scripts/test_k2_tooling-docs_cli.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,7 +76,10 @@ test("build_jev_fixtures.mjs --check finds a changed and a left-over fixture; a 
     assert.equal(build.status, 0, build.stderr);
     assert.ok(build.stdout.includes(`changed 1 of`), build.stdout);
     assert.ok(build.stdout.includes(first.replace(/\.json$/, "")), build.stdout);
-    assert.ok(build.stderr.includes("Left over fixture: zz_removed_case.json"));
+    assert.ok(build.stderr.includes("Removed left-over fixture: zz_removed_case.json"), build.stderr);
+    assert.ok(!existsSync(path.join(dir, "zz_removed_case.json")), "a rebuild removes what no case makes");
+    const after = node(["scripts/build_jev_fixtures.mjs", "--check"], { JEV_FIXTURE_DIR: dir });
+    assert.equal(after.status, 0, after.stdout + after.stderr);
     assert.equal(readFileSync(path.join(dir, first), "utf8"), readFileSync(path.join(FIXTURES, first), "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });

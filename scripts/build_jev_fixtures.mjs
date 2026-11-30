@@ -47,16 +47,20 @@ for (const fixture of buildRealismCases()) {
     changed.push(`${fixture.name}${current === null ? " (new)" : ""}`);
   }
 }
-// A fixture file no case makes any more: a renamed or removed case left it behind.
+// A fixture file no case makes any more: a renamed or removed case left it behind. The directory holds
+// generated fixtures only, so a rebuild removes it (and --check, which writes nothing, fails on it).
 const leftovers = fs
   .readdirSync(directory)
   .filter((f) => f.endsWith(".json") && !made.has(f))
   .sort();
 for (const file of leftovers) {
-  console.error(
-    `${checking ? "Stale" : "Left over"} fixture: ${file} (no case in static/tests/jev-fixtures.js makes it; delete it)`,
-  );
-  if (checking) failures++;
+  if (checking) {
+    console.error(`Stale fixture: ${file} (no case in static/tests/jev-fixtures.js makes it; delete it)`);
+    failures++;
+  } else {
+    fs.unlinkSync(path.join(directory, file));
+    console.error(`Removed left-over fixture: ${file} (no case in static/tests/jev-fixtures.js makes it)`);
+  }
 }
 if (checking) console.log(`${failures} stale fixture(s)`);
 else

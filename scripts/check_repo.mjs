@@ -124,17 +124,27 @@ export function markdownParts(text) {
   return { prose: prose.join("\n"), code: code.join("\n") };
 }
 
-// One line with its HTML comments removed, and whether a comment runs on past its end.
+// One line with its HTML comments removed, and whether a comment runs on past its end. A code span is
+// kept as it is, so a marker written in backticks is text, not a comment.
 function withoutComments(line) {
   let text = "";
-  let rest = line;
+  let i = 0;
   for (;;) {
-    const start = rest.indexOf("<!--");
-    if (start < 0) return { text: text + rest, open: false };
-    text += rest.slice(0, start);
-    const end = rest.indexOf("-->", start + 4);
+    const start = line.indexOf("<!--", i);
+    if (start < 0) return { text: text + line.slice(i), open: false };
+    const tick = line.indexOf("`", i);
+    if (tick >= 0 && tick < start) {
+      const run = /^`+/.exec(line.slice(tick))[0];
+      const close = line.indexOf(run, tick + run.length);
+      const after = close < 0 ? tick + run.length : close + run.length;
+      text += line.slice(i, after);
+      i = after;
+      continue;
+    }
+    text += line.slice(i, start);
+    const end = line.indexOf("-->", start + 4);
     if (end < 0) return { text, open: true };
-    rest = rest.slice(end + 3);
+    i = end + 3;
   }
 }
 
