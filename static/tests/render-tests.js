@@ -613,9 +613,16 @@ export function runRenderTests() {
     const quality = live.quality,
       wet = lighting.wet.value,
       gl = live.renderer.getContext();
-    for (let i = 0; i < 10 && gl.getError() !== gl.NO_ERROR; i++) {
-      /* drain earlier errors */
+    const earlierErrors = [];
+    for (let i = 0; i < 10; i++) {
+      const error = gl.getError();
+      if (error === gl.NO_ERROR) break;
+      earlierErrors.push(error);
     }
+    check(
+      `WebGL is clean before quality transitions (${earlierErrors.join(", ") || "no errors"})`,
+      earlierErrors.length === 0,
+    );
     const coverageEdges = [];
     live.scene.traverse((o) => {
       if (o.material?.userData?.coverageEdges) coverageEdges.push(o.material);

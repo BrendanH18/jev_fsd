@@ -1,14 +1,14 @@
 # Roadmap
 
-Last reviewed: 2026-11-28 (the five-hundred batch moved most of R1 to R3; UI & 3D scene rendering rewrite promoted to top priority on 27 November; prior audit at
-`3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md)). This is the one place the
+Last reviewed: 2026-11-30 (the 3D scene rendering and UI rewrite passed its exit checks). Prior audit at
+`3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
 
 ## Top priority: 3D scene rendering & UI rewrite
 
-**Status: Active · Highest priority (supersedes the expansion order below).** Full-send rewrite of
-the 3D rendering pipeline and driving HUD, grounded in the 27 November UI & rendering audit
+**Exited 30 November 2026.** The rewrite of the 3D rendering pipeline and driving HUD took priority
+over expansion work and followed the 27 November UI & rendering audit
 ([graphics notes](docs/reference/graphics.md), [performance baseline](docs/render-performance.md)).
 All simulation, routing, benchmark and replay invariants stay untouched; this phase rewrites how
 the world is lit, shaded, batched and presented.
@@ -135,8 +135,15 @@ After the five-hundred batch (28 November) two parts of that test are met: draw 
 After the second-thousand batch (29 November) R2.1's under-300 target is met (211 in the matched
 High dry frame) and the renderer assertions (`scripts/test_browser_pages.py --group render-matrix`)
 have a [recorded pass](docs/validation/second-thousand/render-matrix-2026-11-29.json) on the render
-pipeline's branch with zero WebGL errors across Low, High and Ultra in all four weathers. Still open: the browser UI and accessibility
-suites across those twelve cases (they pass at the default quality).
+pipeline's branch with zero WebGL errors across Low, High and Ultra in all four weathers.
+
+On 30 November, the renderer, live driving UI and accessibility suites each passed all twelve
+combinations of Low, High and Ultra with dry weather, rain, fog and snow in headless Chromium
+on Boat. The renderer suite exercised multiple draws, including graphics quality transitions.
+The UI and accessibility suites verified the effective settings and checked the first 3D frame
+while exercising the controls and layout. All runs reported zero WebGL or page errors.
+Each case passed 260 renderer assertions and 106 accessibility assertions. The driving UI checks
+enforced the 75% road view minimum in each case. [Per-case results](docs/validation/graphics-hud-matrix-2026-11-30.md)
 
 ---
 
@@ -193,7 +200,7 @@ claimed before the exits it depends on.
 
 | Phase | Aim | Exit test | State |
 |---|---|---|---|
-| [Top priority: Render & UI](#top-priority-3d-scene-rendering--ui-rewrite) | Major 3D scene rendering & HUD rewrite | Render/UI suites pass with zero GL errors, >60% draw-call cut, unified slim HUD | **Active · Top priority** |
+| [Top priority: Render & UI](#top-priority-3d-scene-rendering--ui-rewrite) | Major 3D scene rendering & HUD rewrite | Renderer, UI and accessibility pass twelve cases with zero WebGL errors, >60% draw-call cut, slim HUD | Exited 30 Nov |
 | [0](#phase-0-stop-the-freeze) | No drive freezes | The known crash is fixed and a thrown step can no longer stop the app | Exited 9 Nov |
 | [1](#phase-1-make-the-default-world-pass) | The world people actually drive is measured and passes | A seeded "city" suite with features on runs in CI and Rules passes it | Exited 10 Nov; 1.8 open |
 | [2](#phase-2-put-the-models-on-the-road) | Model results exist and are published | A committed, reproducible comparison of Rules, Jev and at least one LLM, on the challenges **and the city suite** | **Met** on 21 November with the Kitsilano dry city suite (2.5b) |
@@ -699,7 +706,7 @@ one run that replays only on the tree it was made on is weak evidence. Both put 
 
 | Order | Work | Why then | Waits for |
 |---|---|---|---|
-| **0 (now)** | [Top priority: 3D scene rendering & UI rewrite](#top-priority-3d-scene-rendering--ui-rewrite) (`R1`–`R3`) | Full-send visual, rendering performance and HUD overhaul | — |
+| 0 (exited 30 Nov) | [Top priority: 3D scene rendering & UI rewrite](#top-priority-3d-scene-rendering--ui-rewrite) (`R1`–`R3`) | Full-send visual, rendering performance and HUD overhaul | — |
 | 1 | [7.1](#phase-7-results-that-hold-up), then [2.5b](#phase-2-put-the-models-on-the-road) | Closes Phase 2, the original point of the project | Budget ([D7](#open-decisions)) |
 | 2 | [Phase 7](#phase-7-results-that-hold-up) | Every later comparison stands on it | 2.5b for 7.5 and 7.6 |
 | 3 | [Phase 8](#phase-8-you-against-the-models) | The "take it yourself" half of the one-line statement; cheap, since the replay player, debriefs and scores exist | 7.2, to know which drives can be shown |
@@ -724,7 +731,7 @@ What makes 1.0 is [D6](#open-decisions). The original dates are in the
 ## Six-month plan (23 November 2026 to 21 May 2027)
 
 This calendar predates the promotion of the [rendering and UI rewrite](#top-priority-3d-scene-rendering--ui-rewrite).
-R1–R3 take priority. The blocks and release dates below are pending revision around that work.
+R1–R3 ran first and exited on 30 November. The blocks and release dates below are pending revision.
 Each block ends on a Friday. Check its exit tests, record any open items and start the next block.
 Review this plan at each block's end and move dates here, not in the phase sections.
 
@@ -958,3 +965,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 26 Nov | The registry at 41 of 41 features (3.2); the traffic loop split into stages (3.3); feature rendering in records and Phase 3's exit (3.10); the first compound drive built (9.3); 0.4.0 |
 | 28 Nov | 500 improvements in 10 areas ([inventory](docs/validation/five-hundred/README.md)); R1.1, R1.2, R1.4, R1.5, R1.6, R2.3 and R3.1 to R3.3 done |
 | 29 Nov | 1000 more improvements in 10 areas ([inventory](docs/validation/second-thousand/README.md)); R2.1 done (211 draw calls in the matched High dry frame) |
+| 30 Nov | R1–R3 exited with renderer, driving UI and accessibility passes across all twelve graphics and weather cases |

@@ -11,14 +11,18 @@ pages (the /tests page, renderer and HUD layout), practice (Pothole season finis
 Use --group ui to run just the driving app controls and startup recovery from the pages group.
 --group render-matrix (never part of the default run) runs the renderer assertions in each of Low, High
 and Ultra in dry weather, rain, fog and snow (the R1-R3 exit test's twelve cases) and fails on any
-WebGL error; --record PATH writes what each case ran and logged as JSON.
+WebGL error. --group ui-matrix runs the live HUD and driving controls across the same cases.
+Both matrix groups accept --case QUALITY:WEATHER and --record PATH.
 """
 
 import argparse
 import csv
 import json
 import sys
+import traceback
+from contextlib import contextmanager
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 # Software WebGL (SwiftShader) is slow; the first simulator frame can take a while on CI runners.
@@ -612,7 +616,7 @@ def check_published_debrief(page, url):
     page.get_by_text("committed runs,", exact=False).wait_for()
 
 
-def check_hud_viewports(page):
+def check_hud_viewports(page, report_check=report):
     """The HUD's landscape-phone and big-monitor layouts and the phone tab strips (area 04)."""
     results = []
     page.evaluate("() => { window.__jev.view.render = () => {}; }")  # (no 3D frames at each new size)
@@ -629,7 +633,7 @@ def check_hud_viewports(page):
     results += page.evaluate("""() => [{ name: 'Big monitors grow the standard HUD a tenth',
       ok: Math.abs(parseFloat(getComputedStyle(document.querySelector('#hud-left')).zoom) - 1.1) < 0.01 }]""")
     page.set_viewport_size({"width": 1440, "height": 900})
-    return report("HUD viewports", results)
+    return report_check("HUD viewports", results)
 
 
 def check_snapshot_form(page):
@@ -838,11 +842,16 @@ MATRIX_QUALITIES = ("low", "high", "ultra")
 MATRIX_WEATHERS = ("dry", "rain", "fog", "snow")
 # The renderer tests on the live page, then whatever WebGL left in its error queue.
 RENDER_MATRIX_JS = """async () => {
-  const m = await import('/tests/render-tests.js');
-  const results = m.runRenderTests();
   const app = window.__jev, gl = app.view.renderer.getContext();
   const queued = [];
-  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  const drain = () => {
+    for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  };
+  app.advance(0.02);
+  drain();
+  const m = await import('/tests/render-tests.js');
+  const results = m.runRenderTests();
+  drain();
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
   // (what the case costs: a frame's draw calls and triangles, and the GPU memory the scene holds)
   const profile = await import('/tests/render-profile.js');
@@ -850,7 +859,7 @@ RENDER_MATRIX_JS = """async () => {
   const memory = await profile.profileMemory(app);
   const cost = { draw_calls: frame.draw_calls, triangles: frame.triangles,
     gpu_memory_mb: memory?.total_bytes == null ? null : Math.round(memory.total_bytes / 1048576) };
-  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  drain();
   return { results, queued, cost, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
     lost: gl.isContextLost(), renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
 }"""
@@ -858,6 +867,21 @@ RENDER_MATRIX_JS = """async () => {
 
 def is_webgl_message(text):
     return "WebGL" in text or "GL_" in text or "GL ERROR" in text
+
+
+def allow_one_driving_frame(page):
+    # Keep input and HUD animation running after the first real draw so SwiftShader cannot
+    # queue more frames while Playwright exercises the controls.
+    page.add_init_script("""requestAnimationFrame(function awaitView() {
+      const app = window.__jev;
+      if (!app?.advance) { requestAnimationFrame(awaitView); return; }
+      const render = app.view.render.bind(app.view);
+      app.view.render = (...args) => {
+        render(...args);
+        window.__testFrameRendered = true;
+        app.view.render = () => {};
+      };
+    });""")
 
 
 def matrix_cases(only=None):
@@ -868,63 +892,78 @@ def matrix_cases(only=None):
     wanted = [tuple(case.split(":", 1)) for case in only]
     unknown = [":".join(case) for case in wanted if case not in every]
     if unknown:
-        raise SystemExit(f"unknown render-matrix case(s): {', '.join(unknown)}")
+        raise SystemExit(f"unknown matrix case(s): {', '.join(unknown)}")
     return [case for case in every if case in wanted]
+
+
+@contextmanager
+def record_matrix_case(cases, quality, weather, *, observations=None):
+    try:
+        yield
+    except (AssertionError, PlaywrightError):
+        detail = traceback.format_exc(limit=-3).rstrip()
+        print(f"FAIL {quality}:{weather}\n{detail}", flush=True)
+        cases.append({**(observations or {}), "quality": quality, "weather": weather, "ok": False, "error": detail})
 
 
 def check_render_matrix(browser, url, record=None, only=None):
     """The renderer assertions in every quality and weather, each in a fresh page, with no WebGL error."""
-    ok, cases = True, []
+    cases = []
     for quality, weather in matrix_cases(only):
-        messages, page_errors = [], []
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
-        page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
-        page.on(
-            "console",
-            lambda message, messages=messages: (
-                messages.append(message.text) if is_webgl_message(message.text) else None
-            ),
-        )
-        page.goto(
-            f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
-            wait_until="domcontentloaded",
-            timeout=TIMEOUT_MS,
-        )
-        page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-        page.evaluate("window.__jev.advance(1)")
-        run = page.evaluate(RENDER_MATRIX_JS)
-        page.close()
-        label = f"renderer tests, {quality}, {weather}"
-        passed = report(label, run["results"])
-        right_case = run["quality"] == quality and run["weather"] == weather
-        clean = not messages and not page_errors and not run["queued"] and not run["lost"]
-        if not right_case:
-            print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
-        if not clean:
-            print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
-        ok &= passed and right_case and clean
-        cases.append(
-            {
-                "quality": quality,
-                "weather": weather,
-                "assertions": len(run["results"]),
-                "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
-                "webgl_messages": messages[:20],
-                "gl_errors": run["queued"],
-                "page_errors": page_errors[:20],
-                "multi_draw": run["multiDraw"],
-                **run["cost"],
-                "renderer": run["renderer"],
-            }
-        )
-    print(
-        f"render matrix: {sum(not c['failed'] and not c['webgl_messages'] and not c['gl_errors'] for c in cases)}"
-        f"/{len(cases)} cases clean",
-        flush=True,
-    )
+        with record_matrix_case(cases, quality, weather):
+            messages, page_errors = [], []
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+            try:
+                page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
+                page.on(
+                    "console",
+                    lambda message, messages=messages: (
+                        messages.append(message.text) if is_webgl_message(message.text) else None
+                    ),
+                )
+                # Step the app explicitly so SwiftShader does not queue frames between assertions.
+                page.add_init_script("window.requestAnimationFrame = () => 0;")
+                page.goto(
+                    f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
+                    wait_until="domcontentloaded",
+                    timeout=TIMEOUT_MS,
+                )
+                page.wait_for_function("!!window.__jev?.advance", polling=250, timeout=TIMEOUT_MS)
+                run = page.evaluate(RENDER_MATRIX_JS)
+            finally:
+                page.close()
+            label = f"renderer tests, {quality}, {weather}"
+            passed = report(label, run["results"])
+            right_case = run["quality"] == quality and run["weather"] == weather
+            clean = not messages and not page_errors and not run["queued"] and not run["lost"]
+            if not right_case:
+                print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
+            if not clean:
+                print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
+            cases.append(
+                {
+                    "quality": quality,
+                    "weather": weather,
+                    "ok": passed and right_case and clean,
+                    "assertions": len(run["results"]),
+                    "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
+                    "webgl_messages": messages[:20],
+                    "gl_errors": run["queued"],
+                    "page_errors": page_errors[:20],
+                    "multi_draw": run["multiDraw"],
+                    **run["cost"],
+                    "renderer": run["renderer"],
+                }
+            )
+    return report_matrix("render", cases, record)
+
+
+def report_matrix(name, cases, record):
+    ok = all(case["ok"] for case in cases)
+    print(f"{name} matrix: {sum(case['ok'] for case in cases)}/{len(cases)} cases passed", flush=True)
     if record:
         with open(record, "w", encoding="utf-8") as out:
-            json.dump({"cases": cases, "ok": bool(ok)}, out, indent=1)
+            json.dump({"cases": cases, "ok": ok}, out, indent=1)
             out.write("\n")
     return ok
 
@@ -934,9 +973,9 @@ PRACTICE_KINDS = ["early", "arrived", "rules", "modified", "branched", "resume"]
 PARKING_KINDS = ["parked", "wide-kerb", "outside-space", "simulation-error"]
 
 
-def check_driving_ui(page):
+def check_driving_ui(page, report_check=report):
     """Exercise the wired controls without queueing extra software WebGL frames."""
-    ok = report(
+    ok = report_check(
         "driving app controls",
         page.evaluate("""async () => {
           const app = window.__jev, $ = id => document.getElementById(id);
@@ -1143,7 +1182,7 @@ def check_driving_ui(page):
     menu.click()
     expanded = menu.get_attribute("aria-expanded") == "true"
     menu.click()
-    ok &= report(
+    ok &= report_check(
         "model menu pointer",
         [
             {
@@ -1248,6 +1287,147 @@ def check_startup_preferences(page, url):
     return ok
 
 
+def check_live_hud(page, report_check=report):
+    ok = True
+    ok &= report_check("HUD layout", page.evaluate(PILOT_ROW_FITS))
+    ok &= report_check("HUD road share", page.evaluate(HUD_ROAD_SHARE))
+    ok &= report_check("live garage", page.evaluate(LIVE_GARAGE))
+    check_snapshot_form(page)
+    # (after the snapshot form, which stops the 3D view drawing: resized software-WebGL
+    # frames would otherwise queue up behind its checks)
+    page.evaluate("() => document.querySelector('#panel-close')?.click()")
+    ok &= report_check("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
+    ok &= check_hud_viewports(page, report_check)
+    return ok
+
+
+def check_driving_controls(page, fixtures=True, report_check=report):
+    ok = True
+    ok &= check_driving_ui(page, report_check)
+    ok &= report_check(
+        "Photo Mode routing",
+        page.evaluate("import('/tests/ui-tests.js').then(async m => [await m.checkPhotoRoutes(window.__jev)])"),
+    )
+    for skip_id, target_id in (("skip-drive-settings", "settings-toggle"), ("skip-drive-map", "minimap")):
+        skip_link = page.locator(f"#{skip_id}")
+        skip_link.focus()
+        skip_link.press("Enter")
+        ok &= report_check(
+            "keyboard bypass",
+            [
+                {
+                    "name": f"{skip_id} moves keyboard focus",
+                    "ok": page.locator(f"#{target_id}:focus").count() == 1,
+                }
+            ],
+        )
+    if fixtures:
+        ok &= report_check("UI fixtures", page.evaluate("import('/tests/ui-tests.js').then(m => m.runUiTests())"))
+    page.set_viewport_size({"width": 320, "height": 360})
+    page.emulate_media(contrast="more", forced_colors="active")
+    ok &= report_check(
+        "compact and high-contrast controls",
+        page.evaluate("""() => {
+          const app = window.__jev, setting = document.querySelector('#touch-setting');
+          setting.value = 'show';
+          setting.dispatchEvent(new Event('change'));
+          const touch = app.touch;
+          const elementBounds = [touch.wheel, ...touch.buttons, ...Object.values(touch.pedalEls)]
+            .map(element => element.getBoundingClientRect());
+          const inside = elementBounds.every(rect => rect.width > 0 && rect.top >= 0
+            && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight);
+          const contrast = getComputedStyle(document.body).getPropertyValue('--muted').trim() === '#c9d1df';
+          const cursor = getComputedStyle(document.querySelector('#minimap-cursor')).forcedColorAdjust;
+          setting.value = 'hide';
+          setting.dispatchEvent(new Event('change'));
+          return [
+            { name: 'The narrow touch layout fits a 320 by 360 viewport', ok: inside },
+            { name: 'The HUD honours higher contrast', ok: contrast },
+            { name: 'The minimap cursor retains its contrasting outline in forced colours', ok: cursor === 'none' },
+          ];
+        }"""),
+    )
+    page.emulate_media(contrast="no-preference", forced_colors="none")
+    page.set_viewport_size({"width": 420, "height": 360})
+    ok &= report_check(
+        "short photo viewport",
+        page.evaluate("""() => {
+          const app = window.__jev;
+          app.photo.enter();
+          const panel = app.photo.panel;
+          const rect = panel.getBoundingClientRect();
+          const ok = rect.top >= 0 && rect.bottom <= innerHeight
+            && panel.scrollHeight > panel.clientHeight && getComputedStyle(panel).overflowY === 'auto';
+          app.photo.exit();
+          return [{ name: 'Photo controls can scroll on short screens', ok }];
+        }"""),
+    )
+    return ok
+
+
+def check_ui_matrix(browser, url, record=None, only=None):
+    cases = []
+    for quality, weather in matrix_cases(only):
+        failures = []
+
+        def record_checks(label, results):
+            passed = report(label, results)
+            failures.extend({"group": label, **result} for result in results if not result.get("ok"))
+            if not results:
+                failures.append({"group": label, "name": "No assertions ran"})
+            return passed
+
+        with record_matrix_case(cases, quality, weather, observations={"failed": failures}):
+            label = f"driving UI, {quality}, {weather}"
+            print(label, flush=True)
+            path = f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}"
+            messages, page_errors, gl_errors, settings = [], [], [], []
+            ok = True
+            for width, check_ui in ((1440, check_live_hud), (860, check_driving_controls)):
+                page = browser.new_page(viewport={"width": width, "height": 900}, bypass_csp=True)
+                try:
+                    page.on("pageerror", lambda error: page_errors.append(str(error)))
+                    page.on(
+                        "console",
+                        lambda message: messages.append(message.text) if is_webgl_message(message.text) else None,
+                    )
+                    if width == 860:
+                        page.emulate_media(reduced_motion="reduce")
+                    allow_one_driving_frame(page)
+                    page.goto(path, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+                    page.wait_for_function("window.__testFrameRendered === true", timeout=TIMEOUT_MS)
+                    settings.append(page.evaluate("() => [window.__jev.view.quality, window.__jev.world.weather]"))
+                    ok &= check_ui(page, report_check=record_checks)
+                    errors = page.evaluate("""() => {
+                      const gl = window.__jev.view.renderer.getContext();
+                      return { error: gl.getError(), lost: gl.isContextLost() };
+                    }""")
+                    if errors["error"] or errors["lost"]:
+                        gl_errors.append(errors)
+                finally:
+                    page.close()
+            right_case = all(setting == [quality, weather] for setting in settings)
+            clean = not messages and not page_errors and not gl_errors
+            ok &= right_case and clean
+            if not right_case:
+                print(f"FAIL {label}: the pages ran {settings}", flush=True)
+            if not clean:
+                print(f"FAIL {label}: WebGL {messages[:5]} queued {gl_errors} page {page_errors[:5]}", flush=True)
+            cases.append(
+                {
+                    "quality": quality,
+                    "weather": weather,
+                    "ok": ok,
+                    "failed": failures,
+                    "effective_settings": settings,
+                    "webgl_messages": messages[:20],
+                    "gl_errors": gl_errors,
+                    "page_errors": page_errors[:20],
+                }
+            )
+    return report_matrix("UI", cases, record)
+
+
 def check(url, chromium=None, groups=GROUPS, record=None, only=None):
     ok = True
     with sync_playwright() as p:
@@ -1274,6 +1454,8 @@ def check(url, chromium=None, groups=GROUPS, record=None, only=None):
 
         if "render-matrix" in groups:
             ok &= check_render_matrix(browser, url, record, only)
+        if "ui-matrix" in groups:
+            ok &= check_ui_matrix(browser, url, record, only)
 
         if "pages" in groups:
             page = open_page(None)
@@ -1287,15 +1469,7 @@ def check(url, chromium=None, groups=GROUPS, record=None, only=None):
             page.evaluate("window.__jev.advance(1)")
             results = page.evaluate("import('/tests/render-tests.js').then(m => m.runRenderTests())")
             ok &= report("renderer tests", results)
-            ok &= report("HUD layout", page.evaluate(PILOT_ROW_FITS))
-            ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
-            ok &= report("live garage", page.evaluate(LIVE_GARAGE))
-            check_snapshot_form(page)
-            # (after the snapshot form, which stops the 3D view drawing: resized software-WebGL
-            # frames would otherwise queue up behind its checks)
-            page.evaluate("() => document.querySelector('#panel-close')?.click()")
-            ok &= report("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
-            ok &= check_hud_viewports(page)
+            ok &= check_live_hud(page)
             page.close()  # Release the renderer's software-WebGL workload before the finish fixtures.
 
         if "pages" in groups or "ui" in groups:
@@ -1304,65 +1478,7 @@ def check(url, chromium=None, groups=GROUPS, record=None, only=None):
             page.set_viewport_size({"width": 860, "height": 900})
             page.goto(url.rstrip("/") + "/?drive=manual&quality=low", wait_until="domcontentloaded")
             page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-            ok &= check_driving_ui(page)
-            ok &= report(
-                "Photo Mode routing",
-                page.evaluate("import('/tests/ui-tests.js').then(async m => [await m.checkPhotoRoutes(window.__jev)])"),
-            )
-            for skip_id, target_id in (("skip-drive-settings", "settings-toggle"), ("skip-drive-map", "minimap")):
-                skip_link = page.locator(f"#{skip_id}")
-                skip_link.focus()
-                skip_link.press("Enter")
-                ok &= report(
-                    "keyboard bypass",
-                    [
-                        {
-                            "name": f"{skip_id} moves keyboard focus",
-                            "ok": page.locator(f"#{target_id}:focus").count() == 1,
-                        }
-                    ],
-                )
-            if "ui" in groups:
-                ok &= report("UI fixtures", page.evaluate("import('/tests/ui-tests.js').then(m => m.runUiTests())"))
-            page.set_viewport_size({"width": 320, "height": 360})
-            page.emulate_media(contrast="more", forced_colors="active")
-            ok &= report(
-                "compact and high-contrast controls",
-                page.evaluate("""() => {
-                  const app = window.__jev, setting = document.querySelector('#touch-setting');
-                  setting.value = 'show';
-                  setting.dispatchEvent(new Event('change'));
-                  const touch = app.touch;
-                  const elementBounds = [touch.wheel, ...touch.buttons, ...Object.values(touch.pedalEls)]
-                    .map(element => element.getBoundingClientRect());
-                  const inside = elementBounds.every(rect => rect.width > 0 && rect.top >= 0
-                    && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight);
-                  const contrast = getComputedStyle(document.body).getPropertyValue('--muted').trim() === '#c9d1df';
-                  const cursor = getComputedStyle(document.querySelector('#minimap-cursor')).forcedColorAdjust;
-                  setting.value = 'hide';
-                  setting.dispatchEvent(new Event('change'));
-                  return [
-                    { name: 'The narrow touch layout fits a 320 by 360 viewport', ok: inside },
-                    { name: 'The HUD honours higher contrast', ok: contrast },
-                    { name: 'The minimap cursor retains its contrasting outline in forced colours', ok: cursor === 'none' },
-                  ];
-                }"""),
-            )
-            page.emulate_media(contrast="no-preference", forced_colors="none")
-            page.set_viewport_size({"width": 420, "height": 360})
-            ok &= report(
-                "short photo viewport",
-                page.evaluate("""() => {
-                  const app = window.__jev;
-                  app.photo.enter();
-                  const panel = app.photo.panel;
-                  const rect = panel.getBoundingClientRect();
-                  const ok = rect.top >= 0 && rect.bottom <= innerHeight
-                    && panel.scrollHeight > panel.clientHeight && getComputedStyle(panel).overflowY === 'auto';
-                  app.photo.exit();
-                  return [{ name: 'Photo controls can scroll on short screens', ok }];
-                }"""),
-            )
+            ok &= check_driving_controls(page, fixtures="ui" in groups)
             page.close()
             page = open_page(None)
             ok &= check_startup_recovery(page, url)
@@ -1505,13 +1621,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--chromium")
-    parser.add_argument("--group", choices=(*GROUPS, "ui", "render-matrix"), help="run only this part")
-    parser.add_argument("--record", help="with --group render-matrix: write each case's results here as JSON")
+    parser.add_argument("--group", choices=(*GROUPS, "ui", "render-matrix", "ui-matrix"), help="run only this part")
+    parser.add_argument("--record", help="with a matrix group: write each case's results here as JSON")
     parser.add_argument(
         "--case",
         action="append",
         metavar="QUALITY:WEATHER",
-        help="with --group render-matrix: run only this case (repeat for more), say to rerun one that failed",
+        help="with a matrix group: run only this case (repeat for more)",
     )
     args = parser.parse_args()
     groups = [args.group] if args.group else GROUPS
