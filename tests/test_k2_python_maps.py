@@ -125,7 +125,9 @@ class ToolTests(unittest.TestCase):
                 (Path(root) / path.name).write_bytes(path.read_bytes())
             pack = decode_json(pack_path(MAPS_DIR, PRESET_BBOXES["victoria"]).read_bytes())
             before = len(pack["stops"])
-            pack["stops"] = [s for s in pack["stops"] if s["all_way"]] + [s for s in pack["stops"] if not s["all_way"]][2:]
+            pack["stops"] = [s for s in pack["stops"] if s["all_way"]] + [s for s in pack["stops"] if not s["all_way"]][
+                2:
+            ]
             pack_path(Path(root), PRESET_BBOXES["victoria"]).write_text(json.dumps(pack))
             code, out, _ = run("victoria", "--stats", "--maps-dir", root, "--against", str(MAPS_DIR))
             self.assertIn("victoria: 1 statistic differs from the reference", out)
@@ -328,7 +330,9 @@ class CrossRecordAuditTests(unittest.TestCase):
     def test_a_lane_has_as_many_points_as_its_edge(self):
         def add(pack):
             lane = pack["lanes"][7]
-            lane["pts"].insert(1, [(lane["pts"][0][0] + lane["pts"][1][0]) / 2, (lane["pts"][0][1] + lane["pts"][1][1]) / 2])
+            lane["pts"].insert(
+                1, [(lane["pts"][0][0] + lane["pts"][1][0]) / 2, (lane["pts"][0][1] + lane["pts"][1][1]) / 2]
+            )
 
         self.assertTrue(any(p == "$.lanes[7].pts" and "points, its edge" in m for p, m in self.mutated(add)))
 
@@ -336,7 +340,10 @@ class CrossRecordAuditTests(unittest.TestCase):
         transit = layer("transit")
         transit["routes"][0]["runs"][0]["length"] += 5.0
         self.assertTrue(
-            any(p == "$.routes[0].runs[0].length" and "run length disagrees" in m for p, m in self.layer_issues("transit", transit))
+            any(
+                p == "$.routes[0].runs[0].length" and "run length disagrees" in m
+                for p, m in self.layer_issues("transit", transit)
+            )
         )
 
     def layer_issues(self, kind, data):

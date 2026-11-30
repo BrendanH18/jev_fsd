@@ -66,6 +66,16 @@ def accepts_gzip(values: Iterable[str]) -> bool:
     return wildcard is not None and wildcard > 0
 
 
+def from_browser(values: Iterable[str]) -> bool:
+    """Whether a request came from a browser page, given its `Sec-Fetch-Dest` header values: Chrome,
+    Firefox and Safari (16.4 on) send one with every request. Only browsers get compressed replies.
+    Node's built-in fetch (undici, which the benchmark and arena runners use) sends
+    `Accept-Encoding: gzip, deflate` and `Sec-Fetch-Mode: cors` but no `Sec-Fetch-Dest`, and it
+    fails an assertion (`assert(!this.paused)`) when a server that closes each connection after its
+    reply, as this one does, sends it a compressed map pack. Scripts get identity bytes."""
+    return any(value.strip() for value in values)
+
+
 def etag_for(data: bytes) -> str:
     """A strong validator for exact reply bytes (the identity encoding)."""
     return '"%s"' % hashlib.sha256(data).hexdigest()[:32]

@@ -82,6 +82,23 @@ class NegotiationTests(unittest.TestCase):
             serving.JsonReply({"bad": float("nan")})
 
 
+class BrowserOnlyCompressionTests(unittest.TestCase):
+    def test_only_a_request_with_sec_fetch_dest_counts_as_a_browser(self):
+        for values, expected in (([], False), ([""], False), (["empty"], True), (["document"], True)):
+            with self.subTest(values=values):
+                self.assertIs(serving.from_browser(values), expected)
+
+
+BROWSER_GZIP = {"Accept-Encoding": "gzip, deflate, br", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}
+# (what Node 22's built-in fetch sends, captured on Boat: it asks for gzip but cannot take it from this server)
+NODE_FETCH = {
+    "Accept-Encoding": "gzip, deflate",
+    "Sec-Fetch-Mode": "cors",
+    "User-Agent": "node",
+    "Accept-Language": "*",
+}
+
+
 class SocketTests(unittest.TestCase):
     def setUp(self):
         self.httpd = _start_test_server(self)
@@ -106,10 +123,10 @@ class SocketTests(unittest.TestCase):
             return response.status, dict(response.getheaders()), response.read()
 
     def test_large_json_replies_are_gzipped_when_the_client_accepts_it(self):
-        status, headers, body = self.request("GET", "/api/big", headers={"Accept-Encoding": "gzip"})
+        status, headers, body = self.request("GET", "/api/big", headers=BROWSER_GZIP)
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Encoding"], "gzip")
-        self.assertEqual(headers["Vary"], "Accept-Encoding")
+        self.assertEqual(headers["Vary"], "Accept-Encoding, Sec-Fetch-Dest")
         self.assertEqual(int(headers["Content-Length"]), len(body))
         self.assertEqual(json.loads(gzip.decompress(body)), self.big)
 
@@ -119,7 +136,7 @@ class SocketTests(unittest.TestCase):
             "/api/big",
             body=b"{}",
             headers={
-                "Accept-Encoding": "gzip",
+                **BROWSER_GZIP,
                 "Content-Type": "application/json",
                 "X-Jev-Token": server.SESSION_TOKEN,
             },
@@ -130,8 +147,8 @@ class SocketTests(unittest.TestCase):
     def test_identity_clients_small_replies_and_refused_gzip_get_plain_json(self):
         for path, headers in (
             ("/api/big", {}),
-            ("/api/big", {"Accept-Encoding": "gzip;q=0"}),
-            ("/api/small", {"Accept-Encoding": "gzip"}),
+            ("/api/big", {**BROWSER_GZIP, "Accept-Encoding": "gzip;q=0"}),
+            ("/api/small", BROWSER_GZIP),
         ):
             with self.subTest(path=path, headers=headers):
                 status, reply_headers, body = self.request("GET", path, headers=headers)
@@ -139,13 +156,26 @@ class SocketTests(unittest.TestCase):
                 self.assertNotIn("Content-Encoding", reply_headers)
                 json.loads(body)
         _, headers, _ = self.request("GET", "/api/big")
-        self.assertEqual(headers["Vary"], "Accept-Encoding")  # (a cache must not serve plain to gzip clients)
+        self.assertEqual(
+            headers["Vary"], "Accept-Encoding, Sec-Fetch-Dest"
+        )  # (a cache must not serve plain to gzip clients)
         _, headers, _ = self.request("GET", "/api/small")
         self.assertNotIn("Vary", headers)
 
+    def test_scripts_that_accept_gzip_still_get_plain_json(self):
+        # (Node's fetch asks for gzip but sends no Sec-Fetch-Dest, and fails on a large compressed reply
+        # from a server that closes each connection; the benchmark and arena runners use it)
+        for headers in (NODE_FETCH, {"Accept-Encoding": "gzip, deflate"}, {**BROWSER_GZIP, "Sec-Fetch-Dest": " "}):
+            with self.subTest(headers=headers):
+                status, reply_headers, body = self.request("GET", "/api/big", headers=headers)
+                self.assertEqual(status, 200)
+                self.assertNotIn("Content-Encoding", reply_headers)
+                self.assertEqual(int(reply_headers["Content-Length"]), len(body))
+                self.assertEqual(json.loads(body), self.big)
+
     def test_head_sends_the_same_encoding_and_length_without_a_body(self):
-        _, get_headers, _ = self.request("GET", "/api/big", headers={"Accept-Encoding": "gzip"})
-        status, head_headers, body = self.request("HEAD", "/api/big", headers={"Accept-Encoding": "gzip"})
+        _, get_headers, _ = self.request("GET", "/api/big", headers=BROWSER_GZIP)
+        status, head_headers, body = self.request("HEAD", "/api/big", headers=BROWSER_GZIP)
         self.assertEqual((status, body), (200, b""))
         self.assertEqual(head_headers["Content-Length"], get_headers["Content-Length"])
         self.assertEqual(head_headers["Content-Encoding"], "gzip")

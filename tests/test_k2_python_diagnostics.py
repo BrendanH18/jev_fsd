@@ -51,7 +51,9 @@ class DiagnosticsTests(unittest.TestCase):
             maps = server.api_diagnostics({}, {})["maps"]
         bare, full = maps
         self.assertEqual(full["label"], "Kitsilano, Vancouver")
-        self.assertEqual((full["edges"], full["layers"], full["load_s"], full["idle_s"]), (3, ["transit", "zones"], 0.25, 5.0))
+        self.assertEqual(
+            (full["edges"], full["layers"], full["load_s"], full["idle_s"]), (3, ["transit", "zones"], 0.25, 5.0)
+        )
         self.assertEqual(full["route_cache"], {"hits": 0, "misses": 0, "size": 0, "max_size": 64})
         self.assertEqual((bare["label"], bare["route_cache"], bare["idle_s"]), (None, None, None))
 
@@ -123,7 +125,9 @@ class MoreDiagnosticsTests(unittest.TestCase):
 
 class PreloadTests(unittest.TestCase):
     def test_preload_names_valid_distinct_maps_other_than_the_startup_one(self):
-        settings = Settings({"JEV_FSD_PRELOAD": "victoria; kitsilano ;Victoria; atlantis;-79.4,43.6,-79.3,43.7"}, Path("/x/.env"))
+        settings = Settings(
+            {"JEV_FSD_PRELOAD": "victoria; kitsilano ;Victoria; atlantis;-79.4,43.6,-79.3,43.7"}, Path("/x/.env")
+        )
         self.assertEqual(settings.preload, [PRESET_BBOXES["victoria"], (-79.4, 43.6, -79.3, 43.7)])
         self.assertIn(
             "JEV_FSD_PRELOAD names 'atlantis', which is not a map preset or W,S,E,N. Skipping it.", settings.problems()
@@ -147,7 +151,9 @@ class PreloadTests(unittest.TestCase):
             thread = server._start_preload()
             thread.join(5)
         self.assertTrue(thread.daemon)
-        self.assertEqual([server.parse_bbox(text) for text in loaded], [PRESET_BBOXES["victoria"], PRESET_BBOXES["toronto"]])
+        self.assertEqual(
+            [server.parse_bbox(text) for text in loaded], [PRESET_BBOXES["victoria"], PRESET_BBOXES["toronto"]]
+        )
         self.assertIn("preloading 2 maps", log.call_args_list[0].args[0])
         with patch.object(server, "settings", Settings({}, Path("/x/.env"))):
             self.assertIsNone(server._start_preload())
@@ -307,7 +313,9 @@ class FlagTests(unittest.TestCase):
         listen.assert_not_called()
         self.assertEqual(code, 0)
         report = json.loads(out)
-        self.assertEqual(report["map"], {"label": "Kitsilano, Vancouver", "edges": 2, "load_s": 0.2, "synthetic": False})
+        self.assertEqual(
+            report["map"], {"label": "Kitsilano, Vancouver", "edges": 2, "load_s": 0.2, "synthetic": False}
+        )
         self.assertEqual((report["ok"], report["problems"]), (True, []))
         self.assertEqual(self.run_main("--json")[0], 2)
 

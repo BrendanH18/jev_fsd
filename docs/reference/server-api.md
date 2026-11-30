@@ -17,9 +17,13 @@
   (`"Did you mean /api/route?"`). A refused request is 403 with a `reason` (`host`,
   `sec-fetch-site`, `origin`, `token`, `content-type`). Model calls pass through provider statuses
   401, 402, 403, 422, 429 and 504; anything else from a provider is 502.
-- **Compression.** A JSON reply of 1 KiB or more is sent gzip-compressed when `Accept-Encoding`
-  allows gzip (`gzip;q=0` refuses it; a malformed header means no compression), with
-  `Vary: Accept-Encoding`. Browsers and Node's `fetch` decompress it themselves.
+- **Compression.** A JSON reply of 1 KiB or more is sent gzip-compressed to a browser (a request
+  with `Sec-Fetch-Dest`) when `Accept-Encoding` allows gzip (`gzip;q=0` refuses it; a malformed
+  header means no compression), with `Vary: Accept-Encoding, Sec-Fetch-Dest`. Scripts get plain
+  JSON whatever they accept. Node's built-in `fetch` (undici), which the benchmark and arena
+  runners use, asks for gzip and sends `Sec-Fetch-Mode` but no `Sec-Fetch-Dest`, and it fails an
+  internal assertion (`assert(!this.paused)`) on a compressed map pack from a server that closes
+  each connection after its reply, as this one does.
 - **Caching.** API replies are `Cache-Control: no-store`, except `/api/map`, `/api/maps` and
   `/api/results`, which change only when their files do: they carry a strong `ETag` and
   `private, no-cache`, and `If-None-Match` with the current tag gets 304 with no body. The map pack

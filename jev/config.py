@@ -273,7 +273,9 @@ class Settings:
             parts = [part.strip() for part in raw_preload.split(";") if part.strip()]
             for part in parts:
                 if parse_bbox(part) is None:
-                    problems.append(f"JEV_FSD_PRELOAD names {part[:40]!r}, which is not a map preset or W,S,E,N. Skipping it.")
+                    problems.append(
+                        f"JEV_FSD_PRELOAD names {part[:40]!r}, which is not a map preset or W,S,E,N. Skipping it."
+                    )
             if len({parse_bbox(p) for p in parts} - {None, self.bbox}) > MAX_PRELOAD:
                 problems.append(f"JEV_FSD_PRELOAD names more than {MAX_PRELOAD} maps. Loading the first {MAX_PRELOAD}.")
         raw_quiet = self.get("JEV_FSD_QUIET")

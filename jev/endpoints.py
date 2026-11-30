@@ -758,7 +758,9 @@ class Endpoint:
                 "last_error_s_ago": _ago(now, self._last_error_at),
                 # (requests waiting on the provider now, and the seconds left of a Retry-After cooldown)
                 "in_flight": self._in_flight,
-                "cooldown_s": round(max(0.0, self._blocked_until - time.monotonic()), 1) if self._blocked_until else 0.0,
+                "cooldown_s": round(max(0.0, self._blocked_until - time.monotonic()), 1)
+                if self._blocked_until
+                else 0.0,
             }
 
     def public(self) -> dict:

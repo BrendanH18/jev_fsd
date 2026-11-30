@@ -202,7 +202,9 @@ def main(argv: list[str]) -> int:
     )
     audit_options.add_argument("--require-rail", action="store_true", help="require a rail sidecar during audit")
     audit_options.add_argument(
-        "--against", type=Path, help="also audit and compare bytes with this directory (with --stats: compare statistics)"
+        "--against",
+        type=Path,
+        help="also audit and compare bytes with this directory (with --stats: compare statistics)",
     )
     for option, (description, _) in LAYER_OPTIONS.items():
         help_text = "rebuild only " + description

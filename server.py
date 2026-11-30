@@ -1416,8 +1416,10 @@ class Handler(BaseHTTPRequestHandler):
             if serving.etag_matches(self._header_values("If-None-Match"), etag):
                 return self._send_headers(304, 0, content_type, extra=extra, cache=cache)
         if json_api and status not in (204, 304) and len(data) >= serving.MIN_GZIP_BYTES:
-            extra.append(("Vary", "Accept-Encoding"))
-            if serving.accepts_gzip(self._header_values("Accept-Encoding")):
+            extra.append(("Vary", "Accept-Encoding, Sec-Fetch-Dest"))
+            if serving.accepts_gzip(self._header_values("Accept-Encoding")) and serving.from_browser(
+                self._header_values("Sec-Fetch-Dest")
+            ):
                 data = reply.gzipped() if reply is not None else serving.gzip_bytes(data)
                 extra.append(("Content-Encoding", "gzip"))
         self._send_headers(status, len(data), content_type, nonce, allow=allow, extra=extra, cache=cache)
@@ -1761,7 +1763,9 @@ def _startup_audit():
         if item.status in ("invalid", "missing"):
             first = item.issues[0] if item.issues else None
             detail = " (%s %s)" % (first.path, first.message) if first else ""
-            out.append("map file %s is %s%s; run uv run scripts/fetch_map.py --audit" % (item.file, item.status, detail))
+            out.append(
+                "map file %s is %s%s; run uv run scripts/fetch_map.py --audit" % (item.file, item.status, detail)
+            )
     return out
 
 
