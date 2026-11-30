@@ -707,6 +707,13 @@ class Endpoint:
         self.output_tokens = 0
         self.spent_usd = 0.0
         self.last_error: Optional[str] = None
+        self.errors_by_status: Dict[str, int] = {}
+        self.latency_total_ms = 0.0
+        self.latency_max_ms = 0.0
+        self.latency_last_ms: Optional[float] = None
+        self.latency_count = 0
+        self._last_call_at: Optional[float] = None
+        self._last_error_at: Optional[float] = None
         self._check: Optional[Tuple[float, dict]] = None
         self._probe_lock = threading.Lock()
         self._check_generation = 0
@@ -728,6 +735,9 @@ class Endpoint:
         return "set" if self.api_key else "missing"
 
     def stats(self) -> dict:
+        # (perf_counter, not monotonic: the call path's own clock stays untouched, so tests that script
+        # it see the same calls)
+        now = time.perf_counter()
         with self._lock:
             return {
                 "calls": self.calls,
@@ -736,6 +746,19 @@ class Endpoint:
                 "output_tokens": self.output_tokens,
                 "spent_usd": self.spent_usd,
                 "last_error": self.last_error,
+                # (HTTP status of each error this run: 429 rate limits, 502 bad replies, 504 timeouts)
+                "errors_by_status": dict(sorted(self.errors_by_status.items())),
+                # (round trips of the answered calls, so a slow endpoint stands out before it times out)
+                "latency_ms": {
+                    "last": None if self.latency_last_ms is None else round(self.latency_last_ms, 1),
+                    "mean": round(self.latency_total_ms / self.latency_count, 1) if self.latency_count else None,
+                    "max": round(self.latency_max_ms, 1) if self.latency_count else None,
+                },
+                "last_call_s_ago": _ago(now, self._last_call_at),
+                "last_error_s_ago": _ago(now, self._last_error_at),
+                # (requests waiting on the provider now, and the seconds left of a Retry-After cooldown)
+                "in_flight": self._in_flight,
+                "cooldown_s": round(max(0.0, self._blocked_until - time.monotonic()), 1) if self._blocked_until else 0.0,
             }
 
     def public(self) -> dict:
@@ -786,6 +809,9 @@ class Endpoint:
         with self._lock:
             self.errors += 1
             self.last_error = message
+            key = str(status)
+            self.errors_by_status[key] = self.errors_by_status.get(key, 0) + 1
+            self._last_error_at = time.perf_counter()
         return self.error_class(message, status=status, body=scrub(body, self.api_key))
 
     error_class = EndpointError
@@ -840,11 +866,19 @@ class Endpoint:
 
     def record(self, result) -> None:
         self.guard.record(result)
+        latency = getattr(result, "latency_ms", None)
+        usable = isinstance(latency, (int, float)) and not isinstance(latency, bool) and math.isfinite(latency)
         with self._lock:
             self.calls += 1
             self.input_tokens += result.input_tokens
             self.output_tokens += result.output_tokens
             self.spent_usd += result.cost_usd
+            self._last_call_at = time.perf_counter()
+            if usable and latency >= 0:
+                self.latency_last_ms = float(latency)
+                self.latency_count += 1
+                self.latency_total_ms += latency
+                self.latency_max_ms = max(self.latency_max_ms, latency)
 
     def check_url(self) -> str:
         raise NotImplementedError
@@ -950,6 +984,10 @@ class Endpoint:
             if generation == self._check_generation:
                 self._check = (time.monotonic(), out.copy())
         return out
+
+
+def _ago(now: float, then: Optional[float]) -> Optional[float]:
+    return None if then is None else round(max(0.0, now - then), 1)
 
 
 class InvalidEndpointRequest(ValueError):

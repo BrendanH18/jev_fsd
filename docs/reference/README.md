@@ -18,6 +18,7 @@ six-car garage, connecting models, replaying recorded drives, and changing looks
 - [Drive coach, HUD and controls](drive-coach-and-hud.md)
 - [Graphics and recent rendering fixes](graphics.md)
 - [Custom maps and configuration](custom-maps.md)
+- [Server API, diagnostics and logging](server-api.md)
 - [Privacy and limitations](privacy-and-limitations.md)
 
 ## Simulation and decisions
