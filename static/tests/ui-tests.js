@@ -799,6 +799,8 @@ function checkPhotoControls(check) {
       weather = value;
     },
   });
+  // This fixture starts with the mock view's exposure, independent of the live app's saved look.
+  photo.lookPreference = { read: () => null, write: () => {} };
   try {
     photo.enter();
     check("Photo Mode initially announces the actual time", photo.timeInput.getAttribute("aria-valuetext") === "17:06");

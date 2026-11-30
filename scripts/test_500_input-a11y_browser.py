@@ -8,14 +8,18 @@ fake gamepad moving focus through the explorer dialog and turning the camera wit
 explorer arrow keys and Escape, photo-mode presets, guides, field of view and keys, and the touch
 steering keys and slide setting. With --shots it saves screenshots to DIR; --shots-only takes them
 without the checks (for the base tree's "before" pictures).
+Use --matrix for all twelve rendering conditions or repeat --case QUALITY:WEATHER to select cases.
+--record PATH writes the assertion counts, effective settings and WebGL diagnostics for each case.
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from time import sleep
 
 from playwright.sync_api import sync_playwright
+from test_browser_pages import allow_one_driving_frame, is_webgl_message, matrix_cases, record_matrix_case
 
 TIMEOUT_MS = 240_000
 
@@ -655,13 +659,97 @@ def k2_shots(browser, url, out, errors):
     touch.close()
 
 
+def slow_map_catalog(route):
+    # Keep the real catalog pending past the old 300 ms wait.
+    sleep(2)
+    route.continue_()
+
+
+def record_assertions(case, name, results):
+    case["assertions"] += len(results)
+    label = f"input and accessibility, {case['quality']}, {case['weather']}, {name}"
+    if not report(label, results):
+        case["failed"].extend([f"{name}: {r['name']}" for r in results if not r.get("ok")] or [name])
+
+
+def check_case(browser, url, quality, weather):
+    case = {
+        "quality": quality,
+        "weather": weather,
+        "assertions": 0,
+        "failed": [],
+        "webgl_messages": [],
+        "gl_errors": [],
+        "page_errors": [],
+        "pages": [],
+    }
+    label = f"input and accessibility, {quality}, {weather}"
+    for name, checks, forced in (
+        ("500/07", CHECKS, FORCED),
+        ("second thousand", K2_CHECKS, FORCED_K2),
+        ("pseudo-localisation", PSEUDO, None),
+    ):
+        pseudo = checks == PSEUDO
+        viewport = {"width": 1100, "height": 720} if pseudo else {"width": 1440, "height": 900}
+        page = browser.new_page(viewport=viewport, bypass_csp=True)
+        page.on("pageerror", lambda error: case["page_errors"].append(str(error)))
+        page.on(
+            "console",
+            lambda message: case["webgl_messages"].append(message.text) if is_webgl_message(message.text) else None,
+        )
+        try:
+            if checks == CHECKS:
+                page.route("**/api/maps", slow_map_catalog)
+            allow_one_driving_frame(page)
+            extra = "pseudo=1" if pseudo else "touch=1"
+            page.goto(
+                f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}&{extra}",
+                wait_until="domcontentloaded",
+                timeout=TIMEOUT_MS,
+            )
+            page.wait_for_function("window.__testFrameRendered === true", timeout=TIMEOUT_MS)
+            if checks == CHECKS:
+                page.emulate_media(reduced_motion="reduce")
+            if not pseudo:
+                page.evaluate("localStorage.clear()")
+            record_assertions(case, name, page.evaluate(checks))
+            if forced:
+                page.emulate_media(forced_colors="active")
+                record_assertions(case, f"{name}, forced colours", page.evaluate(forced))
+            state = page.evaluate("""() => {
+              const { view, world } = window.__jev, gl = view.renderer.getContext(), errors = [];
+              for (let i = 0; i < 10; i++) {
+                const error = gl.getError();
+                if (error === gl.NO_ERROR) break;
+                errors.push(error);
+              }
+              return { quality: view.quality, weather: world.weather, lost: gl.isContextLost(), errors };
+            }""")
+            case["pages"].append({"name": name, **state})
+            case["gl_errors"].extend(state["errors"])
+            if state["lost"] or state["quality"] != quality or state["weather"] != weather:
+                case["failed"].append(f"{name}: unexpected rendering state {state}")
+        finally:
+            page.close()
+    case["ok"] = not any(case[k] for k in ("failed", "gl_errors", "webgl_messages", "page_errors"))
+    if not case["ok"]:
+        print(f"FAIL {label}: {json.dumps(case)}", flush=True)
+    return case
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--chromium")
     parser.add_argument("--shots", type=Path)
     parser.add_argument("--shots-only", action="store_true")
+    parser.add_argument("--matrix", action="store_true", help="run every rendering condition")
+    parser.add_argument("--case", action="append", metavar="QUALITY:WEATHER", help="select a case (repeatable)")
+    parser.add_argument("--record", type=Path, help="write per-case results as JSON")
     args = parser.parse_args()
+    if args.shots_only and (args.matrix or args.case or args.record):
+        parser.error("--shots-only cannot be combined with matrix checks or --record")
+    cases = matrix_cases(args.case) if args.matrix or args.case else [("low", "dry")]
     ok = True
     errors = []
     with sync_playwright() as p:
@@ -671,50 +759,13 @@ def main():
             args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
         )
         if not args.shots_only:
-            page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
-            page.on("pageerror", lambda error: errors.append(str(error)))
-
-            def slow_map_catalog(route):
-                # Keep the real catalog pending past the old 300 ms wait.
-                sleep(2)
-                route.continue_()
-
-            page.route("**/api/maps", slow_map_catalog)
-            page.goto(
-                args.url.rstrip("/") + "/?drive=manual&quality=low&touch=1",
-                wait_until="domcontentloaded",
-                timeout=TIMEOUT_MS,
-            )
-            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-            page.emulate_media(reduced_motion="reduce")
-            page.evaluate("localStorage.clear()")
-            ok &= report("input and accessibility (500/07)", page.evaluate(CHECKS))
-            page.emulate_media(forced_colors="active")
-            ok &= report("forced colours (500/07)", page.evaluate(FORCED))
-            page.close()
-            page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(
-                args.url.rstrip("/") + "/?drive=manual&quality=low&touch=1",
-                wait_until="domcontentloaded",
-                timeout=TIMEOUT_MS,
-            )
-            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-            page.evaluate("localStorage.clear()")
-            ok &= report("input and accessibility (second thousand)", page.evaluate(K2_CHECKS))
-            page.emulate_media(forced_colors="active")
-            ok &= report("forced colours (second thousand)", page.evaluate(FORCED_K2))
-            page.close()
-            page = browser.new_page(viewport={"width": 1100, "height": 720}, bypass_csp=True)
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(
-                args.url.rstrip("/") + "/?drive=manual&quality=low&pseudo=1",
-                wait_until="domcontentloaded",
-                timeout=TIMEOUT_MS,
-            )
-            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
-            ok &= report("pseudo-localisation (second thousand)", page.evaluate(PSEUDO))
-            page.close()
+            runs = []
+            for quality, weather in cases:
+                with record_matrix_case(runs, quality, weather):
+                    runs.append(check_case(browser, args.url, quality, weather))
+            ok = all(run["ok"] for run in runs)
+            if args.record:
+                args.record.write_text(json.dumps({"cases": runs, "ok": ok}, indent=1) + "\n", encoding="utf-8")
         if args.shots:
             shots(browser, args.url, args.shots, errors)
         browser.close()
