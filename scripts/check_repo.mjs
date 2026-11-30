@@ -84,13 +84,25 @@ function walk(root, dir) {
 }
 
 const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
+// A string matched literally inside a regular expression.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Markdown prose with fenced code blocks blanked (line numbers kept), and the fenced blocks alone.
+// Markdown prose with fenced code blocks and HTML comments blanked (line numbers kept), and the fenced
+// blocks alone. A comment may span lines.
 export function markdownParts(text) {
   const prose = [];
   const code = [];
   let fence = null;
+  let comment = false;
   for (const line of text.split("\n")) {
+    if (comment) {
+      const end = line.indexOf("-->");
+      const rest = end < 0 ? { text: "", open: true } : withoutComments(line.slice(end + 3));
+      prose.push(rest.text);
+      code.push("");
+      comment = rest.open;
+      continue;
+    }
     const m = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
       if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
@@ -104,10 +116,26 @@ export function markdownParts(text) {
       code.push("");
       continue;
     }
-    prose.push(line.replace(/<!--.*?-->/g, ""));
+    const rest = withoutComments(line);
+    prose.push(rest.text);
     code.push("");
+    comment = rest.open;
   }
   return { prose: prose.join("\n"), code: code.join("\n") };
+}
+
+// One line with its HTML comments removed, and whether a comment runs on past its end.
+function withoutComments(line) {
+  let text = "";
+  let rest = line;
+  for (;;) {
+    const start = rest.indexOf("<!--");
+    if (start < 0) return { text: text + rest, open: false };
+    text += rest.slice(0, start);
+    const end = rest.indexOf("-->", start + 4);
+    if (end < 0) return { text, open: true };
+    rest = rest.slice(end + 3);
+  }
 }
 
 // Dated logs: each entry describes the tree as it was on its date.
@@ -417,7 +445,7 @@ rule("reference-index", "docs/reference/README.md links every page in docs/refer
   return r
     .tracked()
     .filter((f) => /^docs\/reference\/[^/]+\.md$/.test(f) && f !== "docs/reference/README.md")
-    .filter((f) => !new RegExp(`\\]\\(\\.?/?${path.basename(f).replace(/[.]/g, "\\.")}(?:#[^)]*)?\\)`).test(index))
+    .filter((f) => !new RegExp(`\\]\\(\\.?/?${escapeRegExp(path.basename(f))}(?:#[^)]*)?\\)`).test(index))
     .map((file) => ({ file: "docs/reference/README.md", line: 1, message: `does not link ${path.basename(file)}` }));
 });
 
@@ -439,7 +467,7 @@ rule("doc-identifiers", "a name the docs place in a file (`name` in `file`, `nam
       const source = r.read(where);
       const found = name.startsWith("--")
         ? source.includes(name) || source.includes(`"${name.slice(2)}"`)
-        : new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(source);
+        : new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(source);
       if (!found) out.push({ file, line, message: `\`${m[1]}\` is not in ${where}` });
     }
   }

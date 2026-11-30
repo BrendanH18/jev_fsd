@@ -520,6 +520,9 @@ await test("helpers: the feature table reader, Markdown fences and docs' abbrevi
   const parts = markdownParts("a\n```\nb\n```\nc <!-- d -->\n");
   assert.equal(parts.prose.split("\n").length, 6);
   assert.ok(!parts.prose.includes("b") && parts.code.includes("b") && !parts.prose.includes("d"));
+  // A comment that spans lines is blanked to its end, and the text after it is prose again.
+  const spanning = markdownParts("e <!-- f\ng\nh --> i <!-- j --> k\nl\n");
+  assert.deepEqual(spanning.prose.split("\n"), ["e ", "", " i  k", "l", ""]);
   const r = repo(REPO);
   assert.equal(locate(r, "sim/vehicle.js"), "static/js/sim/vehicle.js");
   assert.equal(locate(r, "boat-check.sh"), "scripts/boat-check.sh");
