@@ -66,18 +66,24 @@ test("build_jev_fixtures.mjs --check finds a changed and a left-over fixture; a 
     cpSync(FIXTURES, dir, { recursive: true });
     const [first] = readdirSync(dir).sort();
     writeFileSync(path.join(dir, first), "{}\n");
-    writeFileSync(path.join(dir, "zz_removed_case.json"), "{}\n");
+    // (a left-over realism fixture, and a file of another kind that a rebuild must leave alone)
+    const leftover = { name: "zz_removed_case", state: {}, questions: {}, local: {}, expect: {} };
+    writeFileSync(path.join(dir, "zz_removed_case.json"), `${JSON.stringify(leftover)}\n`);
+    writeFileSync(path.join(dir, "zz_notes.json"), "{}\n");
     const check = node(["scripts/build_jev_fixtures.mjs", "--check"], { JEV_FIXTURE_DIR: dir });
     assert.equal(check.status, 1, check.stdout + check.stderr);
     assert.ok(check.stderr.includes(`Stale fixture: ${first.replace(/\.json$/, "")}`), check.stderr);
     assert.ok(check.stderr.includes("Stale fixture: zz_removed_case.json (no case"), check.stderr);
-    assert.ok(check.stdout.includes("2 stale fixture(s)"));
+    assert.ok(check.stdout.includes("3 stale fixture(s)"));
     const build = node(["scripts/build_jev_fixtures.mjs"], { JEV_FIXTURE_DIR: dir });
     assert.equal(build.status, 0, build.stderr);
     assert.ok(build.stdout.includes(`changed 1 of`), build.stdout);
     assert.ok(build.stdout.includes(first.replace(/\.json$/, "")), build.stdout);
     assert.ok(build.stderr.includes("Removed left-over fixture: zz_removed_case.json"), build.stderr);
     assert.ok(!existsSync(path.join(dir, "zz_removed_case.json")), "a rebuild removes what no case makes");
+    assert.ok(existsSync(path.join(dir, "zz_notes.json")), "and leaves a file that is not a fixture");
+    assert.ok(build.stderr.includes("Left zz_notes.json alone"), build.stderr);
+    rmSync(path.join(dir, "zz_notes.json"));
     const after = node(["scripts/build_jev_fixtures.mjs", "--check"], { JEV_FIXTURE_DIR: dir });
     assert.equal(after.status, 0, after.stdout + after.stderr);
     assert.equal(readFileSync(path.join(dir, first), "utf8"), readFileSync(path.join(FIXTURES, first), "utf8"));

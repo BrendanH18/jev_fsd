@@ -47,8 +47,21 @@ for (const fixture of buildRealismCases()) {
     changed.push(`${fixture.name}${current === null ? " (new)" : ""}`);
   }
 }
-// A fixture file no case makes any more: a renamed or removed case left it behind. The directory holds
-// generated fixtures only, so a rebuild removes it (and --check, which writes nothing, fails on it).
+// A fixture file no case makes any more: a renamed or removed case left it behind. --check, which writes
+// nothing, fails on it; a rebuild removes it, but only a file shaped like a realism fixture (its `name`
+// is its file name and it has the state, questions, local and expect objects), so a JEV_FIXTURE_DIR
+// pointed at the wrong directory loses nothing else.
+const isFixture = (file) => {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(directory, file), "utf8"));
+    return (
+      data?.name === file.replace(/\.json$/, "") &&
+      ["state", "questions", "local", "expect"].every((key) => data[key] && typeof data[key] === "object")
+    );
+  } catch {
+    return false;
+  }
+};
 const leftovers = fs
   .readdirSync(directory)
   .filter((f) => f.endsWith(".json") && !made.has(f))
@@ -57,9 +70,11 @@ for (const file of leftovers) {
   if (checking) {
     console.error(`Stale fixture: ${file} (no case in static/tests/jev-fixtures.js makes it; delete it)`);
     failures++;
-  } else {
+  } else if (isFixture(file)) {
     fs.unlinkSync(path.join(directory, file));
     console.error(`Removed left-over fixture: ${file} (no case in static/tests/jev-fixtures.js makes it)`);
+  } else {
+    console.error(`Left ${file} alone: no case makes it, and it is not a realism fixture`);
   }
 }
 if (checking) console.log(`${failures} stale fixture(s)`);

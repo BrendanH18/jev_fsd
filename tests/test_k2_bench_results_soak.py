@@ -144,6 +144,15 @@ class CompareSummariesTest(unittest.TestCase):
             )
             self.assertEqual(run.returncode, 2)
             self.assertIn("leg 1 is not a leg record", run.stderr)
+            bad.write_text(json.dumps({**THIS_WEEK, "legs": THIS_WEEK["legs"] * 2}), encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, str(SCRIPT), "--compare", str(a), str(bad)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(run.returncode, 2)
+            self.assertIn("twice", run.stderr)
 
     def test_previous_adds_the_comparison_to_the_run_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
