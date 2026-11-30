@@ -79,7 +79,7 @@ function providerOptions(request) {
   return canonicalJson(settings);
 }
 
-function readPlan(path) {
+export function readPlan(path) {
   try {
     const plan = readArtifactJson(path);
     if (

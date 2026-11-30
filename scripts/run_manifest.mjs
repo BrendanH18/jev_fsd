@@ -1,6 +1,6 @@
 // Provenance shared by the Node benchmark and arena runners.
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CUSTOM_SUITE } from "../static/js/bench/suite-version.js";
@@ -9,13 +9,27 @@ import { canonicalJson, driverKind, hashText, mapFingerprint } from "../static/j
 import { isMain, readJson } from "./cli_tools.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const git = (...args) =>
-  execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 
-function source() {
+// Git hooks and scripts can export repository variables for a different checkout.
+export function checkoutGitEnvironment() {
+  const env = { ...process.env };
+  const names = execFileSync("git", ["rev-parse", "--local-env-vars"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  for (const name of names.trim().split("\n")) delete env[name];
+  return env;
+}
+
+export function source(cwd = root) {
   let commit = null;
   try {
-    commit = git("rev-parse", "--verify", "HEAD").trim();
+    const env = checkoutGitEnvironment();
+    const git = (...args) =>
+      execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (realpathSync(git("rev-parse", "--show-toplevel")) !== realpathSync(cwd))
+      return { source_commit: null, source_dirty: true };
+    commit = git("rev-parse", "--verify", "HEAD");
     return {
       source_commit: commit,
       source_dirty: Boolean(git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")),

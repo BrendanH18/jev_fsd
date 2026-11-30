@@ -3,7 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { benchRouteFingerprint, benchRunName, runCost, runManifest } from "./run_manifest.mjs";
+import {
+  benchRouteFingerprint,
+  benchRunName,
+  checkoutGitEnvironment,
+  runCost,
+  runManifest,
+  source,
+} from "./run_manifest.mjs";
 
 const map = { pack: { pack_version: "6", roads: [], signs: {} } };
 const maps = { kitsilano: map };
@@ -95,16 +102,12 @@ assert.throws(() => benchRunName("2026-11-22T10:11:12Z", "*"), /alphanumeric dri
 assert.equal(benchRouteFingerprint([{ b: 2, a: 1 }]), benchRouteFingerprint([{ a: 1, b: 2 }]));
 assert.notEqual(benchRouteFingerprint([{ id: "a" }, { id: "b" }]), benchRouteFingerprint([{ id: "b" }, { id: "a" }]));
 const repository = mkdtempSync(join(tmpdir(), "jev-manifest-source-"));
-const gitDir = process.env.GIT_DIR;
-const workTree = process.env.GIT_WORK_TREE;
 try {
-  process.env.GIT_DIR = join(repository, ".git");
-  process.env.GIT_WORK_TREE = repository;
+  const env = checkoutGitEnvironment();
   const git = (...args) =>
-    execFileSync("git", args, { cwd: repository, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", args, { cwd: repository, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git("init");
-  assert.equal(runManifest(options).source_commit, null);
-  assert.equal(runManifest(options).source_dirty, true);
+  assert.deepEqual(source(repository), { source_commit: null, source_dirty: true });
   git(
     "-c",
     "user.name=Test",
@@ -118,15 +121,10 @@ try {
     "Test",
   );
   git("config", "status.showUntrackedFiles", "no");
-  assert.equal(runManifest(options).source_commit, git("rev-parse", "HEAD").trim());
-  assert.equal(runManifest(options).source_dirty, false);
+  assert.deepEqual(source(repository), { source_commit: git("rev-parse", "HEAD").trim(), source_dirty: false });
   writeFileSync(join(repository, "untracked.txt"), "not committed");
-  assert.equal(runManifest(options).source_dirty, true);
+  assert.equal(source(repository).source_dirty, true);
 } finally {
-  if (gitDir === undefined) delete process.env.GIT_DIR;
-  else process.env.GIT_DIR = gitDir;
-  if (workTree === undefined) delete process.env.GIT_WORK_TREE;
-  else process.env.GIT_WORK_TREE = workTree;
   rmSync(repository, { recursive: true, force: true });
 }
 console.log("Run manifest checks passed.");
