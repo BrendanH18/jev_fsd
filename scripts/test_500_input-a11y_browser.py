@@ -129,14 +129,16 @@ CHECKS = """async () => {
   const mapsReady = () => mapsView.getAttribute('aria-busy') === 'false' && enabledMaps().length >= 2;
   const deadline = performance.now() + 30_000;
   while (!mapsReady() && performance.now() < deadline) await wait(50);
-  if (!mapsReady()) {
-    throw new Error(`Explorer map list did not become ready (${enabledMaps().length} enabled cards, ${app.explorer.mapStatus.textContent})`);
+  if (mapsReady()) {
+    const firstCard = enabledMaps()[0];
+    firstCard.focus(); key(firstCard, 'ArrowRight');
+    check('Arrow keys move between neighbourhood cards', document.activeElement !== firstCard && document.activeElement.dataset.map);
+    key(document.activeElement, 'Home');
+    check('Home goes to the first card', document.activeElement === firstCard);
+  } else {
+    check('The explorer map list becomes ready with at least two enabled cards', false,
+      `${enabledMaps().length} enabled cards, ${app.explorer.mapStatus.textContent}`);
   }
-  const firstCard = enabledMaps()[0];
-  firstCard.focus(); key(firstCard, 'ArrowRight');
-  check('Arrow keys move between neighbourhood cards', document.activeElement !== firstCard && document.activeElement.dataset.map);
-  key(document.activeElement, 'Home');
-  check('Home goes to the first card', document.activeElement === firstCard);
   const search = app.explorer.search;
   search.focus(); search.value = 'van'; search.dispatchEvent(new Event('input'));
   const spoken = () => app.explorer.mapStatus.textContent;
