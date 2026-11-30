@@ -112,6 +112,14 @@ await test("the random guard counts, throws when strict, and always puts Math.ra
   );
   assert.equal(Math.random, original);
   assert.throws(() => D.countRandomDraws(7), /function to watch/);
+  // overlapping guards on the same function are refused, so neither can leave the other's wrapper
+  let finish;
+  const first = D.countRandomDraws(() => new Promise((resolve) => (finish = resolve)));
+  assert.throws(() => D.countRandomDraws(async () => 0), /already being watched/);
+  finish(1);
+  assert.equal((await first).value, 1);
+  assert.equal(Math.random, original);
+  assert.equal((await D.countRandomDraws(async () => 2)).value, 2, "once it finishes, a guard may start again");
 });
 
 await test("twin drives make the same decisions, fingerprint by fingerprint", async () => {

@@ -124,8 +124,20 @@ export function countWallClockReads(fn, { strict = false } = {}) {
   return watch(fn, targets, strict, "the wall clock");
 }
 
+// The functions a guard is watching now. Guards on the same function never overlap: each one restores
+// what it saw, so an asynchronous guard that finished first would hand the other's wrapper back.
+const watching = new Map();
+const watchedNames = (object) => {
+  let names = watching.get(object);
+  if (!names) watching.set(object, (names = new Set()));
+  return names;
+};
+
 function watch(fn, targets, strict, what) {
   if (typeof fn !== "function") throw new TypeError("Pass the function to watch");
+  if (targets.some(([object, name]) => watching.get(object)?.has(name)))
+    throw new Error(`Determinism guard: ${what} is already being watched; let the other guard finish first`);
+  for (const [object, name] of targets) watchedNames(object).add(name);
   const saved = targets.map(([object, name]) => object[name]);
   let calls = 0;
   targets.forEach(([object, name], i) => {
@@ -135,7 +147,11 @@ function watch(fn, targets, strict, what) {
       return saved[i].apply(this, args);
     };
   });
-  const restore = () => targets.forEach(([object, name], i) => (object[name] = saved[i]));
+  const restore = () =>
+    targets.forEach(([object, name], i) => {
+      object[name] = saved[i];
+      watching.get(object)?.delete(name);
+    });
   let result;
   try {
     result = fn();
