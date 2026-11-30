@@ -169,6 +169,8 @@ export class WheelInput {
       getPads || (() => (typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : []));
     this.state = { ...IDLE };
     this.pad = null;
+    // (pedals are stored by the wheel's own id, so they follow it to another slot; `pad` adds the slot)
+    this.pedalsKey = null;
     this.pedals = null;
     this.held = [];
     this.waitForNeutral = false;
@@ -197,7 +199,7 @@ export class WheelInput {
   }
   clearPedals() {
     if (!this.pad) return false;
-    savePedals(this.pad, null);
+    savePedals(this.pedalsKey, null);
     this.pedals = null;
     return true;
   }
@@ -217,6 +219,13 @@ export class WheelInput {
 
   raw() {
     return this.pad ? { axes: this.rawAxes.slice(0, 6) } : null;
+  }
+
+  // The controls the wheel gives now, read without driving anything (for the controls test, which is
+  // open while the drive is blocked); null without a wheel.
+  preview() {
+    const pad = this.pad ? this.current() : null;
+    return pad ? this.read(pad) : null;
   }
 
   // The controls a wheel gives now.
@@ -249,7 +258,8 @@ export class WheelInput {
       const before = this.pad;
       const driving = now - this.lastDriveAt < DRIVING_RECENT_MS;
       this.pad = id;
-      this.pedals = pad ? savedPedals(pad.id || id) : null;
+      this.pedalsKey = pad ? pad.id || id : null;
+      this.pedals = pad ? savedPedals(this.pedalsKey) : null;
       this.held = pad ? pressedEdges([], pad.buttons).held : [];
       this.waitForNeutral = true;
       this.learner = null;
@@ -266,7 +276,7 @@ export class WheelInput {
       this.lastLearnStep = step;
       if (step === "done") {
         this.pedals = this.learner.result;
-        savePedals(pad.id || id, this.pedals);
+        savePedals(this.pedalsKey, this.pedals);
         this.learner = null;
         this.lastLearnStep = null;
         this.waitForNeutral = true;

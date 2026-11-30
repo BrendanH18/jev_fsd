@@ -173,12 +173,16 @@ buttons[5] = { value: 0, pressed: false };
 // blocked: nothing drives, and pedals held through it wait for a release
 blocked = true;
 assert.equal(source.poll().throttle, 0);
+assert.ok(Math.abs(source.preview().throttle - 0.5) < 1e-9, "the controls test still reads the pedal");
 blocked = false;
 assert.equal(source.poll().throttle, 0, "a pedal held through a dialog waits");
 axes[2] = 1;
 source.poll();
 axes[2] = 0;
 assert.ok(source.poll().throttle > 0);
+// forgetting the pedals clears what was saved for this wheel, so a reload does not bring them back
+assert.equal(source.clearPedals(), true);
+assert.equal(savedPedals(wheel.id), null, "forgotten pedals stay forgotten");
 // unplugged mid-drive: reported as driving
 clock = 500;
 pads = [];
