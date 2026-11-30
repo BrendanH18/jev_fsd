@@ -3,7 +3,8 @@
 // route, the vehicle it follows and the road users it sees. Nothing here draws, projects onto the ego's
 // route hint or changes what it is handed, so a renderer, a test or the console can read a paused drive:
 //
-//   const o = await import("/static/js/brain/overlay-data.js");
+//   const url = "/static/js/brain/overlay-data.js";
+//   const o = await import(url);
 //   const frame = o.overlayFrame(window.__jev.autopilot)
 
 import { candidateStatus } from "./introspect.js";

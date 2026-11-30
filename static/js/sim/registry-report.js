@@ -2,7 +2,8 @@
 // feature runs where, what one record declares, a self-check of what loading the registry does not
 // refuse, a fingerprint of the registration order, and the hook table docs/feature-interface.md carries.
 // Nothing here runs a hook or touches a World. In the browser console:
-//   const r = await import("/static/js/sim/registry-report.js"); r.featureCard("geese")
+//   const url = "/static/js/sim/registry-report.js";
+//   const r = await import(url); r.featureCard("geese")
 
 import { FEATURES, SLOTS } from "./features/index.js";
 import { requestedHookLists } from "./features/hook-lists.js";
