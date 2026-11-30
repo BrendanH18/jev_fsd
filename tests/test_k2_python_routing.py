@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import helpers  # noqa: F401
 
 import server
+from jev import drives as drives_module
 from jev import routing
 from jev.config import PRESET_BBOXES
 from jev.osm.stats import sample_trips
@@ -75,6 +76,23 @@ class RouteCacheTests(unittest.TestCase):
         self.assertTrue(router.routes(start, goal, restrictions=True))
         pack["restrictions"] = {"restrictions": [{"id": "r1", "from": "a", "to": ["b"], "kind": "no_straight_on"}]}
         self.assertEqual(router.routes(start, goal, restrictions=True), [])
+
+    def test_a_search_that_outlives_its_restriction_layer_is_not_cached(self):
+        pack = line_pack([])
+        router = Router(pack)
+        start, goal = {"x": 10.0, "y": 0.0, "heading": 0.0}, {"x": 250.0, "y": 0.0}
+        search = router._search_routes
+
+        def replaced_midway(*args):
+            found = search(*args)  # (found under the old, empty layer)
+            pack["restrictions"] = {"restrictions": [{"id": "r1", "from": "a", "to": ["b"], "kind": "no_straight_on"}]}
+            return found
+
+        router._search_routes = replaced_midway
+        self.assertTrue(router.routes(start, goal, restrictions=True))
+        router._search_routes = search
+        self.assertEqual(router.cache_info()["size"], 0, "the old layer's route is not cached")
+        self.assertEqual(router.routes(start, goal, restrictions=True), [], "the new layer decides")
 
     def test_cached_and_fresh_routers_agree_on_sampled_trips_of_two_presets(self):
         for name in ("kitsilano", "toronto"):
@@ -205,8 +223,14 @@ class EmptyReplyTests(unittest.TestCase):
 
     def test_an_empty_drive_reply_shows_the_start_and_the_destinations_tried(self):
         router = Router(line_pack())
-        with patch.object(server, "_routing_router", return_value=router):
+        scan = drives_module.destinations
+        with (
+            patch.object(server, "_routing_router", return_value=router),
+            patch.object(drives_module, "destinations", wraps=scan) as scanned,
+            patch.object(server, "destinations", side_effect=AssertionError("the lanes are scanned again")),
+        ):
             reply = server.api_drives({"from": {"x": 10, "y": 0, "heading": 0}}, {})
+        self.assertEqual(scanned.call_count, 1, "an empty reply scans the lanes once")
         self.assertEqual(reply["drives"], [])
         self.assertEqual(reply["start"]["edge"], "a")
         self.assertEqual(reply["destinations_tried"], 1)  # (edge c, whose 245 m route is too short)

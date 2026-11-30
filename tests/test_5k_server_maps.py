@@ -155,7 +155,8 @@ class MapApiTests(unittest.TestCase):
             patch.object(server, "suggested_drives", return_value=recommended) as suggest,
         ):
             self.assertEqual(server.api_drives({"from": POSITION}, {}), {"drives": recommended})
-        suggest.assert_called_once_with(router, POSITION)
+        suggest.assert_called_once()
+        self.assertEqual(suggest.call_args.args[:2], (router, POSITION))
 
 
 class MapCacheTests(unittest.TestCase):

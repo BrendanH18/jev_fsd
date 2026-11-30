@@ -115,6 +115,20 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no prepared pack 623b012bc8b5.v6.pack.json", err)
 
+    def test_stats_name_a_file_that_decodes_but_is_not_map_data(self):
+        key = cache_key(PRESET_BBOXES["victoria"])
+        pack_name = pack_path(MAPS_DIR, PRESET_BBOXES["victoria"]).name
+        layer = next(p for p in sorted(MAPS_DIR.glob(key + ".*.json")) if p.name != pack_name)
+        for broken, message in ((layer.name, "not a "), (pack_name, "not a map pack")):
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as root:
+                for path in MAPS_DIR.glob(key + ".*.json"):
+                    (Path(root) / path.name).write_bytes(path.read_bytes())
+                (Path(root) / broken).write_text("[]")
+                code, _, err = run("victoria", "--stats", "--maps-dir", root)
+                self.assertEqual(code, 1)
+                self.assertIn(broken, err)
+                self.assertIn(message, err)
+
     def test_stats_compare_two_map_directories(self):
         with tempfile.TemporaryDirectory() as root:
             code, out, _ = run("victoria", "--stats", "--against", str(MAPS_DIR))

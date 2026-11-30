@@ -29,9 +29,12 @@ def destinations(router, start: dict) -> dict:
     return candidates
 
 
-def suggested_drives(router, start: dict) -> list:
-    """Up to three drives from `start`."""
+def suggested_drives(router, start: dict, tried: dict | None = None) -> list:
+    """Up to three drives from `start`. `tried`, when given, receives the number of destinations looked
+    at (`tried["destinations"]`), so an empty reply can report it without scanning the lanes again."""
     candidates = destinations(router, start)
+    if tried is not None:
+        tried["destinations"] = len(candidates)
     routes = []
     for goal in candidates.values():
         found = router.routes(start, {"x": goal[0], "y": goal[1]}, k=1)

@@ -121,17 +121,22 @@ def read_prepared(maps_dir: Path, bbox) -> tuple:
         raise ValueError(f"no prepared pack {path.name} in {maps_dir}; build it first") from None
     except (OSError, ValueError) as err:
         raise ValueError(f"{path.name}: {err}") from None
+    if not isinstance(pack, dict):
+        raise ValueError(f"{path.name}: not a map pack (a JSON object)")
     layers = {}
-    for layer, (_, layer_path, _) in LAYERS.items():
+    for layer, (_, layer_path, labels) in LAYERS.items():
         paths = [layer_path(maps_dir, bbox, version=v) for v in ("2", "1")] if layer == "crossings" else []
         found = next((p for p in paths or [layer_path(maps_dir, bbox)] if p.is_file()), None)
         if found is None:
             layers[layer] = None
             continue
         try:
-            layers[layer] = decode_json(found.read_bytes())
+            data = decode_json(found.read_bytes())
         except (OSError, ValueError) as err:
             raise ValueError(f"{found.name}: {err}") from None
+        if not isinstance(data, dict) or any(not isinstance(data.get(key, []), list) for key, _ in labels):
+            raise ValueError(f"{found.name}: not a {layer} layer (a JSON object of record lists)")
+        layers[layer] = data
     return pack, layers
 
 
@@ -269,6 +274,10 @@ def main(argv: list[str]) -> int:
                     ok = ok and reports[name]["ok"]
             except ValueError as err:
                 print("%s: %s" % (name, err), file=sys.stderr)
+                return 1
+            except (AttributeError, KeyError, TypeError) as err:
+                # (a pack that decodes but whose records are not the shape the pipeline writes)
+                print("%s: malformed map data (%s: %s)" % (name, type(err).__name__, err), file=sys.stderr)
                 return 1
         if args.json:
             print(json.dumps(reports, indent=2))

@@ -443,9 +443,10 @@ class Router:
         if k == 0:
             return []
         key = _route_key(start, goal, k, restrictions, hour, weekday, avoid)
+        source = None
         if key is not None:
             with self._route_cache_lock:
-                records = _restriction_records(self.pack)
+                records = source = _restriction_records(self.pack)
                 if records is not self._route_cache_source:
                     self._route_cache.clear()
                     self._route_cache_source = records
@@ -458,6 +459,10 @@ class Router:
         found = self._search_routes(start, goal, k, restrictions, hour, weekday, avoid)
         if key is not None:
             with self._route_cache_lock:
+                # (a search begun under a restriction layer that has since been replaced keeps out of
+                # the cache, which now holds the new layer's routes)
+                if source is not self._route_cache_source or _restriction_records(self.pack) is not source:
+                    return found
                 self._route_cache[key] = deepcopy(found)
                 while len(self._route_cache) > ROUTE_CACHE_SIZE:
                     self._route_cache.popitem(last=False)

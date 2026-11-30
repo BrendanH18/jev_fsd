@@ -620,7 +620,8 @@ def api_drives(body, _query):
         raise BadRequest("from {x, y, heading} with finite coordinates is required")
     start["heading"] = _heading(start["heading"])
     router = _routing_router(body)
-    drives = suggested_drives(router, start)
+    tried = {}
+    drives = suggested_drives(router, start, tried)
     if drives:
         return {"drives": drives}
     snap = router.snap(start["x"], start["y"], start["heading"])
@@ -633,7 +634,9 @@ def api_drives(body, _query):
     if snap is not None and isinstance(router, Router):
         # (where the search started and how many destinations it tried, only in an empty reply)
         reply["start"] = router.snap_summary(snap)
-        reply["destinations_tried"] = len(destinations(router, start))
+        reply["destinations_tried"] = (
+            tried["destinations"] if "destinations" in tried else len(destinations(router, start))
+        )
     return reply
 
 
