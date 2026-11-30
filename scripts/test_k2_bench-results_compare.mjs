@@ -21,7 +21,7 @@ import {
   splitArguments,
   wallSeconds,
 } from "./compare_runs.mjs";
-import { failedIds, rerunSelection } from "./rerun_selection.mjs";
+import { arenaConditions, failedIds, rerunSelection } from "./rerun_selection.mjs";
 
 const scripts = fileURLToPath(new URL(".", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "jev-k2-compare-"));
@@ -273,6 +273,15 @@ try {
   );
   assert.throws(() => rerunSelection(join(temp, "c.json"), "bench", () => ["weather"]), /other conditions \(weather\)/);
   assert.throws(() => rerunSelection(join(temp, "missing.json"), "bench", () => []), /--only-failed: Cannot read/);
+  // an arena report by another driver, a local agent included, is not this run's to rerun
+  const arenaRun = { set: "all", track: "guarded", brain: "my-agent" };
+  assert.deepEqual(arenaConditions({ summary: { set: "all", brain: "my-agent" } }, arenaRun), []);
+  assert.deepEqual(arenaConditions({ summary: { set: "all", brain: "rules" } }, arenaRun), ["driver"]);
+  assert.deepEqual(arenaConditions({ summary: { set: "challenges", track: "open", brain: "rules" } }, arenaRun), [
+    "set",
+    "track",
+    "driver",
+  ]);
   console.log("k2 bench-results compare: ok");
 } finally {
   rmSync(temp, { recursive: true, force: true });

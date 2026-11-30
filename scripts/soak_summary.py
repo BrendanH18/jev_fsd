@@ -496,6 +496,16 @@ def compare_summaries(previous: dict, current: dict) -> dict:
     for label, data in (("previous", previous), ("current", current)):
         if not isinstance(data, dict) or data.get("format") != SUMMARY_FORMAT or not isinstance(data.get("legs"), list):
             raise ValueError(f"the {label} summary is not {SUMMARY_FORMAT}")
+        for index, leg in enumerate(data["legs"]):
+            if (
+                not isinstance(leg, dict)
+                or not isinstance(leg.get("leg"), str)
+                or not isinstance(leg.get("failures") or [], list)
+            ):
+                raise ValueError(f"the {label} summary's leg {index + 1} is not a leg record")
+        for field in ("reasons", "categories", "coverage"):
+            if not isinstance(data.get(field) or {}, dict):
+                raise ValueError(f"the {label} summary's {field} is not an object")
     before = {leg["leg"]: leg for leg in previous["legs"]}
     after = {leg["leg"]: leg for leg in current["legs"]}
     failing = lambda leg: leg.get("status") != "passed"  # noqa: E731 (missing and unreadable legs count)

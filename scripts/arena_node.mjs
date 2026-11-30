@@ -33,7 +33,7 @@ import {
 
 import { MAX_RECORDING_BYTES, readRecordingJson, writeJsonArtifact, writeNewJson } from "./recording_artifacts.mjs";
 import { progressText } from "../static/js/bench/progress.js";
-import { rerunSelection } from "./rerun_selection.mjs";
+import { arenaConditions, rerunSelection } from "./rerun_selection.mjs";
 
 const OPTIONS = [
   "brain",
@@ -316,17 +316,20 @@ if (replayJson) {
   if (gone.length) fail(`The recording has drives no longer in ${set}: ${gone.join(", ")}.`);
   drives = drives.filter((c) => c.id in replayJson.results);
 }
+// (a local agent is loaded first, so its id is the driver a saved report must match)
+if (args.agent) {
+  try {
+    const { default: definition } = await import(pathToFileURL(args.agent).href);
+    registerAgent(checkedLocalDefinition(definition));
+    brain = definition.id;
+  } catch (error) {
+    fail(`Cannot load agent ${args.agent}: ${error.message}`);
+  }
+}
 // (the failed drives of a saved report by this driver on this set and track, as --only)
 if (args["only-failed"]) {
   try {
-    only = rerunSelection(args["only-failed"], "arena", (report) => {
-      const s = report.summary || {};
-      return [
-        ...(s.set !== set ? ["set"] : []),
-        ...((s.track ?? "guarded") !== track ? ["track"] : []),
-        ...(!args.agent && s.brain !== brain ? ["driver"] : []),
-      ];
-    });
+    only = rerunSelection(args["only-failed"], "arena", (report) => arenaConditions(report, { set, track, brain }));
   } catch (error) {
     fail(error.message);
   }
@@ -408,15 +411,6 @@ if (args.list) {
   process.exit(0);
 }
 if (!drives.length) fail(replayJson ? "The recording has no matching drives." : "The selection leaves no drives.");
-if (args.agent) {
-  try {
-    const { default: definition } = await import(pathToFileURL(args.agent).href);
-    registerAgent(checkedLocalDefinition(definition));
-    brain = definition.id;
-  } catch (error) {
-    fail(`Cannot load agent ${args.agent}: ${error.message}`);
-  }
-}
 if (/^(?:decision|llm):/.test(brain) && !replayJson) {
   const status = await api("/api/status");
   (await import("../static/js/brain/decision.js")).registerDecisionAgents(status.decision);

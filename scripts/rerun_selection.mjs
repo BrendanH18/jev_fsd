@@ -31,3 +31,15 @@ export function rerunSelection(path, kind, differ) {
     throw new Error(`--only-failed: ${path} was run under other conditions (${conditions.join(", ")}).`);
   return ids;
 }
+
+// The conditions an arena report was made under that differ from a run about to start: its set, its
+// track and its driver. `brain` is the driver's id, a local agent's included, so a report by another
+// driver (built in or local) is never rerun as this one's.
+export function arenaConditions(report, { set, track, brain }) {
+  const s = report?.summary || {};
+  return [
+    ...(s.set !== set ? ["set"] : []),
+    ...((s.track ?? "guarded") !== track ? ["track"] : []),
+    ...(s.brain !== brain ? ["driver"] : []),
+  ];
+}
