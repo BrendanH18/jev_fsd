@@ -3,7 +3,8 @@
 // nothing it is handed, so it can run on a paused drive's `window.__jev.autopilot.snap` or on the
 // candidates of `autopilot.lastDecision`:
 //
-//   const i = await import("/static/js/brain/introspect.js");
+//   const url = "/static/js/brain/introspect.js";
+//   const i = await import(url);
 //   console.table(i.candidateTable(window.__jev.autopilot.lastDecision.candidates))
 
 import { MAX_QUESTION_CHARS, QUESTION_CHAR_TARGET, characterCount } from "./model-contract.js";

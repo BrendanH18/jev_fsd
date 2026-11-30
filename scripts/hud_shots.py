@@ -15,8 +15,6 @@ import base64
 import pathlib
 import sys
 
-from playwright.sync_api import sync_playwright
-
 TIMEOUT_MS = 240_000
 MAX_BYTES = 250_000
 
@@ -104,6 +102,9 @@ def main():
     parser.add_argument("--prefix", default="after")
     parser.add_argument("--only", action="append", help="state names to take (default: all)")
     args = parser.parse_args()
+    # (imported here so `--help` and the script checks work where Playwright is not installed)
+    from playwright.sync_api import sync_playwright
+
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     ok = True
