@@ -46,7 +46,9 @@ in dry weather, rain, fog and snow on Boat.
 - `scripts/test_browser_pages.py --group ui-matrix` runs the live HUD and driving controls.
 - `scripts/test_500_input-a11y_browser.py --matrix` runs the input and accessibility suite.
 
-The matrix checks verify the effective quality and weather and fail on WebGL errors.
+The matrix checks verify the effective quality and weather and fail on WebGL errors. The UI and
+accessibility matrices draw one real frame per page and keep the input and HUD loops running.
+The renderer matrix checks repeated draws and quality transitions.
 Use `--case high:rain` to rerun one case and `--record FILE` to save per-case results.
 Render cost is measured with `scripts/render_compare.sh` and
 `scripts/render_profile.py` ([rendering performance](../render-performance.md#measuring)); run both

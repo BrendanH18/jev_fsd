@@ -139,9 +139,11 @@ pipeline's branch with zero WebGL errors across Low, High and Ultra in all four 
 
 On 30 November, the renderer, live driving UI and accessibility suites each passed all twelve
 combinations of Low, High and Ultra with dry weather, rain, fog and snow in headless Chromium
-on Boat. The effective quality and weather matched each case, with zero WebGL or page errors.
+on Boat. The renderer suite exercised multiple draws, including graphics quality transitions.
+The UI and accessibility suites verified the effective settings and checked the first 3D frame
+while exercising the controls and layout. All runs reported zero WebGL or page errors.
 Each case passed 260 renderer assertions and 106 accessibility assertions. The driving UI checks
-enforced the 75% road view minimum in each case. [Matrix commands](docs/reference/development.md)
+enforced the 75% road view minimum in each case. [Per-case results](docs/validation/graphics-hud-matrix-2026-11-30.md)
 
 ---
 

@@ -672,7 +672,7 @@ def record_assertions(case, name, results):
         case["failed"].extend([f"{name}: {r['name']}" for r in results if not r.get("ok")] or [name])
 
 
-def check_case(browser, url, quality, weather):
+def check_case(browser, url, quality, weather, *, matrix):
     case = {
         "quality": quality,
         "weather": weather,
@@ -700,14 +700,16 @@ def check_case(browser, url, quality, weather):
         try:
             if checks == CHECKS:
                 page.route("**/api/maps", slow_map_catalog)
-            allow_one_driving_frame(page)
+            if matrix:
+                allow_one_driving_frame(page)
             extra = "pseudo=1" if pseudo else "touch=1"
             page.goto(
                 f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}&{extra}",
                 wait_until="domcontentloaded",
                 timeout=TIMEOUT_MS,
             )
-            page.wait_for_function("window.__testFrameRendered === true", timeout=TIMEOUT_MS)
+            ready = "window.__testFrameRendered === true" if matrix else "!!window.__jev?.advance"
+            page.wait_for_function(ready, timeout=TIMEOUT_MS)
             if checks == CHECKS:
                 page.emulate_media(reduced_motion="reduce")
             if not pseudo:
@@ -749,7 +751,8 @@ def main():
     args = parser.parse_args()
     if args.shots_only and (args.matrix or args.case or args.record):
         parser.error("--shots-only cannot be combined with matrix checks or --record")
-    cases = matrix_cases(args.case) if args.matrix or args.case else [("low", "dry")]
+    matrix = args.matrix or args.case is not None
+    cases = matrix_cases(args.case) if matrix else [("low", "dry")]
     ok = True
     errors = []
     with sync_playwright() as p:
@@ -762,7 +765,7 @@ def main():
             runs = []
             for quality, weather in cases:
                 with record_matrix_case(runs, quality, weather):
-                    runs.append(check_case(browser, args.url, quality, weather))
+                    runs.append(check_case(browser, args.url, quality, weather, matrix=matrix))
             ok = all(run["ok"] for run in runs)
             if args.record:
                 args.record.write_text(json.dumps({"cases": runs, "ok": ok}, indent=1) + "\n", encoding="utf-8")
