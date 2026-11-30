@@ -6,13 +6,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activeSuite, authoredDrive } from "./canonical_suite.mjs";
 import { readArtifactJson } from "./recording_artifacts.mjs";
+import { checkoutGitEnvironment } from "./run_manifest.mjs";
 
+const env = checkoutGitEnvironment();
 const fixture = realpathSync(mkdtempSync(join(tmpdir(), "jev-repeat-preflight-")));
 const worktree = join(fixture, "repo");
 const otherRepo = join(fixture, "other-repo");
 const output = join(fixture, "repeat outputs' fixture");
-const gitEnv = { ...process.env, GIT_WORK_TREE: otherRepo, GIT_DIR: join(otherRepo, ".git") };
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const gitEnv = { ...env, GIT_WORK_TREE: otherRepo, GIT_DIR: join(otherRepo, ".git") };
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
 const commit = (cwd) =>
   git(
     cwd,

@@ -10,14 +10,23 @@ import { isMain, readJson } from "./cli_tools.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+// Git hooks and scripts can export repository variables for a different checkout.
+export function checkoutGitEnvironment() {
+  const env = { ...process.env };
+  const names = execFileSync("git", ["rev-parse", "--local-env-vars"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  for (const name of names.trim().split("\n")) delete env[name];
+  return env;
+}
+
 export function source(cwd = root) {
   let commit = null;
   try {
-    // Git hooks and scripts can export repository variables for a different checkout.
-    const env = { ...process.env };
+    const env = checkoutGitEnvironment();
     const git = (...args) =>
       execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    for (const name of git("rev-parse", "--local-env-vars").split("\n")) delete env[name];
     if (realpathSync(git("rev-parse", "--show-toplevel")) !== realpathSync(cwd))
       return { source_commit: null, source_dirty: true };
     commit = git("rev-parse", "--verify", "HEAD");

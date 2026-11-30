@@ -3,7 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { benchRouteFingerprint, benchRunName, runCost, runManifest, source } from "./run_manifest.mjs";
+import {
+  benchRouteFingerprint,
+  benchRunName,
+  checkoutGitEnvironment,
+  runCost,
+  runManifest,
+  source,
+} from "./run_manifest.mjs";
 
 const map = { pack: { pack_version: "6", roads: [], signs: {} } };
 const maps = { kitsilano: map };
@@ -96,8 +103,9 @@ assert.equal(benchRouteFingerprint([{ b: 2, a: 1 }]), benchRouteFingerprint([{ a
 assert.notEqual(benchRouteFingerprint([{ id: "a" }, { id: "b" }]), benchRouteFingerprint([{ id: "b" }, { id: "a" }]));
 const repository = mkdtempSync(join(tmpdir(), "jev-manifest-source-"));
 try {
+  const env = checkoutGitEnvironment();
   const git = (...args) =>
-    execFileSync("git", args, { cwd: repository, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", args, { cwd: repository, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git("init");
   assert.deepEqual(source(repository), { source_commit: null, source_dirty: true });
   git(
