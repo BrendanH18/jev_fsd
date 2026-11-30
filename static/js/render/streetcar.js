@@ -7,7 +7,14 @@ import {
   REFLECT_RED,
   REFLECT_AMBER,
 } from "./actor-details.js";
-import { CABIN_LIGHT, followAnimation, syncBrakeMaterial, syncCabinLights, syncHeadMaterial } from "./actor-motion.js";
+import {
+  CABIN_LIGHT,
+  followAnimation,
+  syncBodySway,
+  syncBrakeMaterial,
+  syncCabinLights,
+  syncHeadMaterial,
+} from "./actor-motion.js";
 // Streetcars (sim/streetcar.js), their tracks and the trolley wire above them. A Flexity Outlook built
 // from boxes at its simulated size: five sections in TTC red joined by dark bellows, a band of
 // windows over a white stripe, a black-glass cab at the front with the route and destination lit
@@ -24,7 +31,8 @@ import { STREETCAR } from "../sim/vehicle.js";
 import { DOOR_M } from "../sim/streetcar.js";
 import { GeoBuilder } from "./geo.js";
 import { LAYER, groundLayer } from "./scene.js";
-import { blobTexture } from "./textures.js";
+import { blobTexture, glowTexture } from "./textures.js";
+import { addHeadlampPool, syncHeadlampPool, trolleyArcing } from "./rail.js";
 import { snowable } from "./weather.js";
 
 const GAUGE_M = 1.495; // the TTC's track gauge, between the rails' inner faces
@@ -189,6 +197,20 @@ export function createStreetcarMesh(id = "streetcar", text = "") {
     true,
     "pantograph",
   );
+  // the pantograph head arcs on the wire now and then after dark (render/rail.js trolleyArcing)
+  const arc = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: 0xbfd8ff,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+    }),
+  );
+  arc.name = "pantograph-arc";
+  arc.position.set(px, armTop + 0.1, 0);
+  arc.visible = false;
+  body.add(arc);
   add(
     merge([box(0.3, 0.32, w + 0.04, xf + 0.02, floor + 0.12, 0), box(0.3, 0.32, w + 0.04, xr - 0.02, floor + 0.12, 0)]),
     shared.black,
@@ -203,6 +225,7 @@ export function createStreetcarMesh(id = "streetcar", text = "") {
     "headlamps",
   );
   const sign = add(box(0.04, 0.3, w - 0.5, xf + 0.02, h - 0.22, 0), destination(text || " "), false, "destination");
+  const signMaterial = sign.material;
   sign.castShadow = false;
   // bogies and the skirt over them
   add(
@@ -278,11 +301,26 @@ export function createStreetcarMesh(id = "streetcar", text = "") {
   blob.position.set((xr + xf) / 2, 0.02, 0);
   blob.renderOrder = 1;
   g.add(blob);
-  g.userData = { head, streetcar: true, doors, brake, prevV: null, brakeLevel: 0, open: 0 };
+  g.userData = {
+    head,
+    streetcar: true,
+    doors,
+    brake,
+    prevV: null,
+    brakeLevel: 0,
+    open: 0,
+    body,
+    swayPivot: [(xr + xf) / 2, 1.2],
+    sign: signMaterial,
+    arc,
+    arcSeed: id,
+    // (its headlamps light the road ahead after dark: rail vehicles get no road beam of their own)
+    pool: addHeadlampPool(g, xf + 7),
+  };
   return g;
 }
 
-export function syncStreetcar(mesh, vehicle, dt = 0, _t = 0, lightsOn = 0) {
+export function syncStreetcar(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.position.set(vehicle.x, 0, -vehicle.y);
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
@@ -295,6 +333,12 @@ export function syncStreetcar(mesh, vehicle, dt = 0, _t = 0, lightsOn = 0) {
     d.leaf.position.x = d.side * 0.55 * u.open;
   }
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn, 0.5);
+  if (u.arc) u.arc.visible = trolleyArcing(t, u.arcSeed, vehicle.v, lightsOn);
+  syncHeadlampPool(u.pool, lightsOn);
+  // (the LED destination sign reads brighter after dark)
+  if (u.sign) u.sign.emissiveIntensity = 1.4 + 1.2 * Math.max(0, Math.min(1, lightsOn));
+  // (on its bogies, the car body leans out of curves and nods under braking, less than a bus)
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.0012, rollPer: 0.005, pivot: u.swayPivot });
 }
 
 // The map's streetcar tracks: two rails along the lane each run is laid in, on every street of it,

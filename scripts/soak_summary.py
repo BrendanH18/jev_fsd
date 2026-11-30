@@ -9,6 +9,13 @@ and with none it may not exist. The legs expected are read from soak.yml's `LEG`
 The soak is report-only (ROADMAP.md 1.6/1.7), so this never fails: it writes a table of every leg to
 $GITHUB_STEP_SUMMARY (stdout when unset) and prints a `::warning` annotation for each failed route,
 each harness error and each leg that left no result.
+
+    python3 scripts/soak_summary.py ARTIFACTS_DIR --previous LAST_WEEK.json
+    python3 scripts/soak_summary.py --compare LAST_WEEK.json THIS_WEEK.json
+
+--previous adds what changed since an earlier soak's --json summary (legs and routes that started or
+stopped failing, failure reasons and coverage that moved); --compare prints that comparison for two
+saved summaries without reading any artifacts.
 """
 
 from __future__ import annotations
@@ -464,7 +471,124 @@ def _single_line(text: str) -> str:
     return text.replace("%", "%25").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
 
 
-def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
+SUMMARY_FORMAT = "jev-soak-summary/1"
+COMPARISON_FORMAT = "jev-soak-comparison/1"
+
+
+def failure_key(line: str) -> str:
+    """A failure line's route (its text before the reasons), so a route that fails for another reason
+    still counts as the same failing route."""
+    return line.split(": ", 1)[0]
+
+
+def read_summary(path: Path) -> dict:
+    """A saved --json summary, checked for its format."""
+    with open(path, encoding="utf-8-sig") as stream:
+        data = json.load(stream)
+    if not isinstance(data, dict) or data.get("format") != SUMMARY_FORMAT or not isinstance(data.get("legs"), list):
+        raise ValueError(f"{path} is not a {SUMMARY_FORMAT} file")
+    return data
+
+
+def compare_summaries(previous: dict, current: dict) -> dict:
+    """What changed between two soak summaries: legs that started or stopped failing (or appeared or
+    went), each leg's routes that started or stopped failing, and the reasons and coverage that moved."""
+    for label, data in (("previous", previous), ("current", current)):
+        if not isinstance(data, dict) or data.get("format") != SUMMARY_FORMAT or not isinstance(data.get("legs"), list):
+            raise ValueError(f"the {label} summary is not {SUMMARY_FORMAT}")
+        names = set()
+        for index, leg in enumerate(data["legs"]):
+            if (
+                not isinstance(leg, dict)
+                or not isinstance(leg.get("leg"), str)
+                or not isinstance(leg.get("failures") or [], list)
+            ):
+                raise ValueError(f"the {label} summary's leg {index + 1} is not a leg record")
+            if leg["leg"] in names:
+                raise ValueError(f"the {label} summary lists leg {leg['leg']} twice")
+            names.add(leg["leg"])
+        for field in ("reasons", "categories", "coverage"):
+            if not isinstance(data.get(field) or {}, dict):
+                raise ValueError(f"the {label} summary's {field} is not an object")
+    before = {leg["leg"]: leg for leg in previous["legs"]}
+    after = {leg["leg"]: leg for leg in current["legs"]}
+    failing = lambda leg: leg.get("status") != "passed"  # noqa: E731 (missing and unreadable legs count)
+    routes = {}
+    for name in sorted(set(before) & set(after)):
+        old = {failure_key(line) for line in before[name].get("failures") or []}
+        new = {failure_key(line) for line in after[name].get("failures") or []}
+        if old != new:
+            routes[name] = {"new": sorted(new - old), "fixed": sorted(old - new)}
+    reasons = {}
+    for reason in sorted(set(previous.get("reasons") or {}) | set(current.get("reasons") or {})):
+        a, b = (previous.get("reasons") or {}).get(reason, 0), (current.get("reasons") or {}).get(reason, 0)
+        if a != b:
+            reasons[reason] = [a, b]
+    categories = {}
+    for key in ("throws", "stuck", "collisions", "audits"):
+        a, b = (previous.get("categories") or {}).get(key, 0), (current.get("categories") or {}).get(key, 0)
+        if a != b:
+            categories[key] = [a, b]
+    coverage = {}
+    for key in ("readable", "missing", "unreadable", "routes"):
+        a, b = (previous.get("coverage") or {}).get(key, 0), (current.get("coverage") or {}).get(key, 0)
+        if a != b:
+            coverage[key] = [a, b]
+    shared = sorted(set(before) & set(after))
+    return {
+        "format": COMPARISON_FORMAT,
+        "newly_failing_legs": [n for n in shared if failing(after[n]) and not failing(before[n])],
+        "fixed_legs": [n for n in shared if failing(before[n]) and not failing(after[n])],
+        "new_legs": sorted(set(after) - set(before)),
+        "dropped_legs": sorted(set(before) - set(after)),
+        "routes": routes,
+        "reasons": reasons,
+        "categories": categories,
+        "coverage": coverage,
+    }
+
+
+def comparison_markdown(comparison: dict, heading="### Since the previous soak") -> str:
+    """The comparison as Markdown for the run summary."""
+    out = [heading, ""]
+    lists = (
+        ("Legs now failing", comparison["newly_failing_legs"]),
+        ("Legs fixed", comparison["fixed_legs"]),
+        ("New legs", comparison["new_legs"]),
+        ("Legs no longer run", comparison["dropped_legs"]),
+    )
+    for label, names in lists:
+        if names:
+            out.append(f"- {label}: {', '.join(escape(n) for n in names)}.")
+    for leg, change in comparison["routes"].items():
+        parts = []
+        if change["new"]:
+            parts.append("newly failing " + ", ".join(escape(r) for r in change["new"]))
+        if change["fixed"]:
+            parts.append("fixed " + ", ".join(escape(r) for r in change["fixed"]))
+        out.append(f"- {escape(leg)}: {'; '.join(parts)}.")
+    if comparison["reasons"]:
+        out.append(
+            "- Failure reasons: "
+            + ", ".join(f"{escape(reason)} {a} → {b}" for reason, (a, b) in comparison["reasons"].items())
+            + "."
+        )
+    if comparison.get("categories"):
+        out.append(
+            "- Failure categories: "
+            + ", ".join(f"{key} {a} → {b}" for key, (a, b) in comparison["categories"].items())
+            + "."
+        )
+    if comparison["coverage"]:
+        out.append(
+            "- Coverage: " + ", ".join(f"{key} {a} → {b}" for key, (a, b) in comparison["coverage"].items()) + "."
+        )
+    if len(out) == 2:
+        out.append("Nothing changed: the same legs and routes failed for the same reasons.")
+    return "\n".join(out) + "\n"
+
+
+def main(root: Path, *, workflow=None, json_path: Path | None = None, previous: Path | None = None) -> int:
     try:
         found = leg_dirs(root)
     except OSError as err:
@@ -562,6 +686,19 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
         ]
         out += [f"| {escape(name)} | {total} | {status} |" for name, total, status in rows]
     text = "\n".join(out) + "\n"
+    # (the same verdicts as the table, unescaped, so weekly summaries can be compared over time)
+    report = {
+        "format": SUMMARY_FORMAT,
+        "legs": records,
+        "coverage": {key: coverage[key] for key in ("readable", "missing", "unreadable", "routes")},
+        "categories": totals,
+        "reasons": dict(ranked_reasons(reasons)),
+    }
+    if previous is not None:
+        try:
+            text += "\n" + comparison_markdown(compare_summaries(read_summary(previous), report))
+        except (OSError, ValueError) as err:
+            warnings.append(f"could not compare with {previous}: {err}")
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -574,14 +711,6 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
     else:
         sys.stdout.write(text)
     if json_path is not None:
-        # (the same verdicts as the table, unescaped, so weekly summaries can be compared over time)
-        report = {
-            "format": "jev-soak-summary/1",
-            "legs": records,
-            "coverage": {key: coverage[key] for key in ("readable", "missing", "unreadable", "routes")},
-            "categories": totals,
-            "reasons": dict(ranked_reasons(reasons)),
-        }
         try:
             json_path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as err:
@@ -593,11 +722,34 @@ def main(root: Path, *, workflow=None, json_path: Path | None = None) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifacts", type=Path, help="directory of downloaded soak artifacts")
+    parser.add_argument("artifacts", type=Path, nargs="?", help="directory of downloaded soak artifacts")
     parser.add_argument("--workflow", type=Path, help="derive expected legs from another workflow file")
     parser.add_argument("--json", type=Path, help="also write the legs' verdicts as JSON to this file")
+    parser.add_argument("--previous", type=Path, help="add what changed since this earlier --json summary")
+    parser.add_argument(
+        "--compare", type=Path, nargs=2, metavar=("PREVIOUS", "CURRENT"), help="compare two --json summaries and exit"
+    )
+    parser.add_argument("--comparison-json", type=Path, help="with --compare, also write the comparison as JSON")
     args = parser.parse_args()
+    if args.comparison_json and not args.compare:
+        parser.error("--comparison-json needs --compare")
+    if args.compare:
+        if args.artifacts or args.json or args.previous or args.workflow:
+            parser.error("--compare reads two summaries only")
+        try:
+            comparison = compare_summaries(read_summary(args.compare[0]), read_summary(args.compare[1]))
+            sys.stdout.write(comparison_markdown(comparison, heading="## City soak changes"))
+            if args.comparison_json:
+                args.comparison_json.write_text(
+                    json.dumps(comparison, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+        except (OSError, ValueError) as err:
+            print(f"Cannot compare the summaries: {err}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(0)
+    if args.artifacts is None:
+        parser.error("name the artifacts directory, or use --compare")
     try:
-        main(args.artifacts, workflow=args.workflow, json_path=args.json)
+        main(args.artifacts, workflow=args.workflow, json_path=args.json, previous=args.previous)
     except Exception as err:  # report-only: a broken summary must not turn the soak red
         print(f"::warning title=City soak::{_single_line(f'the summary failed: {err!r}')}")

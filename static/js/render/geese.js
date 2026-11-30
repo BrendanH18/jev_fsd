@@ -92,6 +92,8 @@ function gooseGeometry({ gosling = false, grazing = false } = {}) {
   return gosling ? g.scale(0.5, 0.5, 0.5) : g;
 }
 
+export const ALERT_M = 25;
+
 export class GeeseView {
   constructor(scene) {
     this.meshes = {};
@@ -123,8 +125,14 @@ export class GeeseView {
       for (const o of g.geese) {
         if ((o.x - x) ** 2 + (o.y - y) ** 2 > DRAW_WITHIN_M ** 2) continue;
         // (grazing on the grass, now and then looking up; standing in the road, alert)
+        // (and every one heads up, watching, once the driven car comes within ALERT_M)
+        const alert = (o.x - world.ego.x) ** 2 + (o.y - world.ego.y) ** 2 < ALERT_M ** 2;
         const grazing =
-          grass && o.v < 0.03 && !onRoadway(g, o) && Math.sin(t * 0.6 + o.wobble * 3 + (o.gosling ? 1 : 0)) > -0.35;
+          grass &&
+          !alert &&
+          o.v < 0.03 &&
+          !onRoadway(g, o) &&
+          Math.sin(t * 0.6 + o.wobble * 3 + (o.gosling ? 1 : 0)) > -0.35;
         const key = `${o.gosling}:${grazing}`,
           mesh = this.meshes[key];
         if (counts[key] >= CAPACITY) continue;

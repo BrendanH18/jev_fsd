@@ -6,8 +6,11 @@
 #       --pose pedestrian --out data/runs/render-compare.json --shots data/runs/render-shots
 #
 # The first argument is the base commit (or any git revision); the rest go to render_profile.py.
+# `scripts/render_compare.sh c69d21fe --pose pedestrian --matrix` profiles all twelve quality and weather
+# cases from the matched pedestrian pose (render_profile.py's --matrix).
 # The base tree is extracted with git archive into a temporary directory and served on port 8323,
-# this checkout on 8322. Both servers stop when the script ends.
+# this checkout on 8322 (BASE_PORT and HEAD_PORT choose others, so a server already running on the
+# default port is left alone). Both servers stop when the script ends.
 set -euo pipefail
 base=${1:?usage: render_compare.sh BASE_REV [render_profile.py arguments]}
 shift
@@ -30,9 +33,15 @@ serve() { # DIR PORT
     setsid bash -c 'cd "$1" && PORT=$2 exec uv run --quiet server.py' _ "$1" "$2" >"$work/server-$2.log" 2>&1 9>&- &
     pids+=($!)
 }
-serve "$work" 8323
-serve "$root" 8322
-for port in 8322 8323; do
+base_port=${BASE_PORT:-8323}
+head_port=${HEAD_PORT:-8322}
+[ "$base_port" != "$head_port" ] || { echo "render_compare: BASE_PORT and HEAD_PORT must differ" >&2; exit 2; }
+for port in "$base_port" "$head_port"; do
+    ! curl -fs "http://127.0.0.1:$port/" >/dev/null 2>&1 || { echo "render_compare: port $port is already serving" >&2; exit 2; }
+done
+serve "$work" "$base_port"
+serve "$root" "$head_port"
+for port in "$head_port" "$base_port"; do
     for _ in $(seq 120); do
         curl -fs "http://127.0.0.1:$port/" >/dev/null && break
         sleep 1
@@ -43,4 +52,4 @@ uv run --quiet --with "$playwright" python -m playwright install --with-deps chr
     uv run --quiet --with "$playwright" python -m playwright install chromium >/dev/null
 cd "$root"
 uv run --quiet --with "$playwright" python scripts/render_profile.py \
-    --url base=http://127.0.0.1:8323 --url head=http://127.0.0.1:8322 "$@"
+    --url "base=http://127.0.0.1:$base_port" --url "head=http://127.0.0.1:$head_port" "$@"

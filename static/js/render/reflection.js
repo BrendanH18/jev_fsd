@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { lighting } from "./atmosphere.js";
 import { macroTexture } from "./textures.js";
+import { cullForPass } from "./pass-culling.js";
 
 export const reflection = {
   texture: { value: null },
@@ -62,7 +63,6 @@ export class GroundReflection {
     this._clipPlane = new THREE.Plane();
     this._clip = new THREE.Vector4();
     this._q = new THREE.Vector4();
-    this._sphere = new THREE.Sphere();
     this._culled = [];
     this.cullDistance = Infinity;
   }
@@ -176,26 +176,7 @@ export class GroundReflection {
   cullBeyond(position, distance, minAngle = 0) {
     const culled = this._culled;
     if (!(distance < this.camera.far) && !(minAngle > 0)) return culled;
-    this.scene.traverseVisible((object) => {
-      if (!object.isMesh || !object.frustumCulled || !object.layers.test(this.mirror.layers)) return;
-      let sphere = object.boundingSphere;
-      if (!sphere && (object.isInstancedMesh || object.isBatchedMesh)) {
-        object.computeBoundingSphere();
-        sphere = object.boundingSphere;
-      }
-      if (!sphere) {
-        if (!object.geometry.boundingSphere) object.geometry.computeBoundingSphere();
-        sphere = object.geometry.boundingSphere;
-      }
-      const s = this._sphere.copy(sphere).applyMatrix4(object.matrixWorld);
-      if (!Number.isFinite(s.radius) || s.radius < 0) return;
-      const d = s.center.distanceTo(position);
-      if (d - s.radius > distance || s.radius < minAngle * (d - s.radius)) {
-        object.visible = false;
-        culled.push(object);
-      }
-    });
-    return culled;
+    return cullForPass(this.scene, { position, distance, minAngle, layers: this.mirror.layers }, culled);
   }
 
   // Rain rings the puddles; fog and melting snow leave the road wet but still.

@@ -3,7 +3,10 @@
 #
 #   scripts/boat-check.sh            lint, Python tests, offline Jev requests, fixture check
 #   scripts/boat-check.sh --full     also every scripts/test_*.mjs, in parallel (scripts/node_checks.mjs)
-#   scripts/boat-check.sh -- CMD...  run CMD in the checkout instead
+#   scripts/boat-check.sh -- CMD...  run CMD in the checkout instead, for example the targeted checks:
+#       scripts/boat-check.sh -- node scripts/node_checks.mjs --jobs 4 FILE...
+#       scripts/boat-check.sh -- node scripts/node_checks.mjs --affected "$(git diff --name-only main | paste -sd, -)"
+#       scripts/boat-check.sh -- node scripts/import_graph.mjs --check
 #   scripts/boat-check.sh --save     rebuild the warm snapshot jev-fsd-warm from origin's default
 #                                    branch, in a fresh sandbox that runs no worktree code
 #   scripts/boat-check.sh --status   show this worktree's sandbox

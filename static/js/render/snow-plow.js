@@ -9,8 +9,17 @@ import {
   STEEL,
   REFLECT_RED,
   REFLECT_AMBER,
+  addTurnLenses,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, syncHeadMaterial, syncBrakeMaterial } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  syncHeadMaterial,
+  syncBrakeMaterial,
+  syncBodySway,
+  syncAmberLenses,
+  advanceRotation,
+} from "./actor-motion.js";
 // The snow plow (sim/snow-plow.js): a single-axle dump truck built from boxes at its simulated size,
 // with a salt spreader at the back of its box, a one-way blade angled across its nose (its left end
 // leading, so the snow comes off to the right), the wing blade folded up along its right side, raised
@@ -188,9 +197,39 @@ export function createPlowMesh(vehicle) {
     g.add(pivot);
     wheels.push({ pivot, wheel: wh, steer });
   }
+  // The salt spreader's spinner, under its housing at the back: it turns while the plow works.
+  const spinner = new THREE.Mesh(
+    mergeGeometries(
+      [
+        new THREE.CylinderGeometry(0.24, 0.24, 0.02, 12).toNonIndexed(),
+        ...[0, 1, 2, 3].map((k) =>
+          new THREE.BoxGeometry(0.46, 0.05, 0.02)
+            .rotateY((k * Math.PI) / 4)
+            .translate(0, 0.03, 0)
+            .toNonIndexed(),
+        ),
+      ],
+      false,
+    ),
+    shared.trim,
+  );
+  spinner.name = "spreader-spinner-disc";
+  spinner.position.set(xr + 0.12, 0.58, 0);
+  body.add(spinner);
+  const turns = addTurnLenses(
+    body,
+    [SNOW_PLOW.length - SNOW_PLOW.rearOverhang + 0.03, -SNOW_PLOW.rearOverhang - 0.03],
+    1.05,
+    w / 2 - 0.12,
+  );
   g.userData = {
     head,
     brake,
+    body,
+    wheelbase: wb,
+    spinner,
+    turns,
+    spinAngle: 0,
     prevV: null,
     brakeLevel: 0,
     plow: true,
@@ -214,9 +253,16 @@ export function syncPlow(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   syncHeadMaterial(u.head, lightsOn);
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
   rollWheels(u, vehicle, dt, TIRE);
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.0025, rollPer: 0.005, pivot: [u.wheelbase / 2, 1.1] });
   const phase = flashPhase(t, FLASH_S, u.phase),
     on = !!vehicle.beacons;
   for (const m of u.amber) m.material.emissiveIntensity = on && phase < 0.5 ? 7 : 0;
+  // (the spinner throws salt while the beacons are on and the plow is moving)
+  if (u.spinner) {
+    u.spinAngle = advanceRotation(u.spinAngle, on && Math.abs(vehicle.v) > 0.5 ? 2.5 : 0, dt, 0.12);
+    u.spinner.rotation.y = u.spinAngle;
+  }
+  if (u.turns) syncAmberLenses(u.turns, vehicle, flashPhase(t, 0.8) < 0.45 / 0.8);
   for (const m of u.blue) m.material.emissiveIntensity = on && phase >= 0.5 ? 9 : 0;
   if (u.spill) syncBeaconSpill(u.spill, litLensColor(t, u.amber, u.blue), lightsOn);
 }

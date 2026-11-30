@@ -7,8 +7,17 @@ import {
   REFLECT_RED,
   REFLECT_AMBER,
   REFLECT_WHITE,
+  addBeaconSpill,
+  syncBeaconSpill,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, followAnimation, syncBrakeMaterial, syncHeadMaterial } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  followAnimation,
+  syncBrakeMaterial,
+  syncHeadMaterial,
+  syncBodySway,
+} from "./actor-motion.js";
 // School buses (sim/school-bus.js): a Type C bus built from boxes at its simulated size, in school
 // bus yellow with black rub rails and bumpers, a short hood over the engine, a band of windows, the
 // entrance door on the curb side behind the front wheel, "SCHOOL BUS" signs front and rear, and the
@@ -38,6 +47,8 @@ const shared = {
     "car",
   ),
   black: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.6 }),
+  armLampOff: new THREE.MeshStandardMaterial({ color: 0x4a0a0a, roughness: 0.3, emissiveIntensity: 0 }),
+  armLampOn: new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1a0a, emissiveIntensity: 7 }),
   glass: new THREE.MeshPhysicalMaterial({
     color: 0x111820,
     metalness: 0.2,
@@ -87,6 +98,9 @@ function sign() {
   shareActorResources([signMaterial]);
   return signMaterial;
 }
+
+// The crossing arm's reach out in front of the bumper, when it is out.
+export const CROSSING_ARM_M = 1.75;
 
 // The stop arm's sign: a red octagon with a white border and STOP.
 function stopSign() {
@@ -229,7 +243,31 @@ export function createSchoolBusMesh(id = "school_bus") {
   const hinge = new THREE.Mesh(box(0.34, 0.055, 0.045, -0.15, 0, 0), shared.black);
   hinge.name = "stop-arm-linkage";
   arm.add(hinge, plate);
+  // two red lamps on the stop arm's sign, top and bottom, flashing in turn while it is out
+  const armLamps = [0.19, -0.19].map((y) => {
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6).translate(-0.3, y, 0), shared.armLampOff);
+    lens.name = "stop-arm-lamp";
+    arm.add(lens);
+    return lens;
+  });
   body.add(arm);
+  // The crossing arm on the front bumper's curb corner: folded across the bumper, it swings out
+  // square ahead of it with the stop arm, so children cross where the driver can see them.
+  const gate = new THREE.Group();
+  gate.name = "crossing-arm";
+  gate.position.set(xf + 0.24, 0.55, w / 2 - 0.12);
+  const rod = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.028, 0.028, CROSSING_ARM_M, 8)
+      .rotateZ(Math.PI / 2)
+      .translate(CROSSING_ARM_M / 2, 0, 0),
+    shared.yellow,
+  );
+  rod.name = "crossing-arm-rod";
+  const tip = new THREE.Mesh(box(0.06, 0.1, 0.1, CROSSING_ARM_M, 0, 0), shared.black);
+  tip.name = "crossing-arm-tip";
+  gate.add(rod, tip);
+  gate.rotation.y = Math.PI / 2;
+  body.add(gate);
   // indicators front and rear at each corner, red brake and tail lamps at the rear
   const brake = new THREE.MeshStandardMaterial({
     color: 0x6a0b0b,
@@ -294,6 +332,8 @@ export function createSchoolBusMesh(id = "school_bus") {
   }
   g.userData = {
     head,
+    body,
+    wheelbase: spec.wheelbase,
     schoolBus: true,
     wheels,
     tire,
@@ -301,15 +341,27 @@ export function createSchoolBusMesh(id = "school_bus") {
     door,
     lamps,
     arm,
+    armLamps,
+    gate,
     swing: 0,
     blinkers,
     brake,
     prevV: null,
     brakeLevel: 0,
     open: 0,
+    // (its flashing warning lamps wash the road round it, amber then red, as a beacon's do)
+    spill: addBeaconSpill(g, spec.length + 4, spec.width + 5, spec.length / 2 - spec.rearOverhang),
   };
   return g;
 }
+
+// The colour the school bus's flashing warning lamps throw on the road at time t, or null.
+export function warningWash(lights, t) {
+  if (lights !== "amber" && lights !== "red") return null;
+  // (lit during each half of the flash: one side or the other, so the road is lit throughout)
+  return Number.isFinite(t) ? WASH[lights] : null;
+}
+const WASH = { amber: 0xffa21a, red: 0xff2414 };
 
 export function syncSchoolBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.position.set(vehicle.x, 0, -vehicle.y);
@@ -318,6 +370,7 @@ export function syncSchoolBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
     sb = vehicle.school || {};
   syncHeadMaterial(u.head, lightsOn);
   rollWheels(u, vehicle, dt, u.tire);
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.003, rollPer: 0.007, pivot: [u.wheelbase / 2, 1.1] });
   // the door slides in and back over half a second
   u.open = followAnimation(u.open, Number(!!vehicle.doors), dt, 4);
   u.door.position.z = -0.06 * u.open;
@@ -325,6 +378,12 @@ export function syncSchoolBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   // the stop arm swings out with the reds, over about a second
   u.swing = followAnimation(u.swing, Number(!!sb.arm), dt, 3);
   u.arm.rotation.y = (-Math.PI / 2) * u.swing;
+  if (u.gate) u.gate.rotation.y = (Math.PI / 2) * (1 - u.swing);
+  const armOut = u.swing > 0.5;
+  (u.armLamps ?? []).forEach((lens, i) => {
+    lens.material = armOut && flashPhase(t, FLASH_S) < 0.5 === (i === 0) ? shared.armLampOn : shared.armLampOff;
+  });
+  if (u.spill) syncBeaconSpill(u.spill, warningWash(sb.lights, t), lightsOn);
   const left = flashPhase(t, FLASH_S) < 0.5;
   for (const color of ["amber", "red"]) {
     const on = sb.lights === color;

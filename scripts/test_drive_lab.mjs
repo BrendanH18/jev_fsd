@@ -543,7 +543,7 @@ try {
   respond(0, "stale-route");
   await stale;
   test("stale reroutes cannot replace the route or release a newer request", () => {
-    assert.equal(routing.world.route, initialRoute);
+    assert.ok(routing.world.route === initialRoute, "the stale reroute left the route in place");
     assert.equal(routing.autopilot.rerouting, true);
   });
   respond(1, "current-route");

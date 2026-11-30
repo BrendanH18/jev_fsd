@@ -145,3 +145,37 @@
 .comparison-headline { font-weight: 600; color: var(--text); }
 .replay-ticks .replay-tick { pointer-events: auto; padding: 0; border: 0; cursor: pointer; }
 .replay-ticks .replay-tick:hover { filter: brightness(1.3); transform: scaleY(1.4); }
+/* Second-thousand batch (lab-arena): library progress, last tried, history marks and the examiner sheet. */
+.library-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 22px 0 6px; }
+.library-progress-meter { width: min(100%, 260px); height: 10px; accent-color: var(--lab); }
+.library-progress-text { margin: 0; font-size: 12px; color: var(--lab-text); }
+.challenge-card-meta.challenge-last-tried { text-transform: none; margin-top: 4px; }
+.history-day { margin: 18px 0 6px; font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lab-dim); }
+.history-sparkline svg { display: block; overflow: visible; }
+.history-sparkline polyline { fill: none; stroke: var(--lab); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.history-entry .practice-badge { margin-left: 8px; padding: 1px 7px; font-size: 10px; vertical-align: middle; }
+.history-verdict.pass { color: var(--good); border-color: var(--good-line); }
+.history-verdict.fail { color: var(--rose); border-color: var(--rose-line); }
+.history-best { color: var(--gold); border-color: var(--gold-line); }
+.history-undo { margin-left: 6px; }
+.report-previous { margin: 6px 0 0; }
+.examiner-progress, .examiner-then { display: block; margin-top: 4px; font-size: 11px; color: var(--lab-dim); }
+.examiner-allowance { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 12px; }
+.examiner-meter { width: min(100%, 220px); height: 10px; }
+.examiner-best { margin: 4px 0; color: var(--gold); font-size: 13px; }
+.examiner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.examiner-copy-status { font-size: 12px; color: var(--lab-text); }
+@media print {
+  body.print-examiner-sheet > :not(.drive-dialog) { display: none !important; }
+  body.print-examiner-sheet .drive-dialog { position: static; max-height: none; overflow: visible; box-shadow: none; border: 0; }
+  body.print-examiner-sheet .drive-dialog > :not(.examiner-sheet) { display: none !important; }
+  body.print-examiner-sheet .examiner-actions { display: none !important; }
+}
+.history-flag { color: var(--lab-dim); }
+.history-retry { text-decoration: none; align-self: center; }
+.report-neighbour { min-width: 24px; font-size: 16px; }
+.report-neighbour:disabled { opacity: .4; cursor: default; }
+.report-position { font-size: 11px; }
+.challenge-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.challenge-chips:empty { display: none; }
+.challenge-chip { font-size: 11px; }

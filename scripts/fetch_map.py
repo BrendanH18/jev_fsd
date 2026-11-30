@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jev.config import MAPS_DIR, PRESET_BBOXES, Settings, parse_bbox, preset_key  # noqa: E402
+from jev.config import MAPS_DIR, PRESET_BBOXES, Settings, closest_preset, parse_bbox, preset_key  # noqa: E402
 from jev.osm import fetch  # noqa: E402
+from jev.osm.cache import decode_json
+from jev.osm.stats import pack_stats, render_changes, render_route_check, render_stats, route_check, stats_changes
 from jev.osm.audit import audit_map, valid_bbox
 from jev.osm.audit_report import render
 from jev.osm.bridges import bridges_path, build_bridges
@@ -64,16 +67,39 @@ LAYER_OPTIONS = {
 }
 
 
+def _layers_on_disk(maps_dir: Path, bbox) -> list:
+    layers = []
+    for layer, (_, layer_path, _) in LAYERS.items():
+        paths = [layer_path(maps_dir, bbox, version=v) for v in ("2", "1")] if layer == "crossings" else []
+        if any(p.is_file() for p in paths or [layer_path(maps_dir, bbox)]):
+            layers.append(layer)
+    return layers
+
+
+def list_presets_data(maps_dir: Path) -> list:
+    """`--list --json`: each preset's box, prepared pack (with its size) and layers on disk."""
+    out = []
+    for name, bbox in PRESET_BBOXES.items():
+        path = pack_path(maps_dir, bbox)
+        out.append(
+            {
+                "preset": name,
+                "bbox": list(bbox),
+                "pack": path.name,
+                "prepared": path.is_file(),
+                "pack_bytes": path.stat().st_size if path.is_file() else None,
+                "layers": _layers_on_disk(maps_dir, bbox),
+            }
+        )
+    return out
+
+
 def list_presets(maps_dir: Path) -> str:
     """Each bundled preset with its box, whether its street pack is prepared, and its layers on disk."""
     lines = []
     for name, bbox in PRESET_BBOXES.items():
         prepared = pack_path(maps_dir, bbox).is_file()
-        layers = []
-        for layer, (_, layer_path, _) in LAYERS.items():
-            paths = [layer_path(maps_dir, bbox, version=v) for v in ("2", "1")] if layer == "crossings" else []
-            if any(p.is_file() for p in paths or [layer_path(maps_dir, bbox)]):
-                layers.append(layer)
+        layers = _layers_on_disk(maps_dir, bbox)
         lines.append(
             "%-15s %s  %s  %s"
             % (
@@ -84,6 +110,56 @@ def list_presets(maps_dir: Path) -> str:
             )
         )
     return "\n".join(lines)
+
+
+def read_prepared(maps_dir: Path, bbox) -> tuple:
+    """(pack, {layer: data or None}) from prepared files only; OSError or ValueError names the file."""
+    path = pack_path(maps_dir, bbox)
+    try:
+        pack = decode_json(path.read_bytes())
+    except FileNotFoundError:
+        raise ValueError(f"no prepared pack {path.name} in {maps_dir}; build it first") from None
+    except (OSError, ValueError) as err:
+        raise ValueError(f"{path.name}: {err}") from None
+    if not isinstance(pack, dict):
+        raise ValueError(f"{path.name}: not a map pack (a JSON object)")
+    layers = {}
+    for layer, (_, layer_path, labels) in LAYERS.items():
+        paths = [layer_path(maps_dir, bbox, version=v) for v in ("2", "1")] if layer == "crossings" else []
+        found = next((p for p in paths or [layer_path(maps_dir, bbox)] if p.is_file()), None)
+        if found is None:
+            layers[layer] = None
+            continue
+        try:
+            data = decode_json(found.read_bytes())
+        except (OSError, ValueError) as err:
+            raise ValueError(f"{found.name}: {err}") from None
+        if not isinstance(data, dict) or any(not isinstance(data.get(key, []), list) for key, _ in labels):
+            raise ValueError(f"{found.name}: not a {layer} layer (a JSON object of record lists)")
+        layers[layer] = data
+    return pack, layers
+
+
+def layer_counts(layers: dict) -> dict:
+    counts = {}
+    for layer, data in layers.items():
+        labels = LAYERS[layer][2]
+        counts[layer] = None if data is None else {label: len(data.get(key, [])) for key, label in labels}
+    return counts
+
+
+def map_stats(maps_dir: Path, bbox) -> dict:
+    pack, layers = read_prepared(maps_dir, bbox)
+    return pack_stats(pack, layer_counts(layers))
+
+
+def map_route_check(maps_dir: Path, bbox, trips: int) -> dict:
+    from jev.routing import Router
+
+    pack, layers = read_prepared(maps_dir, bbox)
+    if layers.get("restrictions") is not None:
+        pack["restrictions"] = layers["restrictions"]
+    return route_check(Router(pack), trips)
 
 
 def main(argv: list[str]) -> int:
@@ -110,14 +186,31 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--osm-file", type=Path, help="rebuild from local OSM XML or .osm.gz without updating the raw download cache"
     )
+    parser.add_argument(
+        "--stats", action="store_true", help="print a prepared map's street totals and layer counts, then stop"
+    )
+    parser.add_argument(
+        "--route-check",
+        action="store_true",
+        help="route sample trips across a prepared map and report any that find no route, then stop",
+    )
+    parser.add_argument(
+        "--trips", type=int, default=40, metavar="N", help="sample trips for --route-check (1 to 500, default 40)"
+    )
     audit_options = parser.add_argument_group("read-only audit")
     audit_options.add_argument(
         "--audit", action="store_true", help="check prepared files without reading raw OSM or writing"
     )
     audit_options.add_argument("--all", action="store_true", help="audit every bundled preset")
-    audit_options.add_argument("--json", action="store_true", help="write the audit as JSON")
+    audit_options.add_argument(
+        "--json", action="store_true", help="write the audit (or --list, --stats, --route-check) as JSON"
+    )
     audit_options.add_argument("--require-rail", action="store_true", help="require a rail sidecar during audit")
-    audit_options.add_argument("--against", type=Path, help="also audit and compare bytes with this directory")
+    audit_options.add_argument(
+        "--against",
+        type=Path,
+        help="also audit and compare bytes with this directory (with --stats: compare statistics)",
+    )
     for option, (description, _) in LAYER_OPTIONS.items():
         help_text = "rebuild only " + description
         if option in ("transit", "restrictions"):
@@ -131,23 +224,73 @@ def main(argv: list[str]) -> int:
             for token in argv[1:]
         ]
     )
+    building = [args.force, args.refresh_osm, args.osm_file is not None]
     if args.list:
-        others = [args.area is not None, args.audit, args.force, args.refresh_osm, args.osm_file is not None]
+        others = [args.area is not None, args.audit, args.stats, args.route_check, *building]
         if any(others) or any(getattr(args, option) for option in LAYER_OPTIONS):
-            parser.error("--list takes only --maps-dir")
-        print(list_presets(args.maps_dir))
+            parser.error("--list takes only --maps-dir and --json")
+        if args.json:
+            print(json.dumps(list_presets_data(args.maps_dir), indent=2))
+        else:
+            print(list_presets(args.maps_dir))
         return 0
     bbox = parse_bbox(args.area) if args.area is not None else None
     if not args.all and args.area is None:
         bbox = Settings().bbox
     if not args.all and (bbox is None or not valid_bbox(bbox)):
-        parser.error("AREA must be ordered W,S,E,N in degrees or a preset name (%s)" % ", ".join(PRESET_BBOXES))
+        close = closest_preset(args.area)
+        parser.error(
+            "AREA must be ordered W,S,E,N in degrees or a preset name (%s)%s"
+            % (", ".join(PRESET_BBOXES), "; did you mean %s?" % close if close else "")
+        )
+    if args.trips != 40 and not args.route_check:
+        parser.error("--trips needs --route-check")
+    if args.stats or args.route_check:
+        if args.stats and args.route_check:
+            parser.error("choose one of --stats and --route-check")
+        if args.audit or any(building) or any(getattr(args, option) for option in LAYER_OPTIONS):
+            parser.error("--stats and --route-check read prepared files only; they take AREA, --all and --json")
+        if args.all and args.area is not None:
+            parser.error("--all cannot be combined with an explicit AREA")
+        if not 1 <= args.trips <= 500:
+            parser.error("--trips must be from 1 to 500")
+        if args.against is not None and (args.route_check or not args.against.is_dir()):
+            parser.error("--against with --stats must name an existing reference directory")
+        areas = PRESET_BBOXES if args.all else {args.area or "configured": bbox}
+        reports, ok = {}, True
+        for name, bounds in areas.items():
+            try:
+                if args.stats and args.against is not None:
+                    current, reference = map_stats(args.maps_dir, bounds), map_stats(args.against, bounds)
+                    changes = stats_changes(current, reference)
+                    reports[name] = [{"field": f, "reference": a, "current": b} for f, a, b in changes]
+                    if not args.json:
+                        print(render_changes(name, changes))
+                    continue
+                if args.stats:
+                    reports[name] = map_stats(args.maps_dir, bounds)
+                else:
+                    reports[name] = map_route_check(args.maps_dir, bounds, args.trips)
+                    ok = ok and reports[name]["ok"]
+            except ValueError as err:
+                print("%s: %s" % (name, err), file=sys.stderr)
+                return 1
+            except (AttributeError, KeyError, TypeError) as err:
+                # (a pack that decodes but whose records are not the shape the pipeline writes)
+                print("%s: malformed map data (%s: %s)" % (name, type(err).__name__, err), file=sys.stderr)
+                return 1
+        if args.json:
+            print(json.dumps(reports, indent=2))
+        elif args.against is None:
+            for name, report in reports.items():
+                print(render_stats(report) if args.stats else render_route_check(name, report))
+        return 0 if ok else 1
     if args.osm_file is not None and not args.osm_file.is_file():
         parser.error("--osm-file must name an existing OSM XML or .osm.gz file")
     if args.audit and (args.force or args.refresh_osm or args.osm_file is not None):
         parser.error("--audit cannot be combined with --force, --refresh-osm or --osm-file")
     if not args.audit and (args.all or args.json or args.require_rail or args.against is not None):
-        parser.error("--all, --json, --require-rail and --against require --audit")
+        parser.error("--all, --json, --require-rail and --against require --audit (--all and --json also --stats)")
     if args.all and args.area is not None:
         parser.error("--all cannot be combined with an explicit AREA")
     if args.against is not None and not args.against.is_dir():

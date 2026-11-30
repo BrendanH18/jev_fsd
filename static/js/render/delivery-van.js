@@ -7,7 +7,14 @@ import {
   REFLECT_RED,
   REFLECT_WHITE,
 } from "./actor-details.js";
-import { rollWheels, flashPhase, syncHeadMaterial, syncBrakeMaterial, syncAmberLenses } from "./actor-motion.js";
+import {
+  rollWheels,
+  flashPhase,
+  syncHeadMaterial,
+  syncBrakeMaterial,
+  syncBodySway,
+  syncAmberLenses,
+} from "./actor-motion.js";
 // The delivery van (sim/double-parked.js): a high-roof long-wheelbase cargo van, built from boxes at
 // its simulated size (a sloping nose and windscreen, a tall boxy body with a sliding side door and
 // twin rear doors), its four amber corner lamps blinking together while its hazards are on. The same
@@ -215,6 +222,8 @@ export function createVanMesh(vehicle) {
   g.userData = {
     head,
     brake,
+    body,
+    wheelbase: wb,
     prevV: null,
     brakeLevel: 0,
     van: true,
@@ -236,6 +245,7 @@ export function syncVan(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   syncHeadMaterial(u.head, lightsOn);
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
   rollWheels(u, vehicle, dt, TIRE);
+  syncBodySway(u, u.body, vehicle, dt, { pitchPer: 0.0035, rollPer: 0.0075, pivot: [u.wheelbase / 2, 0.9] });
   syncAmberLenses(u.lenses, vehicle, flashPhase(t, BLINK_S, u.phase) < 0.5);
 }
 

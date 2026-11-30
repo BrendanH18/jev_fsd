@@ -9,6 +9,9 @@ Playwright and its Chromium browser (or --chromium /path/to/chromium).
 pages (the /tests page, renderer and HUD layout), practice (Pothole season finishes) and parking
 (Squeeze in finishes, debrief replay and simulation error recovery). Without it, all three run.
 Use --group ui to run just the driving app controls and startup recovery from the pages group.
+--group render-matrix (never part of the default run) runs the renderer assertions in each of Low, High
+and Ultra in dry weather, rain, fog and snow (the R1-R3 exit test's twelve cases) and fails on any
+WebGL error; --record PATH writes what each case ran and logged as JSON.
 """
 
 import argparse
@@ -49,6 +52,73 @@ HUD_ROAD_SHARE = """() => {
     detail: JSON.stringify({ road: Math.round(road * 1000) / 10, panels: rects.length }) },
     { name: 'The road under the empty parts of the HUD columns takes the pointer', ok: below?.id === 'view' && beside?.id === 'view',
       detail: JSON.stringify([below?.id || below?.className, beside?.id || beside?.className]) }];
+}"""
+
+# The second-thousand HUD work in the live app (area 04): hud.css's tokens, the light theme recolouring
+# the minimap, HUD size, north up and Hide map remembered, the full map's street readout, the Settings
+# subtitle, the paused title, the loading meter's last step, notices reaching the log and one switch per
+# feature flag.
+K2_HUD_LIVE = """() => {
+  const app = window.__jev, $ = s => document.querySelector(s), root = document.documentElement;
+  if (app.lab.dialog.open) app.lab.dialog.close();
+  const css = (el, p) => getComputedStyle(el).getPropertyValue(p).trim();
+  const change = (el, value) => { el.value = value; el.dispatchEvent(new Event('change')); };
+  const styled = css(root, '--map-ground') === '#11151c' && getComputedStyle($('#set-speed')).color !== '';
+  change($('#hud-theme'), 'light');
+  app.minimap.lastDrawAt = -Infinity; app.minimap.draw({ ego: app.world.ego });
+  const light = root.dataset.hudTheme === 'light' && css(root, '--bg') === '#eef2f7'
+    && $('meta[name="theme-color"]').content === '#eef2f7' && app.minimap.palette.park === '#cfe4d3';
+  change($('#hud-theme'), 'dark');
+  app.minimap.lastDrawAt = -Infinity; app.minimap.draw({ ego: app.world.ego });
+  const dark = app.minimap.palette.park === '#253b31' && $('meta[name="theme-color"]').content === '#0b0e13';
+  change($('#hud-scale'), 'compact');
+  const compact = Math.abs(parseFloat(getComputedStyle($('#hud-left')).zoom) - 0.88) < 0.01;
+  change($('#hud-scale'), 'standard');
+  $('#map-north-up').click();
+  const north = app.minimap.northUp && localStorage.getItem('jev-fsd-ui-minimap-north') === 'true';
+  $('#map-north-up').click();
+  $('#map-collapse').click();
+  const folded = !$('#minimap').getClientRects().length && localStorage.getItem('jev-fsd-ui-minimap-hidden') === 'true';
+  $('#map-collapse').click();
+  const shown = $('#minimap').getClientRects().length > 0;
+  app.minimap.setExpanded(true);
+  const said = app.minimap.describe(app.minimap.toPx(app.world.ego.x, app.world.ego.y));
+  app.minimap.setExpanded(false);
+  const subtitle = /seed \\d+ · \\d+ traffic car/.test($('#settings-subtitle').textContent);
+  app.world.paused = true; app.hud.lastUpdate = -Infinity; app.advance(0.05);
+  const paused = document.title.endsWith('(paused)');
+  app.world.paused = false; app.hud.lastUpdate = -Infinity; app.advance(0.05);
+  const resumed = !document.title.endsWith('(paused)');
+  $('#settings-toggle').click();
+  app.hud.selectSettingsTab('controls');
+  const controls = $('#settings-panel-controls');
+  // (short enough to scroll at any viewport, as on a phone)
+  const height = controls.style.maxHeight, flow = controls.style.overflowY;
+  controls.style.maxHeight = '160px'; controls.style.overflowY = 'auto';
+  controls.scrollTop = 120;
+  const scrolledTo = controls.scrollTop;
+  app.hud.selectSettingsTab('world');
+  app.hud.selectSettingsTab('controls');
+  const scrolled = scrolledTo > 0 && controls.scrollTop === scrolledTo;
+  controls.style.maxHeight = height; controls.style.overflowY = flow;
+  app.hud.selectSettingsTab('world');
+  $('#settings-close').click();
+  app.hud.badge('K2 live notice');
+  const logged = app.hud.noticeLog.entries[0]?.text === 'K2 live notice';
+  const flags = [...document.querySelectorAll('[data-feature-flag]')].map(b => b.dataset.featureFlag);
+  return [
+    { name: 'hud.css styles the HUD from its tokens', ok: styled },
+    { name: 'The light HUD theme recolours the panels, the toolbar colour and the minimap, and dark returns', ok: light && dark },
+    { name: 'Compact HUD size scales the columns', ok: compact },
+    { name: 'North up and Hide map are remembered and undone', ok: north && folded && shown },
+    { name: 'The full map names the street under its marker', ok: said.startsWith('Destination near ') || said === 'Destination off the street grid', detail: said },
+    { name: 'Settings names the running world', ok: subtitle, detail: $('#settings-subtitle').textContent },
+    { name: 'The tab title says when the drive is paused', ok: paused && resumed, detail: document.title },
+    { name: 'The loading meter ends on its last step', ok: $('#loading-step').textContent === 'Step 6 of 6', detail: $('#loading-step').textContent },
+    { name: 'Notices reach the insights log', ok: logged },
+    { name: 'Each Settings tab keeps its scroll position', ok: scrolled, detail: String(scrolledTo) },
+    { name: 'Settings lists one switch per feature flag, without dead duplicates', ok: new Set(flags).size === flags.length && flags.length > 30 && !flags.includes('passcyclists') && !flags.includes('scrambles') },
+  ];
 }"""
 
 # Paint and vehicle swap in the live scene (ROADMAP R3.2); T opens the insights drawer on its pilot tab.
@@ -542,6 +612,26 @@ def check_published_debrief(page, url):
     page.get_by_text("committed runs,", exact=False).wait_for()
 
 
+def check_hud_viewports(page):
+    """The HUD's landscape-phone and big-monitor layouts and the phone tab strips (area 04)."""
+    results = []
+    page.evaluate("() => { window.__jev.view.render = () => {}; }")  # (no 3D frames at each new size)
+    page.set_viewport_size({"width": 844, "height": 390})
+    results += page.evaluate("""() => {
+      const $ = s => document.querySelector(s);
+      return [{ name: 'Landscape phones fold the trip card and shrink the map',
+        ok: getComputedStyle($('.street-line')).display === 'none' && $('#minimap').getBoundingClientRect().width === 120 }];
+    }""")
+    page.set_viewport_size({"width": 390, "height": 844})
+    results += page.evaluate("""() => [{ name: 'Sideways tab strips fade at their edge on phones',
+      ok: getComputedStyle(document.querySelector('.insights-tabs')).maskImage.includes('gradient') }]""")
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    results += page.evaluate("""() => [{ name: 'Big monitors grow the standard HUD a tenth',
+      ok: Math.abs(parseFloat(getComputedStyle(document.querySelector('#hud-left')).zoom) - 1.1) < 0.01 }]""")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    return report("HUD viewports", results)
+
+
 def check_snapshot_form(page):
     # Let new decisions arrive both before the next paint and while the name field is open.
     page.evaluate("""() => {
@@ -744,6 +834,101 @@ def check_library_progress(page):
 
 
 GROUPS = ["pages", "practice", "parking"]
+MATRIX_QUALITIES = ("low", "high", "ultra")
+MATRIX_WEATHERS = ("dry", "rain", "fog", "snow")
+# The renderer tests on the live page, then whatever WebGL left in its error queue.
+RENDER_MATRIX_JS = """async () => {
+  const m = await import('/tests/render-tests.js');
+  const results = m.runRenderTests();
+  const app = window.__jev, gl = app.view.renderer.getContext();
+  const queued = [];
+  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  // (what the case costs: a frame's draw calls and triangles, and the GPU memory the scene holds)
+  const profile = await import('/tests/render-profile.js');
+  const frame = profile.profileRendering(app, { frames: 2, warmup: 1 });
+  const memory = await profile.profileMemory(app);
+  const cost = { draw_calls: frame.draw_calls, triangles: frame.triangles,
+    gpu_memory_mb: memory?.total_bytes == null ? null : Math.round(memory.total_bytes / 1048576) };
+  for (let i = 0; i < 10; i++) { const e = gl.getError(); if (e === gl.NO_ERROR) break; queued.push(e); }
+  return { results, queued, cost, quality: app.view.quality, weather: app.world.weather, multiDraw: !!app.view.multiDraw,
+    lost: gl.isContextLost(), renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+}"""
+
+
+def is_webgl_message(text):
+    return "WebGL" in text or "GL_" in text or "GL ERROR" in text
+
+
+def matrix_cases(only=None):
+    """The (quality, weather) cases to run: all twelve, or those named as QUALITY:WEATHER."""
+    every = [(q, w) for q in MATRIX_QUALITIES for w in MATRIX_WEATHERS]
+    if not only:
+        return every
+    wanted = [tuple(case.split(":", 1)) for case in only]
+    unknown = [":".join(case) for case in wanted if case not in every]
+    if unknown:
+        raise SystemExit(f"unknown render-matrix case(s): {', '.join(unknown)}")
+    return [case for case in every if case in wanted]
+
+
+def check_render_matrix(browser, url, record=None, only=None):
+    """The renderer assertions in every quality and weather, each in a fresh page, with no WebGL error."""
+    ok, cases = True, []
+    for quality, weather in matrix_cases(only):
+        messages, page_errors = [], []
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+        page.on("pageerror", lambda error, page_errors=page_errors: page_errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message, messages=messages: (
+                messages.append(message.text) if is_webgl_message(message.text) else None
+            ),
+        )
+        page.goto(
+            f"{url.rstrip('/')}/?drive=manual&quality={quality}&weather={weather}",
+            wait_until="domcontentloaded",
+            timeout=TIMEOUT_MS,
+        )
+        page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+        page.evaluate("window.__jev.advance(1)")
+        run = page.evaluate(RENDER_MATRIX_JS)
+        page.close()
+        label = f"renderer tests, {quality}, {weather}"
+        passed = report(label, run["results"])
+        right_case = run["quality"] == quality and run["weather"] == weather
+        clean = not messages and not page_errors and not run["queued"] and not run["lost"]
+        if not right_case:
+            print(f"FAIL {label}: the page ran {run['quality']}, {run['weather']}", flush=True)
+        if not clean:
+            print(f"FAIL {label}: WebGL {messages[:5]} queued {run['queued']} page {page_errors[:5]}", flush=True)
+        ok &= passed and right_case and clean
+        cases.append(
+            {
+                "quality": quality,
+                "weather": weather,
+                "assertions": len(run["results"]),
+                "failed": [r.get("name") for r in run["results"] if not r.get("ok")],
+                "webgl_messages": messages[:20],
+                "gl_errors": run["queued"],
+                "page_errors": page_errors[:20],
+                "multi_draw": run["multiDraw"],
+                **run["cost"],
+                "renderer": run["renderer"],
+            }
+        )
+    print(
+        f"render matrix: {sum(not c['failed'] and not c['webgl_messages'] and not c['gl_errors'] for c in cases)}"
+        f"/{len(cases)} cases clean",
+        flush=True,
+    )
+    if record:
+        with open(record, "w", encoding="utf-8") as out:
+            json.dump({"cases": cases, "ok": bool(ok)}, out, indent=1)
+            out.write("\n")
+    return ok
+
+
 # Practice finish fixtures by the challenge they drive; the parking ones end in Squeeze in.
 PRACTICE_KINDS = ["early", "arrived", "rules", "modified", "branched", "resume"]
 PARKING_KINDS = ["parked", "wide-kerb", "outside-space", "simulation-error"]
@@ -983,7 +1168,10 @@ def check_startup_recovery(page, url):
               && document.querySelector('#view').inert},
             {name: 'A broken deep link offers a URL without the failing parameters', ok: !free.hidden && new URL(free.href).search === '?drive=manual'},
             {name: 'Startup errors stop the loading animation and are announced', ok: document.querySelector('.loading-mark').hidden
-              && document.querySelector('#loading-text').getAttribute('role') === 'alert'}
+              && document.querySelector('#loading-text').getAttribute('role') === 'alert'},
+            {name: 'An unknown challenge points to the drive lab, and the report can be copied', ok: !document.querySelector('#loading-hint').hidden
+              && document.querySelector('#loading-hint-link').textContent === 'Open the drive lab' && !document.querySelector('#copy-startup-details').hidden
+              && document.querySelector('#loading-meter').hidden}
           ];
         }"""),
     )
@@ -1060,7 +1248,7 @@ def check_startup_preferences(page, url):
     return ok
 
 
-def check(url, chromium=None, groups=GROUPS):
+def check(url, chromium=None, groups=GROUPS, record=None, only=None):
     ok = True
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -1084,6 +1272,9 @@ def check(url, chromium=None, groups=GROUPS):
                     page.evaluate("() => { window.__jev.view.render = () => {}; }")
             return page
 
+        if "render-matrix" in groups:
+            ok &= check_render_matrix(browser, url, record, only)
+
         if "pages" in groups:
             page = open_page(None)
             ok &= check_published_replay(page, url.rstrip("/") + "/results")
@@ -1100,6 +1291,11 @@ def check(url, chromium=None, groups=GROUPS):
             ok &= report("HUD road share", page.evaluate(HUD_ROAD_SHARE))
             ok &= report("live garage", page.evaluate(LIVE_GARAGE))
             check_snapshot_form(page)
+            # (after the snapshot form, which stops the 3D view drawing: resized software-WebGL
+            # frames would otherwise queue up behind its checks)
+            page.evaluate("() => document.querySelector('#panel-close')?.click()")
+            ok &= report("second-thousand HUD", page.evaluate(K2_HUD_LIVE))
+            ok &= check_hud_viewports(page)
             page.close()  # Release the renderer's software-WebGL workload before the finish fixtures.
 
         if "pages" in groups or "ui" in groups:
@@ -1309,6 +1505,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--chromium")
-    parser.add_argument("--group", choices=(*GROUPS, "ui"), help="run only this part")
+    parser.add_argument("--group", choices=(*GROUPS, "ui", "render-matrix"), help="run only this part")
+    parser.add_argument("--record", help="with --group render-matrix: write each case's results here as JSON")
+    parser.add_argument(
+        "--case",
+        action="append",
+        metavar="QUALITY:WEATHER",
+        help="with --group render-matrix: run only this case (repeat for more), say to rerun one that failed",
+    )
     args = parser.parse_args()
-    sys.exit(0 if check(args.url, args.chromium, [args.group] if args.group else GROUPS) else 1)
+    groups = [args.group] if args.group else GROUPS
+    sys.exit(0 if check(args.url, args.chromium, groups, args.record, args.case) else 1)

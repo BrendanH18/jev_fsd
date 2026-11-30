@@ -38,7 +38,7 @@ function drive(seed = 1) {
       const data = browserRoute(map, { x, y, heading: psi }, goal);
       if (data) {
         world.route = new Route(data, map, world.ego.spec);
-        world.destination = goal;
+        world.destination = [gx, gy]; // (the app's shape: main.js, the bench runner and the arena)
         break;
       }
     }

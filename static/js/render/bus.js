@@ -16,6 +16,7 @@ import {
   syncCabinLights,
   CABIN_LIGHT,
   syncHeadMaterial,
+  syncBodySway,
 } from "./actor-motion.js";
 // Buses (sim/bus.js) and their stops. A 12 m low-floor city bus built from boxes at its simulated
 // size: a white body over a blue skirt, a band of windows, two doors on the curb side that open at a
@@ -54,7 +55,12 @@ const shared = {
     envMapIntensity: 1.6,
   }),
   door: new THREE.MeshPhysicalMaterial({ color: 0x18222c, metalness: 0.2, roughness: 0.1, clearcoat: 1 }),
-  inside: new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: 0.9 }),
+  inside: new THREE.MeshStandardMaterial({
+    color: 0x2c2f33,
+    roughness: 0.9,
+    emissive: CABIN_LIGHT,
+    emissiveIntensity: 0,
+  }),
   trim: new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.7 }),
   tire: new THREE.MeshStandardMaterial({ color: 0x19191a, roughness: 0.92 }),
   rim: new THREE.MeshStandardMaterial({ color: 0xb4b9c0, metalness: 1, roughness: 0.3 }),
@@ -248,6 +254,10 @@ export function createBusMesh(id = "bus", text = "") {
     ),
     detail("rear-plate", REFLECT_WHITE, 0.03, 0.13, 0.31, xr - 0.147, floor + 0.15, 0),
     detail("driver-wiper", RUBBER, 0.022, 0.033, w * 0.54, xf + 0.042, 0.96, 0),
+    // a folded bike rack on the front bumper: two wheel trays across it and the hook arm upright
+    ...[0.62, 0.74].map((y, i) => detail("bike-rack-tray", STEEL, 0.07, 0.035, w * 0.6, xf + 0.21 + i * 0.07, y, 0)),
+    ...[-0.42, 0.42].map((z) => detail("bike-rack-arm", STEEL, 0.045, 0.5, 0.045, xf + 0.31, 0.9, z)),
+    detail("bike-rack-mount", RUBBER, 0.12, 0.06, w * 0.5, xf + 0.17, 0.5, 0),
   ]);
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(spec.length + 0.6, w + 0.6).rotateX(-Math.PI / 2), shared.blob);
   blob.position.set(mid, 0.02, 0);
@@ -269,7 +279,22 @@ export function createBusMesh(id = "bus", text = "") {
     g.add(pivot);
     wheels.push({ pivot, wheel: wl, steer });
   }
-  g.userData = { head, bus: true, wheels, tire, spin: 0, doors, blinkers, brake, prevV: null, brakeLevel: 0, open: 0 };
+  g.userData = {
+    head,
+    bus: true,
+    wheels,
+    tire,
+    spin: 0,
+    doors,
+    blinkers,
+    brake,
+    prevV: null,
+    brakeLevel: 0,
+    open: 0,
+    body,
+    signs: [sign.material, rearSign.material],
+    wheelbase: spec.wheelbase,
+  };
   return g;
 }
 
@@ -278,7 +303,8 @@ export function syncBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
   mesh.rotation.y = vehicle.psi;
   const u = mesh.userData;
   syncHeadMaterial(u.head, lightsOn);
-  syncCabinLights(shared.glass, lightsOn);
+  // (the lit cabin shows through the doorways too, while they are open)
+  syncCabinLights(shared.glass, lightsOn, shared.inside);
   rollWheels(u, vehicle, dt, u.tire);
   // the doors slide open outward and along, over about a second
   u.open = followAnimation(u.open, Number(!!vehicle.doors), dt, 3);
@@ -286,10 +312,29 @@ export function syncBus(mesh, vehicle, dt = 0, t = 0, lightsOn = 0) {
     d.leaf.position.z = 0.12 * u.open;
     d.leaf.position.x = d.direction * 0.59 * u.open;
   }
+  // The body sways on its air suspension, and kneels at a stop: with the doors open it lowers and
+  // leans toward the curb (+Z), so the step is lower for those getting on.
+  syncBodySway(
+    u,
+    u.body,
+    vehicle,
+    dt,
+    { pitchPer: 0.0028, rollPer: 0.0065, pivot: [u.wheelbase / 2, 1.1] },
+    kneel(u.open),
+  );
   const on = flashPhase(t, 0.8) < 0.45 / 0.8;
-  for (const m of u.blinkers.left) m.visible = on && vehicle.signal === "left";
-  for (const m of u.blinkers.right) m.visible = on && vehicle.signal === "right";
+  for (const m of u.blinkers.left) m.visible = on && (vehicle.signal === "left" || !!vehicle.hazards);
+  for (const m of u.blinkers.right) m.visible = on && (vehicle.signal === "right" || !!vehicle.hazards);
+  // (the LED destination signs read brighter after dark)
+  for (const sign of u.signs ?? []) sign.emissiveIntensity = 1.4 + 1.2 * Math.max(0, Math.min(1, lightsOn));
   syncBrakeMaterial(u, vehicle.v, dt, lightsOn);
+}
+
+// A kneeling bus at its stop, `open` (0 to 1) as far as the doors are open: 9 cm lower, leaning
+// 1.7 degrees toward the curb.
+export function kneel(open) {
+  const k = Number.isFinite(open) ? Math.max(0, Math.min(1, open)) : 0;
+  return { drop: 0.09 * k, roll: 0.03 * k, pitch: 0 };
 }
 
 // A stop flag: `ground` colour, its name on a white panel at the top, STOP under it.

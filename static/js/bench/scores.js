@@ -48,21 +48,49 @@ export const ramp = (x, good, bad) => Math.max(0, Math.min(1, (bad - x) / (bad -
 const round = (x, d = 1) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 const num = (x) => (Number.isFinite(x) ? x : null);
 
-export function comfortScore(r) {
+// The three parts of comfort, each 0 to 1 (J, B and Y above), for a display that explains the score.
+export function comfortParts(r) {
   const km = Math.max(0.1, (r.distance_m || 0) / 1000);
-  const j = ramp(num(r.rms_jerk) ?? 0, 1, 6);
-  const b = ramp((r.hard_brakes || 0) / km, 0, 10);
-  const y = ramp(num(r.max_lat_accel) ?? 0, 2, 7);
+  return {
+    jerk: ramp(num(r.rms_jerk) ?? 0, 1, 6),
+    hard_brakes: ramp((r.hard_brakes || 0) / km, 0, 10),
+    lateral: ramp(num(r.max_lat_accel) ?? 0, 2, 7),
+  };
+}
+
+export function comfortScore(r) {
+  const { jerk: j, hard_brakes: b, lateral: y } = comfortParts(r);
   return 100 * (0.4 * j + 0.3 * b + 0.3 * y);
+}
+
+// The three parts of margin, each 0 to 1 (T, H and S above); a collision zeroes the margin whatever
+// they are.
+export function marginParts(r) {
+  const km = Math.max(0.1, (r.distance_m || 0) / 1000);
+  return {
+    ttc: num(r.min_ttc_s) === null ? 1 : ramp(r.min_ttc_s, 4, 1),
+    headway: num(r.min_headway_s) === null ? 1 : ramp(r.min_headway_s, 2, 0.5),
+    safety_brakes: ramp((r.safety_brakes || 0) / km, 0, 5),
+  };
 }
 
 export function marginScore(r) {
   if (r.collisions > 0) return 0;
-  const km = Math.max(0.1, (r.distance_m || 0) / 1000);
-  const t = num(r.min_ttc_s) === null ? 1 : ramp(r.min_ttc_s, 4, 1);
-  const h = num(r.min_headway_s) === null ? 1 : ramp(r.min_headway_s, 2, 0.5);
-  const s = ramp((r.safety_brakes || 0) / km, 0, 5);
+  const { ttc: t, headway: h, safety_brakes: s } = marginParts(r);
   return 100 * (0.4 * t + 0.3 * h + 0.3 * s);
+}
+
+// "comfort: jerk 80%, hard brakes 100%, lateral 92% · margin: time to collision 100%, headway 75%,
+// safety brakes 100%": what each part of a drive's comfort and margin kept (or "collision").
+export function scorePartsText(r) {
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const c = comfortParts(r);
+  const m = marginParts(r);
+  const margin =
+    r.collisions > 0
+      ? "margin: 0 after a collision"
+      : `margin: time to collision ${pct(m.ttc)}, headway ${pct(m.headway)}, safety brakes ${pct(m.safety_brakes)}`;
+  return `comfort: jerk ${pct(c.jerk)}, hard brakes ${pct(c.hard_brakes)}, lateral ${pct(c.lateral)} · ${margin}`;
 }
 
 // A drive's raw (unrounded) numbers; driveScores rounds them for display.
@@ -136,7 +164,10 @@ export function rankDrivers(entries, { key = driveId } = {}) {
 }
 
 // "score 63.2 · progress 100% · pace 41.5 · comfort 58.0 · margin 71.3 · lost 48.2 s/km"
+// (an unmeasured part shows as a dash, never as 0 or "null")
 export function scoresText(s) {
   if (!s) return "";
-  return `score ${s.score} · progress ${Math.round(s.progress * 100)}% · pace ${s.pace} · comfort ${s.comfort} · margin ${s.margin} · lost ${s.time_lost_s_per_km ?? "–"} s/km`;
+  const part = (v) => (Number.isFinite(v) ? v : "–");
+  const progress = Number.isFinite(s.progress) ? `${Math.round(s.progress * 100)}%` : "–";
+  return `score ${part(s.score)} · progress ${progress} · pace ${part(s.pace)} · comfort ${part(s.comfort)} · margin ${part(s.margin)} · lost ${part(s.time_lost_s_per_km)} s/km`;
 }

@@ -88,6 +88,22 @@ export function back(root) {
   return false;
 }
 
+// Select the tab `delta` steps from the selected one in `root`'s first tab list (wrapping round),
+// as a click would, and focus it. Returns the tab, or null when there is no other tab.
+export function switchTab(root, delta) {
+  const list = root?.querySelector?.("[role='tablist']");
+  if (!list) return null;
+  const tabs = [...list.querySelectorAll("[role='tab']")].filter(
+    (tab) => !tab.disabled && tab.getAttribute("aria-disabled") !== "true" && visible(tab),
+  );
+  if (tabs.length < 2) return null;
+  const current = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+  const next = tabs[stepIndex(current, delta, tabs.length)];
+  next.click();
+  next.focus({ preventScroll: false });
+  return next;
+}
+
 // One gamepad navigation action (ui/gamepad.js NAVIGATION) inside `root`. `onBack` replaces the
 // dialog close (photo mode leaves the mode instead).
 export function navigate(root, action, { onBack = null } = {}) {
@@ -99,6 +115,7 @@ export function navigate(root, action, { onBack = null } = {}) {
     return adjust(active, delta) || !!moveFocus(root, delta, active);
   }
   if (action === "activate") return active ? activate(active) : !!moveFocus(root, 1, null);
+  if (action === "previousTab" || action === "nextTab") return !!switchTab(root, action === "nextTab" ? 1 : -1);
   if (action !== "back") return false;
   if (!onBack) return back(root);
   onBack();

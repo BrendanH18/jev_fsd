@@ -724,19 +724,28 @@ function actorChecks(check) {
       child.geometry.addEventListener("dispose", () => releases++);
     }
   });
-  const lamp = barricade.children[0].children[5].material;
+  // (an end's parts merge into a mesh per material: find the lamps and a sign face by material)
+  // (a part with no other of its material, a lone sign, stays where it was built: search the whole end)
+  const endParts = [];
+  barricade.children[0].traverse((child) => child.isMesh && endParts.push(child));
+  const lamp = endParts.find((child) => child.material.emissive?.getHex() === 0xffa000).material;
   const on = lamp.emissiveIntensity;
   closures.sync(closureWorld, 0.75);
   check("Cover the visible on and off phases of closure lamps", on > 0 && lamp.emissiveIntensity === 0);
-  const sign = barricade.children[0].children.find((child) => child.isGroup).children[1].material;
+  const signFace = (closureMesh) => {
+    let face = null;
+    closureMesh.children[0].traverse((child) => {
+      if (!face && child.isMesh && child.material.alphaTest > 0 && child.material.map) face = child;
+    });
+    return face.material;
+  };
+  const sign = signFace(barricade);
   closureWorld.roadClosures.list = [{ ...closure, id: 2 }];
   closures.sync(closureWorld);
   const other = Array.from(closures.meshes.values())[0];
   check(
     "Share reusable sign materials across successive road closures",
-    other.children[0].children.find((child) => child.isGroup).children[1].material === sign &&
-      sign.alphaTest > 0 &&
-      sign.depthWrite,
+    signFace(other) === sign && sign.alphaTest > 0 && sign.depthWrite,
   );
   check(
     "Release each removed road closure geometry once despite shared cone parts",

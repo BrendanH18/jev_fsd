@@ -5,6 +5,8 @@
 import * as THREE from "three";
 
 let maxAnisotropy = 8;
+// The anisotropic filtering every generated texture takes (setMaxAnisotropy sets it from the GPU).
+export const textureAnisotropy = () => maxAnisotropy;
 export function setMaxAnisotropy(n) {
   maxAnisotropy = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 1;
 }
@@ -1148,6 +1150,32 @@ export const stopSignTexture = (text = "STOP") =>
     return toTexture(c, { repeat: false });
   });
 
+// A yield sign face: a red inverted triangle with a white inset, drawn on a red ground so filtering at
+// the face's edges stays red. YIELD_FACE places it: its circumcentre and circumradius in texture units.
+export const YIELD_FACE = { u: 0.5, v: 0.6, r: 0.56, inset: 2 / 3 };
+export const yieldSignTexture = () =>
+  once("yield", () => {
+    const size = 256,
+      c = canvas(size),
+      ctx = c.getContext("2d");
+    const tri = (r) => {
+      const x = YIELD_FACE.u * size,
+        y = (1 - YIELD_FACE.v) * size,
+        R = r * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y + R);
+      ctx.lineTo(x + 0.866 * R, y - R / 2);
+      ctx.lineTo(x - 0.866 * R, y - R / 2);
+      ctx.closePath();
+    };
+    ctx.fillStyle = "#c8102e";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#f2f2f2";
+    tri(YIELD_FACE.r * YIELD_FACE.inset);
+    ctx.fill();
+    return toTexture(c, { repeat: false });
+  });
+
 // Cast-iron street furniture set in the road: a storm-drain grate on the left half (bars across the
 // flow, in a frame) and a manhole lid on the right half (concentric rings and a cross-hatch).
 export const utilityCoverTexture = () =>
@@ -1307,3 +1335,68 @@ export function withMacroVariation(material, macroScale, strength = 0.35) {
   material.needsUpdate = true;
   return material;
 }
+
+// Wind ripples on open water: a tileable field of short crossing wavelets over WATER_TILE meters,
+// as a tangent-space normal map the water shader samples twice, scrolling two ways (water.js).
+export const WATER_TILE = 9;
+export function waterRippleHeight(size = 256) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const u = x / size,
+        v = y / size;
+      // two crossing trains of wavelets broken up by noise, and a fine chop on top
+      const a = Math.sin((u * 7 + v * 3) * Math.PI * 2 + fbm(x, y, size, 4, 2, 211) * 5);
+      const b = Math.sin((u * -2 + v * 9) * Math.PI * 2 + fbm(x, y, size, 4, 2, 223) * 5);
+      const chop = fbm(x, y, size, 16, 3, 227) - 0.5;
+      h[y * size + x] = (a * 0.5 + b * 0.35) * 0.012 + chop * 0.02;
+    }
+  return h;
+}
+export const waterSurface = () =>
+  once("waterSurface", () => {
+    const size = 256;
+    return dataTexture(normalMapData(waterRippleHeight(size), size, size, size / WATER_TILE), size, size);
+  });
+
+// A tactile warning plate at a crosswalk's kerb: safety yellow with rows of truncated domes, each
+// lit from above and shadowed below. The whole plate is one texture (u along the crossing).
+export const tactileTexture = () =>
+  once("tactile", () => {
+    const w = 256,
+      h = 64;
+    const c = canvas(w);
+    c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#c99b1c";
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 8; y < h; y += 16)
+      for (let x = 8 + ((y / 16) % 2) * 0; x < w; x += 16) {
+        ctx.fillStyle = "#7d5f12";
+        ctx.beginPath();
+        ctx.arc(x + 1, y + 1.5, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e9bd3a";
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    return toTexture(c, { repeat: false });
+  });
+
+// One solar module per texture repeat (1 x 1.65 m): dark blue cells in a silver frame, with the
+// thin busbars across each cell.
+export const solarTexture = () =>
+  once("solar", () =>
+    toTexture(
+      paint(64, (x, y) => {
+        if (x < 2 || y < 2 || x > 61 || y > 61) return [170, 174, 178]; // the frame
+        const cx = (x - 2) % 10,
+          cy = (y - 2) % 6;
+        if (cx === 0 || cy === 0) return [52, 58, 74]; // gaps between cells
+        const bus = (x - 2) % 10 === 5 ? 18 : 0;
+        const v = hash(x, y, 61) * 8;
+        return [clamp255(20 + v + bus), clamp255(30 + v + bus), clamp255(62 + v + bus)];
+      }),
+    ),
+  );

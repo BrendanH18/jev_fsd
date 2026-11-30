@@ -80,6 +80,10 @@ domain root. [Driver adapter guide](agents.md)
 | Active drive rewind and incident frames | Memory for the current drive | Review before leaving the active drive |
 | Published leaderboard and curated replays | Static files served with the site | Use the published result sources to obtain the associated run data |
 
+The demo's saved-run list answers the local server's filters: `driver`, `suite_version`,
+`before` (runs named before the given one) and `limit` (1 to 30), and refuses a repeated or
+malformed filter with the server's own message; `/api/health` answers without loading a map.
+
 A different hostname, scheme or port has separate storage. For example, a run saved at
 `127.0.0.1:8323` will not appear at `localhost:8323`. Changing only the project path on the same
 origin leaves origin-scoped history shared. When browser storage is full, saving a benchmark keeps

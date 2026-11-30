@@ -21,9 +21,13 @@ import {
 } from "./sim/features/index.js";
 import { buildRoads } from "./render/roads.js";
 import { buildBuildings } from "./render/buildings.js";
-import { buildTrees } from "./render/trees.js";
+import { buildTreeGround, buildTrees } from "./render/trees.js";
+import { buildParks } from "./render/parks.js";
+import { buildStreetFurniture } from "./render/furniture.js";
+import { buildBridges } from "./render/bridges.js";
 import { batchStaticMeshes, mergeInstancedChunks } from "./render/batching.js";
 import { FrameStats } from "./render/frame-stats.js";
+import { AdaptiveResolution } from "./render/adaptive-resolution.js";
 import { boxNotice } from "./sim/junction-box.js";
 import { ZONE_NAMES, mapClock } from "./sim/speed-zones.js";
 import { frontTo, looked, stoppedAt } from "./sim/crosswalk.js";
@@ -73,11 +77,12 @@ import { freeDriveOptions } from "./sim/free-drive.js";
 import { getVehicleModel, vehicleOptions, PAINT_COLORS } from "./sim/vehicle-models.js";
 import { OrbitControls } from "./ui/orbit-controls.js";
 import { bindMapPicker } from "./ui/map-picker.js";
+import { bindGaragePreview } from "./ui/garage.js";
 import { preference } from "./ui/preferences.js";
 import { describeClock } from "./ui/readouts.js";
 import { readWatchReplay } from "./ui/replay-link.js";
 import { ROUTE_TIMEOUT_MS, RouteRequest } from "./ui/route-request.js";
-import { PhotoMode } from "./ui/photo-mode.js";
+import { PHOTO_KEYS, PhotoMode } from "./ui/photo-mode.js";
 import { challengeById, challengeConfig } from "./lab/challenges.js";
 import { practiceEligible, savePractice } from "./lab/practice.js";
 import { saveRoadTest } from "./lab/practice.js";
@@ -111,7 +116,10 @@ export async function boot() {
   const query = mapQuery ? `?bbox=${encodeURIComponent(mapQuery)}` : "";
   const status = await api(`/api/status${query}`);
   if (!Array.isArray(status?.map?.bbox)) throw new Error("The simulator returned incomplete map settings.");
-  loadingText.textContent = "Loading streets and traffic controls…";
+  // (the loading page names the city it is fetching)
+  loadingText.textContent = status.map.label
+    ? `Loading streets and traffic controls for ${status.map.label}…`
+    : "Loading streets and traffic controls…";
   // The three pillars: Rules, decision models (Jev plus decision:<name>) and LLMs (llm:<name>).
   registerDecisionAgents(status.decision, { demo: !!status.demo });
   registerLlmAgents(status.llm);
@@ -147,7 +155,9 @@ export async function boot() {
     throw new Error("3D graphics could not start. Check that WebGL is enabled in your browser.", { cause: error });
   }
   // `?stats=1`: live frame rate, draw calls and triangles (render/frame-stats.js)
-  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer) : null;
+  const frameStats = params.get("stats") === "1" ? new FrameStats(view.renderer, { view }) : null;
+  // `?adaptive=1`: the pixel ratio steps down while frames run long (render/adaptive-resolution.js)
+  const adaptive = params.get("adaptive") === "1" ? new AdaptiveResolution(view) : null;
   loadingText.textContent = "Building the neighbourhood…";
   const graphicsNotice = h(
     "div",
@@ -170,7 +180,10 @@ export async function boot() {
   const buildings = buildBuildings(map, { houseColors: cityStyle?.houses });
   view.scene.add(batchStaticMeshes(buildings));
   view.addScenery(buildTrees(map));
+  view.scene.add(buildTreeGround(map));
   mountFeatureScenery(view, map);
+  view.scene.add(buildParks(map));
+  view.scene.add(batchStaticMeshes(buildStreetFurniture(map)), buildBridges(map));
   view.scene.add(buildSurroundings(map));
   view.scene.add(buildCityIdentity(map, status.map.id));
   view.backdrop.visible = inVancouver(pack.origin); // the North Shore mountains
@@ -258,6 +271,8 @@ export async function boot() {
   const actors = mountActorViews(view, world, fleet);
   const previousEgo = {};
   loadingText.textContent = "Preparing the drive…";
+  // (the scene's shaders compile together now rather than one by one in the first frames)
+  await view.precompile();
   world._road = world.roadInfo();
   if (!agentAvailable(autopilot.brainName)) autopilot.setBrain("rules");
   hud.setBrain(autopilot.brainName);
@@ -365,6 +380,9 @@ export async function boot() {
   $("#world-seed").value = String(replay ? replay.scenario.traffic_seed : options.seed);
   // Start new world lights up, and says what it will change, once traffic or the seed differ from this world.
   const runningWorld = { traffic: trafficSelect.value, seed: $("#world-seed").value };
+  hud.setSettingsSubtitle(
+    `${challenge?.title || (pack.synthetic ? "Practice grid" : status.map.label)} · seed ${runningWorld.seed} · ${trafficCount} traffic car${trafficCount === 1 ? "" : "s"}`,
+  );
   const worldNote = $("#world-settings-note"),
     worldNoteText = worldNote.textContent;
   function showPendingWorld() {
@@ -392,10 +410,16 @@ export async function boot() {
     document.querySelectorAll("[data-paint]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.paint === selectedPaint));
     });
-    const spec = selectedVehicle.spec;
-    $("#vehicle-spec").textContent =
-      `${selectedVehicle.name} · ${spec.length.toFixed(2)} × ${spec.width.toFixed(2)} m · ${spec.mass.toLocaleString()} kg · ${Math.round(spec.power / 1000)} kW at wheels · ${selectedVehicle.drive}`;
+    restoreGarageSpec();
   }
+  // (hovering or focusing a vehicle previews its spec against the car in use; a paint, its colour)
+  const restoreGarageSpec = bindGaragePreview({
+    vehicles: $("#vehicle-options"),
+    paints: $("#paint-options"),
+    spec: $("#vehicle-spec"),
+    current: () => ({ model: selectedVehicle, paint: selectedPaint }),
+    modelFor: getVehicleModel,
+  });
   $("#garage-mode").textContent = vehicleLocked
     ? `${challenge ? "This challenge" : "This replay"} keeps its car. Paint changes straight away.`
     : "Changes apply to the car you are driving";
@@ -517,9 +541,19 @@ export async function boot() {
     onClearRoute: challenge || replay ? null : () => clearDestination(),
     onModeChange: (expanded) => layout.set({ mapOverview: expanded }),
     onZoom: (span) => minimapSpan.write(span),
+    northButton: $("#map-north-up"),
+    onNorthUp: (on) => minimapNorth.write(on),
+    collapseButton: $("#map-collapse"),
+    onCollapse: (hidden) => minimapHidden.write(hidden),
+    hoverLabel: $("#map-hover"),
+    minIntervalMs: 33,
   });
   const minimapSpan = preference("minimap-span", 175, undefined, { valid: (v) => FOLLOW_SPANS_M.includes(v) });
+  const minimapNorth = preference("minimap-north", false);
+  const minimapHidden = preference("minimap-hidden", false);
   minimap.setFollowSpan(minimapSpan.read());
+  minimap.setNorthUp(minimapNorth.read());
+  minimap.setCollapsed(minimapHidden.read());
   bindMapPicker($("#minimap"), $("#minimap-cursor"), {
     openOverview: () => minimap.setExpanded(true),
     fromCar: () => minimap.toPx(world.ego.x, world.ego.y),
@@ -527,6 +561,7 @@ export async function boot() {
     onSelect: (x, y) => minimap.pickKeyboard(x, y),
     size: () => minimap.logicalSize(),
     onZoom: (step) => minimap.zoomBy(step),
+    onMove: (x, y) => minimap.describe([x, y]),
   });
   $("#feature-switches").hidden = Boolean(challenge || replay);
   $("#feature-switches-locked").hidden = !(challenge || replay);
@@ -742,6 +777,7 @@ export async function boot() {
     recenter: () => {
       if (view.mode === "orbit") view.orbit.reset();
     },
+    release: (flung) => view.orbit.release(flung),
   });
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const motionPreference = preference("camera-motion", "", undefined, { valid: (v) => ["", "on", "off"].includes(v) });
@@ -761,8 +797,14 @@ export async function boot() {
   const cameraMotion = $("#camera-motion");
   cameraMotion.closest("label").after(resetMotion);
   let motionOverride = motionPreference.read();
+  // (the Accessibility setting's interface motion, once applied, decides the default; ui/a11y-settings.js)
   const applyMotion = () => {
-    cameraMotion.checked = motionOverride ? motionOverride === "on" : !motionQuery.matches;
+    const reduced = document.body.classList.contains("reduce-motion")
+      ? true
+      : document.body.classList.contains("full-motion")
+        ? false
+        : motionQuery.matches;
+    cameraMotion.checked = motionOverride ? motionOverride === "on" : !reduced;
     view.cameraMotion = cameraMotion.checked;
     resetMotion.hidden = !motionOverride;
   };
@@ -785,6 +827,7 @@ export async function boot() {
   applyHandedness();
   let pausedBeforePhoto = false;
   let photoHour, photoWeather;
+  let perceptionShown = false; // (the sensing view's state while photo mode hides it)
   const photo = new PhotoMode({
     view,
     place: pack.synthetic ? "practice grid" : status.map.label,
@@ -796,6 +839,10 @@ export async function boot() {
     getWeather: () => world.weather,
     orbit: (dx, dy) => view.orbit.rotate(dx, dy),
     zoom: (delta) => view.orbit.zoom(delta, world.ego.spec),
+    setCarVisible: (on) => {
+      egoMesh.visible = on;
+    },
+    onShutter: () => assists.shutter(),
     setWeather: (value) => {
       photoWeather = value;
       if (!photo.active) return;
@@ -811,8 +858,14 @@ export async function boot() {
       input.clear();
       touch?.release();
       hud.toggleKeys(false);
+      // (a photo shows the scene, not the route, the paths or the sensing view drawn over it)
+      overlays.setVisible(false);
+      perceptionShown = perception.group.visible;
+      perception.group.visible = false;
     },
     onExit: () => {
+      overlays.setVisible(true);
+      perception.group.visible = perceptionShown;
       weatherView.apply(world.weather);
       applySky();
       input.clear();
@@ -847,7 +900,7 @@ export async function boot() {
     shortcutsEnabled: () => shortcutSetting.checked,
     interceptKey: (key, repeat) => {
       if (photo.active) {
-        if ([" ", "h", "g"].includes(key)) {
+        if (PHOTO_KEYS.includes(key)) {
           if (!repeat) photo.handleKey(key);
           return true;
         }
@@ -865,8 +918,14 @@ export async function boot() {
     signalLeft: () => signal("left"),
     signalRight: () => signal("right"),
     horn: () => {
-      if (audio.enabled) audio.horn();
-      else hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+      if (!assists.horn()) hud.badge("Sound is off · press M or Sound to hear the horn", "", 1600);
+    },
+    recenter: () => {
+      if (view.mode === "orbit") view.orbit.reset();
+      else if (!photo.active) {
+        view.setCamera("chase");
+        cameraChanged();
+      }
     },
     status: () =>
       assists.speakStatus({
@@ -874,6 +933,9 @@ export async function boot() {
         limitMps: world._road?.limit,
         driver: $("#drive-mode")?.textContent,
         paused: world.paused,
+        street: world._road?.name,
+        heading: world.ego.psi,
+        violations: world.violations,
         navDistance: $("#nav-distance")?.textContent,
         navText: $("#nav")?.textContent,
         conditions: conditionsReadout.textContent,
@@ -914,7 +976,14 @@ export async function boot() {
     input.refreshShortcutHints();
   });
   input.refreshShortcutHints();
-  const assists = new DriveAssists({ input, audio, getTouch: () => touch });
+  const assists = new DriveAssists({
+    input,
+    audio,
+    getTouch: () => touch,
+    blocked: () => photo.active || settingsOpen(),
+  });
+  assists.onMotionChange = applyMotion;
+  applyMotion();
   // A gamepad and, on touch screens, the on-screen controls drive through the same input (ui/gamepad.js,
   // ui/touch.js); they change nothing in the simulation.
   // While a dialog or photo mode holds the drive, the pad moves through its controls (ui/focus-nav.js).
@@ -952,15 +1021,17 @@ export async function boot() {
       },
       onConnect: (pad, { switched } = {}) =>
         hud.badge(switched ? connectMessage(pad).replace("CONNECTED", "SWITCHED") : connectMessage(pad), "", 3500),
-      onDisconnect: (_id, { driving } = {}) => {
-        // A pad lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
-        if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
-          togglePause();
-          hud.badge("GAMEPAD DISCONNECTED · PAUSED", "alert", 3000);
-        } else hud.badge("GAMEPAD DISCONNECTED", "", 1500);
-      },
+      onDisconnect: (_id, { driving } = {}) => deviceLost(driving, "GAMEPAD"),
     }),
   );
+  // A pad or wheel lost mid-drive pauses a manual drive, as a console does, rather than coasting on.
+  function deviceLost(driving, what) {
+    if (driving && !autopilot.enabled && !world.paused && !photo.active && !lab?.reviewing) {
+      togglePause();
+      hud.badge(`${what} DISCONNECTED · PAUSED`, "alert", 3000);
+    } else hud.badge(`${what} DISCONNECTED`, "", 1500);
+  }
+  assists.connect({ badge: (text) => hud.badge(text, "", 3500), lost: deviceLost });
   let touch = null;
   const coarsePointer = window.matchMedia?.("(pointer: coarse)");
   const touchSetting = $("#touch-setting");
@@ -986,6 +1057,7 @@ export async function boot() {
     const on = touchSetting.value === "auto" ? touchWanted("", coarsePointer?.matches) : touchSetting.value === "show";
     if (on && !touch) {
       touch = input.addSource(new TouchControls({ actions: input.actions, range: assists.touchRange() }));
+      assists.applyTouch(touch);
       input.refreshShortcutHints(touch.el);
     }
     if (touch) {
@@ -1023,6 +1095,8 @@ export async function boot() {
     insights.close();
     panel.selectTab("state");
     minimap.resetZoom();
+    minimap.setNorthUp(false);
+    minimap.setCollapsed(false);
     hud.badge("HUD layout reset", "", 900);
   });
   const insightsFinish = $("#insights-finish");
@@ -1032,6 +1106,7 @@ export async function boot() {
   function startDrive(title, route = null) {
     if (challenge && drive) challengeModified = true; // Only the original authored attempt counts.
     if (drive && !drive.finished && drive.distance > 1) saveDrive(withDecidedBy(drive.finish("replaced")));
+    assists.resetDrive();
     drive = new DriveScore(world, {
       title,
       route,
@@ -1448,10 +1523,14 @@ export async function boot() {
   }
   showPillars();
   checkEndpoints();
+  hud.noticeTime = () => world.t; // (the insights log stamps notices in drive time)
   window.__jev = {
     world,
+    hud,
     map,
     view,
+    // (with `?stats=1`, the live readout's latest numbers for scripts: render/frame-stats.js snapshot)
+    frameStats: () => frameStats?.snapshot() ?? null,
     autopilot,
     fleet,
     setDestination,
@@ -1533,7 +1612,11 @@ export async function boot() {
         actors.capture();
         let road;
         try {
-          road = stepWorld({ world, fleet, autopilot, input }, FIXED_DT, world.t * 1000);
+          road = stepWorld(
+            { world, fleet, autopilot, input, profiler: window.__jev?.profiler ?? null },
+            FIXED_DT,
+            world.t * 1000,
+          );
           input.stepped();
         } catch (error) {
           simulationError = String(error?.message || error || "Unknown simulation error").slice(0, 240);
@@ -1730,9 +1813,12 @@ export async function boot() {
     announceFeatureNotices("afterTurnNotice", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     announceFeatureNotices("end", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // (a siren, a level crossing's gong: each feature's sound from its nearest source)
-    if (audio.enabled)
-      for (const sound of FEATURE_SOUNDS)
-        audio[sound.name](sound.distance(world, fleet), world.t, world.paused || document.hidden);
+    if (audio.enabled || assists.captions.enabled)
+      for (const sound of FEATURE_SOUNDS) {
+        const distance = sound.distance(world, fleet);
+        if (audio.enabled) audio[sound.name](distance, world.t, world.paused || document.hidden);
+        assists.sound(sound.name, distance, world.t);
+      }
     announceFeatureNotices("beforeZone", world, autopilot, featureViews, announcedFeatures, hud, fleet);
     // into a school or playground zone in effect: say so once
     const zone = world._road?.zone;
@@ -1740,7 +1826,7 @@ export async function boot() {
       hud.badge(`${ZONE_NAMES[zone.kind].toUpperCase()} · ${Math.round(world._road.limit * 3.6)} KM/H`, "", 2500);
     announcedZone = zone?.id ?? null;
     actors.updatePeople(alpha, replayNext, replayAlpha, weatherView.name);
-    overlays.tick(world.t, view.camera);
+    overlays.tick(world.t, view.camera, renderEgo, view.cameraMotion !== false);
     lab.showPerception(perception.update(world, now, autopilot.lastDecision, autopilot.executing));
     weatherView.update(dt);
     featureViews.update(fleet, actors.people, actorDt, lightsOn);
@@ -1748,33 +1834,53 @@ export async function boot() {
       frameStats?.begin();
       view.render(dt, photo.active);
       frameStats?.end(now);
+      adaptive?.update(dt * 1000);
     }
     cockpit.update(view.mode, world.weather, world.t, wipers.checked);
-    audio.update(world.ego, world.weather, world.paused, view.mode === "hood");
+    audio.update(
+      world.ego,
+      world.weather,
+      world.paused,
+      view.mode === "hood",
+      assists.soundScene(world, input.throttle),
+    );
     assists.frame({
       speed: world.ego.v,
       limit: world._road?.limit,
       manual: !autopilot.enabled && !lab.reviewing,
       paused: world.paused || photo.active,
+      ego: world.ego,
+      signal: world.ego.signal,
+      nav: autopilot.enabled ? autopilot.snap?.nav : routeNav(now),
+      autopilot: autopilot.enabled,
+      finished: !!drive?.finished,
+      reversing: world.ego.v < -0.3,
     });
-    const blink = world.ego.signal && world.t % 0.8 < 0.45;
-    if (blink && !indicatorLit && !world.paused) audio.tick();
+    const blink = !!world.ego.signal && world.t % 0.8 < 0.45;
+    if (blink !== indicatorLit && !world.paused) assists.blink(blink, world.ego.signal);
     indicatorLit = blink;
     leftIndicator.classList.toggle("active", !!blink && world.ego.signal === "left");
     rightIndicator.classList.toggle("active", !!blink && world.ego.signal === "right");
+    const snap = autopilot.enabled ? autopilot.snap : null;
+    const nav = snap?.nav || routeNav(now);
+    // (the minimap fades the route already driven and rings the next turn)
+    const progress =
+      world.route && nav && Number.isFinite(nav.remaining_m) ? world.route.length - nav.remaining_m : null;
     minimap.draw({
       ego: world.ego,
       npcs: actors.minimapVehicles(),
       marks: actors.minimapMarks,
       route: world.route,
       destination: world.destination,
+      progress,
+      turnAt: progress !== null && nav.next_turn && nav.next_turn !== "none" ? progress + nav.turn_in_m : null,
+      remaining: nav?.remaining_m ?? null,
     });
-    const snap = autopilot.enabled ? autopilot.snap : null;
     hud.update(
       {
         ego: world.ego,
         road: world._road,
-        nav: snap?.nav || routeNav(now),
+        nav,
         violations: world.violations,
         decision: autopilot.lastDecision,
         totals: autopilot.totals,
@@ -1783,6 +1889,9 @@ export async function boot() {
         hasRoute: !!world.route,
         routeLength: world.route?.length ?? null,
         score: driveReport.current?.qualified ? driveReport.current.score : null,
+        target: snap?.target?.v ?? null,
+        clockHour: clock.hour,
+        turns: world.route?.turns ?? null,
       },
       now,
     );

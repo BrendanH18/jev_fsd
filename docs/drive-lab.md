@@ -153,6 +153,72 @@ On the **Results** page, **Coverage** isolates comparable conditions measured fo
 displayed driver, or shows which conditions are still missing a result. Copy the page URL
 to share the selected suite.
 
+### Practice progress and your drives
+
+Above the challenges, a progress bar and line count your clean completions and attempts, the road
+tests you have passed, the challenges a published model failed that you have since completed, and
+a practice streak (days in a row, ending today or yesterday, with a manual challenge drive). The
+**City**, **Province** and **Skill** options show how many challenges each holds, with your clean
+completions where you have any ("Ottawa (3/8)"). **Published models** keeps the challenges a
+published model failed, or only those you then beat. **Recently tried** sorts by your last
+attempt, and each card you have tried says when. The filters in use appear as chips that remove
+one filter each; **Clear filters** is off when there are none. **Export CSV** beside the progress
+backup downloads every challenge and road test with its status, attempts, best and last try.
+
+In **History ↗**, each challenge drive shows its verdict from the challenge's own audit (the same
+`challengeFailures` as practice and the debrief), the best score of a drive saved more than once
+is marked **Personal best**, and replay takeovers and modified setups are labelled. The list falls
+under day headings when sorted by date, its header adds the event-free count and a trend of the
+qualified scores shown, and it filters by verdict and by **Today**, **Last 7 days** or **Last 30
+days**, and sorts by lowest score or most events too. **Retry** opens a challenge drive again with
+its authored setup, a deleted drive can be restored with **Undo**, and **Export JSON** saves the
+filtered reports. A report says how it compares with your latest earlier try at the same drive
+(score, time and events), steps to the previous and next drive of the list it was opened from with
+‹ and ›, and **Copy summary** copies it as text. **Practise next** prefers a challenge in the same
+city.
+
+### Arena additions
+
+The line under the arena's controls says what **Run evaluation** will do ("12 drives × 2 agents =
+24 attempts") and how many of those attempts call a model and use your API budget. The arena also
+remembers the drive subset and the individually chosen drives. While it runs, the status line
+counts the passes so far; at the end it gives each agent's tally, and a run that ends in a
+background tab says so in the tab title until the tab is shown. **Set up this evaluation again**,
+**Set up its failed drives** and, for a stopped run, **Set up the drives it did not finish** select
+the agents, clock, track and drives of the evaluation shown, ready to run. Drop an exported JSON
+file on the saved-evaluations panel to import it, as **Import JSON** does.
+
+The table adds **Map** and **Failure** filters (each failure option counts its attempts), **Split
+verdicts only** (drives one agent passed and another did not) and, with a baseline, **Changed
+against the baseline**; all of them are kept in the page address, and **Copy link to this view**
+copies it. A footer totals the rows shown, the headings stay in view while the table scrolls, and
+the attempt whose details are open is marked. Press / to search the table; with the details open,
+← and → step between attempts. Each agent card adds its failures by kind, challenges and road
+tests apart, a head-to-head line against every other agent on the drives both finished, and **Show
+only its attempts**; **Export summary CSV** saves one row per agent. With a baseline, the status
+counts the attempts that now pass, now fail or are unchanged, each saved run in the baseline list
+names how many drives it shares with the evaluation shown, and **Export CSV** ends with the
+baseline's outcome and the time and incident deltas. The details add the challenge's description
+and lesson, the open track's flagged choices by check, counts in the event filter, a filter for
+the recorded decisions (fallbacks and errors, or flagged choices), **Copy summary** (a plain-text
+summary for an issue report) and **Watch *agent* drive it** for an agent this browser has. **Your
+challenge drives** gives each drive's verdict and how the agents of the evaluation shown did on it.
+
+### Leaderboard and replay player additions
+
+The summary shows pass percentages beside the fractions and marks the highest pass rate in the
+challenge and open-track columns. Each challenge row says how many of the measured drivers passed
+it and gives the challenge's description as its tooltip; a **You** column shows your own practice
+on this browser; the challenge and city tables have a footer with each driver's totals over the
+rows shown; and a line under the challenge tables names the drives the most drivers failed, each
+of which narrows the table to it. Every table's **Copy link to this view** copies its filters, and
+/ focuses the first search box.
+
+The published replay player steps to the **Previous drive** and **Next drive** of the gallery, offers
+3× and 4× speeds (links may name them), changes speed with [ and ], jumps to tenths of the drive with
+0 to 9, shows the distance driven and the decision's number, can list the flagged decisions alone,
+saves the frame as a PNG and can go full screen.
+
 ## AI eyes
 
 **AI eyes** draws the geometric sight region and obstacle footprints using the same building,
@@ -466,7 +532,13 @@ unchanged, unreplayed manual attempt counts, by the challenge rule (`practiceEli
 are stored apart from challenge practice (`jev-fsd-road-tests-v1`, `saveRoadTest`), keyed by test
 id and version: attempts, passes and the best attempt (a pass first, then fewer violations, then
 fewer demerits). The drive report shows the examiner's sheet in place of the challenge debrief; a
-remark linked to a recorded event has the same rewind link as the report's events.
+remark linked to a recorded event has the same rewind link as the report's events. The sheet's
+meter shows the demerits used against the allowance (and how many are to spare or over it), the
+categories with no mark are listed as clean, a recorded attempt is set beside your best ("2 fewer
+demerits than your best"), and **Copy sheet** and **Print sheet** copy it as text or print it
+alone. The verdict is always the examiner's own (`sheet.pass`); `lab/road-test-sheet.js` only
+words it. While the test is driven, the banner also says which of the examiner's directions is
+shown ("Direction 3 of 9") and the one after it. Road-test cards say when you last took the test.
 
 The arena includes road tests only when **Include road tests** is ticked, and shows each
 attempt's examiner verdict beside the audit result. Two saved runs of both tests with Rules and the

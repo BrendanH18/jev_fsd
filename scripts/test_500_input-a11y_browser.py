@@ -65,11 +65,11 @@ CHECKS = """async () => {
   [...section.querySelectorAll('button')].find(b => b.textContent === 'Reset driving keys').click();
   check('Reset restores the defaults and clears the saved keys', slot.textContent === 'W'
     && localStorage.getItem('jev-fsd-ui-driving-keys') === null && $('keyboard-drive-keys').textContent === 'WASD / ↑←↓→');
-  const response = section.querySelector('select');
+  const response = section.querySelector('select[id$="-response"]');
   response.value = 'fine'; response.dispatchEvent(new Event('change'));
   check('Gamepad steering response is saved', localStorage.getItem('jev-gamepad-steer-response') === 'fine');
   response.value = 'linear'; response.dispatchEvent(new Event('change'));
-  const alerts = section.querySelector('input[type="range"]');
+  const alerts = section.querySelector('input[type="range"][id$="-alerts"]');
   alerts.value = '40'; alerts.dispatchEvent(new Event('input'));
   check('Alert volume applies at once', Math.abs(app.audio.alertVolume - 0.4) < 1e-9 && alerts.getAttribute('aria-valuetext') === '40 percent');
   alerts.value = '100'; alerts.dispatchEvent(new Event('input'));
@@ -206,7 +206,7 @@ CHECKS = """async () => {
     check('Home on the steering pad is full left lock', touch.wheel.getAttribute('aria-valuenow') === '-100');
     keyup(touch.wheel, 'Home');
     check('Releasing Home centres the steering', touch.wheel.getAttribute('aria-valuenow') === '0');
-    const range = [...document.querySelectorAll('.controls-settings select')][1];
+    const range = document.querySelector('.controls-settings select[id$="-range"]');
     range.value = 'quick'; range.dispatchEvent(new Event('change'));
     check('The touch slide setting applies at once', touch.range === 60);
     range.value = 'standard'; range.dispatchEvent(new Event('change'));
@@ -238,6 +238,316 @@ FORCED = """() => {
   const width = getComputedStyle(preset).borderTopWidth;
   photo.showPreset();
   return [{ name: 'Forced colours keep a pressed photo preset marked', ok: width === '2px', detail: width }];
+}"""
+
+
+# The second-thousand batch (docs/validation/second-thousand/06-input-a11y.md): accessibility
+# settings, captions, spoken guidance, the status key twice, the sticky accelerator, smooth steering,
+# key presets and swaps, gamepad buttons, families and tabs, a steering wheel, the controls test,
+# touch options and the photo tools.
+K2_CHECKS = """async () => {
+  const app = window.__jev, $ = id => document.getElementById(id);
+  const results = [], check = (name, ok, detail) => results.push({ name, ok: !!ok, detail });
+  const key = (node, k, extra = {}) => {
+    const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra });
+    node.dispatchEvent(ev);
+    return ev;
+  };
+  const keyup = (node, k, extra = {}) => node.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true, ...extra }));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const change = (el, value) => { if (el.type === 'checkbox') el.checked = value; else el.value = String(value);
+    el.dispatchEvent(new Event(el.type === 'range' ? 'input' : 'change', { bubbles: true })); };
+  // (what the announcer was asked to say: frames keep running, so a live region may already hold the next line)
+  const said = [];
+  const say = app.assists.announcer.say.bind(app.assists.announcer);
+  app.assists.announcer.say = (text, options) => { said.push(String(text)); return say(text, options); };
+  const polite = () => said.join(' | ');
+  const captions = () => $('sound-captions').textContent;
+  app.view.render = () => {};
+  app.world.paused = true;
+  const view = $('view');
+
+  // Settings > Controls holds the new sections.
+  $('settings-toggle').click();
+  $('settings-tab-controls').click();
+  const panel = document.querySelector('[data-settings-panel="controls"]');
+  const a11y = panel.querySelector('.a11y-settings'), monitor = panel.querySelector('.input-monitor');
+  check('Controls has Test controls and Accessibility sections', a11y && monitor
+    && a11y.querySelector('summary').textContent === 'Accessibility' && monitor.querySelector('summary').textContent === 'Test controls');
+  a11y.open = true;
+  const pick = (suffix) => a11y.querySelector(`[id$="-${suffix}"]`);
+  change(pick('text'), 130);
+  const zoom = getComputedStyle(document.querySelector('.hud-column')).zoom;
+  check('Text size scales the HUD panels', document.body.classList.contains('ui-scaled') && zoom === '1.3'
+    && localStorage.getItem('jev-fsd-ui-text-size') === '130', zoom);
+  change(pick('text'), 100);
+  change(pick('contrast'), true);
+  check('High contrast makes panels solid', document.body.classList.contains('high-contrast')
+    && getComputedStyle(document.body).getPropertyValue('--panel').trim() === getComputedStyle(document.body).getPropertyValue('--panel-solid').trim());
+  change(pick('contrast'), false);
+  change(pick('palette'), 'cvd');
+  check('The colour-blind palette swaps the status colours', getComputedStyle(document.body).getPropertyValue('--bad').trim() === '#ff8c33');
+  change(pick('palette'), 'standard');
+  change(pick('motion'), 'reduce');
+  check('Reduced interface motion also turns camera motion off', document.body.classList.contains('reduce-motion') && !$('camera-motion').checked);
+  change(pick('motion'), 'full');
+  check('Full motion turns it back on', !document.body.classList.contains('reduce-motion') && $('camera-motion').checked);
+  change(pick('motion'), 'system');
+  change(pick('spacing'), true);
+  check('Wider text spacing applies', document.body.classList.contains('text-spacing'));
+  change(pick('spacing'), false);
+  change(pick('mono'), true);
+  check('Mono sound reaches the audio', app.audio.mono === true);
+  change(pick('mono'), false);
+  change(pick('captions'), true);
+  change(pick('guidance'), true);
+  change(pick('sticky'), true);
+  change(pick('ramp'), 'short');
+  check('Smooth keyboard steering reaches the input', app.input.steerRamp === 0.25);
+  change(pick('ramp'), 'off');
+  // Sound options.
+  const controls = panel.querySelector('.controls-settings');
+  controls.open = true;
+  const ctl = (suffix) => controls.querySelector(`[id$="-${suffix}"]`);
+  change(ctl('ambience'), 40);
+  check('The engine and road volume applies at once', Math.abs(app.audio.ambienceVolume - 0.4) < 1e-9);
+  change(ctl('ambience'), 100);
+  // Start sound with the first key: the next key press asks for sound (M and the Sound button excepted).
+  const toggle = app.audio.toggle;
+  let asked = 0;
+  app.audio.toggle = async () => { asked++; };
+  change(ctl('autostart'), true);
+  key(view, 'm');
+  const afterM = asked;
+  key(view, 'Shift'); keyup(view, 'Shift');
+  check('Start sound with the first key turns sound on at a key press', afterM === 1 && asked === 2, afterM + ' ' + asked);
+  key(view, 'Shift'); keyup(view, 'Shift');
+  check('and only once', asked === 2);
+  app.audio.toggle = toggle;
+  change(ctl('autostart'), false);
+  const testButton = [...controls.querySelectorAll('button')].find(b => b.textContent === 'Play test sound');
+  testButton.click();
+  check('The test sound says when sound is off', controls.textContent.includes('Sound is off. Turn it on'));
+  // Key presets and swaps.
+  const preset = controls.querySelector('.binding-preset');
+  change(preset, 'numpad');
+  check('A key preset applies and the help follows', $('keyboard-drive-keys').textContent === '8456 / ↑←↓→' && app.input.bindings.hardBrake[0] === '0');
+  change(preset, 'standard');
+  const slot = controls.querySelector('[data-binding="throttle:0"]');
+  slot.focus(); slot.click(); key(slot, 'a');
+  const status = controls.querySelector('.binding-status');
+  check('A key another control has offers a swap', status.textContent.includes('again to swap') && slot.textContent === 'Press a key…', status.textContent);
+  key(slot, 'a');
+  check('Pressing it again swaps the keys', app.input.bindings.throttle[0] === 'a' && app.input.bindings.left[0] === 'w'
+    && status.textContent.startsWith('Swapped'), status.textContent);
+  check('The preset list shows a custom table', preset.value === 'custom');
+  change(preset, 'standard');
+  // Gamepad buttons: X takes the horn, B takes X's camera.
+  const xSelect = controls.querySelector('[data-pad-button="2"]'), bSelect = controls.querySelector('[data-pad-button="1"]');
+  change(xSelect, 'horn');
+  check('A remapped button swaps with the one that had the action', bSelect.value === 'camera'
+    && JSON.parse(localStorage.getItem('jev-fsd-ui-gamepad-buttons'))[2] === 'horn');
+  // Gamepad LB / RB switch the Settings tabs.
+  const pad = { id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)', index: 0, mapping: 'standard', connected: true,
+    axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })) };
+  const press = (i, on) => { pad.buttons[i] = { value: on ? 1 : 0, pressed: on }; };
+  let pads = [pad];
+  Object.defineProperty(navigator, 'getGamepads', { value: () => pads, configurable: true });
+  app.advance(0.05);
+  app.advance(0.05);
+  press(5, true); app.advance(0.04); press(5, false); app.advance(0.04);
+  check('RB moves to the next Settings tab', $('settings-tab-agents').getAttribute('aria-selected') === 'true');
+  press(4, true); app.advance(0.04); press(4, false); app.advance(0.04);
+  check('LB moves back', $('settings-tab-controls').getAttribute('aria-selected') === 'true');
+  $('settings-toggle').click();
+  app.advance(0.05);
+  check('The help names a PlayStation pad\\'s buttons', document.querySelector('#keys-help kbd[data-pad-button="0"]').textContent === 'Cross'
+    && document.querySelector('#keys-help kbd[data-pad-button="3"]').textContent === 'Triangle');
+  app.assists.captions.queue.clear();
+  press(2, true); app.advance(0.04); press(2, false); app.advance(0.04);
+  check('The remapped button sounds the horn (captioned with sound off)', captions().includes('[Horn]'), captions());
+  app.view.setCamera('orbit');
+  app.view.orbit.rotate(300, 0);
+  press(11, true); app.advance(0.04); press(11, false); app.advance(0.04);
+  check('A right-stick click recentres the camera', Math.abs(app.view.orbit.azimuth - Math.PI) < 1e-9, String(app.view.orbit.azimuth));
+  app.view.setCamera('chase');
+  // A steering wheel: left to the wheel source, which steers.
+  const wheel = { id: 'G29 Driving Force Racing Wheel (Vendor: 046d Product: c24f)', index: 1, mapping: '', connected: true,
+    axes: [0, 1, 1, 1, 0, 0], buttons: Array.from({ length: 12 }, () => ({ value: 0, pressed: false })) };
+  pads = [];
+  app.advance(0.05);
+  pads = [wheel];
+  app.advance(0.05);
+  check('A wheel is announced as a wheel', $('badge').textContent.includes('STEERING WHEEL CONNECTED'), $('badge').textContent);
+  check('The gamepad source leaves the wheel alone', app.assists.gamepad.pad === null);
+  wheel.axes[0] = 0.2;
+  app.advance(0.05);
+  check('Turning the wheel steers', app.input.right > 0.5, String(app.input.right));
+  // Set up its pedals from Settings.
+  $('settings-toggle').click();
+  $('settings-tab-controls').click();
+  [...controls.querySelectorAll('button')].find(b => b.textContent === 'Set up pedals').click();
+  const wheelStatus = () => [...controls.querySelectorAll('.binding-status')].map(n => n.textContent).join(' ');
+  check('Set up pedals asks for the accelerator', wheelStatus().includes('Press the accelerator'));
+  wheel.axes[2] = -1; app.advance(0.04); wheel.axes[2] = 1; app.advance(0.04);
+  wheel.axes[3] = -1; app.advance(0.04); wheel.axes[3] = 1; app.advance(0.04);
+  check('Pressing each pedal sets them up', wheelStatus().includes('Pedals set up') && !!localStorage.getItem('jev-wheel-pedals'), wheelStatus());
+  $('settings-toggle').click();
+  wheel.axes[0] = 0;
+  app.advance(0.04);
+  wheel.axes[2] = 0;
+  app.advance(0.04);
+  check('The learned accelerator drives', Math.abs(app.input.throttle - 0.5) < 0.01, String(app.input.throttle));
+  wheel.axes[2] = 1;
+  pads = [];
+  app.advance(0.05);
+  // The controls test shows what the car receives.
+  $('settings-toggle').click();
+  monitor.open = true;
+  // (the key goes to the road view while Settings stays open: focusing a setting would release it)
+  view.focus();
+  key(view, 'd', { code: 'KeyD' });
+  app.assists.monitor.update(true);
+  const steerMeter = monitor.querySelector('[aria-label="Steering"]');
+  check('The controls test shows the keyboard steering', steerMeter.getAttribute('aria-valuetext') === '100% right'
+    && monitor.textContent.includes('Last used: keyboard'), steerMeter.getAttribute('aria-valuetext') + ' | ' + monitor.textContent);
+  keyup(view, 'd', { code: 'KeyD' });
+  $('settings-toggle').click();
+  // Sticky accelerator (switched on above).
+  view.focus();
+  key(view, 'w'); keyup(view, 'w');
+  check('The sticky accelerator holds after one tap', app.input.throttle === 1);
+  app.assists.monitor.update(true);
+  check('Test controls says the accelerator is held', monitor.textContent.includes('accelerator held'), monitor.textContent);
+  key(view, 's'); keyup(view, 's');
+  check('A brake lets it go', app.input.throttle === 0);
+  // Captions: incidents, sirens, indicators.
+  app.assists.events([{ type: 'collision', kind: 'parked_car' }]);
+  check('A collision is captioned', captions().includes('[Crash]'));
+  app.assists.sound('siren', 150, 1); app.assists.sound('siren', 120, 2);
+  check('A siren caption says it is approaching', captions().includes('Siren approaching, 120 m'), captions());
+  app.assists.sound('siren', Infinity, 3);
+  check('It goes when the siren does', !captions().includes('Siren'));
+  // Spoken guidance: pausing and resuming, and the status key twice.
+  app.world.paused = false;
+  app.advance(0.05);
+  app.input.actions.pause();
+  app.advance(0.05);
+  await wait(80);
+  check('Spoken guidance says Paused', polite().includes('Paused'), polite());
+  app.world.ego.signal = 'left';
+  app.world.paused = false;
+  app.advance(0.05);
+  check('An indicator is captioned on its side', captions().includes('Indicator ticking, left'), captions());
+  app.world.ego.signal = null;
+  app.world.paused = true;
+  said.length = 0;
+  key(view, 'k');
+  check('K reads the heading', polite().includes('Heading'), polite());
+  key(view, 'k');
+  check('K again reads the incidents', polite().includes('This drive:') || polite().includes('No incidents this drive.'), polite());
+  // Touch options.
+  const touch = app.touch;
+  change(ctl('size'), 'large');
+  check('Large touch controls', document.body.classList.contains('touch-large'));
+  change(ctl('size'), 'standard');
+  change(ctl('opacity'), 60);
+  check('Touch opacity applies', touch.el.style.getPropertyValue('--touch-opacity') === '0.6');
+  change(ctl('opacity'), 100);
+  change(ctl('actions'), false);
+  check('The action buttons can be hidden', getComputedStyle(touch.buttons[0]).display === 'none'
+    && getComputedStyle(touch.pedalEls.hardBrake).display !== 'none');
+  change(ctl('actions'), true);
+  change(ctl('analog'), true);
+  const go = touch.pedalEls.throttle, r = go.getBoundingClientRect();
+  go.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 41, pointerType: 'touch', button: 0, bubbles: true, clientX: r.left + 5, clientY: r.bottom - 1 }));
+  const low = touch.state.throttle;
+  go.dispatchEvent(new PointerEvent('pointermove', { pointerId: 41, pointerType: 'touch', bubbles: true, clientX: r.left + 5, clientY: r.top + 1 }));
+  const high = touch.state.throttle;
+  go.dispatchEvent(new PointerEvent('pointerup', { pointerId: 41, pointerType: 'touch', bubbles: true }));
+  check('Analog pedals press harder higher up', low < 0.35 && high > 0.95 && touch.state.throttle === 0, low + ' ' + high);
+  change(ctl('analog'), false);
+  // Photo mode: timer, crop and stamp, hidden car, time jumps, keys, gallery, shutter.
+  const photo = app.photo;
+  app.view.render = () => {};
+  photo.enter();
+  photo.timerSelect.value = '3'; photo.timerSelect.dispatchEvent(new Event('change'));
+  photo.capture();
+  check('The self-timer counts down', photo.status.textContent === 'Saving in 3 seconds…' && photo.captureButton.textContent === 'Cancel timer');
+  photo.capture();
+  check('Saving again cancels it', photo.status.textContent === 'Timer cancelled' && !photo.timer);
+  photo.timerSelect.value = '0'; photo.timerSelect.dispatchEvent(new Event('change'));
+  photo.setGuide('cinema');
+  check('The 2.39:1 guide shows', !photo.grid.hidden && photo.grid.classList.contains('photo-guide-cinema'));
+  photo.cropCheck.checked = true; photo.stampCheck.checked = true; photo.saveOptions();
+  const savedOptions = JSON.parse(localStorage.getItem('jev-fsd-ui-photo-options') || '{}');
+  check('The saving options are remembered', savedOptions.crop === true && savedOptions.stamp === true && savedOptions.timer === 0,
+    JSON.stringify(savedOptions));
+  const made = [];
+  const toBlob = HTMLCanvasElement.prototype.toBlob;
+  HTMLCanvasElement.prototype.toBlob = function (cb) { made.push([this.width, this.height]); cb(new Blob(['png'], { type: 'image/png' })); };
+  const clicks = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {};
+  app.assists.captions.queue.clear();
+  photo.capture();
+  const canvas = $('view');
+  const ratio = made.length ? made[0][0] / made[0][1] : 0;
+  check('Crop to guide saves a 2.39:1 photo', Math.abs(ratio - 2.39) < 0.02 && made[0][0] === canvas.width, JSON.stringify(made));
+  check('The photo joins the session strip', photo.galleryEl.querySelectorAll('img').length === 1 && !photo.galleryEl.hidden);
+  check('The shutter is captioned', captions().includes('[Camera shutter]'), captions());
+  HTMLAnchorElement.prototype.click = clicks;
+  HTMLCanvasElement.prototype.toBlob = toBlob;
+  photo.cropCheck.checked = false; photo.stampCheck.checked = false; photo.saveOptions();
+  photo.setGuide('none');
+  // Share where the browser can share files.
+  const nav = { share: navigator.share, canShare: navigator.canShare };
+  let shared = null;
+  navigator.share = async (data) => { shared = data; };
+  navigator.canShare = () => true;
+  HTMLCanvasElement.prototype.toBlob = function (cb) { cb(new Blob(['png'], { type: 'image/png' })); };
+  photo.share();
+  await wait(30);
+  check('Share sends the photo as a file', shared?.files?.[0]?.name?.endsWith('.png') && photo.status.textContent === 'Photo shared', photo.status.textContent);
+  HTMLCanvasElement.prototype.toBlob = toBlob;
+  navigator.share = nav.share; navigator.canShare = nav.canShare;
+  photo.carCheck.checked = false; photo.carCheck.dispatchEvent(new Event('change'));
+  check('The car can be hidden', app.egoMesh.visible === false && photo.status.textContent === 'Car hidden');
+  photo.panel.querySelector('[data-photo-time="golden"]').click();
+  check('Golden hour is one press', photo.timeOutput.textContent === '18:18', photo.timeOutput.textContent);
+  document.body.focus();
+  key(document.body, '.');
+  check('Full stop moves the time on a quarter hour', photo.timeOutput.textContent === '18:30', photo.timeOutput.textContent);
+  key(document.body, ']');
+  check('] applies the next look preset', photo.panel.querySelector('[data-photo-preset="vivid"]').getAttribute('aria-pressed') === 'true');
+  key(document.body, 'r');
+  check('R resets the look', photo.panel.querySelector('[data-photo-preset="natural"]').getAttribute('aria-pressed') === 'true');
+  key(document.body, ']');
+  photo.exit();
+  check('Leaving photo mode shows the car again', app.egoMesh.visible === true);
+  photo.enter();
+  check('Photo mode remembers the last look', photo.panel.querySelector('[data-photo-preset="vivid"]').getAttribute('aria-pressed') === 'true');
+  photo.resetLook();
+  photo.exit();
+  return results;
+}"""
+
+
+PSEUDO = """async () => {
+  const view = document.getElementById('view');
+  view.focus();
+  view.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 80));
+  const text = [...document.querySelectorAll('[aria-live="polite"].sr-only')].map(n => n.textContent).join(' ');
+  return [{ name: 'Pseudo-localisation marks the catalog strings', ok: text.includes('[') && /[éíóú]/.test(text), detail: text }];
+}"""
+
+
+FORCED_K2 = """() => {
+  const captions = document.getElementById('sound-captions');
+  window.__jev.assists.captions.show('test', 'Test caption', 5000);
+  const caption = captions.querySelector('.sound-caption');
+  const border = caption ? getComputedStyle(caption).borderTopStyle : '';
+  return [{ name: 'Forced colours keep captions outlined', ok: border === 'solid', detail: border }];
 }"""
 
 
@@ -274,7 +584,7 @@ def shots(browser, url, out, errors):
     page.evaluate("""() => { const p = window.__jev.photo; p.enter();
       if (p.guide) { p.applyPreset('moody'); p.setGuide('phi'); } else if (p.gridToggle) { p.gridToggle.click(); }
       window.__jev.advance(0.2); }""")
-    page.screenshot(path=str(out / "photo.png"), timeout=TIMEOUT_MS)
+    page.screenshot(path=str(out / "photo.jpg"), quality=80, timeout=TIMEOUT_MS)
     page.evaluate("() => { const p = window.__jev.photo; if (p.setGuide) p.setGuide('none'); p.exit(); }")
     page.close()
     touch = browser.new_page(viewport={"width": 390, "height": 700}, bypass_csp=True, has_touch=True)
@@ -286,6 +596,54 @@ def shots(browser, url, out, errors):
     touch.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
     touch.evaluate("window.__jev.advance(0.5)")
     clip(touch, "#touch-controls", str(out / "touch.png"))
+    touch.close()
+    if args_k2(browser, url):
+        k2_shots(browser, url, out, errors)
+
+
+def args_k2(browser, url):
+    """Whether this tree has the second-thousand controls (the base tree's script lacks them)."""
+    page = browser.new_page(viewport={"width": 800, "height": 600}, bypass_csp=True)
+    page.goto(url.rstrip("/") + "/?drive=manual&quality=low", wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+    page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+    has = page.evaluate("!!window.__jev.assists?.a11y")
+    page.close()
+    return has
+
+
+def k2_shots(browser, url, out, errors):
+    """The Accessibility and Test controls sections, captions over the road, the colour-blind
+    palette with high contrast, and large analog touch controls."""
+    page = browser.new_page(viewport={"width": 1100, "height": 720}, bypass_csp=True)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url.rstrip("/") + "/?drive=manual&quality=low", wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+    page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+    page.evaluate("window.__jev.advance(0.5)")
+    page.evaluate("""() => { document.getElementById('settings-toggle').click();
+      document.getElementById('settings-tab-controls')?.click();
+      const a = document.querySelector('.a11y-settings'); a.open = true;
+      const m = document.querySelector('.input-monitor'); m.open = true;
+      window.__jev.assists.monitor.update(true); m.scrollIntoView(); }""")
+    clip(page, "#settings", str(out / "a11y-settings.png"))
+    page.evaluate("document.getElementById('settings-toggle').click()")
+    page.evaluate("""() => { const a = window.__jev.assists; a.captions.setEnabled(true);
+      a.horn(); a.sound('siren', 160, 1); a.sound('siren', 130, 2);
+      a.captions.show('indicator', 'Indicator ticking, left', 60000); window.__jev.advance(0.1); }""")
+    page.evaluate("""() => { const a = window.__jev.assists; a.horn(); a.sound('siren', 130, 2.1); }""")
+    page.screenshot(path=str(out / "captions.jpg"), quality=80, timeout=TIMEOUT_MS)
+    page.evaluate("""() => { document.body.classList.add('cvd-palette', 'high-contrast');
+      const b = document.getElementById('badge'); b.className = 'badge alert'; b.textContent = 'KERB STRIKE'; b.hidden = false; }""")
+    page.screenshot(path=str(out / "palette.jpg"), quality=80, timeout=TIMEOUT_MS)
+    page.close()
+    touch = browser.new_page(viewport={"width": 390, "height": 700}, bypass_csp=True, has_touch=True)
+    touch.on("pageerror", lambda error: errors.append(str(error)))
+    touch.goto(
+        url.rstrip("/") + "/?drive=manual&quality=low&touch=1", wait_until="domcontentloaded", timeout=TIMEOUT_MS
+    )
+    touch.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+    touch.evaluate("""() => { const t = window.__jev.touch; t.setSize('large'); t.setAnalogPedals(true);
+      t.pedals.throttle.add(5); t.travel.throttle.set(5, 0.6); t.showPedal('throttle'); window.__jev.advance(0.3); }""")
+    clip(touch, "#touch-controls", str(out / "touch-large.png"))
     touch.close()
 
 
@@ -318,6 +676,29 @@ def main():
             ok &= report("input and accessibility (500/07)", page.evaluate(CHECKS))
             page.emulate_media(forced_colors="active")
             ok &= report("forced colours (500/07)", page.evaluate(FORCED))
+            page.close()
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(
+                args.url.rstrip("/") + "/?drive=manual&quality=low&touch=1",
+                wait_until="domcontentloaded",
+                timeout=TIMEOUT_MS,
+            )
+            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+            page.evaluate("localStorage.clear()")
+            ok &= report("input and accessibility (second thousand)", page.evaluate(K2_CHECKS))
+            page.emulate_media(forced_colors="active")
+            ok &= report("forced colours (second thousand)", page.evaluate(FORCED_K2))
+            page.close()
+            page = browser.new_page(viewport={"width": 1100, "height": 720}, bypass_csp=True)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(
+                args.url.rstrip("/") + "/?drive=manual&quality=low&pseudo=1",
+                wait_until="domcontentloaded",
+                timeout=TIMEOUT_MS,
+            )
+            page.wait_for_function("!!window.__jev?.advance", timeout=TIMEOUT_MS)
+            ok &= report("pseudo-localisation (second thousand)", page.evaluate(PSEUDO))
             page.close()
         if args.shots:
             shots(browser, args.url, args.shots, errors)

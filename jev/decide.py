@@ -53,6 +53,12 @@ def _check_state(state: dict) -> None:
             raise InvalidRequest("state must contain JSON values")
 
 
+def _shown_id(key: str) -> str:
+    """An option id for an error message: quoted, printable and short."""
+    shown = "".join(ch if ch.isprintable() else "?" for ch in key[:40])
+    return repr(shown + ("..." if len(key) > 40 else ""))
+
+
 def utf8_text(value: str) -> bool:
     """JSON can carry escaped lone surrogates, which providers cannot decode as Unicode."""
     return not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
@@ -70,24 +76,30 @@ def validate_request(body: dict) -> Dict[str, Any]:
     except (TypeError, ValueError, RecursionError) as err:
         raise InvalidRequest("state must contain finite JSON values") from err
     if state_size > MAX_STATE_BYTES:
-        raise InvalidRequest("state is larger than %d bytes" % MAX_STATE_BYTES)
+        raise InvalidRequest("state is larger than %d bytes (%d)" % (MAX_STATE_BYTES, state_size))
     _check_state(state)
     if not isinstance(questions, dict) or not questions:
         raise InvalidRequest("questions must be a non-empty object")
     clean = {}
     for qid, q in questions.items():
         if qid not in ALLOWED_QUESTIONS:
-            raise InvalidRequest("unknown question id %r" % qid)
+            raise InvalidRequest(
+                "unknown question id %r; questions are %s" % (str(qid)[:40], ", ".join(sorted(ALLOWED_QUESTIONS)))
+            )
         if not isinstance(q, dict) or q.get("type") != "choice":
             raise InvalidRequest("question %s must be a choice" % qid)
         criteria = q.get("criteria")
         if not isinstance(criteria, dict) or not 1 <= len(criteria) <= MAX_CRITERIA:
-            raise InvalidRequest("question %s needs 1..%d criteria" % (qid, MAX_CRITERIA))
+            given = "%d" % len(criteria) if isinstance(criteria, dict) else "none"
+            raise InvalidRequest("question %s needs 1..%d criteria (%s given)" % (qid, MAX_CRITERIA, given))
         instructions = q.get("instructions")
         if not isinstance(instructions, str) or not instructions.strip():
             raise InvalidRequest("question %s needs string instructions" % qid)
         if len(instructions) > MAX_INSTRUCTIONS_CHARS:
-            raise InvalidRequest("question %s instructions are too long" % qid)
+            raise InvalidRequest(
+                "question %s instructions are too long (%d characters; Jev accepts %d)"
+                % (qid, len(instructions), MAX_INSTRUCTIONS_CHARS)
+            )
         if not utf8_text(instructions):
             raise InvalidRequest("question %s instructions contain invalid Unicode" % qid)
         for key, text in criteria.items():
@@ -98,14 +110,16 @@ def validate_request(body: dict) -> Dict[str, Any]:
                     "criteria ids for %s must be Unicode text up to %d characters" % (qid, MAX_CRITERION_ID_CHARS)
                 )
             if text is not None and not isinstance(text, str):
-                raise InvalidRequest("criteria for %s must be strings or null" % qid)
+                raise InvalidRequest("criteria for %s must be strings or null (option %s)" % (qid, _shown_id(key)))
             if text is not None and (len(text) > MAX_CRITERION_CHARS or not utf8_text(text)):
                 raise InvalidRequest(
-                    "criterion text for %s must be Unicode text up to %d characters" % (qid, MAX_CRITERION_CHARS)
+                    "criterion text for %s must be Unicode text up to %d characters (option %s is %d)"
+                    % (qid, MAX_CRITERION_CHARS, _shown_id(key), len(text))
                 )
         clean[qid] = {"type": "choice", "instructions": instructions, "criteria": dict(criteria)}
-    if len(json.dumps(clean)) > MAX_QUESTIONS_BYTES:
-        raise InvalidRequest("questions are larger than %d bytes" % MAX_QUESTIONS_BYTES)
+    size = len(json.dumps(clean))
+    if size > MAX_QUESTIONS_BYTES:
+        raise InvalidRequest("questions are larger than %d bytes (%d)" % (MAX_QUESTIONS_BYTES, size))
     tick, epoch = request_sequence(body)
     return {"state": state, "questions": clean, "tick": tick, "epoch": epoch}
 
@@ -168,3 +182,47 @@ def validate_expect(expect: Any) -> dict:
         ):
             raise InvalidRequest("expect.%s must be a non-empty list of unique option ids" % field)
     return dict(expect)
+
+
+# AGENTS.md keeps a question's instructions under 4,000 characters on the city suite (Jev refuses 6,000).
+INSTRUCTION_BUDGET_CHARS = 4000
+
+
+# A saved state this close to MAX_STATE_BYTES leaves little room for a busier moment of the same drive.
+STATE_NOTE_SHARE = 0.8
+
+
+def snapshot_notes(questions: dict, expect: dict, state: Any = None) -> list:
+    """What a valid snapshot gets wrong without failing validation: expectations that can never fail
+    or name options it does not ask, and instructions over the 4,000-character budget. Shared by
+    /api/snapshot/save and scripts/verify_jev.py."""
+    out = []
+    expect = expect or {}
+    vector = questions.get("vector") if isinstance(questions.get("vector"), dict) else {}
+    options = set(vector.get("criteria") or {})
+    if "vector_not_in" in expect and not set(expect["vector_not_in"]) & options:
+        out.append("vector_not_in names no asked option, so it can never fail")
+    wanted = set(expect.get("vector_in", ()))
+    missing = sorted(wanted - options)
+    if missing and wanted & options:
+        out.append(
+            "vector_in also names %s, which %s not asked" % (", ".join(missing), "is" if len(missing) == 1 else "are")
+        )
+    motion = questions.get("motion") if isinstance(questions.get("motion"), dict) else None
+    if "motion" in expect and (motion is None or expect["motion"] not in (motion.get("criteria") or {})):
+        out.append("expected motion %s is not an asked option" % expect["motion"])
+    for qid, question in sorted(questions.items()):
+        length = len(question.get("instructions", "")) if isinstance(question, dict) else 0
+        if length > INSTRUCTION_BUDGET_CHARS:
+            out.append(
+                "%s instructions are %d characters, over the %d budget" % (qid, length, INSTRUCTION_BUDGET_CHARS)
+            )
+    if state is not None:
+        try:
+            size = len(json.dumps(state, allow_nan=False))
+        except (TypeError, ValueError, RecursionError):
+            size = 0
+        if size > STATE_NOTE_SHARE * MAX_STATE_BYTES:
+            share = 100 * size // MAX_STATE_BYTES
+            out.append("state is %d bytes, %d%% of the %d-byte limit" % (size, share, MAX_STATE_BYTES))
+    return out

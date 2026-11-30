@@ -17,6 +17,7 @@ import { OrbitCamera } from "./orbit-camera.js";
 import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
 import { ChaseCamera } from "./chase-camera.js";
+import { ViewRigs } from "./view-rigs.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
@@ -112,6 +113,7 @@ export const CASCADE_MAP = { low: 1024, high: 2048, ultra: 2048 };
 // Aerial perspective. Exponential fog thins with height, so rooftops and towers rise out of a fog
 // bank (the denser the fog, the shallower its layer), and in lit materials the fog toward the key
 // light glows with its colour, as haze does toward a low sun.
+export const FOG_BANK_M = 90;
 const FOG_PATCH = {
   fog_pars_vertex: "\n#ifdef USE_FOG\n\tvarying vec3 vFogRay;\n#endif",
   fog_vertex: "\n#ifdef USE_FOG\n\tvFogRay = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;\n#endif",
@@ -122,6 +124,21 @@ const FOG_PATCH = {
 		float H = mix( 260.0, 28.0, smoothstep( 0.002, 0.02, density ) );
 		float a = abs( cameraPosition.y ) / H, b = abs( cameraPosition.y + vFogRay.y ) / H;
 		return abs( b - a ) < 1e-3 ? exp( - a ) : ( exp( - min( a, b ) ) - exp( - max( a, b ) ) ) / abs( b - a );
+	}
+	// Thick fog lies in banks: denser over some blocks, thinner over others, from noise at the
+	// middle and the end of the ray (FOG_BANK_M across), so it thickens and clears as you drive.
+	float fogBankHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+	float fogBankNoise( vec2 p ) {
+		vec2 i = floor( p ), f = fract( p );
+		f = f * f * ( 3.0 - 2.0 * f );
+		return mix( mix( fogBankHash( i ), fogBankHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( fogBankHash( i + vec2( 0.0, 1.0 ) ), fogBankHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+	}
+	float fogBanks( float density ) {
+		float k = smoothstep( 0.006, 0.018, density );
+		if ( k <= 0.0 ) return 1.0;
+		vec2 mid = ( cameraPosition.xz + vFogRay.xz * 0.5 ) / ${FOG_BANK_M.toFixed(1)}, end = ( cameraPosition.xz + vFogRay.xz ) / ${FOG_BANK_M.toFixed(1)};
+		float n = 0.5 * fogBankNoise( mid ) + 0.5 * fogBankNoise( end + 3.7 );
+		return mix( 1.0, 0.55 + 0.9 * n, k );
 	}
 #endif`,
 };
@@ -139,7 +156,7 @@ function patchFog() {
   chunks.fog_fragment = chunks.fog_fragment
     .replace(
       exp2,
-      "float fogDepth = vFogDepth * fogHeightScale( fogDensity );\n\t\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * fogDepth * fogDepth );",
+      "float fogDepth = vFogDepth * fogHeightScale( fogDensity ) * fogBanks( fogDensity );\n\t\tfloat fogFactor = 1.0 - exp( - fogDensity * fogDensity * fogDepth * fogDepth );",
     )
     .replace(
       blend,
@@ -218,6 +235,11 @@ export function skyMaterial() {
       hazeHeight: { value: 0.1 },
       fogTint: { value: new THREE.Color() },
       cityGlow: { value: new THREE.Color() },
+      cirrusCover: { value: 0 },
+      cirrusLit: { value: new THREE.Color() },
+      venusDir: { value: new THREE.Vector3(0, -1, 0) },
+      venusLevel: { value: 0 },
+      sunRays: { value: 0 },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -227,8 +249,8 @@ export function skyMaterial() {
         gl_Position = p.xyww;
       }`,
     fragmentShader: `
-      uniform vec3 zenith, horizon, groundColor, glowColor, sunColor, sunDir, moonDir, cloudLit, cloudShade, fogTint, cityGlow;
-      uniform float sunGlow, stars, cloudCover, cloudTime, physical, haze, twilight, hazeHeight;
+      uniform vec3 zenith, horizon, groundColor, glowColor, sunColor, sunDir, moonDir, cloudLit, cloudShade, fogTint, cityGlow, cirrusLit, venusDir;
+      uniform float sunGlow, stars, cloudCover, cloudTime, physical, haze, twilight, hazeHeight, cirrusCover, venusLevel, sunRays;
       varying vec3 vDir;
       float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
       float hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -300,22 +322,60 @@ export function skyMaterial() {
         col = mix(col, fogTint, exp(-max(h, 0.0) / hazeHeight));
         col = mix(col, groundColor, 1.0 - smoothstep(-0.08, 0.0, h));
         // The sun: a limb-darkened disk and its glow (the physical sky already brightens around it).
+        // Near the horizon refraction lifts its lower limb more than its upper one, so a setting
+        // sun is squashed into an oval.
         float c = dot(d, sunDir);
         float s = max(c, 0.0);
-        float limb = clamp((1.0 - c) / 1.6e-5, 0.0, 1.0);
+        vec3 fromSun = d - sunDir;
+        float squash = mix(1.0, 0.8, 1.0 - smoothstep(0.0, 0.09, sunDir.y));
+        fromSun.y /= squash;
+        float limb = clamp(dot(fromSun, fromSun) * 0.5 / 1.6e-5, 0.0, 1.0);
         float disk = (1.0 - smoothstep(0.82, 1.0, limb)) * (0.4 + 0.6 * sqrt(1.0 - limb));
         float glow = mix(pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.12, pow(s, 600.0) * 0.5, physical);
         col += sunColor * sunGlow * (disk * 40.0 + glow);
+        // Crepuscular rays: with a low sun behind broken cloud, shafts of lit haze fan out from it
+        // across the lower sky, with the cloud shadows between them.
+        if (sunRays > 0.0 && s > 0.0) {
+          vec3 rel = normalize(d - sunDir * c + 1e-5);
+          vec3 sideA = normalize(cross(sunDir, vec3(0.0, 1.0, 0.0)) + 1e-5);
+          vec3 sideB = cross(sunDir, sideA);
+          float around = atan(dot(rel, sideB), dot(rel, sideA));
+          float shafts = vnoise(vec2(around * 7.0, cloudTime * 0.02)) * 0.65 + vnoise(vec2(around * 19.0, 3.0)) * 0.35;
+          float reach = pow(s, 5.0) * (1.0 - smoothstep(0.0, 0.45, max(h, 0.0)));
+          col += sunColor * sunRays * reach * (smoothstep(0.42, 0.7, shafts) - 0.35) * 0.22;
+        }
         if (stars > 0.0 && h > 0.0) {
           vec3 cell = floor(d * 900.0);
           float r = hash3(cell);
           // each star scintillates at its own rate, more near the horizon where the air is thicker
           float flicker = 0.5 + 0.5 * sin(cloudTime * (1.3 + 3.1 * hash3(cell + 13.0)) + 6.2832 * hash3(cell + 29.0));
           float tw = (0.3 + 0.7 * hash3(cell + 7.0)) * mix(1.0, 0.55 + 0.45 * flicker, 0.35 + 0.5 * (1.0 - h));
-          col += vec3(0.85, 0.9, 1.0) * step(0.9986, r) * tw * stars * smoothstep(0.0, 0.3, h) * 0.55;
-          // the moon, with a soft corona through haze
+          // stars differ in colour (blue-white to orange) and a few in every hundred are bright
+          vec3 starTone = mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.82, 0.62), hash3(cell + 41.0));
+          float bright = 1.0 + 2.2 * step(0.97, hash3(cell + 53.0));
+          // the city's light washes all but the brightest stars out of the low sky
+          float polluted = clamp(luma(cityGlow) * 25.0, 0.0, 1.0) * (1.0 - smoothstep(0.08, 0.5, h));
+          float seen = mix(1.0, step(2.0, bright) * 0.6, polluted);
+          col += starTone * step(0.9986, r) * tw * bright * seen * stars * smoothstep(0.0, 0.3, h) * 0.55;
+          // The moon, lit on the side that faces the sun (so it shows its phase), with darker maria,
+          // the faint earthshine on its dark side and a soft corona through haze.
           float m = dot(d, moonDir);
-          col += vec3(0.75, 0.8, 0.9) * stars * (smoothstep(0.99985, 0.99992, m) * 1.6 + pow(max(m, 0.0), 400.0) * 0.12 + pow(max(m, 0.0), 40.0) * 0.025 * haze);
+          float moonDisk = smoothstep(0.99985, 0.99992, m);
+          float moonLit = 1.0;
+          if (moonDisk > 0.0) {
+            vec3 mRight = normalize(cross(moonDir, vec3(0.0, 1.0, 0.0)));
+            vec3 mUp = cross(mRight, moonDir);
+            vec2 q = vec2(dot(d, mRight), dot(d, mUp)) / 0.0155;
+            vec3 surface = normalize(q.x * mRight + q.y * mUp - sqrt(max(1.0 - dot(q, q), 0.0)) * moonDir);
+            float maria = smoothstep(0.45, 0.7, vnoise(q * 2.3 + 4.0) * 0.7 + vnoise(q * 5.1) * 0.3);
+            moonLit = mix(0.04, 1.0, smoothstep(-0.06, 0.1, dot(surface, sunDir))) * (1.0 - 0.32 * maria);
+          }
+          col += vec3(0.75, 0.8, 0.9) * stars * (moonDisk * 1.6 * moonLit + pow(max(m, 0.0), 400.0) * 0.12 + pow(max(m, 0.0), 40.0) * 0.025 * haze);
+        }
+        // the evening (or morning) star, low in the twilight near where the sun went down
+        if (venusLevel > 0.0) {
+          float v = dot(d, venusDir);
+          col += vec3(1.0, 0.97, 0.9) * venusLevel * (smoothstep(0.999992, 0.999998, v) * 6.0 + pow(max(v, 0.0), 20000.0) * 0.6) * smoothstep(0.0, 0.03, h);
         }
         // A drifting cloud deck projected onto a flat ceiling, so cells shrink toward the horizon.
         // A second sample nudged toward the sun estimates self-shadowing: the sunward edges of each
@@ -323,6 +383,31 @@ export function skyMaterial() {
         // Derivatives are taken outside the branch, where every pixel of a quad computes them.
         vec2 uv = d.xz / (max(h, 0.0) + 0.12) * 1.35 + vec2(cloudTime * 0.010, cloudTime * 0.004);
         float fw = max(length(dFdx(uv)), length(dFdy(uv)));
+        // High cirrus on a fair day: thin streaks drawn out along the upper wind, far above the
+        // cumulus, which stay lit pink and gold for a while after the sun has set.
+        // Contrails: two aircraft trails across a fair sky, each a thin line along a great circle
+        // that spreads and fades along its length, drifting slowly with the upper wind.
+        if (cirrusCover > 0.0 && h > 0.0) {
+          for (int k = 0; k < 2; k++) {
+            float fk = float(k);
+            vec3 plane = normalize(vec3(sin(fk * 2.4 + 0.7), 0.35 + 0.2 * fk, cos(fk * 2.4 + 0.7)) + vec3(0.0, 0.0, cloudTime * 0.0004));
+            float off = abs(dot(d, plane));
+            vec3 along = normalize(cross(plane, vec3(0.0, 1.0, 0.0)) + 1e-5);
+            float run = dot(d, along) * 0.5 + 0.5;
+            float width = mix(0.0015, 0.006, run);
+            float trail = (1.0 - smoothstep(width * 0.4, width, off)) * smoothstep(0.05, 0.3, run) * (1.0 - smoothstep(0.75, 0.95, run));
+            col = mix(col, cirrusLit, trail * cirrusCover * 0.55 * smoothstep(0.05, 0.25, h));
+          }
+        }
+        // (derivatives outside the branch, as for the cumulus below)
+        vec2 cuv = d.xz / (max(h, 0.0) + 0.05) * 0.5 + vec2(cloudTime * 0.004, cloudTime * 0.0015);
+        vec2 streak = vec2(cuv.x * 0.35 + cuv.y * 0.9, cuv.y * 0.35 - cuv.x * 0.9) * vec2(1.0, 7.0);
+        float cfw = max(length(dFdx(streak)), length(dFdy(streak)));
+        if (cirrusCover > 0.0 && h > 0.0) {
+          float wisps = fbm(streak, cfw);
+          float thin = smoothstep(0.52, 0.8, wisps) * (0.5 + 0.5 * fbm(cuv * 0.6 + 7.0, cfw * 0.1));
+          col = mix(col, cirrusLit, thin * cirrusCover * smoothstep(0.02, 0.2, h) * 0.75);
+        }
         if (cloudCover > 0.0 && h > 0.0) {
           float n = fbm(uv, fw);
           float edge = mix(0.60, 0.28, cloudCover);
@@ -368,6 +453,13 @@ export function setSkyUniforms(u, a) {
     u.cityGlow.value.copy(a.scatter.cityGlow);
     u.fogTint.value.copy(a.fogColor);
     u.moonDir.value.copy(a.moon.dir);
+  }
+  if (a.cirrus && u.cirrusCover) {
+    u.cirrusCover.value = a.cirrus.cover;
+    u.cirrusLit.value.copy(a.cirrus.lit);
+    u.venusDir.value.copy(a.venus.dir);
+    u.venusLevel.value = a.venus.level;
+    u.sunRays.value = a.sunRays;
   }
 }
 
@@ -503,6 +595,9 @@ export class SceneView {
       this.post?.setBloom(this.atmosphere.bloom.strength, this.atmosphere.bloom.threshold);
       this.applyLook();
     }
+    // (the programs the new preset needs, its sample counts and coverage among them, compile in
+    // parallel now where the browser can, rather than one by one in the next frame)
+    if (this.renderer.extensions?.has?.("KHR_parallel_shader_compile")) this.precompile();
     return this.quality;
   }
 
@@ -530,6 +625,9 @@ export class SceneView {
     lighting.night.value = a.night;
     lighting.wet.value = a.wet;
     lighting.mist.value = a.mist ?? 0;
+    lighting.dew.value = a.dew ?? 0;
+    lighting.late.value = a.late ?? 0;
+    lighting.closed.value = a.closed ?? 0;
     // drifting cloud shadows on the ground under a broken deck (a closed deck already dims the sun)
     lighting.clouds.value = (a.cloud ?? 0) < 0.5 ? (a.clouds?.cover ?? 0) : 0;
     this.reflection?.setRain(a.weather === "rain" ? 1 : 0);
@@ -686,18 +784,24 @@ export class SceneView {
     this.cameraRoll = 0;
     if (this.mode === "cinematic") this.cinematic.reset();
     this.chase?.reset();
+    this.rigs?.reset();
     return this.mode;
   }
 
   updateCamera(ego, dt) {
     dt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    const fx = Math.cos(ego.psi),
-      fy = Math.sin(ego.psi);
     const target = (this.cameraTarget ??= new THREE.Vector3());
     const look = (this.cameraAim ??= new THREE.Vector3());
     const up = (this.cameraUp ??= new THREE.Vector3()).set(0, 1, 0);
     let lerp = 1 - 0.002 ** dt;
     let fov = this.mode === "hood" ? 64 : 58;
+    const rigs = (this.rigs ??= new ViewRigs()),
+      motion = this.cameraMotion !== false;
+    rigs.jumped(ego);
+    const place = (pose) => {
+      target.set(pose.position[0], pose.position[2], -pose.position[1]);
+      look.set(pose.look[0], pose.look[2], -pose.look[1]);
+    };
     if (this.mode === "cinematic") {
       const shot = this.cinematic.pose(ego, dt, this.vehicleHeight);
       target.set(shot.position[0], shot.position[2], -shot.position[1]);
@@ -706,23 +810,23 @@ export class SceneView {
       if (shot.cut) this.snapCamera = true;
       lerp = 1 - shot.lag ** dt;
     } else if (this.mode === "orbit") {
-      const pose = this.orbit.pose(ego, this.vehicleHeight, dt);
+      // (photo mode's lens keeps the car its size in the frame: the camera dollies to match)
+      const pose = this.orbit.pose(ego, this.vehicleHeight, dt, {
+        motion,
+        fov: this.photoFov > 0 ? this.photoFov : null,
+      });
       target.set(pose.x, pose.z, -pose.y);
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
       lerp = 1; // Direct manipulation: no spring lag while dragging, still follows the car.
     } else if (this.mode === "top") {
-      target.set(ego.x, 130, -ego.y);
-      look.set(ego.x, 0, -ego.y);
+      place(rigs.top(ego, dt, motion));
       up.set(0, 0, -1);
       lerp = 1 - 0.02 ** dt;
     } else if (this.mode === "far") {
-      target.set(ego.x - fx * 28, 17, fy * 28 - ego.y);
-      look.set(ego.x + fx * 12, 0.5, -ego.y - fy * 12);
+      place(rigs.far(ego, dt, motion));
     } else if (this.mode === "hood") {
-      // at the base of the windshield, looking down the road over the hood
-      const hood = this.vehicleCamera || { x: 2.05, y: 1.32 };
-      target.set(ego.x + fx * hood.x, hood.y, -ego.y - fy * hood.x);
-      look.set(ego.x + fx * 30, hood.y - 0.42, -ego.y - fy * 30);
+      // at the base of the windshield, looking down the road over the hood (render/view-rigs.js)
+      place(rigs.hood(ego, dt, this.vehicleCamera || { x: 2.05, y: 1.32 }, motion));
       if (this.cameraMotion !== false) {
         const smooth = 1 - Math.exp(-8 * dt);
         this.cameraPitch =
@@ -785,10 +889,15 @@ export class SceneView {
     }
     const shadows = this.renderer.shadowMap.autoUpdate;
     if (this.shadowLights) this.scheduleShadows();
+    // (with the counters left to add up across the frame, as `?stats=1` does, the mirror's share)
+    const info = this.renderer.info,
+      counting = this.passDraws && info.autoReset === false,
+      start = counting ? info.render.calls : 0;
     try {
       // Wet frames update shadows in the first scene pass (the reflection), then reuse those same
       // fresh maps in the main pass. Dry frames update them in the main pass as usual.
       if (this.reflection.render()) this.renderer.shadowMap.autoUpdate = false;
+      if (counting) this.passDraws.mirror = info.render.calls - start;
       if (this.post) this.post.render();
       else {
         this.renderer.setRenderTarget(null);
@@ -797,6 +906,33 @@ export class SceneView {
     } finally {
       this.renderer.shadowMap.autoUpdate = shadows;
     }
+  }
+
+  // Compile every material the scene holds before the first frame, in parallel where the browser
+  // offers KHR_parallel_shader_compile, so the first frames do not stall linking shader programs one
+  // by one. Without the extension the programs compile at once, while the loading screen is up
+  // rather than in the first frame. Resolves after `timeoutMs` at the latest (whatever is still
+  // compiling then finishes on use), and true once everything has compiled.
+  precompile(timeoutMs = 4000) {
+    const renderer = this.renderer;
+    if (!renderer.extensions?.has?.("KHR_parallel_shader_compile")) {
+      if (!renderer.compile) return Promise.resolve(false);
+      try {
+        renderer.compile(this.scene, this.camera);
+        return Promise.resolve(true);
+      } catch {
+        return Promise.resolve(false);
+      }
+    }
+    const compile = renderer.compileAsync?.(this.scene, this.camera);
+    if (!compile) return Promise.resolve(false);
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    return Promise.race([compile.then(() => true), timeout])
+      .catch(() => false)
+      .finally(() => clearTimeout(timer));
   }
 
   addScenery(object) {

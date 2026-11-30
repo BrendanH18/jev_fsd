@@ -39,12 +39,59 @@ function visibilityRim(footprint) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", footprint.geometry.attributes.position);
   geometry.setIndex(Array.from({ length: SIGHT_SAMPLES }, (_, i) => i + 1));
+  // (its own colours: teal where the view reaches the weather's or the light's limit, orange where
+  // something in the way cuts it short)
+  geometry.setAttribute(
+    "color",
+    new THREE.BufferAttribute(new Float32Array(3 * (SIGHT_SAMPLES + 1)).fill(1), 3).setUsage(THREE.DynamicDrawUsage),
+  );
   const rim = new THREE.LineLoop(
     geometry,
-    new THREE.LineBasicMaterial({ color: 0x8ff0e6, transparent: true, opacity: 0.55, depthWrite: false }),
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false }),
   );
   rim.renderOrder = -1;
   return rim;
+}
+
+// How far the car needs to stop from `speed` (m/s): a second to react, then braking at `decel`.
+export function stoppingDistance(speed, decel = 6.5, react = 1) {
+  const v = Math.abs(Number(speed));
+  return Number.isFinite(v) ? v * react + (v * v) / (2 * decel) : 0;
+}
+
+// The stopping arc: a short arc across the car's path at its stopping distance, ARC_POINTS points.
+const ARC_POINTS = 13;
+const ARC_HALF = 0.32; // rad either side of straight ahead
+function stoppingArc() {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array(3 * ARC_POINTS), 3).setUsage(THREE.DynamicDrawUsage),
+  );
+  const arc = new THREE.Line(
+    geometry,
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false }),
+  );
+  arc.name = "stopping-arc";
+  arc.renderOrder = -1;
+  arc.visible = false;
+  return arc;
+}
+
+// The footprint's colour: teal, warming to amber as the sight ahead holds the safe speed below the
+// limit (fog, a blind bend), by how much (`safe` and `limit` in m/s).
+const CLEAR = new THREE.Color(0x64d9ce),
+  LIMITED = new THREE.Color(0xf2b544);
+export function footprintTint(safe, limit, out = new THREE.Color()) {
+  const k = Number.isFinite(safe) && limit > 0 ? Math.max(0, Math.min(1, (1 - safe / limit) * 2)) : 0;
+  return out.copy(CLEAR).lerp(LIMITED, k);
+}
+const FADE_IN_S = 0.3;
+export const POST_VEHICLE_M = 1.3,
+  POST_OTHER_M = 1;
+// How tall an outlined road user's corner posts stand: a vehicle's, or a person's or a cone's.
+export function postHeight(b) {
+  return b.halfLength > 1.5 ? POST_VEHICLE_M : POST_OTHER_M;
 }
 
 // Ease the drawn sight ranges toward the latest sample, so the footprint's edge glides between the
@@ -54,6 +101,22 @@ export function easeRanges(current, target, dt, rate = 10) {
   const k = Number.isFinite(dt) && dt > 0 ? Math.min(1, dt * rate) : 0;
   for (let i = 0; i < target.length; i++) current[i] += (target[i] - current[i]) * k;
   return current;
+}
+
+// Colour the footprint's edge: OPEN where sight runs to its limit, BLOCKED where something cuts it.
+const OPEN = new THREE.Color(0x8ff0e6),
+  BLOCKED = new THREE.Color(0xff9a3c);
+export function rimColours(attribute, blocked) {
+  for (let i = 0; i < blocked.length; i++) {
+    const c = blocked[i] ? BLOCKED : OPEN;
+    attribute.setXYZ(i + 1, c.r, c.g, c.b);
+  }
+  attribute.needsUpdate = true;
+}
+
+// The front middle of an oriented box ({ center, heading, halfLength }): where its facing tick ends.
+export function facingTip(b) {
+  return [b.center[0] + Math.cos(b.heading) * b.halfLength, b.center[1] + Math.sin(b.heading) * b.halfLength];
 }
 
 // An outline edge from `a` to `b`, solid, or `dashed` (0.8 m dashes with 0.6 m gaps), as segment pairs.
@@ -81,8 +144,9 @@ class SegmentBuffer {
     this.positions = [];
     this.colors = [];
   }
-  push(from, to, color) {
-    this.positions.push(from[0], 0.14, -from[1], to[0], 0.14, -to[1]);
+  // (on the road, at `y0` to `y1` metres up: a post when they differ)
+  push(from, to, color, y0 = 0.14, y1 = y0) {
+    this.positions.push(from[0], y0, -from[1], to[0], y1, -to[1]);
     this.colors.push(...color, ...color);
   }
   end() {
@@ -125,14 +189,30 @@ export class PerceptionView {
     );
     this.outlines = new SegmentBuffer(this.bounds);
     this.group.add(this.bounds);
+    this.arc = stoppingArc();
+    this.group.add(this.arc);
+    this.shown = 0;
     this.ranges = null;
     this.target = new Float64Array(SIGHT_SAMPLES);
+    this.blocked = new Uint8Array(SIGHT_SAMPLES);
     this.lastFrame = null;
   }
   setEnabled(on) {
     this.group.visible = on;
     this.last = -Infinity;
     this.ranges = null;
+    this.shown = 0; // (fades in from nothing each time it is turned on)
+  }
+
+  // Release the footprint's, outlines' and arc's buffers and materials.
+  dispose() {
+    this.group.removeFromParent();
+    for (const object of [this.footprint, this.bounds, this.arc]) {
+      object.geometry.dispose();
+      object.material.dispose();
+    }
+    this.rim.geometry.dispose();
+    this.rim.material.dispose();
   }
   // Every frame: keep the footprint on the car and glide its edge toward the latest sample.
   follow(ego, now) {
@@ -148,6 +228,30 @@ export class PerceptionView {
     }
     positions.needsUpdate = true;
     this.footprint.geometry.computeBoundingSphere();
+    // (fading in over FADE_IN_S once turned on)
+    this.shown = Math.min(1, this.shown + (dt > 0 ? dt / FADE_IN_S : 0));
+    this.footprint.material.opacity = this.shown;
+    this.rim.material.opacity = 0.55 * this.shown;
+    this.bounds.material.opacity = this.shown;
+    this.placeArc(ego);
+  }
+
+  // The stopping arc, across the car's path at the distance it needs to stop from its speed: white
+  // while it lies within what the car can see ahead, amber beyond it.
+  placeArc(ego) {
+    const d = stoppingDistance(ego.v);
+    this.arc.visible = d > 1.5 && Number.isFinite(ego.psi);
+    if (!this.arc.visible) return;
+    const positions = this.arc.geometry.attributes.position;
+    for (let i = 0; i < ARC_POINTS; i++) {
+      const a = ego.psi + ARC_HALF * (i / (ARC_POINTS - 1) - 0.5) * 2;
+      positions.setXYZ(i, ego.x + Math.cos(a) * d, 0.15, -(ego.y + Math.sin(a) * d));
+    }
+    positions.needsUpdate = true;
+    this.arc.geometry.computeBoundingSphere();
+    const ahead = this.ranges?.[0] ?? Infinity;
+    this.arc.material.color.set(d > ahead ? 0xf2b544 : 0xffffff);
+    this.arc.material.opacity = 0.8 * this.shown;
   }
   // `executing`: the manoeuvre the car is carrying out, so the snapshot sees it as the brain does
   // (going round a double-parked van, say)
@@ -182,7 +286,9 @@ export class PerceptionView {
         }
       } else lo = range;
       this.target[i] = lo;
+      this.blocked[i] = lo < range - 0.5 ? 1 : 0;
     }
+    rimColours(this.rim.geometry.attributes.color, this.blocked);
     // (a fresh footprint starts at the sample; later ones glide there)
     if (!this.ranges) this.ranges = Float64Array.from(this.target);
     this.follow(ego, now);
@@ -226,6 +332,11 @@ export class PerceptionView {
             ? [0.34, 0.9, 0.66]
             : [0.96, 0.39, 0.42];
       for (let i = 0; i < 4; i++) addOutline(corners[i], corners[(i + 1) % 4], color, !visible);
+      // (posts at its corners, up to about its height, so it reads from the chase camera too)
+      const tall = postHeight(b);
+      for (const corner of corners) outlines.push(corner, corner, color, 0.14, tall);
+      // (and which way it faces: a tick from its middle to its front, for a vehicle or a bicycle)
+      if (b.halfLength > b.halfWidth * 1.2) addOutline(b.center, facingTip(b), color, false);
     }
     // school and playground zones in effect nearby: their side of the street outlined in yellow-green
     for (const [edgeId, spans] of world.map.zoneSpans) {
@@ -247,6 +358,7 @@ export class PerceptionView {
       }
     }
     outlines.end();
+    footprintTint(snap.visibility.safe_speed_mps, snap.limit, this.footprint.material.color);
     const reasons = {
       collision: "Predicted collision",
       visibility_stopping_distance: "Beyond stopping sight",

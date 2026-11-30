@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,7 @@ from .audit_schema import LAYER_SCHEMAS, PACK_SCHEMA, Issue
 from .cache import decode_json
 from .fetch import cache_key
 from .pack import PACK_VERSION, pack_path
+from .graph import DRIVABLE
 from .parks import is_water
 from .. import geometry as g
 
@@ -21,6 +23,27 @@ EDGE_LENGTH_TOLERANCE = 0.051  # layer stations use decimetres and pack lengths 
 # A stored length and the length of the stored (centimetre-rounded) points may differ by rounding:
 # at most about 1.5 cm per segment, plus the length's own rounding.
 POLYLINE_TOLERANCE_PER_POINT = 0.015
+# Points are stored to the centimetre, so a point stored twice from one source agrees within 1.5 cm.
+POINT_TOLERANCE_M = 0.015
+# The fastest posted limit on a bundled street is 60 km/h; anything above 130 km/h is a unit mistake.
+MAX_LIMIT_MPS = 36.2
+# A signal stores its approach heading to 0.1 degree from points before they were rounded.
+APPROACH_HEADING_TOLERANCE_DEG = 1.0
+# Ignore heading checks on stub segments shorter than this, where centimetre rounding turns them.
+MIN_HEADING_SEGMENT_M = 2.0
+# How far a layer record's drawn position may sit from the point its edge station names: a crosswalk
+# lies across the street, a driveway at its kerb and a transit stop at the roadside pole.
+CROSSWALK_POSITION_M = 2.0
+ROADSIDE_POSITION_M = 30.0
+# A stop sign sits beside its stop line; a signal's position is the middle of its junction; a speed
+# hump spans the street at its station.
+STOP_POSITION_M = 20.0
+SIGNAL_POSITION_M = 40.0
+CALMING_POSITION_M = 15.0
+# A roundabout's circulating edges run between its island and its outer kerb.
+RING_TOLERANCE_M = 1.0
+# A transit run's length is the sum of its edges', stored to the decimetre.
+RUN_LENGTH_TOLERANCE_M = 0.5
 
 
 def valid_bbox(value):
@@ -226,6 +249,7 @@ def check_pack(artifact, pack, bbox, refs):
             )
             extra = {"signal": "group", "stop": "all_way", "yield": "roundabout"}[control["type"]]
             checks.require(extra in control, f"{path}.control.{extra}", f"required for {control['type']} controls")
+    check_pack_geometry(checks, pack, refs)
     checks.unique(((lane["edge"], lane["idx"]) for lane in pack["lanes"]), "$.lanes")
     for i, lane in enumerate(pack["lanes"]):
         path = f"$.lanes[{i}]"
@@ -249,6 +273,134 @@ def check_pack(artifact, pack, bbox, refs):
                 )
         for j, vertex in enumerate(ring["vertices"]):
             checks.reference(refs.nodes, vertex, f"{path}.vertices[{j}]", "roundabout vertex")
+
+
+def check_pack_geometry(checks, pack, refs):
+    """Agreement between records the importer derives from one another: an edge meets its nodes, its
+    lanes sit at their offsets, its limit is a speed, a two-way street's halves share a name, and each
+    control on an edge matches its control record."""
+    nodes = {n["id"]: (n["x"], n["y"]) for n in pack["nodes"]}
+    used = set()
+    by_ends = {}
+    for i, edge in enumerate(pack["edges"]):
+        path = f"$.edges[{i}]"
+        pts = edge["pts"]
+        checks.require(edge["cls"] in DRIVABLE, f"{path}.cls", f"road class {edge['cls']!r} is not a drivable class")
+        checks.require(edge["from"] != edge["to"], path, "edge starts and ends at the same node")
+        used.update((edge["from"], edge["to"]))
+        by_ends.setdefault((edge["from"], edge["to"]), []).append(edge)
+        for end, point, key in (("start", pts[0], "from"), ("end", pts[-1], "to")):
+            node = nodes.get(edge[key])
+            if node is not None:
+                checks.require(
+                    g.dist(point, node) <= POINT_TOLERANCE_M,
+                    f"{path}.pts",
+                    f"edge {end}s {g.dist(point, node):.2f} m from its {key} node",
+                )
+        repeated = next((j for j in range(1, len(pts)) if g.dist(pts[j - 1], pts[j]) < 0.005), None)
+        checks.require(repeated is None, f"{path}.pts[{repeated}]", "point repeats the one before it")
+        checks.require(
+            0 < edge["limit"] <= MAX_LIMIT_MPS,
+            f"{path}.limit",
+            f"speed limit must be above 0 and at most {MAX_LIMIT_MPS} m/s",
+        )
+    for i, lane in enumerate(pack["lanes"]):
+        edge = refs.edges.get(lane["edge"])
+        if edge is None or lane["idx"] >= len(edge["lane_offsets"]):
+            continue
+        checks.require(
+            len(lane["pts"]) == len(edge["pts"]),
+            f"$.lanes[{i}].pts",
+            f"lane has {len(lane['pts'])} points, its edge {len(edge['pts'])}",
+        )
+        offset = abs(edge["lane_offsets"][lane["idx"]])
+        for end, j in (("start", 0), ("end", -1)):
+            gap = g.dist(lane["pts"][j], edge["pts"][j])
+            checks.require(
+                abs(gap - offset) <= 0.03 + POINT_TOLERANCE_M,
+                f"$.lanes[{i}].pts",
+                f"lane {end}s {gap:.2f} m from its edge, not at its {offset:.2f} m offset",
+            )
+    for i, node in enumerate(pack["nodes"]):
+        checks.require(node["id"] in used, f"$.nodes[{i}]", f"node {node['id']!r} is on no edge")
+    for i, edge in enumerate(pack["edges"]):
+        for twin in by_ends.get((edge["to"], edge["from"]), ()):
+            if twin["pts"] == edge["pts"][::-1]:
+                checks.require(
+                    (twin["name"], twin["cls"]) == (edge["name"], edge["cls"]),
+                    f"$.edges[{i}].name",
+                    f"the two directions of one street disagree on its name or class ({twin['id']!r})",
+                )
+    stops = {item["id"]: item for item in pack.get("stops", [])}
+    yields = {item["id"]: item for item in pack.get("yields", [])}
+    for i, edge in enumerate(pack["edges"]):
+        control = edge.get("control")
+        if not control:
+            continue
+        path = f"$.edges[{i}].control"
+        if control["type"] == "stop" and control["id"] in stops:
+            stop = stops[control["id"]]
+            checks.require(
+                stop["edge"] == edge["id"] and abs(stop["s_line"] - control["s_line"]) <= 0.011,
+                path,
+                f"stop control disagrees with stop record {control['id']!r}",
+            )
+        elif control["type"] == "yield" and control["id"] in yields:
+            record = yields[control["id"]]
+            checks.require(
+                record["edge"] == edge["id"]
+                and abs(record["s_line"] - control["s_line"]) <= 0.011
+                and record["roundabout"] == control.get("roundabout"),
+                path,
+                f"yield control disagrees with yield record {control['id']!r}",
+            )
+        elif control["type"] == "signal" and control["id"] in refs.signals:
+            lines = [a["s_line"] for a in refs.signals[control["id"]]["approaches"] if a["edge"] == edge["id"]]
+            checks.require(
+                any(abs(line - control["s_line"]) <= 0.011 for line in lines),
+                path,
+                f"edge is not an approach of signal {control['id']!r} at this stop line",
+            )
+    for i, stop in enumerate(pack.get("stops", [])):
+        edge = refs.edges.get(stop["edge"])
+        if edge is not None:
+            item = {"s": stop["s_line"], "edge": stop["edge"]}
+            _near_station(checks, edge, item, _position(stop), STOP_POSITION_M, f"$.stops[{i}]", "stop sign")
+    for i, signal in enumerate(pack["intersections"]):
+        centre = _position(signal)
+        for j, approach in enumerate(signal["approaches"]):
+            edge = refs.edges.get(approach["edge"])
+            if edge is not None and centre is not None:
+                gap = g.dist(centre, edge["pts"][-1])
+                checks.require(
+                    gap <= SIGNAL_POSITION_M,
+                    f"$.intersections[{i}].approaches[{j}]",
+                    f"approach ends {gap:.1f} m from its signal",
+                )
+    for i, ring in enumerate(pack.get("roundabouts", [])):
+        centre = _position(ring)
+        for edge_id in ring["edges"]:
+            edge = refs.edges.get(edge_id)
+            if edge is None or centre is None:
+                continue
+            radii = [g.dist(centre, point) for point in edge["pts"]]
+            checks.require(
+                ring["island_r"] - RING_TOLERANCE_M <= min(radii) and max(radii) <= ring["outer_r"] + RING_TOLERANCE_M,
+                f"$.roundabouts[{i}].edges",
+                f"edge {edge_id!r} leaves the ring ({min(radii):.1f} to {max(radii):.1f} m from its centre)",
+            )
+    for i, signal in enumerate(pack["intersections"]):
+        for j, approach in enumerate(signal["approaches"]):
+            edge = refs.edges.get(approach["edge"])
+            if edge is None or g.dist(edge["pts"][-2], edge["pts"][-1]) < MIN_HEADING_SEGMENT_M:
+                continue
+            heading = math.degrees(g.heading_of(edge["pts"][-2], edge["pts"][-1]))
+            off = abs((heading - approach["heading_deg"] + 180) % 360 - 180)
+            checks.require(
+                off <= APPROACH_HEADING_TOLERANCE_DEG,
+                f"$.intersections[{i}].approaches[{j}].heading_deg",
+                f"approach heading is {off:.1f} degrees off its edge's final direction",
+            )
 
 
 def _outside_main_network(edges):
@@ -316,7 +468,8 @@ def check_layer(artifact, layer, refs):
             elif "beacons" in item:
                 checks.require(False, f"{path}.beacons", "beacon flag requires a pedestrian crossover")
             if refs is not None:
-                checks.station(refs, item, path)
+                edge = checks.station(refs, item, path)
+                _near_station(checks, edge, item, _position(item), CROSSWALK_POSITION_M, path, "crosswalk")
     elif refs is not None:
         LAYER_LINKS[kind](checks, layer, refs)
 
@@ -351,7 +504,8 @@ def check_calming(checks, layer, refs):
         )
         checks.unique((location["edge"] for location in item["at"]), f"{path}.at")
         for j, location in enumerate(item["at"]):
-            checks.station(refs, location, f"{path}.at[{j}]")
+            edge = checks.station(refs, location, f"{path}.at[{j}]")
+            _near_station(checks, edge, location, _position(item), CALMING_POSITION_M, f"{path}.at[{j}]", "device")
 
 
 def check_contraflow(checks, layer, refs):
@@ -363,9 +517,27 @@ def check_contraflow(checks, layer, refs):
             checks.require(edge["oneway"], path, "contraflow requires a one-way edge")
 
 
+def _position(item):
+    """A record's drawn (x, y), or None when it has none (the schema leaves some positions out)."""
+    x, y = item.get("x"), item.get("y")
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (x, y))
+    return (x, y) if numbers else None
+
+
+def _near_station(checks, edge, item, point, limit, path, label):
+    """A record drawn at `point` must sit within `limit` of where its edge station puts it."""
+    if edge is None or point is None or not 0 <= item["s"] <= edge["length"] + EDGE_LENGTH_TOLERANCE:
+        return
+    expected = g.point_at(edge["pts"], min(item["s"], g.polyline_length(edge["pts"])))
+    gap = g.dist(point, expected)
+    checks.require(gap <= limit, path, f"{label} is drawn {gap:.1f} m from its station on {item['edge']!r}")
+
+
 def check_driveways(checks, layer, refs):
     for i, item in enumerate(layer["driveways"]):
-        checks.station(refs, item, f"$.driveways[{i}]")
+        path = f"$.driveways[{i}]"
+        edge = checks.station(refs, item, path)
+        _near_station(checks, edge, item, _position(item), ROADSIDE_POSITION_M, path, "driveway")
 
 
 def check_parks(checks, layer, refs):
@@ -453,6 +625,7 @@ def check_scrambles(checks, layer, refs):
 
 def check_transit(checks, layer, refs):
     stops = {stop["id"] for stop in layer["stops"]}
+    positions = {stop["id"]: _position(stop) for stop in layer["stops"]}
     for i, route in enumerate(layer["routes"]):
         for j, run in enumerate(route["runs"]):
             path = f"$.routes[{i}].runs[{j}]"
@@ -467,13 +640,24 @@ def check_transit(checks, layer, refs):
                         run["lane"] < edge["lanes"], f"{path}.lane", f"transit lane is absent on {edge_id!r}"
                     )
                 previous = edge
+            known = [refs.edges[e]["length"] for e in run["edges"] if e in refs.edges]
+            if len(known) == len(run["edges"]):
+                checks.require(
+                    abs(sum(known) - run["length"]) <= RUN_LENGTH_TOLERANCE_M,
+                    f"{path}.length",
+                    f"run length disagrees with its edges ({sum(known):.1f} m)",
+                )
             run_edges = set(run["edges"])
             edge_cursor = 0
             last_station = -1
             for k, stop in enumerate(run["stops"]):
                 location = f"{path}.stops[{k}]"
                 checks.reference(stops, stop["id"], f"{location}.id", "transit stop")
-                checks.station(refs, stop, location)
+                edge = checks.station(refs, stop, location)
+                if stop["id"] in positions:
+                    _near_station(
+                        checks, edge, stop, positions[stop["id"]], ROADSIDE_POSITION_M, location, "transit stop"
+                    )
                 if stop["edge"] not in run_edges:
                     checks.require(False, f"{location}.edge", "stop is on an edge outside its run")
                     continue

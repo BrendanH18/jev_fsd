@@ -7,13 +7,16 @@ import * as THREE from "three";
 import { LAYER, groundLayer, toThree } from "./scene.js";
 import { lighting } from "./atmosphere.js";
 import { hash01 } from "./geo.js";
-import { macroTexture } from "./textures.js";
+import { inWater, waterBodies, waterMaterial } from "./water.js";
 
 const CITY_RADIUS = 2600;
 // Out here a chunk is only a culling unit: each holds cheap boxes, prisms and blobs, so a wide one
 // costs little extra vertex work off screen and saves a draw per kind for every chunk in view (the
 // 500 m chunks were about one draw call in nine of the dry High frame).
-const CHUNK = 1500;
+// At 3 km a chunk is a quarter of the outskirts: three or four in view instead of about eight, for a
+// few thousand more box triangles off screen.
+export const CHUNK = 3000;
+const SEA_SHALLOWS_M = 60;
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -194,7 +197,9 @@ export function buildSurroundings(map) {
   // geography queries in the Kitsilano frame; outside Vancouver there is only land
   const vancouver = inVancouver(map.pack.origin);
   const { toK, fromK } = frames(map.pack.origin);
-  const water = (x, y) => vancouver && isWater(...toK(x, y));
+  // (and outside Vancouver, the lakes and rivers the map's parks layer outlines: water.js)
+  const mapped = waterBodies(map);
+  const water = (x, y) => (vancouver && isWater(...toK(x, y))) || (mapped.length > 0 && inWater(mapped, x, y));
   const downtown = (x, y) => vancouver && isDowntown(...toK(x, y));
   const park = (x, y) => vancouver && isPark(...toK(x, y));
 
@@ -223,17 +228,34 @@ export function buildSurroundings(map) {
       wuv[j + 1] = wpos[i + 2] / 60;
     }
     wgeo.setAttribute("uv", new THREE.BufferAttribute(wuv, 2));
-    const sea = new THREE.Mesh(
-      wgeo,
-      new THREE.MeshStandardMaterial({
-        color: 0x1b3440,
-        roughness: 0.12,
-        metalness: 0.1,
-        envMapIntensity: 1.4,
-        bumpMap: macroTexture(),
-        bumpScale: 0.6,
-      }),
-    );
+    // The open sea: rippled, moving water that mirrors the sky (water.js), lighter and greener over
+    // the sandy shallows off the beaches (aShore: how far a vertex is from land, out to SEA_SHALLOWS_M).
+    const shore = new Float32Array(wpos.length / 3);
+    const memo = new Map();
+    const reach = [10, 25, SEA_SHALLOWS_M];
+    for (let i = 0; i < shore.length; i++) {
+      const x = wpos[i * 3],
+        y = -wpos[i * 3 + 2];
+      const key = `${x},${y}`;
+      if (!memo.has(key)) {
+        let d = 1;
+        for (const r of reach) {
+          if (d < 1) break;
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2;
+            if (!water(x + Math.cos(a) * r, y + Math.sin(a) * r)) {
+              d = Math.min(d, r / SEA_SHALLOWS_M - 0.15);
+              break;
+            }
+          }
+        }
+        memo.set(key, Math.max(0, d));
+      }
+      shore[i] = memo.get(key);
+    }
+    wgeo.setAttribute("aShore", new THREE.BufferAttribute(shore, 1));
+    const sea = new THREE.Mesh(wgeo, waterMaterial({ deep: 0x1b3440, shallow: 0x3f6a66, chop: 1.3, whitecaps: true }));
+    sea.name = "Sea";
     groundLayer(sea, LAYER.water);
     group.add(sea);
   }

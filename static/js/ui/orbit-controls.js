@@ -42,7 +42,8 @@ export class TapTracker {
 }
 
 export class OrbitControls {
-  constructor(canvas, { rotate, zoom, pinch, recenter = null }) {
+  // `release`: called once every finger or button has let go (the view may coast on: orbit-camera.js)
+  constructor(canvas, { rotate, zoom, pinch, recenter = null, release: letGo = null }) {
     this.points = new Map();
     this.taps = new TapTracker();
     let multiTouch = false;
@@ -90,6 +91,7 @@ export class OrbitControls {
       if (!this.points.size) {
         multiTouch = false;
         canvas.classList.remove("orbit-dragging");
+        letGo?.(ev.type === "pointerup");
       }
     };
     canvas.addEventListener("pointerup", release);

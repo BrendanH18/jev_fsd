@@ -60,7 +60,7 @@ the world is lit, shaded, batched and presented.
 
 ### R2. Renderer architecture, instancing & post-processing rewrite
 
-- [ ] **R2.1 Batch/instance dynamic vehicles, pedestrians and signal lamps.** (L) Collapse moving
+- [x] **R2.1 Batch/instance dynamic vehicles, pedestrians and signal lamps.** (L) Collapse moving
   NPC cars (~18 draw calls each → `< 15` total via `BatchedMesh`/`InstancedMesh`), pedestrians
   (9 meshes each → single `SkinnedMesh` or GPU-instanced crowd) and traffic signal lamps into
   instanced batches. Target fewer than 300 draw calls in the dry High profile. The September
@@ -76,8 +76,11 @@ the world is lit, shaded, batched and presented.
   353 draw calls and the rainy one from 1,951 to 523
   ([profile](docs/validation/five-hundred/README.md#render-profile)). The pipeline work alone
   reached 290; the new surface detail, lamps and car bodies added the rest, so the under-300
-  target remains open (bicycles, feature scenery and road furniture are the largest unbatched
-  sources).
+  target remained open (bicycles, feature scenery and road furniture were the largest unbatched
+  sources). The [second-thousand batch](docs/validation/second-thousand/README.md) batched bicycles,
+  car paint, brake glows, wipers, street lights and road furniture and put the signs in atlases: with
+  that batch's new scenery and actor details included, the matched High dry frame draws 211 calls and
+  the rainy one 332 ([profiles](docs/render-performance.md#bicycles-road-furniture-and-pass-culling-2026-11-29)).
 - [x] **R2.2 GPU-driven weather particles & tire spray.** Rain and snow wrap and move in vertex
   shaders with static seed buffers. Rain uses soft, velocity-stretched quads, and moving road
   vehicles kick up spray from their tires in rain. See the
@@ -129,9 +132,11 @@ drop by more than 60% in each of the two matched profiles, and the default HUD m
 
 After the five-hundred batch (28 November) two parts of that test are met: draw calls dropped 68%
 (dry) and 73% (rain) in the matched High profiles, and the default HUD leaves 84% of the viewport.
-Still open: R2.1's under-300 target and a recorded pass of the suites
-with zero WebGL errors across Low, High and Ultra in all four weathers (the batch profiled Low,
-High and Ultra dry and High in rain, snow and fog with none).
+After the second-thousand batch (29 November) R2.1's under-300 target is met (211 in the matched
+High dry frame) and the renderer assertions (`scripts/test_browser_pages.py --group render-matrix`)
+have a [recorded pass](docs/validation/second-thousand/render-matrix-2026-11-29.json) on the render
+pipeline's branch with zero WebGL errors across Low, High and Ultra in all four weathers. Still open: the browser UI and accessibility
+suites across those twelve cases (they pass at the default quality).
 
 ---
 
@@ -952,3 +957,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 25 Nov | 5000 improvements in 25 areas ([inventory](docs/validation/five-thousand/README.md)); the registry at 34 of 41 features; actor meshes through the feature adapter |
 | 26 Nov | The registry at 41 of 41 features (3.2); the traffic loop split into stages (3.3); feature rendering in records and Phase 3's exit (3.10); the first compound drive built (9.3); 0.4.0 |
 | 28 Nov | 500 improvements in 10 areas ([inventory](docs/validation/five-hundred/README.md)); R1.1, R1.2, R1.4, R1.5, R1.6, R2.3 and R3.1 to R3.3 done |
+| 29 Nov | 1000 more improvements in 10 areas ([inventory](docs/validation/second-thousand/README.md)); R2.1 done (211 draw calls in the matched High dry frame) |

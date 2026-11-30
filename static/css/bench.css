@@ -36,3 +36,7 @@ body.bench { overflow: auto; padding: 18px 22px 40px; height: auto; min-height: 
 #results :is(th, td):nth-child(2) { left: 40px; min-width: 155px; max-width: 155px; width: 155px; }
 #results :is(th, td):nth-child(3) { left: 195px; min-width: 90px; max-width: 90px; width: 90px; overflow: hidden; text-overflow: ellipsis; }
 #results tr.fail td:nth-child(-n+3) { background: #231c24; }
+.bench-conditions { margin: 6px 0; }
+.bench-heldout { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--bad); }
+.bench-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+.bench-reasons .reason { font-size: 12px; }

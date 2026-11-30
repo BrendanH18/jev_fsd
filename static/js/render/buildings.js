@@ -22,6 +22,7 @@ import {
   shingleSurface,
   shingleTexture,
   grassTexture,
+  solarTexture,
 } from "./textures.js";
 import { buildingShapes, minRect } from "../map/building-scenery.js";
 import { NIGHT_LIGHT_FRAGMENT, NIGHT_LIGHT_PARS, nightLights, withoutPointLights } from "./night-lights.js";
@@ -85,6 +86,9 @@ function wallMaterial(kind) {
     shader.uniforms.detailMap = { value: detailMap };
     shader.uniforms.uNight = lighting.night;
     shader.uniforms.uTime = lighting.time;
+    shader.uniforms.uWet = lighting.wet;
+    shader.uniforms.uLate = lighting.late;
+    shader.uniforms.uClosed = lighting.closed;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFacade;\nvarying float vFacade;")
       .replace("#include <uv_vertex>", "#include <uv_vertex>\nvFacade = aFacade;");
@@ -105,6 +109,7 @@ function wallMaterial(kind) {
         uniform sampler2D detailMap;
         uniform float uNight;
         uniform float uTime;
+        uniform float uWet, uLate, uClosed;
         varying float vFacade;
         // One style's column of the atlas, repeating; derivatives come from the unwrapped
         // coordinates so the mip level does not jump at the tile seams.
@@ -126,6 +131,16 @@ function wallMaterial(kind) {
           diffuseColor *= facadeAtlas( map, vMapUv );
         #endif
         diffuseColor.rgb *= mix( 1.0, facadeFine.b * 2.0, facadeMask.r );
+        // Weathering of the wall itself: dirt washed down from each sill in uneven streaks, the
+        // splash-back of rain along the foot of the wall, and in rain the whole wall a shade
+        // darker and a little glossier (glass is left as it is).
+        float wallZ = vMapUv.y * ${FACADE_TILE.toFixed(1)};
+        float streakCol = facadeHash( vec3( floor( vMapUv.x * ${(FACADE_TILE / 0.17).toFixed(3)} ), floor( wallZ / 3.0 ), 3.0 ) );
+        float sillDirt = max( facadeAtlas( tintMask, vMapUv + vec2( 0.0, ${(0.3 / FACADE_TILE).toFixed(5)} ) ).g, 0.5 * facadeAtlas( tintMask, vMapUv + vec2( 0.0, ${(0.85 / FACADE_TILE).toFixed(5)} ) ).g );
+        sillDirt *= ( 1.0 - facadeMask.g ) * step( 0.45, streakCol ) * ( 0.4 + 0.6 * streakCol );
+        float splashBack = 1.0 - smoothstep( 0.0, 0.45, wallZ );
+        float wallWet = uWet * ( 0.7 + 0.3 * streakCol );
+        diffuseColor.rgb *= 1.0 - facadeMask.r * ( 0.2 * sillDirt + 0.22 * splashBack + 0.18 * wallWet );
         // The room behind this bay's window, seeded in world space by the wall's plane and the bay,
         // so every wall has its own pattern while overlapping copies of one wall (two footprints
         // sharing it) agree and cannot flicker against each other.
@@ -177,7 +192,8 @@ function wallMaterial(kind) {
       )
       .replace(
         "#include <roughnessmap_fragment>",
-        `float roughnessFactor = mix( roughness * mix( 1.0, facadeFine.a, facadeMask.r ), 0.12, facadeMask.g );`,
+        `float roughnessFactor = mix( roughness * mix( 1.0, facadeFine.a, facadeMask.r ), 0.12, facadeMask.g );
+        roughnessFactor = mix( roughnessFactor, 0.42, wallWet * facadeMask.r * 0.6 );`,
       )
       .replace(
         "#include <normal_fragment_maps>",
@@ -192,16 +208,154 @@ function wallMaterial(kind) {
           // about two rooms in five are in use tonight; each switches on at its own point in the dusk
           float inUse = step( fract( roomSeed * 11.3 ), 0.42 );
           float onAt = fract( roomSeed * 17.9 ) * 0.7;
-          float lit = max( inUse * smoothstep( onAt, onAt + 0.08, uNight ), facadeMask.b * step( 0.12, uNight ) );
+          // after 23:00 people go to bed one by one, until about one room in five is still lit
+          float bedtime = fract( roomSeed * 31.7 ) * 0.8;
+          inUse *= 1.0 - smoothstep( bedtime, bedtime + 0.05, uLate );
+          // shop windows dim to a night light once the shop has closed
+          float shopLit = facadeMask.b * step( 0.12, uNight ) * ( 1.0 - 0.75 * uClosed );
+          float lit = max( inUse * smoothstep( onAt, onAt + 0.08, uNight ), shopLit );
           float screen = step( 0.94, fract( roomSeed * 23.1 ) ) * ( 1.0 - facadeMask.b );
-          vec3 tone = mix( vec3( 1.0, 0.68, 0.36 ), vec3( 0.62, 0.74, 1.0 ), screen );
+          // warm incandescent and halogen in most rooms, a few cool LED ceilings
+          float bulb = fract( roomSeed * 29.7 );
+          vec3 lamp = bulb < 0.55 ? vec3( 1.0, 0.68, 0.36 ) : bulb < 0.86 ? vec3( 1.0, 0.83, 0.6 ) : vec3( 0.86, 0.9, 1.0 );
+          vec3 tone = mix( lamp, vec3( 0.62, 0.74, 1.0 ), screen );
           tone *= 1.0 - screen * 0.35 * ( 0.5 + 0.5 * sin( uTime * ( 7.0 + 9.0 * roomSeed ) ) * sin( uTime * 3.1 + roomSeed * 40.0 ) );
           totalEmissiveRadiance += facadeMask.g * tone * lit * uNight * ( 0.35 + 0.85 * roomColor );
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `facade-atlas-${kind}`;
+  mat.customProgramCacheKey = () => `facade-atlas-v2-${kind}`;
   return mat;
+}
+
+// Moss in this wet climate: on the slopes of a pitched roof that face away from the sun (north),
+// patchy, thickest low on the roof where water runs off slowest, and greener on some roofs than
+// others (world-space noise, so each roof has its own).
+function roofMoss(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vRoofW;")
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\nvRoofW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vRoofW;
+        float mossHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+        float mossNoise( vec2 p ) {
+          vec2 i = floor( p ), f = fract( p );
+          f = f * f * ( 3.0 - 2.0 * f );
+          return mix( mix( mossHash( i ), mossHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( mossHash( i + vec2( 0.0, 1.0 ) ), mossHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+        }`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+        {
+          vec3 roofN = ( vec4( normalize( vNormal ), 0.0 ) * viewMatrix ).xyz;
+          float north = smoothstep( 0.05, 0.45, - roofN.z ) * step( 0.2, roofN.y );
+          float mossN = 0.6 * mossNoise( vRoofW.xz * 0.9 ) + 0.4 * mossNoise( vRoofW.xz * 3.7 + 9.0 );
+          float roofMossy = mossNoise( vRoofW.xz * 0.05 + 3.0 );
+          float moss = north * smoothstep( 0.62 - 0.25 * roofMossy, 0.8 - 0.25 * roofMossy, mossN );
+          diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.29, 0.34, 0.16 ) * ( 0.8 + 0.4 * mossN ), moss * 0.75 );
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => "roof-moss-v1";
+  return material;
+}
+
+// Rain stands in shallow ponds on a flat roof's membrane, where it sags between the drains: dark,
+// glossy patches in world-space noise, only while it is wet.
+function roofPonding(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.pondWet = lighting.wet;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vPondXZ;")
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\nvPondXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        uniform float pondWet;
+        varying vec2 vPondXZ;
+        float pondHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+        float pondNoise( vec2 p ) {
+          vec2 i = floor( p ), f = fract( p );
+          f = f * f * ( 3.0 - 2.0 * f );
+          return mix( mix( pondHash( i ), pondHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( pondHash( i + vec2( 0.0, 1.0 ) ), pondHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+        }`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+        float pond = pondWet * smoothstep( 0.62, 0.7, 0.65 * pondNoise( vPondXZ * 0.35 ) + 0.35 * pondNoise( vPondXZ * 1.3 + 5.0 ) );
+        diffuseColor.rgb *= 1.0 - 0.35 * pond;`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix( roughnessFactor, 0.05, pond );`,
+      );
+  };
+  material.customProgramCacheKey = () => "roof-ponding-v1";
+  return material;
+}
+
+// Porch lamps and shop signs: their vertex colour by day, and that colour as light after dark.
+export const GLOW_NIGHT = 1.6;
+function glowMaterial() {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.glowNight = lighting.night;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float glowNight;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        #if defined( USE_COLOR )
+          totalEmissiveRadiance += vColor.rgb * glowNight * ${GLOW_NIGHT.toFixed(2)};
+        #endif`,
+      );
+  };
+  material.customProgramCacheKey = () => "building-glow-v1";
+  return material;
+}
+
+// Aircraft-warning lamps: dark red glass by day; at night each building's set flashes together
+// about once every two seconds, out of step with its neighbours.
+function beaconMaterial() {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.beaconNight = lighting.night;
+    shader.uniforms.beaconTime = lighting.time;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vBeaconW;")
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\nvBeaconW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float beaconNight, beaconTime;\nvarying vec3 vBeaconW;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        {
+          vec2 site = floor( vBeaconW.xz / 60.0 );
+          float phase = fract( sin( dot( site, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+          float flash = smoothstep( 0.0, 0.08, fract( beaconTime * 0.5 + phase ) ) * ( 1.0 - smoothstep( 0.3, 0.42, fract( beaconTime * 0.5 + phase ) ) );
+          totalEmissiveRadiance += vec3( 1.0, 0.12, 0.05 ) * ( 0.15 + 3.0 * flash ) * beaconNight;
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => "aircraft-beacon-v1";
+  return material;
 }
 
 class Chunk {
@@ -219,6 +373,9 @@ class Chunk {
     this.detail = new GeoBuilder({ colors: true });
     this.hedge = new GeoBuilder({ colors: true });
     this.hedge.uvScale = 1 / 3;
+    this.glow = new GeoBuilder({ colors: true }); // porch lamps and shop signs, lit after dark
+    this.solar = new GeoBuilder();
+    this.beacon = new GeoBuilder({ colors: true });
   }
 }
 
@@ -227,6 +384,15 @@ const WHITE = new THREE.Color(0xf4f2ec),
   BRICK = new THREE.Color(0x8a4c3c),
   STEP = new THREE.Color(0xa9a59c);
 const HEDGE = [0x6f9a50, 0x7fa85a, 0x648c48];
+const CAP_STONE = new THREE.Color(0x9c978d),
+  FLUE = new THREE.Color(0x8a4a32),
+  PORCH_LAMP = new THREE.Color(0xffd28c),
+  LAMP_OFF = new THREE.Color(0xcfc9b8),
+  BEACON = new THREE.Color(0xff2a1a);
+export const ANTENNA_SHARE = 0.12;
+const ANTENNA = new THREE.Color(0x8a8f94),
+  LOBBY = new THREE.Color(0xf6ead2);
+export const BEACON_MIN_H = 45; // flat roofs this tall carry red aircraft-warning lamps at their corners
 
 // The details of a house with a street in front: porch, chimney, hedge.
 function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes) {
@@ -246,6 +412,25 @@ function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes) {
       roofTop + 0.7,
       BRICK,
     );
+    // its concrete cap and a clay flue pot
+    const cx = r.cx + r.ux * a - r.uy * c,
+      cy = r.cy + r.uy * a + r.ux * c;
+    chunk.detail.box(cx, cy, r.ux, r.uy, 0.41, 0.36, roofTop + 0.7, roofTop + 0.78, CAP_STONE);
+    chunk.detail.box(cx, cy, r.ux, r.uy, 0.1, 0.1, roofTop + 0.78, roofTop + 1.02, FLUE);
+  }
+  if (chunk && hash01(key, 150) < ANTENNA_SHARE) {
+    // an old rooftop TV antenna on the ridge: a mast with its elements across the top
+    const a = (hash01(key, 151) - 0.5) * r.hl;
+    const mx = r.cx + r.ux * a,
+      my = r.cy + r.uy * a;
+    chunk.detail.box(mx, my, r.ux, r.uy, 0.025, 0.025, roofTop - 0.1, roofTop + 2.2, ANTENNA);
+    chunk.detail.box(mx, my, r.ux, r.uy, 0.9, 0.012, roofTop + 2.05, roofTop + 2.08, ANTENNA);
+    for (let k = -3; k <= 3; k++) {
+      const ex = mx + r.ux * k * 0.26,
+        ey = my + r.uy * k * 0.26;
+      const half = 0.55 - Math.abs(k) * 0.06;
+      chunk.detail.box(ex, ey, -r.uy, r.ux, half, 0.01, roofTop + 2.08, roofTop + 2.1, ANTENNA);
+    }
   }
   for (const box of boxes) {
     const { part, cx, cy, ux, uy, hl, hw, z0, z1 } = box;
@@ -262,6 +447,26 @@ function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes) {
                 ? new THREE.Color(HEDGE[Math.floor(hash01(key, 48) * HEDGE.length)])
                 : WHITE;
     (part === "hedge" ? chunk.hedge : chunk.detail).box(cx, cy, ux, uy, hl, hw, z0, z1, materialColor);
+    if (part === "door" && chunk.glow) {
+      // a porch lamp beside the door, on at night at about two houses in three
+      const tx = -uy,
+        ty = ux;
+      const lx = cx + tx * (hw + 0.28) + ux * 0.09,
+        ly = cy + ty * (hw + 0.28) + uy * 0.09;
+      const lit = hash01(key, 130) < 0.68;
+      (lit ? chunk.glow : chunk.detail).box(
+        lx,
+        ly,
+        ux,
+        uy,
+        0.07,
+        0.07,
+        z1 - 0.55,
+        z1 - 0.3,
+        lit ? PORCH_LAMP : LAMP_OFF,
+      );
+      chunk.detail.box(lx, ly, ux, uy, 0.09, 0.09, z1 - 0.3, z1 - 0.26, DARK_METAL);
+    }
   }
 }
 
@@ -331,6 +536,7 @@ function pitchedRoof(chunk, wallsB, r, wallH, key, wallCol, roofCol) {
       const out = [s * r.ux, s * r.uy, 0];
       wallsB.tri(P(s * hl, -hw, wallH), P(s * hl, hw, wallH), P(s * hl, 0, top), null, wallCol, out);
     }
+    if (chunk.solar) solarPanels(chunk.solar, r, zE, top, key, P);
   }
   // a ridge cap along the top
   const ridge = hip ? Math.max(0, hl - hw) : hl + EAVE;
@@ -338,6 +544,43 @@ function pitchedRoof(chunk, wallsB, r, wallH, key, wallCol, roofCol) {
     chunk.detail.box(r.cx, r.cy, r.ux, r.uy, ridge, 0.11, top - 0.04, top + 0.07, roofCol.clone().multiplyScalar(0.8));
   eaves(chunk.detail, r, zE, hip, key, WHITE);
   return top;
+}
+
+// Solar panels on the slope of a gable roof that faces the sun (south, give or take 70 degrees),
+// on about one roof in seven: a block of 1 x 1.65 m modules a few centimetres above the shingles.
+export const SOLAR_SHARE = 0.15;
+export function solarSlope(r, key) {
+  if (hash01(key, 140) >= SOLAR_SHARE || r.hl < 2.5) return 0;
+  // the slope at v = -hw faces (uy, -ux); south is (0, -1)
+  const south = r.ux;
+  return Math.abs(south) < 0.35 ? 0 : south > 0 ? -1 : 1;
+}
+function solarPanels(solar, r, zE, top, key, P) {
+  const side = solarSlope(r, key);
+  if (!side) return;
+  const run = r.hw + EAVE;
+  const cols = Math.max(1, Math.floor((r.hl * 2 - 1.2) / 1.0));
+  const rows = Math.max(1, Math.min(3, Math.floor((Math.hypot(run, top - zE) * 0.75) / 1.65)));
+  const slope = Math.hypot(run, top - zE);
+  const t0 = 0.12,
+    t1 = t0 + (rows * 1.65) / slope;
+  if (t1 > 0.95) return;
+  const at = (u, t) => P(u, side * run * (1 - t), zE + (top - zE) * t + 0.07);
+  const u = (cols * 1.0) / 2;
+  solar.quad(
+    at(-u, t0),
+    at(u, t0),
+    at(u, t1),
+    at(-u, t1),
+    [
+      [0, 0],
+      [cols, 0],
+      [cols, rows],
+      [0, rows],
+    ],
+    null,
+    [0, 0, 1],
+  );
 }
 
 // A flat roof: the membrane sits a little below the top of the walls, inside a parapet with a cap.
@@ -471,6 +714,20 @@ function cornice(detail, pts, h, style, trim) {
 export function shopAwnings(map, pts, key) {
   if (typeof map?.nearestLane !== "function" || hash01(key, 81) > 0.65) return [];
   const out = [];
+  for (const { p, tx, ty, nx, ny, l, u0 } of streetWalls(map, pts))
+    for (let c = Math.ceil((u0 + 1.4 - 1.5) / 3) * 3 + 1.5; c + 1.4 <= u0 + l; c += 3) {
+      const s = c - u0;
+      out.push({ x: p[0] + tx * s, y: p[1] + ty * s, ux: tx, uy: ty, nx, ny, half: 1.35 });
+    }
+  return out;
+}
+
+// The walls of a footprint (counter-clockwise) that face a street, each with its direction along
+// the wall (tx, ty), its outward normal (nx, ny), its length and u0, where the facade texture's
+// horizontal coordinate (meters) begins on it, so details line up with the texture's 3 m bays.
+export function streetWalls(map, pts) {
+  if (typeof map?.nearestLane !== "function") return [];
+  const out = [];
   for (let k = 0; k < pts.length; k++) {
     const p = pts[k],
       q = pts[(k + 1) % pts.length];
@@ -489,16 +746,91 @@ export function shopAwnings(map, pts, key) {
     const fx = near.point[0] - mx,
       fy = near.point[1] - my;
     if (fx * nx + fy * ny < 4 || Math.hypot(fx, fy) > 24) continue; // the street is not in front of this wall
-    const [u0] = planarUV([p[0], p[1], 0], [nx, ny, 0]); // meters along the wall where the face begins
-    for (let c = Math.ceil((u0 + 1.4 - 1.5) / 3) * 3 + 1.5; c + 1.4 <= u0 + l; c += 3) {
+    const [u0] = planarUV([p[0], p[1], 0], [nx, ny, 0]);
+    out.push({ p, q, tx, ty, nx, ny, l, u0 });
+  }
+  return out;
+}
+
+// Balconies on the street walls of an apartment block, in columns over the texture's 3 m bays:
+// on most blocks every other column, on some every column, on every floor above the shops. Each is
+// { x, y, ux, uy, nx, ny, z } (z the slab's top) for a balcony 2.4 m wide and 1.2 m deep.
+export const BALCONY = { half: 1.2, depth: 1.2, rail: 1.05 };
+export function balconies(map, pts, key, height, style) {
+  if (hash01(key, 110) > (style === "curtain" ? 0.7 : 0.5) || height < 9) return [];
+  const every = hash01(key, 111) < 0.3 ? 1 : 2;
+  const floors = Math.floor((height - 1.5) / 3);
+  const out = [];
+  for (const { p, tx, ty, nx, ny, l, u0 } of streetWalls(map, pts)) {
+    let column = 0;
+    for (let c = Math.ceil((u0 + BALCONY.half + 0.3 - 1.5) / 3) * 3 + 1.5; c + BALCONY.half + 0.3 <= u0 + l; c += 3) {
+      if (column++ % every) continue;
       const s = c - u0;
-      out.push({ x: p[0] + tx * s, y: p[1] + ty * s, ux: tx, uy: ty, nx, ny, half: 1.35 });
+      for (let f = 1; f < floors; f++)
+        out.push({ x: p[0] + tx * s, y: p[1] + ty * s, ux: tx, uy: ty, nx, ny, z: f * 3 });
     }
   }
   return out;
 }
 
-function awning(detail, a, col) {
+const RAILING = new THREE.Color(0x3a3e42),
+  GLASS_RAIL = new THREE.Color(0x8ea3aa),
+  SLAB = new THREE.Color(0xb9b6ae);
+function balcony(detail, b, style) {
+  const { x, y, ux, uy, nx, ny, z } = b;
+  const { half, depth, rail } = BALCONY;
+  const at = (s, d) => [x + ux * s + nx * d, y + uy * s + ny * d];
+  const [cx, cy] = at(0, depth / 2);
+  // (boxes take their long axis along the wall)
+  detail.box(cx, cy, ux, uy, half, depth / 2, z - 0.16, z, SLAB, { bottom: true });
+  const [fx, fy] = at(0, depth - 0.03);
+  if (style === "curtain") {
+    // a frosted glass front and sides
+    detail.box(fx, fy, ux, uy, half, 0.015, z, z + rail, GLASS_RAIL);
+    for (const s of [-1, 1]) {
+      const [sx, sy] = at(s * (half - 0.015), depth / 2);
+      detail.box(sx, sy, nx, ny, depth / 2, 0.015, z, z + rail, GLASS_RAIL);
+    }
+    return;
+  }
+  // a steel railing: a top rail, a bottom rail and posts
+  detail.box(fx, fy, ux, uy, half, 0.03, z + rail - 0.05, z + rail, RAILING, { bottom: true });
+  detail.box(fx, fy, ux, uy, half, 0.02, z + 0.1, z + 0.14, RAILING, { bottom: true });
+  for (let k = -3; k <= 3; k++) {
+    const [px, py] = at((k / 3) * (half - 0.03), depth - 0.03);
+    detail.box(px, py, ux, uy, 0.02, 0.02, z, z + rail - 0.05, RAILING);
+  }
+  for (const s of [-1, 1]) {
+    const [sx, sy] = at(s * (half - 0.03), depth / 2);
+    detail.box(sx, sy, nx, ny, depth / 2, 0.02, z + rail - 0.05, z + rail, RAILING);
+  }
+}
+
+// The main entrance of an apartment block without shops: in the middle bay of its longest street
+// wall, so it lines up with the facade's 3 m bays.
+export function lobbyDoor(map, pts) {
+  const walls = streetWalls(map, pts).filter((w) => w.l >= 6);
+  if (!walls.length) return null;
+  const w = walls.reduce((a, b) => (b.l > a.l ? b : a));
+  const c = Math.round((w.u0 + w.l / 2 - 1.5) / 3) * 3 + 1.5;
+  const s = Math.max(1.5, Math.min(w.l - 1.5, c - w.u0));
+  return { x: w.p[0] + w.tx * s, y: w.p[1] + w.ty * s, ux: w.tx, uy: w.ty, nx: w.nx, ny: w.ny };
+}
+
+// A shop's fascia sign above its awning, in its own colour, lit from within after dark (the glow
+// builder's vertex colour is its light).
+const SIGN_COLORS = [0xe9e2cf, 0x1f3b5a, 0x7a1f24, 0x223a2a, 0xd9a53a, 0x2b2b2b, 0xf2f0ea, 0x5a2e4a];
+function fasciaSign(glow, a, key, i) {
+  const { x, y, ux, uy, nx, ny, half } = a;
+  const c = new THREE.Color(SIGN_COLORS[Math.floor(hash01(`${key}:${i >> 1}`, 120) * SIGN_COLORS.length)]);
+  const cx = x + nx * 0.06,
+    cy = y + ny * 0.06;
+  glow.box(cx, cy, ux, uy, half * (0.7 + 0.25 * hash01(key, 121)), 0.05, 3.2, 3.62, c);
+}
+
+export const STRIPED_SHARE = 0.4;
+const CANVAS = new THREE.Color(0xefe9dc);
+function awning(detail, a, col, striped = false) {
   const { x, y, ux, uy, nx, ny, half } = a;
   const depth = 1.1,
     top = 3.05,
@@ -506,7 +838,23 @@ function awning(detail, a, col) {
     valance = 0.22;
   const P = (s, d, z) => [x + ux * s + nx * d, y + uy * s + ny * d, z];
   const slope = [nx * (top - low), ny * (top - low), depth];
-  detail.quad(P(-half, 0.02, top), P(half, 0.02, top), P(half, depth, low), P(-half, depth, low), null, col, slope);
+  // a striped awning alternates its colour with cream canvas in 30 cm stripes running down it
+  const strips = striped ? Math.max(3, Math.round((half * 2) / 0.3)) : 1;
+  for (let k = 0; k < strips; k++) {
+    const s0 = -half + (2 * half * k) / strips,
+      s1 = -half + (2 * half * (k + 1)) / strips;
+    const c = striped && k % 2 ? CANVAS : col;
+    detail.quad(P(s0, 0.02, top), P(s1, 0.02, top), P(s1, depth, low), P(s0, depth, low), null, c, slope);
+    detail.quad(
+      P(s0, depth, low - valance),
+      P(s1, depth, low - valance),
+      P(s1, depth, low),
+      P(s0, depth, low),
+      null,
+      c,
+      [nx, ny, 0],
+    );
+  }
   detail.quad(
     P(-half, 0.02, top),
     P(half, 0.02, top),
@@ -515,15 +863,6 @@ function awning(detail, a, col) {
     null,
     col.clone().multiplyScalar(0.6),
     [-slope[0], -slope[1], -slope[2]],
-  );
-  detail.quad(
-    P(-half, depth, low - valance),
-    P(half, depth, low - valance),
-    P(half, depth, low),
-    P(-half, depth, low),
-    null,
-    col,
-    [nx, ny, 0],
   );
   for (const s of [-1, 1])
     detail.tri(P(s * half, 0.02, top), P(s * half, depth, low), P(s * half, depth, low - valance), null, col, [
@@ -539,7 +878,7 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
   const footprints = [];
   const wallColors = houseColors?.length ? houseColors : HOUSE_COLORS;
   const towerColors = blockColors?.length ? blockColors : BLOCK_COLORS;
-  const counts = { styles: {}, rooftop: 0, awnings: 0 };
+  const counts = { styles: {}, rooftop: 0, awnings: 0, signs: 0, balconies: 0, beacons: 0, solar: 0, lobbies: 0 };
   buildingShapes(map).forEach(({ pts, i, h, kind, r, pitched, cx, cy, boxes }) => {
     footprints.push(pts);
     const key = `${Math.floor(cx / CHUNK)},${Math.floor(cy / CHUNK)}`;
@@ -565,6 +904,7 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
       walls(builder, pts, wallH, wallCol);
       const roofCol = color(ROOF_COLORS, i, 21, 0.12);
       const top = pitchedRoof(chunk, builder, r, wallH, i, wallCol, roofCol);
+      if (!(hash01(i, 5) < 0.4) && solarSlope(r, i)) counts.solar++;
       if (kind === "house") houseDetails(chunk, r, wallH, top, i, roofCol, boxes);
     } else {
       walls(builder, pts, h, wallCol);
@@ -578,10 +918,44 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
       if (kind === "block") {
         cornice(chunk.detail, pts, h, style, wallCol.clone().lerp(WHITE, 0.35));
         const fabric = new THREE.Color(AWNING_COLORS[Math.floor(hash01(i, 82) * AWNING_COLORS.length)]);
-        for (const a of shopAwnings(map, pts, i)) {
-          awning(chunk.detail, a, fabric);
+        const shops = shopAwnings(map, pts, i);
+        const striped = hash01(i, 83) < STRIPED_SHARE;
+        shops.forEach((a, n) => {
+          awning(chunk.detail, a, fabric, striped);
+          fasciaSign(chunk.glow, a, i, n);
           counts.awnings++;
+          counts.signs++;
+        });
+        const lobby = shops.length ? null : lobbyDoor(map, pts);
+        if (lobby) {
+          // the lit glass doors of the lobby, under a canopy
+          const { x, y, ux, uy, nx, ny } = lobby;
+          chunk.glow.box(x + nx * 0.04, y + ny * 0.04, ux, uy, 0.9, 0.04, 0.05, 2.5, LOBBY);
+          chunk.detail.box(x + nx * 0.8, y + ny * 0.8, ux, uy, 1.4, 0.8, 2.75, 2.9, DARK_METAL, { bottom: true });
+          counts.lobbies++;
         }
+        for (const b of balconies(map, pts, i, h, style)) {
+          balcony(chunk.detail, b, style);
+          counts.balconies++;
+        }
+      }
+      if (h >= BEACON_MIN_H) {
+        // red aircraft-warning lamps on short masts at the roof's corners
+        const rr = minRect(pts);
+        if (rr)
+          for (const [a, b] of [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+          ]) {
+            const x = rr.cx + rr.ux * a * (rr.hl - 0.5) - rr.uy * b * (rr.hw - 0.5),
+              y = rr.cy + rr.uy * a * (rr.hl - 0.5) + rr.ux * b * (rr.hw - 0.5);
+            if (!insideOrNear(pts, x, y, 0)) continue;
+            chunk.detail.box(x, y, rr.ux, rr.uy, 0.04, 0.04, h, h + 0.9, DARK_METAL);
+            chunk.beacon.box(x, y, rr.ux, rr.uy, 0.12, 0.12, h + 0.9, h + 1.12, BEACON);
+            counts.beacons++;
+          }
       }
     }
   });
@@ -592,46 +966,60 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
     roof: () => {
       const { normalMap, roughnessMap } = shingleSurface();
       return snowable(
-        new THREE.MeshStandardMaterial({
-          map: shingleTexture(),
-          normalMap,
-          roughnessMap,
-          aoMap: roughnessMap,
-          aoMapIntensity: 0.6,
-          vertexColors: true,
-          roughness: 0.92,
-          side: THREE.DoubleSide,
-        }),
+        roofMoss(
+          new THREE.MeshStandardMaterial({
+            map: shingleTexture(),
+            normalMap,
+            roughnessMap,
+            aoMap: roughnessMap,
+            aoMapIntensity: 0.6,
+            vertexColors: true,
+            roughness: 0.92,
+            side: THREE.DoubleSide,
+          }),
+        ),
         "roof",
       );
     },
     flat: () => {
       const { normalMap, roughnessMap } = flatRoofSurface();
       return snowable(
-        new THREE.MeshStandardMaterial({
-          map: flatRoofTexture(),
-          normalMap,
-          roughnessMap,
-          aoMap: roughnessMap,
-          aoMapIntensity: 0.5,
-          vertexColors: true,
-          roughness: 0.95,
-        }),
+        roofPonding(
+          new THREE.MeshStandardMaterial({
+            map: flatRoofTexture(),
+            normalMap,
+            roughnessMap,
+            aoMap: roughnessMap,
+            aoMapIntensity: 0.5,
+            vertexColors: true,
+            roughness: 0.95,
+          }),
+        ),
         "roof",
       );
     },
     detail: () => snowable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), "roof"),
+    glow: () => glowMaterial(),
+    // (glass: tilted and smooth, the panels shed the snow the shingles keep)
+    solar: () =>
+      snowable(
+        new THREE.MeshStandardMaterial({ map: solarTexture(), roughness: 0.22, metalness: 0.35, envMapIntensity: 1.2 }),
+        "glass",
+      ),
+    beacon: () => beaconMaterial(),
     hedge: () =>
       snowable(new THREE.MeshStandardMaterial({ map: grassTexture(), vertexColors: true, roughness: 0.95 }), "leaf"),
   };
   const mats = {};
+  const NO_SHADOW = new Set(["glow", "solar", "beacon"]);
   for (const chunk of chunks.values()) {
     for (const name of Object.keys(makeMaterial)) {
       const b = chunk[name];
       if (b.empty) continue;
       mats[name] ??= makeMaterial[name]();
       const mesh = new THREE.Mesh(b.toGeometry(), mats[name]);
-      mesh.castShadow = true;
+      // (lamps, signs, beacons and the panels lying on a roof cast no shadow worth a shadow draw)
+      mesh.castShadow = !NO_SHADOW.has(name);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);

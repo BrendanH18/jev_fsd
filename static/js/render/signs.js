@@ -24,7 +24,7 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
     const pageIndex = Math.floor(labels.size / (COLS * ROWS));
     if (!pages[pageIndex]) pages.push(makePage(anisotropy));
     const page = pages[pageIndex];
-    const { canvas, ctx } = page;
+    const { ctx } = page;
     const index = labels.size % (COLS * ROWS),
       x = (index % COLS) * TILE_W,
       y = Math.floor(index / COLS) * TILE_H;
@@ -56,28 +56,30 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
       }
       ctx.fillText(text, left + w / 2, top + h / 2, w - 18);
     }
-    // Half-texel insets keep linear sampling within the printed board.
-    const rect = [
-      (left + 0.5) / canvas.width,
-      1 - (top + h - 0.5) / canvas.height,
-      (w - 1) / canvas.width,
-      (h - 1) / canvas.height,
-    ];
-    const tile = { page, uv: rect };
+    // (the texture coordinates follow once the page has its final height: tileUv)
+    const tile = { page, px: [left, top, w, h] };
+    page.used = Math.max(page.used, index + 1);
     labels.set(key, tile);
     return tile;
   }
+  // Half-texel insets keep linear sampling within the printed board.
+  const tileUv = ({ page, px: [left, top, w, h] }) => {
+    const { width, height } = page.canvas;
+    return [(left + 0.5) / width, 1 - (top + h - 0.5) / height, (w - 1) / width, (h - 1) / height];
+  };
   let count = 0;
   for (const plate of signs) {
     // a damaged placement (no text, a non-finite pose or size) is left out rather than drawn at NaN
     const pose = [plate.x, plate.y, plate.z, plate.heading, plate.width, plate.height];
     if (!plate.text || !pose.every(Number.isFinite) || !(plate.width > 0 && plate.height > 0 && plate.z > 0)) continue;
     count++;
-    const { page, uv } = label(String(plate.text), plate.speed);
+    const tile = label(String(plate.text), plate.speed);
     const key = `${Math.floor(plate.x / CHUNK)},${Math.floor(plate.y / CHUNK)}`;
-    if (!page.chunks.has(key)) page.chunks.set(key, []);
-    page.chunks.get(key).push({ ...plate, uv });
+    if (!tile.page.chunks.has(key)) tile.page.chunks.set(key, []);
+    tile.page.chunks.get(key).push({ ...plate, tile });
   }
+  // The last page holds only the labels left over: keep just its rows in use.
+  if (pages.length) trimPage(pages.at(-1));
   const poleMaterial = new THREE.MeshStandardMaterial({ color: 0x7b8585, roughness: 0.6, metalness: 0.65 });
   const poleGeometry = new THREE.CylinderGeometry(0.035, 0.035, 1, 5);
   const transform = new THREE.Object3D();
@@ -94,7 +96,7 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
         transform.scale.set(item.width, item.height, 1);
         transform.updateMatrix();
         plates.setMatrixAt(i, transform.matrix);
-        uv.set(item.uv, i * 4);
+        uv.set(tileUv(item.tile), i * 4);
         speed[i] = item.speed ? 1 : 0;
         // the post runs up behind the plate to just short of its top edge
         const post = item.z + item.height * 0.4;
@@ -118,6 +120,25 @@ export function buildStreetSigns(map, { anisotropy = 8 } = {}) {
   root.userData.atlas = pages[0].texture;
   root.userData.atlasPages = pages.length;
   return root;
+}
+
+// A page drawn on a full-size canvas, cut down to the rows its labels use (a few labels on the last
+// page of a map need a strip of the 2048 x 2048 texture, not all of it: up to 21 MB of GPU memory with
+// its mipmaps). Before the texture's first upload; without drawImage (a test canvas) it stays whole.
+export function trimPage(page) {
+  const height = Math.ceil(page.used / COLS) * TILE_H;
+  if (!(height > 0) || height >= page.canvas.height) return false;
+  const canvas = document.createElement("canvas");
+  canvas.width = page.canvas.width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx?.drawImage) return false;
+  ctx.drawImage(page.canvas, 0, 0, canvas.width, height, 0, 0, canvas.width, height);
+  page.canvas = canvas;
+  page.ctx = ctx;
+  page.texture.image = canvas;
+  page.texture.needsUpdate = true;
+  return true;
 }
 
 function makePage(anisotropy) {
@@ -167,5 +188,5 @@ function makePage(anisotropy) {
       );
   };
   plateMaterial.customProgramCacheKey = () => "street-sign-atlas-v4";
-  return { canvas, ctx, texture, material: plateMaterial, chunks: new Map() };
+  return { canvas, ctx, texture, material: plateMaterial, chunks: new Map(), used: 0 };
 }

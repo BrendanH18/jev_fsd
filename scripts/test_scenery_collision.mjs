@@ -657,3 +657,6 @@ test("a creep stopped for a post further on keeps steering around a nearer one",
   });
 }
 console.log(`${passed} scenery collision tests passed`);
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

@@ -362,3 +362,6 @@ function drive(blocker) {
     "✓ a blocked destination needs every move along the route's lane to hit something parked, not a red light or traffic",
   );
 }
+
+// The Autopilot is done with: end here, as every check that builds one does (AGENTS.md).
+process.exit(0);

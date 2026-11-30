@@ -110,6 +110,32 @@ node --experimental-default-type=module scripts/bench_node.mjs --features city -
   --baseline newest --check baseline
 ```
 
+When nothing matches, the message names the nearest committed run and the conditions it differs
+in (`weather`, `engine` and so on), so a missing baseline is told apart from a mistyped option. The
+baseline line also names the routes whose verdict moved (`newly failing`, `newly passing`).
+`node --experimental-default-type=module scripts/bench_baseline.mjs RUN.json [--check]` does the
+same comparison offline for a report saved earlier.
+
+To compare two trees, save each one's reports (`bench_node.mjs --json`, `arena_node.mjs --json`)
+under a directory of its own with the same file names, and compare them offline:
+
+```sh
+node --experimental-default-type=module scripts/compare_runs.mjs --markdown --check before/ after/
+```
+
+`compare_runs.mjs` pairs the reports by file name and prints one row per pair: the drives
+compared, how many are identical, the passes before and after, and what differs. Every field a
+drive measured is compared, its verdict included; timings (`wall_ms` and model latencies), run
+provenance (the manifest, saved name and time, the engine's version) and suite labels are left
+out. The drives' total wall time is printed beside the comparison, never part of it. A run made
+under other conditions (driver, map, seed, weather, preset, track, runtime and the rest) is
+refused with status 2 unless `--any-conditions` is given; benchmark and arena reports never mix.
+`--ignore field,field` leaves fields out, `--fields pass,failures` compares only those,
+`--only id,id` narrows the drives, `--limit N` sets how many differences are listed per drive (12),
+`--json FILE` keeps the comparison (`jev-run-comparison/1`), `--summary FILE` appends the table to a
+job summary and `--check` exits 1 when any pair differs or a report has no namesake. Two files
+compare the same way as two directories.
+
 ## Trace a tuned Rules drive across engines
 
 Run these commands in the same Boat checkout with its loopback server on port 8331. Capture
@@ -288,7 +314,9 @@ under `data/recordings/` with the same filename stem and the extension `.json.gz
 put the report at `data/results/<date>/<name>.json` and its tape at
 `data/recordings/<name>-<date>.json.gz`. Standard seeded rows exclude `--only` pilots and suite
 variants. `scripts/build_results.py` checks the manifests and matching tapes as it builds the
-leaderboard. Historical records through 20 November 2026 still load without a manifest.
+leaderboard. `--list` prints the published rows without writing anything; `--driver`,
+`--suite-version`, `--track`, `--map` and `--since YYYY-MM-DD` filter them, and `--markdown` prints
+them as a table. Historical records through 20 November 2026 still load without a manifest.
 Their published rows carry `replay_source_commit` when there is a known revision for replay.
 In an offline Node 22.23.4 replay, all 62 drives in the November 11 DeepSeek arena tape matched
 on `dcfc663`. On `fb3ddff` the same tape matched 54 drives.
@@ -374,7 +402,12 @@ When a change alters any canonical result, add a new definition and switch the N
 `canonical_suite.mjs` explains one report (`declared`, `eligible` and the `issues` that keep it
 from a numbered suite) or several at once: with more than one path it prints the explanations
 keyed by path, lists an unreadable report with its `error` instead of stopping, and with `--check`
-exits 1 unless every report qualifies for the suite it declares.
+exits 1 unless every report qualifies for the suite it declares. `run_manifest.mjs` checks several
+reports or tapes at once the same way (keyed by path, `--check` failing unless all replay here),
+and both take `--markdown` for a validation record: `canonical_suite.mjs` then prints a table of
+each report's declared and eligible suite, whether it qualifies and its first issues, and
+`run_manifest.mjs` one of each artifact's driver, suite, commit and engine, whether it replays here
+and what to change first.
 
 ## Select and rerun benchmark routes
 
@@ -403,26 +436,77 @@ kept (its suite label and the comparison measurements aside), and lists the driv
 that it lacks; `--check baseline` exits 1 when any does. Save the report on the tree before a change
 and pass it on the tree after.
 
+`--only-failed RUN.json` reruns just the routes (or, for `arena_node.mjs`, the drives) a saved
+report failed, after checking that the report was made under the same conditions so its IDs name
+the same routes. It never reruns held-out routes. `--fail-fast` stops a run after its first failed
+route or drive; the report keeps what was driven and is marked stopped, as a budget stop is.
+`--list-format markdown` with `--list` prints the planned routes and their tags, or the selected drives
+and their conditions, as a Markdown table instead of JSON.
+
 With `--quiet`, the final JSON summary is the only standard-output line.
-`--progress` sends each drive start to standard error. The full artifact is
+`--progress` sends each drive start to standard error, with the drives finished, the time elapsed
+and an estimate of the time left. The full artifact is
 written with `--json`; a `.gz` suffix compresses it. Selected subsets carry
 the custom suite label.
 
 Both runners take `--summary FILE`, which appends a Markdown summary of the finished run to the
 file: the conditions, passes, mean score and suite version, failure reasons with their counts and
-a table of the failed, errored or drifted routes or drives (the first 50). Benchmark CI passes
+a table of the failed, errored or drifted routes or drives (the first 50, with simulation errors cut
+to 200 characters). It also gives the display scores (progress, pace, comfort, margin and time
+lost), the distance driven with the collisions and violations per kilometre, the registered
+features' audit counters above zero, who decided and what it cost for a model driver, and the five
+lowest-scoring passes. Benchmark CI passes
 `$GITHUB_STEP_SUMMARY`, so each leg's verdicts appear in the run summary. Nothing is added to the
-saved reports.
+saved reports. The arena summary names the filters that chose its drives.
+
+Saved reports can be summarised later without driving them again:
+
+```sh
+node --experimental-default-type=module scripts/run_summary.mjs data/runs/20261127-090850-rules.json
+node --experimental-default-type=module scripts/run_table.mjs --columns id,pass,score,min_ttc_s --sort score RUN.json
+```
+
+`run_summary.mjs` prints the same Markdown for one or more saved benchmark or arena reports, or the
+reports in a directory (an overview table first when there are several; `--output FILE` appends
+instead). `run_table.mjs`
+prints a report's per-route table with the benchmark page's columns (`static/js/bench/columns.js`)
+as Markdown, `--format csv`, `--format tsv` or `--format json` (one object per row); `--columns`, `--sort column[:desc]`, `--failures`,
+`--find` (the page's search) and `--top N` choose the rows and columns, and `--compare OTHER.json`
+adds each route's verdict in another saved report and its score change. The summary also counts the
+open track's flagged choices by check, a parking run's outcomes and, for an arena run over several
+maps, the passes on each map.
 
 The browser benchmark can collect incident context, run a city covering row
-and skip saving the run. Search the results by route ID or failure. The page
+and skip saving the run. Search the results by route ID or failure; a word starting with a minus
+sign excludes routes, and a comparison such as `score<50`, `length>800`, `signals>=2` or `ttc<2`
+tests a route tag or column. Press `/` to search and Escape to clear it. The failure reasons above
+the table are buttons that find their routes, and the line above the cards names the shown run's
+conditions (a held-out run also says to report it apart). The page
 shows differences only for matching benchmark conditions and completed route
-IDs.
+IDs. With a matching compared run (**Newest matching run** picks one), a "vs compared" column gives
+each route's verdict there when it moved and its score change, and **Changed from compared run**
+keeps only the routes that moved. The search, filters and sort stay in the address, so a reload or
+a shared link shows the same rows. **Export Markdown** downloads the run's summary as the Node
+runners write it (naming the routes whose verdict moved against a compared run), **Copy rerun
+command** copies the `bench_node.mjs` command, with the run's conditions and the `--only` list of
+the visible failed routes, that reruns them (never for a held-out run), **Export JSON** keeps a saved
+run's name and time, and
+the CSV carries the route tags, progress and pace (and, when comparing, the compared verdict and
+score change) beside the table's columns. A score cell's tooltip explains the score's parts, a
+card's change shows the compared run's own value on hover, and the comparison note says how many
+routes are newly failing or newly passing.
 
 ## Select and rerun soak configurations
 
 `--list` prints the IDs assigned to a shard. Pass those IDs to `--only` or
-`--skip` to retry specific configurations. `--fail-on-audit` makes every
+`--skip` to retry specific configurations.
+
+`scripts/soak_summary.py ARTIFACTS --previous LAST_WEEK.json` adds a "Since the previous soak"
+section to the summary: the legs that started or stopped failing (or were added or dropped), each
+leg's routes that started or stopped failing (a route failing for another reason is the same
+failing route), and the failure reasons and artifact coverage that moved. `--compare
+LAST_WEEK.json THIS_WEEK.json` prints that comparison for two saved `--json` summaries, and
+`--comparison-json FILE` keeps it as `jev-soak-comparison/1`. `--fail-on-audit` makes every
 recorded drive verdict count, and `--require-count` checks the requested number
 of routes completed. `--fail-fast` finishes the report after the first failed
 configuration and lists IDs still queued. The scheduled soak retains its usual

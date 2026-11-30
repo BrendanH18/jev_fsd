@@ -193,7 +193,13 @@ class SpendGuard:
             self.spent_usd += cost_usd
 
     def snapshot(self) -> dict:
+        now = time.monotonic()
         with self._lock:
+            recent = sum(1 for t in self._times if t > now - 60)
+            # (seconds until a call may start again; 0 while the cap leaves room or is off)
+            full = self.rpm > 0 and recent >= self.rpm
+            oldest = next((t for t in self._times if t > now - 60), None)
+            next_slot = round(max(0.0, oldest + 60 - now), 1) if full and oldest is not None else 0.0
             return {
                 "budget_usd": self.budget_usd,
                 "spent_usd": self.spent_usd,
@@ -201,6 +207,9 @@ class SpendGuard:
                 "input_tokens": self.input_tokens,
                 "output_tokens": self.output_tokens,
                 "rpm": self.rpm,
+                # (calls counted against JEV_FSD_RPM in the last minute; 0 while the cap is off)
+                "calls_last_minute": recent,
+                "next_slot_s": next_slot,
                 # (null when JEV_FSD_BUDGET_USD=0 turns the budget off)
                 "remaining_usd": max(0.0, self.budget_usd - self.spent_usd) if self.budget_usd > 0 else None,
             }

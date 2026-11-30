@@ -51,6 +51,27 @@ export function syncBeaconSpill(spill, color, lightsOn = 0) {
   if (color != null) spill.material.color.setHex(color);
 }
 
+// Amber turn indicators at the corners of a vehicle, for syncAmberLenses (actor-motion.js): a lens
+// at each `x` (its front and its back) on both sides, `z` out from the centre line, `y` up, each with
+// a material of its own so it blinks on its own vehicle.
+export function addTurnLenses(body, xs, y, z) {
+  const lenses = [];
+  for (const [side, sign] of [
+    ["left", -1],
+    ["right", 1],
+  ])
+    for (const x of xs) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05, 0.12, 0.16).translate(x, y, sign * z),
+        new THREE.MeshStandardMaterial({ color: 0xb06a12, emissive: 0xff9a1a, emissiveIntensity: 0, roughness: 0.3 }),
+      );
+      mesh.name = "turn-indicator";
+      body.add(mesh);
+      lenses.push({ mesh, side });
+    }
+  return lenses;
+}
+
 // The colour the road takes from the lit lenses among `lists` (lens meshes with their own emissive
 // materials) at time t: each lit colour in turn, a few times a second, or null with none lit.
 export function litLensColor(t, ...lists) {

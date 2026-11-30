@@ -8,6 +8,7 @@ import html
 import json
 import re
 import string
+import subprocess
 import sys
 import unicodedata
 from dataclasses import asdict, dataclass
@@ -336,10 +337,31 @@ def _read_cached(path: Path, cache):
     return cache[path]
 
 
+def ignored_paths(root: Path, paths: list[str]) -> set[str]:
+    """The paths .gitignore keeps out of commits (tracked files are never ignored); empty outside git."""
+    if not paths:
+        return set()
+    try:
+        proc = subprocess.run(
+            ["git", "check-ignore", "--stdin", "-z"],
+            cwd=root,
+            input="\0".join(paths) + "\0",
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if proc.returncode not in (0, 1):  # 128: not a repository
+        return set()
+    return {path for path in proc.stdout.split("\0") if path}
+
+
 def check(root: Path = ROOT, files=None) -> list[Finding]:
     root = root.resolve()
     texts, anchor_cache = {}, {}
     findings = []
+    existing = []  # (finding fields, repository path) of each link to a file that exists here
     for doc in document_files(root) if files is None else files:
         name = doc.relative_to(root).as_posix()
         if not doc.resolve().is_relative_to(root):
@@ -370,6 +392,8 @@ def check(root: Path = ROOT, files=None) -> list[Finding]:
                 if not dest.exists():
                     findings.append(Finding(name, link.line, link.target, "no such file"))
                     continue
+                if dest.is_file():
+                    existing.append(((name, link.line, link.target), dest.relative_to(root).as_posix()))
                 if not anchor:
                     continue
                 if dest.is_dir():
@@ -393,6 +417,12 @@ def check(root: Path = ROOT, files=None) -> list[Finding]:
                         findings.append(Finding(name, link.line, link.target, "line range is outside the file"))
             except (OSError, ValueError, RuntimeError) as error:
                 findings.append(Finding(name, link.line, link.target, str(error)))
+    # A file that exists here but that .gitignore keeps out of commits (a local run, a saved
+    # snapshot) is missing from every clone and from CI, so a link to it is broken for them.
+    ignored = ignored_paths(root, sorted({path for _, path in existing}))
+    for fields, path in existing:
+        if path in ignored:
+            findings.append(Finding(*fields, "file is gitignored and not committed, so a clone does not have it"))
     return sorted(set(findings), key=lambda item: (item.file, item.line, item.target, item.reason))
 
 
@@ -424,3 +454,25 @@ def emit_findings(findings: list[Finding], output_format: str) -> int:
     else:
         print("All repository-relative documentation links resolve.")
     return int(bool(findings))
+
+
+def main(argv=None) -> int:
+    """Check documentation links on their own: `python3 scripts/demo_doc_links.py [PATH...]`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Check repository-relative links and anchors in Markdown, offline "
+        "(the same check as `scripts/build_demo.py --check-docs`).",
+    )
+    parser.add_argument("paths", nargs="*", type=Path, help="Markdown files or directories (default: every document)")
+    parser.add_argument("--format", choices=("text", "json", "github"), default="text", help="output format")
+    args = parser.parse_args(argv)
+    try:
+        findings = check_paths(ROOT, args.paths)
+    except ValueError as error:
+        parser.exit(2, f"{parser.prog}: {error}\n")
+    return emit_findings(findings, args.format)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

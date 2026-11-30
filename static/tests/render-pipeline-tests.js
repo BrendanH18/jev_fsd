@@ -5,6 +5,7 @@ import { LAYER } from "../js/render/scene.js";
 import { MIRROR_SKIP_LAYER } from "../js/render/reflection.js";
 import { lighting } from "../js/render/atmosphere.js";
 import { profileDrawCalls } from "./render-profile.js";
+import { AO_FADE_M } from "../js/render/post.js";
 
 const drainErrors = (gl) => {
   for (let i = 0; i < 10 && gl.getError() !== gl.NO_ERROR; i++) {
@@ -46,7 +47,8 @@ export function runRenderPipelineTests(check, app = window.__jev) {
     info.reset();
     let breakdown;
     try {
-      breakdown = profileDrawCalls(app);
+      // (every row: finer labels can push the trees' rows out of a short top list)
+      breakdown = profileDrawCalls(app, { top: 100000 });
     } finally {
       info.autoReset = autoReset;
     }
@@ -71,10 +73,21 @@ export function runRenderPipelineTests(check, app = window.__jev) {
         batched.some((o) => o.name.startsWith("Street trees")) &&
           (app.world.parked.list.length === 0 || batched.some((o) => o.name.startsWith("Parked cars"))),
       );
-      const treeDraws = breakdown.top
-        .filter((row) => row.label.startsWith("Street trees"))
-        .reduce((n, r) => n + r.draws, 0);
-      check("batched trees take a handful of draws per pass", treeDraws > 0 && treeDraws < 60);
+      // A handful per camera: a material per tree part for each 2 km cell in view, in the main view,
+      // the mirror, the prepass and each shadow cascade (a wet Ultra frame has all of them).
+      const treeRows = breakdown.top.filter((row) => row.label.startsWith("Street trees"));
+      const perPass = {};
+      for (const row of treeRows)
+        for (const [pass, n] of Object.entries(row.passes)) perPass[pass] = (perPass[pass] ?? 0) + n;
+      let cascades = 0;
+      view.scene.traverse((o) => {
+        if (o.isLight && o.castShadow && o.shadow?.camera) cascades++;
+      });
+      const perCamera = Object.entries(perPass).map(([pass, n]) => (pass === "shadow" ? n / Math.max(1, cascades) : n));
+      check("batched trees take a handful of draws per pass", treeRows.length > 0 && perCamera.every((n) => n <= 16), {
+        perPass,
+        cascades,
+      });
     }
 
     // Daylight: the driven car's unlit headlamps neither light nor shadow the scene.
@@ -124,6 +137,65 @@ export function runRenderPipelineTests(check, app = window.__jev) {
       prepass.length > 0 && prepass.every(([, m]) => !m.transparent && m.depthWrite !== false),
     );
     check("Ultra frame with the depth prepass draws without GL errors", gl.getError() === gl.NO_ERROR);
+    // (what lies wholly deeper than the occlusion's fade, or is narrower than half a prepass texel,
+    // stays out of the depth pass alone)
+    const eye = view.camera.getWorldPosition(new view.camera.position.constructor()),
+      forward = view.camera.getWorldDirection(new view.camera.position.constructor());
+    const tooDeep = prepass.filter(([o]) => {
+      if (!o.frustumCulled || !o.geometry?.boundingSphere || o.isInstancedMesh || o.isBatchedMesh) return false;
+      const sphere = o.geometry.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+      return sphere.center.clone().sub(eye).dot(forward) - sphere.radius > AO_FADE_M[1];
+    });
+    check("the depth prepass leaves out what lies beyond the occlusion's fade", tooDeep.length === 0);
+    check("the prepass's culled meshes come back for the colour pass", view.post.prepassCulled.length === 0);
+
+    // Moving road users: bicycles' rigid parts, brake glows and the driven car's wipers draw through
+    // the fleet's batches (each source mesh leaves every camera's layers). A bike's blinking rear lamp
+    // and its transparent lamp pool keep their own draws.
+    if (hasMultiDraw) {
+      let bikeParts = 0,
+        unbatched = 0;
+      view.scene.traverse((o) => {
+        if (!o.userData?.bike) return;
+        o.traverse((part) => {
+          if (!part.isMesh || part.isSkinnedMesh || part === o.userData.blob) return;
+          if (part === o.userData.rear || part.material.transparent) return;
+          bikeParts++;
+          if (part.layers.mask !== 0) unbatched++;
+        });
+      });
+      check("every bicycle's rigid parts draw through the traffic batches", unbatched === 0, { bikeParts });
+      const wipers = app.egoMesh.userData.wipers ?? [];
+      check(
+        "the driven car's wipers draw through the traffic batches",
+        wipers.length === 2 && wipers.every((arm) => arm.layers.mask === 0),
+      );
+    }
+    // (a glow counts when the batches took its car and it shows: every object above it visible)
+    const shownSprites = [];
+    view.scene.traverse((o) => {
+      if (!o.isSprite) return;
+      let car = o.parent;
+      while (car && !car.userData?.brake?.includes(o)) car = car.parent;
+      if (!car?.userData.brakesBatched) return;
+      let shown = o.visible;
+      for (let p = o.parent; shown && p; p = p.parent) shown = p.visible;
+      if (shown) shownSprites.push(o);
+    });
+    check(
+      "lit brake glows draw as one instanced batch, not a sprite each",
+      shownSprites.every((sprite) => sprite.layers.mask === 0),
+      { lit: shownSprites.length },
+    );
+    if (hasMultiDraw) {
+      const paints = [];
+      view.scene.traverse((o) => o.isBatchedMesh && o.material.userData?.batchTinted === "car-paint" && paints.push(o));
+      check("every colour of moving traffic's paint draws through one batch", paints.length <= 1);
+    }
+    check(
+      "the road furniture's sign faces share one atlas mesh",
+      view.scene.getObjectsByProperty("name", "Sign faces").length <= 1,
+    );
   } finally {
     view.setQuality(quality);
     lighting.wet.value = wet;

@@ -54,6 +54,7 @@ const WET = {
   roof: { color: 0.74, roughness: 0.42, env: 1.3 },
   grass: { color: 0.8, roughness: 0.7, env: 1.0 },
   leaf: { color: 0.84, roughness: 0.55, env: 1.0 },
+  bark: { color: 0.62, roughness: 0.6, env: 1.0 }, // rain soaks trunks dark
 };
 // Precipitation per render quality (Low draws half the drops and flakes).
 export const PARTICLES = {
@@ -63,6 +64,8 @@ export const PARTICLES = {
 };
 // Surfaces that move with a vehicle keep uniform snow; fixed ones take drifts from world-space noise.
 const MOVING = new Set(["car"]);
+// Surfaces that take the morning dew.
+const DEWY = new Set(["grass"]);
 
 const snowUniforms = new WeakMap();
 
@@ -84,6 +87,7 @@ export function snowable(material, surface) {
     Object.assign(shader.uniforms, nightLights);
     shader.uniforms.skyCloudCover = lighting.clouds;
     shader.uniforms.skyCloudTime = lighting.time;
+    shader.uniforms.uDew = lighting.dew;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying float vUp;")
       .replace(
@@ -98,6 +102,10 @@ export function snowable(material, surface) {
           vec2 snowAt = ((vec4(-vViewPosition, 1.0) - viewMatrix[3]) * viewMatrix).xz;
           float snowN = 0.65 * snowNoise(snowAt * 0.23) + 0.35 * snowNoise(snowAt * 1.3 + 17.0);
           snowCover = clamp(uSnow + (snowN - 0.5) * 1.3 * (1.0 - 0.6 * uSnow), 0.0, 1.0) * smoothstep(0.0, 0.08, uSnow);
+          // (a surface may say where traffic wears the snow away or where it banks up)
+          #ifdef SNOW_TRACK
+          snowCover = clamp(snowCover * SNOW_TRACK, 0.0, 1.0);
+          #endif
         }`;
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -105,6 +113,7 @@ export function snowable(material, surface) {
         `#include <common>
         varying float vUp;
         uniform float uSnow;
+        uniform float uDew;
         float snowHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float snowNoise(vec2 p) {
           vec2 i = floor(p), f = fract(p);
@@ -121,6 +130,16 @@ export function snowable(material, surface) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98), snowCover * smoothstep(0.35, 0.85, vUp));`,
       )
       .replace(
+        "#include <roughnessmap_fragment>",
+        DEWY.has(surface)
+          ? `#include <roughnessmap_fragment>
+        // morning dew beads the grass: a darker, glossier lawn that glitters toward the low sun
+        float dewOn = uDew * smoothstep(0.35, 0.85, vUp) * (1.0 - snowCover);
+        roughnessFactor = mix(roughnessFactor, 0.32, dewOn * 0.8);
+        diffuseColor.rgb *= 1.0 - 0.1 * dewOn;`
+          : "#include <roughnessmap_fragment>",
+      )
+      .replace(
         "#include <lights_fragment_begin>",
         `${withoutPointLights(THREE.ShaderChunk.lights_fragment_begin).replace(
           DIRECTIONAL_INFO,
@@ -131,7 +150,8 @@ export function snowable(material, surface) {
         )}\n${NIGHT_LIGHT_FRAGMENT}`,
       );
   };
-  material.customProgramCacheKey = () => `snow-night-${surface === "car" ? "car" : "fixed"}-${prevKey}`;
+  material.customProgramCacheKey = () =>
+    `snow-night-${surface === "car" ? "car" : "fixed"}${DEWY.has(surface) ? "-dew" : ""}-${prevKey}`;
   material.needsUpdate = true;
   return material;
 }

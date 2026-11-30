@@ -13,6 +13,9 @@ class Element {
 
   setAttribute() {}
 
+  // (the sheet's Copy and Print buttons)
+  addEventListener() {}
+
   append(child) {
     this.children.push(child);
   }

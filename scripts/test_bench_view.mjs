@@ -168,7 +168,10 @@ await assert.rejects(demoApi("/api/maps"), /read.*catalog\.json/);
 assert.equal((await demoApi("/api/maps")).maps.length, 1);
 
 const page = readFileSync(new URL("../static/bench.html", import.meta.url), "utf8");
-const source = readFileSync(new URL("../static/js/bench/main.js", import.meta.url), "utf8");
+// (the page's columns and CSV header live in bench/columns.js, which the offline tools share)
+const source = ["main.js", "columns.js"]
+  .map((file) => readFileSync(new URL(`../static/js/bench/${file}`, import.meta.url), "utf8"))
+  .join("\n");
 for (const id of ["bench-search", "bench-save", "bench-diagnostics", "cover"])
   assert.ok(page.includes(`id="${id}"`) && source.includes(`$("#${id}")`));
 assert.match(page, /value="cautious"/);

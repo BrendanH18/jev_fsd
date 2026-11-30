@@ -137,6 +137,37 @@ says how to turn sound on.
 guidance and the conditions. Collisions and kerb strikes are announced at once
 (`static/js/ui/announcer.js`).
 
+The engine runs through five gears with a load growl under throttle, wind rises from 40 km/h,
+tyres squeal from the vehicle model's slip, the hood view muffles the road, a siren shifts in pitch
+as it nears and passes, and the indicator clicks like a relay from its own side. While reversing,
+the **Parking sensor** beeps faster as the gap behind closes (`static/js/ui/audio-cues.js`).
+**Engine and road volume** sets the ambience apart from the alerts, **Mono sound** mixes every cue
+to both ears, and **Play test sound** helps set the levels. `K` also reads the street and heading;
+pressing it again within 3 s reads the drive's incidents.
+
+### Wheels, tilt and testing the controls
+
+A steering wheel (`static/js/ui/wheel.js`, recognised by name or USB id) is its own input source:
+the gamepad source leaves it alone. Its rotation and a **Steering lock** setting set full lock,
+the paddles work the indicators, and **Set up pedals** in **Settings → Controls** learns the
+accelerator and then the brake as each is pressed and released (separate or combined axes), saved
+per wheel. On phones and tablets **Tilt to steer** (`static/js/ui/tilt.js`) reads the device's
+orientation, with full lock at 30° from the centre **Set level here** takes. **Test controls** shows
+what each device sends (raw axes beside the value after its dead zone) and what the car receives.
+All of them are input only, combined in `static/js/ui/input.js`; a `true` key still drives
+exactly as 1.
+
+### Accessibility options
+
+**Settings → Controls → Accessibility** (`static/js/ui/a11y-settings.js`) sets text size (100% to
+150%), high contrast, a colour-blind-safe palette (Okabe–Ito, with shaped notice markers),
+interface motion (system, reduced or full), wider text spacing, mono sound, **Sound captions**
+(`static/js/ui/captions.js`: each sound named on screen, shown with sound off too), **Spoken
+guidance** for screen readers (`static/js/ui/narrator.js`: turns, limit changes, autopilot,
+pausing, indicators, arrival), smooth keyboard steering and a sticky accelerator. The words come
+from one catalog (`static/js/ui/strings.js`) with plurals and number formats for the page's
+language; `?pseudo=1` pseudo-localises it to show untranslated text and tight layouts.
+
 ## Model v1
 
 This is a deterministic simulation coaching model. It evaluates the same fixed-step state for

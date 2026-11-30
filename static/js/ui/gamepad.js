@@ -11,7 +11,12 @@
 //
 // While a dialog or photo mode holds the drive, the pad moves through the controls instead: D-pad or
 // left stick up and down move focus, left and right change a focused slider or list, A activates and
-// B goes back (closes the dialog, leaves photo mode).
+// B goes back (closes the dialog, leaves photo mode); LB and RB switch a dialog's tabs.
+//
+// The one-shot buttons can be remapped (setButtonActions); the clicks of the sticks read the status
+// (left) and recentre the camera (right) by default. Settings can swap the triggers, scale or turn
+// off rumble, and invert or speed up the right-stick camera. Buttons are named for the pad's family
+// (Xbox, PlayStation, Nintendo), and steering wheels are left to ui/wheel.js.
 
 export const STICK_DEAD_ZONE = 0.15;
 const DEAD_ZONE_KEY = "jev-gamepad-dead-zone";
@@ -67,6 +72,48 @@ export function steerCurve(v, response = steerResponse) {
   if (response !== "fine") return Math.sign(v) * a;
   return Math.sign(v) * (0.35 * a + 0.65 * a * a * a);
 }
+// Saved pad options: one localStorage entry each, validated on load.
+function savedChoice(key, list, fallback) {
+  let value = fallback;
+  try {
+    const saved = globalThis.localStorage?.getItem(key);
+    if (list.includes(saved)) value = saved;
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+  return {
+    get: () => value,
+    set(next) {
+      if (!list.includes(next)) return value;
+      value = next;
+      try {
+        globalThis.localStorage?.setItem(key, next);
+      } catch {
+        // Retain the setting for this session.
+      }
+      return value;
+    },
+  };
+}
+// Pedals: RT accelerates and LT brakes, or swapped for drivers who prefer the left hand on the throttle.
+export const PEDAL_LAYOUTS = Object.freeze(["standard", "swapped"]);
+const pedalLayout = savedChoice("jev-gamepad-pedals", PEDAL_LAYOUTS, "standard");
+export const getPedalLayout = pedalLayout.get;
+export const setPedalLayout = pedalLayout.set;
+// Rumble strength: off, light, normal or strong (a scale on every effect's magnitude).
+export const RUMBLE_LEVELS = Object.freeze({ off: 0, light: 0.5, normal: 1, strong: 1.5 });
+const rumbleLevel = savedChoice("jev-gamepad-rumble", Object.keys(RUMBLE_LEVELS), "normal");
+export const getRumbleLevel = rumbleLevel.get;
+export const setRumbleLevel = rumbleLevel.set;
+// The right-stick camera: normal or inverted vertical, and its turning speed.
+export const LOOK_SPEEDS = Object.freeze({ slow: 0.5, normal: 1, fast: 1.8 });
+const lookSpeed = savedChoice("jev-gamepad-look-speed", Object.keys(LOOK_SPEEDS), "normal");
+export const getLookSpeed = lookSpeed.get;
+export const setLookSpeed = lookSpeed.set;
+const lookInvert = savedChoice("jev-gamepad-look-invert", ["normal", "inverted"], "normal");
+export const getLookInvert = () => lookInvert.get() === "inverted";
+export const setLookInvert = (on) => lookInvert.set(on ? "inverted" : "normal") === "inverted";
+
 export const TRIGGER_DEAD_ZONE = 0.06;
 // (a button counts as held past this much travel, so an analog trigger has a clean press edge)
 export const PRESS_THRESHOLD = 0.5;
@@ -97,7 +144,114 @@ export const BUTTON_ACTIONS = Object.freeze({
   [BUTTON.RB]: "signalRight",
   [BUTTON.VIEW]: "reset",
   [BUTTON.MENU]: "pause",
+  [BUTTON.LS]: "status",
+  [BUTTON.RS]: "recenter",
 });
+// The buttons a driver may give another action (A holds the hard brake, the triggers and D-pad drive).
+export const REMAPPABLE_BUTTONS = Object.freeze([
+  BUTTON.B,
+  BUTTON.X,
+  BUTTON.Y,
+  BUTTON.LB,
+  BUTTON.RB,
+  BUTTON.VIEW,
+  BUTTON.MENU,
+  BUTTON.LS,
+  BUTTON.RS,
+]);
+export const PAD_ACTION_LABELS = Object.freeze({
+  none: "Nothing",
+  autopilot: "Autopilot on or off",
+  camera: "Next camera",
+  horn: "Horn",
+  signalLeft: "Left indicator",
+  signalRight: "Right indicator",
+  reset: "Reset to lane",
+  pause: "Pause",
+  status: "Read out status",
+  recenter: "Recentre camera",
+  photo: "Photo mode",
+  help: "Controls help",
+});
+// A stored button table, checked: only remappable buttons, only known actions, each action on at
+// most one button ("none" leaves a button free). Anything else falls back to the defaults.
+export function validateButtonActions(raw) {
+  const defaults = { ...BUTTON_ACTIONS };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { actions: defaults, errors: ["not a table"] };
+  const errors = [];
+  const actions = {};
+  const used = new Set();
+  for (const button of REMAPPABLE_BUTTONS) {
+    const action = Object.hasOwn(raw, button) ? raw[button] : (BUTTON_ACTIONS[button] ?? "none");
+    if (!Object.hasOwn(PAD_ACTION_LABELS, action)) errors.push(`button ${button}: unknown action ${String(action)}`);
+    else if (action !== "none" && used.has(action)) errors.push(`button ${button}: ${action} is on two buttons`);
+    else {
+      if (action !== "none") used.add(action);
+      actions[button] = action;
+    }
+  }
+  for (const key of Object.keys(raw))
+    if (!REMAPPABLE_BUTTONS.includes(Number(key))) errors.push(`button ${key} cannot be remapped`);
+  return errors.length ? { actions: defaults, errors } : { actions, errors };
+}
+// A table with `action` on `button`; the button that had it before takes the old action (a swap).
+export function assignButton(actions, button, action) {
+  if (!REMAPPABLE_BUTTONS.includes(button) || !Object.hasOwn(PAD_ACTION_LABELS, action)) return actions;
+  const next = { ...actions };
+  const previous = next[button] ?? "none";
+  if (action !== "none")
+    for (const other of REMAPPABLE_BUTTONS) if (other !== button && next[other] === action) next[other] = previous;
+  next[button] = action;
+  return next;
+}
+
+// Pad families, from the browser's id (which names the device and usually its USB vendor).
+export const PAD_FAMILIES = Object.freeze(["xbox", "playstation", "nintendo", "generic"]);
+export function padFamily(pad) {
+  const id = String(pad?.id || "").toLowerCase();
+  // (Xbox first: its pads are also called "Wireless Controller", the name a PlayStation 4 pad has)
+  if (/045e|xbox|xinput/.test(id)) return "xbox";
+  if (/057e|nintendo|pro controller|joy-con/.test(id)) return "nintendo";
+  if (/054c|playstation|dualsense|dualshock|wireless controller/.test(id)) return "playstation";
+  return "generic";
+}
+// Button names by family, in the standard layout's positions (a Nintendo pad's bottom face button
+// is B and its right one A).
+const XBOX_NAMES = {
+  0: "A",
+  1: "B",
+  2: "X",
+  3: "Y",
+  4: "LB",
+  5: "RB",
+  6: "LT",
+  7: "RT",
+  8: "View",
+  9: "Menu",
+  10: "LS",
+  11: "RS",
+};
+export const BUTTON_NAMES = Object.freeze({
+  xbox: XBOX_NAMES,
+  generic: XBOX_NAMES,
+  playstation: {
+    0: "Cross",
+    1: "Circle",
+    2: "Square",
+    3: "Triangle",
+    4: "L1",
+    5: "R1",
+    6: "L2",
+    7: "R2",
+    8: "Create",
+    9: "Options",
+    10: "L3",
+    11: "R3",
+  },
+  nintendo: { 0: "B", 1: "A", 2: "Y", 3: "X", 4: "L", 5: "R", 6: "ZL", 7: "ZR", 8: "−", 9: "+", 10: "LS", 11: "RS" },
+});
+export const buttonName = (button, family = "xbox") =>
+  (BUTTON_NAMES[family] || XBOX_NAMES)[button] ?? `Button ${button}`;
 export const IDLE = Object.freeze({ steer: 0, throttle: 0, brake: 0, hardBrake: false });
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -144,8 +298,9 @@ export function readPad(pad) {
     stickY = deadZone(axes[1], stickDeadZone);
   const dpad = Number(held(BUTTON.RIGHT)) - Number(held(BUTTON.LEFT));
   const steer = Math.abs(stickX) >= Math.abs(dpad) ? stickX : dpad;
-  let throttle = triggerValue(pad, BUTTON.RT),
-    brake = triggerValue(pad, BUTTON.LT);
+  const swapped = getPedalLayout() === "swapped";
+  let throttle = triggerValue(pad, swapped ? BUTTON.LT : BUTTON.RT),
+    brake = triggerValue(pad, swapped ? BUTTON.RT : BUTTON.LT);
   // (no analog triggers: the stick's vertical axis, up to accelerate, down to brake)
   if (throttle == null) throttle = Math.max(0, -stickY);
   if (brake == null) brake = Math.max(0, stickY);
@@ -176,7 +331,13 @@ export function connectMessage(pad) {
       .split("(")[0]
       .trim()
       .slice(0, 32) || "pad";
-  const layout = pad?.mapping === "standard" ? "RT go, LT brake, Y autopilot" : "unknown layout, buttons may differ";
+  const family = padFamily(pad);
+  const n = (button) => buttonName(button, family);
+  const [go, stop] = getPedalLayout() === "swapped" ? [BUTTON.LT, BUTTON.RT] : [BUTTON.RT, BUTTON.LT];
+  const layout =
+    pad?.mapping === "standard"
+      ? `${n(go)} go, ${n(stop)} brake, ${n(BUTTON.Y)} autopilot`
+      : "unknown layout, buttons may differ";
   return `GAMEPAD CONNECTED · ${name} · ${layout}`;
 }
 
@@ -188,6 +349,8 @@ export const NAVIGATION = Object.freeze({
   [BUTTON.RIGHT]: "increase",
   [BUTTON.A]: "activate",
   [BUTTON.B]: "back",
+  [BUTTON.LB]: "previousTab",
+  [BUTTON.RB]: "nextTab",
 });
 const NAV_REPEAT_DELAY_MS = 420;
 const NAV_REPEAT_MS = 110;
@@ -203,21 +366,26 @@ function stickDirection(axes = []) {
 
 // The right stick's camera turn this poll, in the orbit's pointer pixels for `dt` seconds.
 export const LOOK_SPEED_PX = 520;
-export function lookDelta(pad, dt, zone = stickDeadZone) {
+export function lookDelta(
+  pad,
+  dt,
+  zone = stickDeadZone,
+  { invert = getLookInvert(), speed = LOOK_SPEEDS[getLookSpeed()] } = {},
+) {
   const axes = pad?.axes || [];
   if (!(dt > 0)) return null;
   const x = deadZone(axes[2], zone),
     y = deadZone(axes[3], zone);
   if (!x && !y) return null;
-  const step = LOOK_SPEED_PX * Math.min(dt, 0.1);
-  return { dx: x * Math.abs(x) * step, dy: y * Math.abs(y) * step };
+  const step = LOOK_SPEED_PX * (Number.isFinite(speed) && speed > 0 ? speed : 1) * Math.min(dt, 0.1);
+  return { dx: x * Math.abs(x) * step, dy: (invert ? -1 : 1) * y * Math.abs(y) * step };
 }
 
 // Whether any of a pad's buttons is held.
 const anyHeld = (pad) => Array.from(pad?.buttons || []).some((b) => buttonHeld(b));
 
-export function pickPad(pads, current = null) {
-  const live = Array.from(pads || []).filter((pad) => pad && pad.connected !== false);
+export function pickPad(pads, current = null, ignore = null) {
+  const live = Array.from(pads || []).filter((pad) => pad && pad.connected !== false && !ignore?.(pad));
   const standard = live.filter((pad) => pad.mapping === "standard");
   const candidates = standard.length ? standard : live;
   return candidates.find((pad) => padId(pad) === current) || candidates[0] || null;
@@ -241,8 +409,14 @@ export class GamepadInput {
     navigate = null,
     look = null,
     canLook = () => true,
+    ignore = null,
+    buttonActions = BUTTON_ACTIONS,
     now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
   } = {}) {
+    this.kind = "gamepad";
+    this.ignore = ignore;
+    this.buttonActions = validateButtonActions(buttonActions).actions;
+    this.lastSlipRumble = -Infinity;
     this.actions = actions;
     this.onConnect = onConnect;
     this.onDisconnect = onDisconnect;
@@ -265,9 +439,54 @@ export class GamepadInput {
     this.lastPoll = null;
   }
 
-  // Shake the pad in use: `strength` 0 to 1 for `ms` milliseconds. Returns whether it could.
+  // The pad's raw stick axes at the last poll (for the controls test), or null without a pad.
+  raw() {
+    return this.pad && this.rawAxes ? { axes: this.rawAxes.slice(0, 4) } : null;
+  }
+
+  // The controls the pad gives now, read without driving anything or firing an action, for the
+  // controls test (which is open while the drive is blocked); null without a pad.
+  preview() {
+    if (!this.pad) return null;
+    try {
+      const pad = Array.from(this.getPads() || []).find((p) => p && p.connected !== false && padId(p) === this.pad);
+      return pad ? readPad(pad) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Use another button table (validated: an invalid one keeps the defaults).
+  setButtonActions(table) {
+    const { actions, errors } = validateButtonActions(table);
+    this.buttonActions = actions;
+    return !errors.length;
+  }
+
+  // The family of the pad in use, for button names in the help ("xbox" before one connects).
+  family() {
+    if (!this.pad) return "xbox";
+    try {
+      const pad = Array.from(this.getPads() || []).find((p) => p && padId(p) === this.pad);
+      return padFamily(pad);
+    } catch {
+      return "xbox";
+    }
+  }
+
+  // A light, rate-limited rumble while the tyres slide (`slipping` 0 to 1 from the vehicle model).
+  slide(slipping) {
+    if (!(slipping > 0.15)) return false;
+    const now = this.now();
+    if (now - this.lastSlipRumble < 160) return false;
+    this.lastSlipRumble = now;
+    return this.rumble(Math.min(0.6, 0.15 + 0.5 * slipping), 150);
+  }
+
+  // Shake the pad in use: `strength` 0 to 1 for `ms` milliseconds, scaled by the rumble setting.
+  // Returns whether it could.
   rumble(strength, ms = 120) {
-    const amount = Math.max(0, Math.min(1, Number(strength) || 0));
+    const amount = Math.max(0, Math.min(1, (Number(strength) || 0) * RUMBLE_LEVELS[getRumbleLevel()]));
     if (!amount || !this.pad) return false;
     let pad = null;
     try {
@@ -338,9 +557,11 @@ export class GamepadInput {
     let claim = null;
     const seen = new Set();
     // pickPad keeps to standard layouts while one is connected, so only such a pad may claim then.
-    const standardLive = pads.some((pad) => pad && pad.connected !== false && pad.mapping === "standard");
+    const standardLive = pads.some(
+      (pad) => pad && pad.connected !== false && pad.mapping === "standard" && !this.ignore?.(pad),
+    );
     for (const pad of pads) {
-      if (!pad || pad.connected === false) continue;
+      if (!pad || pad.connected === false || this.ignore?.(pad)) continue;
       const id = padId(pad);
       seen.add(id);
       if (id === this.pad) continue;
@@ -366,7 +587,7 @@ export class GamepadInput {
     const dt = this.lastPoll == null ? 0 : Math.max(0, (now - this.lastPoll) / 1000);
     this.lastPoll = now;
     try {
-      pads = Array.from(this.getPads() || []).filter((p) => p && p.connected !== false);
+      pads = Array.from(this.getPads() || []).filter((p) => p && p.connected !== false && !this.ignore?.(p));
       pad = this.claimant(pads) || pickPad(pads, this.pad);
     } catch {
       pad = null;
@@ -393,6 +614,7 @@ export class GamepadInput {
       this.state = { ...IDLE };
       return this.state;
     }
+    this.rawAxes = Array.from(pad.axes || []);
     const { edges, held } = pressedEdges(this.held, pad.buttons);
     const resample = this.resampleButtons;
     this.resampleButtons = false;
@@ -421,7 +643,7 @@ export class GamepadInput {
     if (state.steer || state.throttle || state.brake || state.hardBrake) this.lastDriveAt = now;
     if (resample) return state;
     for (const i of edges) {
-      const name = BUTTON_ACTIONS[i];
+      const name = this.buttonActions[i];
       if (name && typeof this.actions[name] === "function") this.actions[name]();
       if (this.blocked()) {
         this.release();

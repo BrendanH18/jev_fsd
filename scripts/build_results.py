@@ -1477,6 +1477,15 @@ def row_listing(row: dict) -> dict:
     }
 
 
+def listing_markdown(rows: list[dict]) -> str:
+    """The --list rows as a Markdown table, for a validation record or a pull request."""
+    keys = ("driver", "suite_version", "track", "suite", "map", "weather", "passed", "date", "recording")
+    cell = lambda value: "—" if value is None else str(value).replace("|", "\\|").replace("\n", " ")  # noqa: E731
+    lines = ["| " + " | ".join(keys) + " |", "|" + "|".join("---" for _ in keys) + "|"]
+    lines += ["| " + " | ".join(cell(row[key]) for key in keys) + " |" for row in rows]
+    return "\n".join(lines) + "\n"
+
+
 def write_publication(files: tuple[tuple[Path, str], ...]) -> None:
     pending = []
     try:
@@ -1522,9 +1531,17 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--suite-version", action="append", help="with --list, only rows of this suite version (repeatable)"
     )
+    parser.add_argument("--track", action="append", help="with --list, only rows on this track (repeatable)")
+    parser.add_argument("--map", action="append", help="with --list, only rows on this map (repeatable)")
+    parser.add_argument("--markdown", action="store_true", help="print the --list rows as a Markdown table")
+    parser.add_argument("--since", help="with --list, only rows dated on or after this day (YYYY-MM-DD)")
     args = parser.parse_args(argv)
-    if (args.driver or args.suite_version) and not args.list:
-        parser.error("--driver and --suite-version filter --list")
+    if args.since is not None and not calendar_day(args.since):
+        parser.error("--since needs a calendar day as YYYY-MM-DD")
+    if (args.driver or args.suite_version or args.track or args.map or args.markdown or args.since) and not args.list:
+        parser.error("--driver, --suite-version, --track, --map and --since filter --list, and --markdown formats it")
+    if args.markdown and args.json:
+        parser.error("--markdown and --json are separate formats")
     if args.list and (args.validate_all or args.check or args.diff):
         parser.error("--list cannot be combined with --validate-all, --check or --diff")
     if args.json and (not (args.validate_all or args.list) or args.check or args.diff):
@@ -1536,12 +1553,17 @@ def main(argv=None) -> int:
                 for row in build()["rows"]
                 if (not args.driver or row["driver"] in args.driver)
                 and (not args.suite_version or row["suite_version"] in args.suite_version)
+                and (not args.track or row["track"] in args.track)
+                and (not args.map or row["map"] in args.map)
+                and (not args.since or str(row["date"] or "") >= args.since)
             ]
         except _ARTIFACT_ERRORS as err:
             print(f"Could not generate published results: {err}", file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(rows, ensure_ascii=False))
+        elif args.markdown:
+            print(listing_markdown(rows), end="")
         else:
             for row in rows:
                 print("\t".join("-" if value is None else str(value) for value in row.values()))

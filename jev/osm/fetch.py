@@ -34,6 +34,8 @@ OVERPASS_URLS = (
     "https://overpass.kumi.systems/api/interpreter",
 )
 BACKOFF_S = (2.0, 5.0, 10.0)
+# A busy source's Retry-After (429 or 503) is waited out instead of the backoff, up to this long.
+MAX_RETRY_AFTER_S = 30.0
 MAX_AREA_DEG2 = 0.25  # the main API's hard limit
 
 
@@ -75,6 +77,20 @@ def overpass_query(bbox: Bbox) -> str:
         '.z out body;rel["type"~"^restriction(:on_red)?$"];out body;'
         'rel["route"~"^(bus|trolleybus|tram)$"];out body;' % (s, w, n, e)
     )
+
+
+def retry_after(err: urllib.error.HTTPError) -> Optional[float]:
+    """The seconds a 429 or 503 reply asks to wait (delta-seconds form only), capped; else None."""
+    if err.code not in (429, 503):
+        return None
+    headers = getattr(err, "headers", None)
+    value = headers.get("Retry-After") if headers is not None else None
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value.isascii() or not value.isdigit() or len(value) > 6:
+        return None
+    return min(float(value), MAX_RETRY_AFTER_S)
 
 
 def _http(url: str, data: Optional[bytes], timeout: float) -> bytes:
@@ -150,6 +166,7 @@ def fetch_osm_xml(
     errors = []
     for name, url, data in attempts:
         for attempt, delay in enumerate(BACKOFF_S):
+            started = time.monotonic()
             try:
                 log("map: fetching %s (attempt %d)" % (name, attempt + 1))
                 raw = http(url, data, timeout)
@@ -164,6 +181,11 @@ def fetch_osm_xml(
                 errors.append("%s: HTTP %s" % (name, err.code))
                 if err.code in (400, 401, 403, 404, 405, 410, 413, 414, 422):  # retry other sources
                     break
+                wait = retry_after(err)
+                if wait is not None and attempt < len(BACKOFF_S) - 1:
+                    log("map: %s asks to retry in %g s" % (name, wait))
+                    sleep(wait)
+                    continue
             except (OSError, HTTPException, FetchError) as err:
                 errors.append("%s: %s" % (name, err))
             else:
@@ -171,7 +193,10 @@ def fetch_osm_xml(
                     write_bytes(path, raw)
                 except OSError as err:
                     raise FetchError("Could not save %s: %s" % (path.name, err)) from err
-                log("map: saved %s (%d KB)" % (path.name, len(raw) // 1024))
+                log(
+                    "map: saved %s (%d KB from %s in %.1f s)"
+                    % (path.name, len(raw) // 1024, name, max(0.0, time.monotonic() - started))
+                )
                 return path
             if attempt < len(BACKOFF_S) - 1:
                 sleep(delay + random.random() * 0.5)

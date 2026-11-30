@@ -21,6 +21,17 @@ const AFTER_TRAFFIC = hooks("stepAfterTraffic");
 export const stepErrorContext = (error) =>
   error && typeof error === "object" ? (Object.getOwnPropertyDescriptor(error, "stepContext")?.value ?? null) : null;
 
+// A failed step in one line for a person: where it failed, at which tick and time, whose hook it was and
+// the error's own message; null for an error that did not come from a step.
+export function describeStepError(error) {
+  const context = stepErrorContext(error);
+  if (!context) return null;
+  const at = Number.isFinite(context.t) ? `${context.t.toFixed(2)} s` : "an unknown time";
+  const whose = context.feature ? ` (the ${context.feature} feature's hook)` : "";
+  const message = typeof error.message === "string" && error.message ? error.message : String(error);
+  return `Step ${context.tick} at ${at} failed in the ${context.stage} stage${whose}: ${message}`;
+}
+
 function tagStepError(error, stage, feature, tick, t) {
   if (!error || typeof error !== "object" || !Object.isExtensible(error) || Object.hasOwn(error, "stepContext")) return;
   Object.defineProperty(error, "stepContext", { value: Object.freeze({ stage, feature, tick, t }) });
@@ -36,8 +47,13 @@ function requireStepParts(world, fleet, autopilot) {
   if (!world.parked || !world.crowd) throw new TypeError("stepWorld requires a world with parked cars and a crowd");
 }
 
-export function stepWorld({ world, fleet, autopilot, input = null } = {}, dt, now) {
+// `profiler` (optional, sim/step-profile.js): times each stage and each registered feature's hook. It reads a
+// clock and nothing else, so a profiled step does exactly what an unprofiled one does.
+export function stepWorld({ world, fleet, autopilot, input = null, profiler = null } = {}, dt, now) {
   requireStepParts(world, fleet, autopilot);
+  if (profiler !== null && (typeof profiler.now !== "function" || typeof profiler.add !== "function"))
+    throw new TypeError("stepWorld profiler must have now() and add() (sim/step-profile.js)");
+  if (profiler) return profiledStep(world, fleet, autopilot, input, profiler, dt, now);
   if (!Number.isFinite(dt) || dt <= 0 || dt > MAX_PHYSICS_STEP_S)
     throw new RangeError("Invalid simulation step duration");
   if (!Number.isFinite(world.t + dt) || !Number.isFinite(now)) throw new RangeError("Invalid simulation clock");
@@ -87,6 +103,81 @@ export function stepWorld({ world, fleet, autopilot, input = null } = {}, dt, no
     const road = world.roadInfo();
     world.audit(dt, road);
     world._road = road;
+    return road;
+  } catch (error) {
+    tagStepError(error, stage, feature, tick, t);
+    throw error;
+  }
+}
+
+// The same step as stepWorld's, with each stage timed: kept apart so the unprofiled step has no clock reads
+// and no extra branches. Any change to the stages above must be made here too
+// (scripts/test_k2_sim-brain_profile.mjs drives the two side by side and compares them).
+function profiledStep(world, fleet, autopilot, input, profiler, dt, now) {
+  if (!Number.isFinite(dt) || dt <= 0 || dt > MAX_PHYSICS_STEP_S)
+    throw new RangeError("Invalid simulation step duration");
+  if (!Number.isFinite(world.t + dt) || !Number.isFinite(now)) throw new RangeError("Invalid simulation clock");
+  const tick = world.tick,
+    t = world.t;
+  const started = profiler.now();
+  let stage = "first",
+    feature = null,
+    at = started;
+  const lap = (name) => {
+    const time = profiler.now();
+    profiler.add(name, null, time - at);
+    at = time;
+  };
+  const run = (list, name) => {
+    stage = name;
+    for (const step of list) {
+      feature = step.feature ?? null;
+      step(world, fleet, dt);
+      const time = profiler.now();
+      profiler.add(name, feature, time - at);
+      at = time;
+    }
+    feature = null;
+  };
+  try {
+    if (autopilot.stepFailure) {
+      stage = "decision";
+      throw autopilot.stepFailure.error;
+    }
+    run(FIRST, "first");
+    stage = "challenge";
+    stepChallenge(world, fleet);
+    lap("challenge");
+    stage = autopilot.enabled ? "autopilot" : "manual";
+    if (autopilot.enabled) autopilot.step(dt, now);
+    else if (input) world.stepManual(dt, input);
+    lap(stage);
+    const ego = world.ego;
+    if (!Number.isFinite(ego.x) || !Number.isFinite(ego.y) || !Number.isFinite(ego.psi) || !Number.isFinite(ego.v))
+      throw new RangeError("Invalid ego pose after driver step");
+    stage = "parked";
+    world.parked.step(dt, world);
+    lap("parked");
+    run(AFTER_PARKED, "afterParked");
+    run(AFTER_MERGE, "afterMerge");
+    run(AFTER_OUTAGES, "afterOutages");
+    run(STEP_OUTS, "stepOuts");
+    run(BEFORE_TRAFFIC, "beforeTraffic");
+    stage = "traffic";
+    fleet.step(dt);
+    lap("traffic");
+    run(AFTER_TRAFFIC, "afterTraffic");
+    stage = "crowd";
+    world.crowd.step(dt);
+    lap("crowd");
+    world.t += dt;
+    world.tick++;
+    stage = "audit";
+    const road = world.roadInfo();
+    world.audit(dt, road);
+    world._road = road;
+    lap("audit");
+    profiler.endStep?.(at - started);
     return road;
   } catch (error) {
     tagStepError(error, stage, feature, tick, t);

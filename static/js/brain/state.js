@@ -145,6 +145,8 @@ const passing = (snap) =>
   snap.lane && Object.values(snap.lane.sides).find((side) => side.offer === "pass" && side.gap_ok);
 
 export function toJevState(snap, candidates, meta = {}, style = DEFAULT_STYLE) {
+  if (!snap?.ego) throw new TypeError("toJevState needs a sensing snapshot (buildSnapshot)");
+  if (!Array.isArray(candidates)) throw new TypeError("toJevState needs the list of simulated manoeuvres");
   const { ego, limit } = snap;
   const state = {
     driving_style: style,
@@ -804,6 +806,8 @@ export function needsMotionQuestion(snap) {
 
 // Returns { questions, local } where `local` holds answers resolved without the model.
 export function buildQuestions(snap, eligible, meta = {}) {
+  if (!snap?.ego) throw new TypeError("buildQuestions needs a sensing snapshot (buildSnapshot)");
+  if (!Array.isArray(eligible)) throw new TypeError("buildQuestions needs the list of eligible manoeuvres");
   const clauses = situationClauses(snap, meta).join(" ");
   const pre = clauses ? `${PREAMBLE} ${clauses}` : PREAMBLE;
   const questions = {};

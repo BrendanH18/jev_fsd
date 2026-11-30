@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- Build 1000 more improvements in 10 areas of 100, with no seeded result changed
+  ([inventory](docs/validation/second-thousand/README.md)):
+  - Bicycles, car paint, brake glows, wipers, street lights and road furniture draw in shared
+    batches, and signs come from atlases: the matched High dry frame falls from 353 to 211 draw
+    calls, under the 300 target. `?stats=1` estimates GPU memory, and dynamic resolution is opt-in.
+  - Parks, ponds, rivers and the sea are drawn, with hydrants, utility poles and wires, bridge
+    parapets, worn and wet surfaces, balconies, shop signs and late-night windows. Trees turn in
+    autumn, and the sky gains moon phases, coloured stars, cirrus, afterglow and fog banks.
+  - Cars gain reversing, fog and side-marker lamps; the driven car seats a driver and leaves tyre
+    marks and snow tracks; people and cyclists move more naturally; buses kneel and sway; and the
+    route ribbon, destination pin and cameras gain clearer cues and smoother framing.
+  - The HUD grades speeding, shows the arrival time and the turn after next, queues notices into a
+    filterable log, groups the feature switches, previews the garage and adds HUD size and
+    light-theme choices.
+  - The arena estimates an evaluation's cost, reruns only failed drives and gains more filters; the
+    practice library, drive history, road test sheet, leaderboard and replay player gain detail.
+  - Steering wheels and tilt steering join the inputs, with a Test controls panel, key presets,
+    remappable pad buttons, sound captions, spoken guidance, text size and a colour-blind palette.
+    Photo mode gains a self-timer, larger saves and a session strip.
+  - The simulation can explain a decision, check a drive against its twin and profile each step and
+    feature hook; the registry reports itself and generates its hook table.
+  - The local server compresses replies for browsers, revalidates by ETag, reports its own
+    diagnostics and caches finished route searches. The map tools gain statistics, route checks and
+    21 more audit checks.
+  - `scripts/compare_runs.mjs` compares saved benchmark and arena runs offline, both runners gain
+    `--only-failed` and `--fail-fast`, and the /bench page compares and exports per route.
+  - `scripts/import_graph.mjs` and `scripts/check_repo.mjs` check imports and the repository's
+    written rules without running anything.
+
 - Build 500 improvements in 10 areas, most of them in the 3D scene and HUD rewrite
   ([inventory](docs/validation/five-hundred/README.md)):
   - Asphalt, sidewalks, curbs, roofs and facades gain procedural normal and roughness maps, worn

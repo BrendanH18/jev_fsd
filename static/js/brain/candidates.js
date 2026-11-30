@@ -145,6 +145,8 @@ function sceneryInLane(snap, world, center) {
 }
 
 export function sampleCandidates(snap, world) {
+  if (!snap?.ego || !snap.road) throw new TypeError("sampleCandidates needs a sensing snapshot (buildSnapshot)");
+  if (!world?.ego?.spec) throw new TypeError("sampleCandidates needs the World the snapshot was taken in");
   const { ego, limit } = snap;
   const FRONT = world.ego.spec.length - world.ego.spec.rearOverhang;
   const v = Math.max(0, ego.v);

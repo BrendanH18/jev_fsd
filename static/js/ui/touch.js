@@ -7,6 +7,10 @@
 // between, a row of the essential toggles. Every control tracks its own pointer, so steering and a
 // pedal work together. Shown on coarse-pointer (touch) screens, or with ?touch=1 (?touch=0 hides
 // them); photo mode hides them with the rest of the HUD.
+//
+// Options (Settings > Controls): analog pedals, where how high the finger sits on a pedal sets its
+// travel; the controls' size and opacity; hiding the row of actions; and a light haptic detent as
+// the steering crosses the centre or reaches full lock.
 
 import { h } from "../common.js";
 
@@ -51,6 +55,22 @@ export function keySteer(keys) {
 }
 const STEER_KEYS = { ArrowLeft: -1, ArrowRight: 1, Home: -1, End: 1 };
 
+// Analog pedal travel for a finger at `y` on a pedal spanning `top` to `bottom` (CSS pixels): a
+// quarter at the bottom edge, full at the top.
+export function pedalTravel(y, top, bottom) {
+  if (!Number.isFinite(y) || !Number.isFinite(top) || !Number.isFinite(bottom) || bottom - top < 1) return 1;
+  const u = (bottom - y) / (bottom - top);
+  return Math.round(Math.max(0.25, Math.min(1, 0.25 + 0.75 * u)) * 100) / 100;
+}
+
+// Whether a steering change from `before` to `after` crosses a detent (the centre, or full lock).
+export function detent(before, after) {
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return false;
+  if ((before < 0 && after >= 0) || (before > 0 && after <= 0)) return before !== 0 && after !== before;
+  return Math.abs(after) >= 1 && Math.abs(before) < 1;
+}
+export const TOUCH_SIZES = Object.freeze(["compact", "standard", "large"]);
+
 // The toggles under the thumbs, named as in ui/input.js's keyboard map.
 export const TOUCH_BUTTONS = Object.freeze([
   {
@@ -85,7 +105,11 @@ export class TouchControls {
     this.steerPointer = null;
     this.steerStart = 0;
     this.steer = 0;
+    this.kind = "touch";
     this.pedals = { throttle: new Set(), brake: new Set(), hardBrake: new Set() };
+    this.travel = { throttle: new Map(), brake: new Map() };
+    this.analogPedals = false;
+    this.haptics = false;
     const helpId = `touch-help-${++controlCount}`;
     const steerHelp = h(
       "span",
@@ -249,12 +273,22 @@ export class TouchControls {
 
   bindPedal(name, el) {
     const held = this.pedals[name];
+    const travel = this.travel[name];
+    // (how high on `pedal` the finger sits)
+    const measure = (ev, pedal = name) => {
+      const map = this.travel[pedal];
+      if (!map) return;
+      const rect = this.pedalEls[pedal].getBoundingClientRect?.();
+      map.set(ev.pointerId, rect ? pedalTravel(ev.clientY, rect.top, rect.bottom) : 1);
+    };
     const release = (ev) => {
+      travel?.delete(ev.pointerId);
       if (held.delete(ev.pointerId)) this.showPedal(name);
     };
     el.addEventListener("pointerdown", (ev) => {
       if (this.el.hidden || ev.button !== 0) return;
       ev.preventDefault();
+      measure(ev);
       held.add(ev.pointerId);
       try {
         el.setPointerCapture(ev.pointerId);
@@ -272,7 +306,13 @@ export class TouchControls {
       if (!held.has(ev.pointerId) || (name !== "brake" && name !== "throttle")) return;
       const other = name === "brake" ? "throttle" : "brake";
       const under = document.elementFromPoint?.(ev.clientX, ev.clientY);
-      if (!under || !this.pedalEls[other].contains(under)) return;
+      if (!under || !this.pedalEls[other].contains(under)) {
+        measure(ev);
+        if (this.analogPedals) this.showPedal(name);
+        return;
+      }
+      travel?.delete(ev.pointerId);
+      measure(ev, other);
       held.delete(ev.pointerId);
       this.pedals[other].add(ev.pointerId);
       releaseCapture(el, ev.pointerId);
@@ -326,7 +366,38 @@ export class TouchControls {
     }
   }
 
+  // Analog pedals (see the top of this file); off, a held pedal is always fully pressed.
+  setAnalogPedals(on) {
+    this.analogPedals = !!on;
+    for (const name of ["throttle", "brake"]) this.showPedal(name);
+  }
+  setSize(size) {
+    const value = TOUCH_SIZES.includes(size) ? size : "standard";
+    for (const name of TOUCH_SIZES)
+      document.body.classList.toggle(`touch-${name}`, name === value && name !== "standard");
+    return value;
+  }
+  setOpacity(percent) {
+    const value = Number.isFinite(percent) ? Math.max(40, Math.min(100, Math.round(percent))) : 100;
+    this.el.style.setProperty("--touch-opacity", String(value / 100));
+    return value;
+  }
+  showActions(on) {
+    this.el.querySelector(".touch-buttons")?.classList.toggle("touch-actions-hidden", !on);
+  }
+
+  // How far a pedal is pressed now: 1 for a key or an assistive press, else its fingers' travel.
+  pedalAmount(name) {
+    const held = this.pedals[name];
+    if (!held.size) return 0;
+    if (!this.analogPedals || !this.travel[name]) return 1;
+    let amount = 0;
+    for (const id of held) amount = Math.max(amount, typeof id === "number" ? (this.travel[name].get(id) ?? 1) : 1);
+    return amount;
+  }
+
   setSteer(value) {
+    if (this.haptics && detent(this.steer, value)) this.buzz(8);
     this.steer = value;
     this.wheel.style.setProperty("--steer", value.toFixed(3));
     const percent = Math.round(value * 100);
@@ -341,6 +412,7 @@ export class TouchControls {
     const on = this.pedals[name].size > 0;
     this.pedalEls[name].classList.toggle("active", on);
     this.pedalEls[name].setAttribute("aria-pressed", String(on));
+    if (this.travel[name]) this.pedalEls[name].style.setProperty("--pedal", String(on ? this.pedalAmount(name) : 0));
   }
   // Let go of everything (the page lost focus, or a dialog opened over the controls).
   release() {
@@ -355,6 +427,7 @@ export class TouchControls {
       if (!held.size) continue;
       for (const id of held) releaseCapture(this.pedalEls[name], id);
       held.clear();
+      this.travel[name]?.clear();
       this.showPedal(name);
     }
   }
@@ -374,8 +447,8 @@ export class TouchControls {
     if (this.el.hidden) return { ...IDLE };
     return {
       steer: this.steer,
-      throttle: this.pedals.throttle.size ? 1 : 0,
-      brake: this.pedals.brake.size ? 1 : 0,
+      throttle: this.pedalAmount("throttle"),
+      brake: this.pedalAmount("brake"),
       hardBrake: this.pedals.hardBrake.size > 0,
     };
   }

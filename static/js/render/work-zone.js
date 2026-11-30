@@ -38,7 +38,30 @@ export const bandMaterial = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, em
 // Retroreflective bands on cones and barrels (work zones, lane and road closures share them) shine
 // back at the headlights after dark, and stay plain white sleeves by day.
 export function syncReflectiveBands(lightsOn) {
-  bandMaterial.emissiveIntensity = 1 + 7 * Math.max(0, Math.min(1, Number(lightsOn) || 0));
+  const dark = Math.max(0, Math.min(1, Number(lightsOn) || 0));
+  bandMaterial.emissiveIntensity = 1 + 7 * dark;
+  // (the paddles' and signs' retroreflective faces shine back under headlights at night)
+  for (const face of signFaces.values()) face.emissiveIntensity = 0.7 * dark;
+}
+
+// One material per sign face, shared by every zone: its picture, lit by itself after dark.
+const signFaces = new Map();
+function signFace(key, draw) {
+  if (!signFaces.has(key)) {
+    const map = draw();
+    const material = new THREE.MeshStandardMaterial({
+      map,
+      emissive: 0xffffff,
+      emissiveMap: map,
+      emissiveIntensity: 0,
+      transparent: true,
+      alphaTest: 0.5,
+      roughness: 0.5,
+    });
+    shareActorResources([material]);
+    signFaces.set(key, material);
+  }
+  return signFaces.get(key);
 }
 export const postMaterial = new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.6, roughness: 0.4 });
 shareActorResources([coneMaterial, bandMaterial, postMaterial]);
@@ -208,7 +231,9 @@ export function crewTruck() {
     emissiveIntensity: 0,
     roughness: 0.3,
   });
-  // (pointing left, for traffic behind it: toward -Z)
+  // (pointing left, for traffic behind it: toward -Z; the ten lamps flash together through their one
+  // material, so they are one mesh: a draw, not ten)
+  const chevron = [];
   for (const [y, z] of [
     [0, -0.75],
     [0, -0.45],
@@ -221,12 +246,11 @@ export function crewTruck() {
     [0.45, -0.3],
     [-0.45, -0.3],
   ]) {
-    const m = new THREE.Mesh(
-      new THREE.CircleGeometry(0.07, 10).rotateY(-Math.PI / 2).translate(xr - 0.22, 2.35 + y, z),
-      lampMaterial,
-    );
-    arrow.add(m);
+    chevron.push(new THREE.CircleGeometry(0.07, 10).rotateY(-Math.PI / 2).translate(xr - 0.22, 2.35 + y, z));
   }
+  const lamps = new THREE.Mesh(merge(chevron), lampMaterial);
+  lamps.name = "arrow-board-lamps";
+  arrow.add(lamps);
   g.add(arrow);
   const lenses = addLightBars(
     g,
@@ -265,11 +289,11 @@ function paddleMesh() {
   g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.9, 6).translate(0, 0.95, 0), postMaterial));
   const front = new THREE.Mesh(
     new THREE.PlaneGeometry(0.46, 0.46).rotateY(Math.PI / 2).translate(0.015, 2.05, 0),
-    new THREE.MeshStandardMaterial({ map: stopFace(), transparent: true, alphaTest: 0.5, roughness: 0.5 }),
+    signFace("stop", stopFace),
   );
   const back = new THREE.Mesh(
     new THREE.PlaneGeometry(0.46, 0.46).rotateY(-Math.PI / 2).translate(-0.015, 2.05, 0),
-    new THREE.MeshStandardMaterial({ map: slowFace(), transparent: true, alphaTest: 0.5, roughness: 0.5 }),
+    signFace("slow", slowFace),
   );
   g.add(front, back);
   return g;
@@ -280,7 +304,7 @@ function signMesh() {
   g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.3, 6).translate(0, 1.15, 0), postMaterial));
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(0.9, 0.9).rotateY(Math.PI / 2).translate(0.05, 2.3, 0),
-    new THREE.MeshStandardMaterial({ map: flaggerSign(), transparent: true, alphaTest: 0.5, roughness: 0.5 }),
+    signFace("flagger-ahead", flaggerSign),
   );
   g.add(face);
   return g;
@@ -326,7 +350,7 @@ export function createWorkZoneMesh(zone, map) {
     [2, 18, lane + 0.9, -1.4],
   ]) {
     const p = place(e, zone.r + ds, lat),
-      mesh = createPersonMesh(`${zone.id}:${k}`, { worker: true });
+      mesh = createPersonMesh(`${zone.id}:${k}`, { worker: true, hardHat: true });
     g.add(mesh);
     people.push({ mesh, pose: { x: p.x, y: p.y, psi: p.psi + turn, v: 0, phase: 0, frozen: 0 } });
   }
@@ -336,7 +360,7 @@ export function createWorkZoneMesh(zone, map) {
   for (const side of ["closed", "open"]) {
     const [x, y] = zone.flaggers[side],
       psi = side === "closed" ? zone.heading + Math.PI : zone.heading;
-    const mesh = createPersonMesh(`${zone.id}:flagger:${side}`, { worker: true }),
+    const mesh = createPersonMesh(`${zone.id}:flagger:${side}`, { worker: true, hardHat: true }),
       pole = paddleMesh();
     // (the pole stands 0.3 m in front of them and 0.3 m to their right)
     pole.position.set(

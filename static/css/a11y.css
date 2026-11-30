@@ -129,3 +129,104 @@
 @media (prefers-reduced-motion: reduce) {
   .flash { background: radial-gradient(circle, transparent 55%, rgba(255, 60, 60, 0.18)); }
 }
+
+/* Sound captions (ui/captions.js): a strip above the HUD's bottom edge and any touch controls. */
+.sound-captions {
+  position: fixed; z-index: var(--z-help); left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--gap) + var(--touch-h, 0px) + 72px); max-width: min(560px, calc(100vw - 32px));
+  display: grid; gap: 4px; justify-items: center; pointer-events: none;
+}
+.sound-caption {
+  margin: 0; padding: 4px 12px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.78); color: #fff;
+  font-size: 14px; font-weight: 600; letter-spacing: 0.02em; text-align: center; overflow-wrap: anywhere;
+}
+body.photo-mode .sound-captions { display: none; }
+
+/* Text size (Accessibility): the panels, settings, help, captions and photo controls grow together. */
+body.ui-scaled :is(.hud-column, .keys-help, .settings-sheet, .drawer, .photo-panel, .sound-captions, .badge, .cluster) { zoom: var(--ui-scale, 1); }
+
+/* Wider text spacing (WCAG 1.4.12). */
+body.text-spacing :is(.hud, .keys-help, .settings-sheet, .drawer, .photo-panel, dialog) { letter-spacing: 0.12em; word-spacing: 0.16em; line-height: 1.5; }
+
+/* High contrast without the system preference: the same tokens, solid touch controls, thick focus. */
+body.high-contrast {
+  --panel: var(--panel-solid);
+  --muted: #c9d1df;
+  --faint: #bac5d7;
+  --border-strong: #95a9c1;
+  --text-soft: #dde6f0;
+  --lab-text: #d4dee6;
+  --lab-dim: #c3d0da;
+  --border: rgba(255, 255, 255, 0.28);
+  --accent-line: rgba(76, 194, 255, 0.8);
+}
+body.high-contrast :is(.touch-steer, .touch-pedal, .touch-button) { background: var(--panel-solid); border: 2px solid var(--text); }
+body.high-contrast :is(.touch-caption, .touch-steer-knob, .binding-key.empty) { color: var(--text); }
+body.high-contrast :is(button, a, input, select, summary, [tabindex]):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+body.high-contrast .badge { background: var(--panel-solid); }
+
+/* Colour-blind safe status colours (Okabe–Ito: blue, vermilion-orange, yellow), and shapes on the
+   notices' markers so the kind never rests on colour alone. */
+body.cvd-palette {
+  --good: #56b4e9;
+  --good-soft: rgba(86, 180, 233, 0.14);
+  --good-strong: rgba(86, 180, 233, 0.28);
+  --good-line: rgba(86, 180, 233, 0.5);
+  --bad: #ff8c33;
+  --bad-strong: rgba(255, 140, 51, 0.3);
+  --bad-line: rgba(255, 140, 51, 0.65);
+  --warn: #f0e442;
+  --warn-soft: rgba(240, 228, 66, 0.12);
+  --warn-line: rgba(240, 228, 66, 0.55);
+  --alert-surface: rgba(110, 52, 8, 0.92);
+}
+body.cvd-palette .badge.safety::before { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); flex-basis: 10px; height: 9px; }
+body.cvd-palette .badge.alert::before { border-radius: 1px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); flex-basis: 10px; height: 10px; }
+body.cvd-palette .badge.stop::before { border-radius: 2px; }
+
+/* Reduced interface motion chosen in the app (or following the system). */
+body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after { animation: none !important; transition: none !important; }
+body.reduce-motion .flash { background: radial-gradient(circle, transparent 55%, rgba(255, 60, 60, 0.18)); }
+
+/* Touch controls: size, opacity and the optional actions row (ui/touch.js). */
+.touch-controls > * { opacity: var(--touch-opacity, 1); }
+.touch-buttons.touch-actions-hidden > .touch-button:not([aria-label="Hold hard brake"]) { display: none; }
+body.touch-driving.touch-large { --touch-h: 176px; }
+body.touch-large .touch-steer { height: 132px; }
+body.touch-large .touch-pedal { width: 92px; height: 116px; }
+body.touch-large .touch-throttle { height: 140px; }
+body.touch-driving.touch-compact { --touch-h: 116px; }
+body.touch-compact .touch-steer { height: 82px; }
+body.touch-compact .touch-pedal { width: 60px; height: 74px; }
+body.touch-compact .touch-throttle { height: 88px; }
+/* Analog pedals show how far they are pressed. */
+.touch-pedal { background-image: linear-gradient(to top, var(--fill-strong) calc(var(--pedal, 0) * 100%), transparent 0); }
+
+/* Gamepad buttons, wheel and test-controls rows (ui/controls-settings.js, ui/input-monitor.js). */
+.pad-button-rows { display: grid; gap: 4px; }
+.pad-button-row { grid-template-columns: minmax(0, 0.6fr) minmax(0, 1.4fr); }
+.binding-footer { gap: 6px; flex-wrap: wrap; }
+.monitor-grid { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+.monitor-meter { position: relative; display: block; height: 10px; border-radius: 5px; background: var(--fill-strong); overflow: hidden; }
+.monitor-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--value, 0) * 100%); background: var(--accent); }
+.monitor-meter.centred .monitor-fill { left: 50%; width: calc(var(--value, 0) * 50%); }
+.monitor-meter.centred .monitor-fill { transform-origin: left; }
+.monitor-meter.centred[aria-valuenow^="-"] .monitor-fill { left: auto; right: 50%; width: calc(var(--value, 0) * -50%); }
+.monitor-device, .monitor-row { margin: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) {
+  .monitor-meter { border: 1px solid CanvasText; }
+  .monitor-fill { background: Highlight; forced-color-adjust: none; }
+  .sound-caption { border: 1px solid CanvasText; }
+}
+
+/* Photo mode: time jumps, saving options and the session's photos. */
+.photo-times, .photo-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.photo-options .check { font-size: 11px; }
+.photo-gallery { display: flex; gap: 6px; overflow-x: auto; }
+.photo-thumb { flex: 0 0 auto; display: block; border-radius: var(--radius-sm); outline-offset: 2px; }
+.photo-thumb img { display: block; width: 64px; height: 40px; object-fit: cover; border-radius: var(--radius-sm); }
+.photo-grid.photo-guide-cinema { background: none; display: grid; place-items: center; }
+.photo-grid.photo-guide-cinema[hidden] { display: none; }
+.photo-grid.photo-guide-cinema::before {
+  content: ""; inline-size: 100%; max-block-size: 100%; aspect-ratio: 2.39; outline: 1px solid #fff9; box-shadow: 0 0 0 100vmax #0009;
+}

@@ -1,7 +1,7 @@
 import { showDrive } from "./published-replay.js";
 import { describe } from "./hud.js";
 import { $, api, h, appUrl } from "../common.js";
-import { downloadJson } from "./export.js";
+import { downloadCsv, downloadJson } from "./export.js";
 import { checkResults, modelFailures } from "../lab/results.js";
 import { CHALLENGES, COMPOUND_DRIVES, challengeConfig } from "../lab/challenges.js";
 import { driveLink } from "../lab/share.js";
@@ -24,7 +24,18 @@ import {
   roadTestStatus,
   surpriseChallenge,
   writeLibraryFilters,
+  beatenChallenges,
+  lastTriedText,
+  libraryProgress,
+  optionCountText,
+  optionCounts,
+  practiceStreak,
+  sortRecentlyTried,
+  activeFilters,
+  PROGRESS_CSV_HEADERS,
+  progressCsvRows,
 } from "../lab/practice.js";
+import { readHistory } from "../sim/drive-score.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 
 const PRACTICE_LABELS = { untried: "Untried", attempted: "Attempted", completed: "Completed cleanly" };
@@ -429,15 +440,21 @@ export class DriveLab {
                 weather: "Any weather",
                 time: "Any time",
                 progress: "Any progress",
+                ai: "Any published result",
                 sort: "Default order",
               }[key],
           ),
-          options.map(([value, text]) => h("option", { value, selected: filters[key] === value }, text)),
+          options.map(([value, text]) =>
+            h("option", { value, selected: filters[key] === value, "data-name": text }, text),
+          ),
         )),
       );
     const grid = h("div", { class: "challenge-grid" });
     const compoundGrid = h("div", { class: "challenge-grid" });
     const count = h("p", { class: "challenge-results", role: "status", "aria-live": "polite", "aria-atomic": "true" });
+    // (the filters in use as chips, each removing its own filter)
+    const chips = h("div", { class: "challenge-chips", role: "group", "aria-label": "Filters in use" });
+    const clearFilters = h("button", { class: "chip-button", onclick: () => reset() }, "Clear filters");
     const next = h("a", { class: "chip-button challenge-next" });
     const backupStatus = h("span", { class: "practice-backup-status muted", role: "status", "aria-live": "polite" });
     const reset = () => {
@@ -491,6 +508,9 @@ export class DriveLab {
               : null,
             h("p", {}, t.description),
             h("div", { class: "challenge-card-meta" }, `${challengeCity(t)} · ${t.region} · ${t.weather} · ${t.time}`),
+            record
+              ? h("div", { class: "challenge-card-meta challenge-last-tried" }, lastTriedText(record.last_at))
+              : null,
             h("strong", {}, status === "untried" ? "Take the test →" : "Retake the test →"),
           );
         }),
@@ -499,6 +519,7 @@ export class DriveLab {
       practiceStatus(challenge, practice.records) === "completed" ? practice.records[challenge.id].best_score : null;
     const sortMatches = (matches) => {
       if (!filters.sort) return matches;
+      if (filters.sort === "recent") return sortRecentlyTried(matches, practice.records);
       const statusRank = { untried: 0, attempted: 1, completed: 2 };
       const attemptRank = { attempted: 0, untried: 1, completed: 2 };
       return [...matches].sort((a, b) => {
@@ -530,11 +551,25 @@ export class DriveLab {
       });
     };
     let failedByAi = new Map();
+    const progressMeter = h("progress", {
+      class: "library-progress-meter",
+      "aria-label": "Challenges completed cleanly",
+    });
+    const progressText = h("p", { class: "library-progress-text", role: "status", "aria-live": "polite" });
+    let manualStarts = [];
+    try {
+      manualStarts = readHistory()
+        .filter((r) => r.driver === "manual" && r.config?.challenge)
+        .map((r) => r.started_at);
+    } catch {
+      /* Storage can be unavailable in private or embedded browsers. */
+    }
     const challengeCard = (c) => {
       const status = practiceStatus(c, practice.records);
       const best = cleanScore(c);
       const aiFail = failedByAi.get(c.id);
       const attempts = status === "untried" ? 0 : practice.records[c.id]?.attempts || 0;
+      const lastTried = status === "untried" ? null : lastTriedText(practice.records[c.id]?.last_at);
       const city = challengeCity(c);
       const neighbourhood = challengeNeighbourhood(c);
       const place = neighbourhood.toLowerCase() === city.toLowerCase() ? city : `${city} · ${neighbourhood}`;
@@ -562,6 +597,7 @@ export class DriveLab {
         ),
         h("p", {}, c.description),
         h("div", { class: "challenge-card-meta" }, `${place} · ${c.weather} · ${c.time}`),
+        lastTried ? h("div", { class: "challenge-card-meta challenge-last-tried" }, lastTried) : null,
         h(
           "strong",
           {},
@@ -579,10 +615,31 @@ export class DriveLab {
       writeLibraryFilters(filters);
       renderRoadTests();
       compoundGrid.replaceChildren(...COMPOUND_DRIVES.map(challengeCard));
-      const filtered = filterChallenges(CHALLENGES, filters, practice.records);
+      const filtered = filterChallenges(CHALLENGES, filters, practice.records, failedByAi);
       const matches = sortMatches(filtered);
       const completed = CHALLENGES.filter((c) => practiceStatus(c, practice.records) === "completed").length;
       count.textContent = `${matches.length} of ${CHALLENGES.length} challenges · ${completed} completed cleanly by you`;
+      // (overall progress, road tests, models beaten and the practice streak above the library)
+      const progress = libraryProgress(CHALLENGES, practice.records);
+      progressMeter.max = progress.total;
+      progressMeter.value = progress.completed;
+      const passedTests = ROAD_TESTS.filter((t) => roadTestStatus(t, roadTests.records) === "passed").length;
+      const beaten = beatenChallenges(CHALLENGES, practice.records, failedByAi).length;
+      const streak = practiceStreak(manualStarts);
+      progressText.textContent = [
+        `${progress.completed} of ${progress.total} challenges completed cleanly, ${progress.attempted} attempted`,
+        `${passedTests} of ${ROAD_TESTS.length} road tests passed`,
+        failedByAi.size ? `you beat a published model on ${beaten} of the ${failedByAi.size} it failed` : null,
+        streak > 1 ? `${streak}-day practice streak` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      // (each city, province and skill option counts its challenges and your clean completions)
+      for (const key of ["city", "province", "skill"]) {
+        const counts = optionCounts(CHALLENGES, key, practice.records);
+        for (const option of controls[key]?.options ?? [])
+          if (option.value) option.textContent = optionCountText(option.dataset.name, counts.get(option.value));
+      }
       empty.hidden = matches.length > 0;
       grid.replaceChildren(...matches.map(challengeCard));
       const recommendation =
@@ -594,6 +651,30 @@ export class DriveLab {
       if (recommendation) next.href = challengeUrl(recommendation);
       else next.removeAttribute("href");
       surprise.disabled = !matches.length;
+      const inUse = activeFilters(filters, (key, value) => {
+        const option = [...(controls[key]?.options ?? [])].find((o) => o.value === value);
+        return option?.dataset.name || option?.textContent || value;
+      });
+      clearFilters.disabled = !inUse.length;
+      chips.replaceChildren(
+        ...inUse.map(({ key, label }) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "chip-button challenge-chip",
+              "aria-label": `Remove filter ${label}`,
+              onclick: () => {
+                filters[key] = "";
+                if (controls[key]) controls[key].value = "";
+                render();
+                (chips.querySelector("button") || controls.query).focus();
+              },
+            },
+            `${label} ×`,
+          ),
+        ),
+      );
     };
     // (a random drive among the matches, untried ones first: lab/practice.js surpriseChallenge)
     const surprise = h(
@@ -603,7 +684,7 @@ export class DriveLab {
         class: "chip-button",
         onclick: () => {
           const pick = surpriseChallenge(
-            sortMatches(filterChallenges(CHALLENGES, filters, practice.records)),
+            sortMatches(filterChallenges(CHALLENGES, filters, practice.records, failedByAi)),
             practice.records,
           );
           if (pick) location.assign(challengeUrl(pick));
@@ -734,6 +815,7 @@ export class DriveLab {
           h("h2", { id: "compound-drives-heading", class: "road-test-heading" }, "Compound drives"),
           compoundGrid,
         ),
+        h("div", { class: "library-progress" }, progressMeter, progressText),
         h("h2", { class: "road-test-heading" }, "Challenges"),
         h(
           "div",
@@ -780,6 +862,15 @@ export class DriveLab {
           ),
           picker("progress", "Progress", Object.entries(PRACTICE_LABELS)),
           picker(
+            "ai",
+            "Published models",
+            [
+              ["model-failed", "A published model failed it"],
+              ["beaten", "You beat a published model"],
+            ],
+            "Filter by published model results",
+          ),
+          picker(
             "sort",
             "Sort",
             [
@@ -789,6 +880,7 @@ export class DriveLab {
               ["difficulty", "Difficulty"],
               ["title", "A–Z"],
               ["score", "Best clean score"],
+              ["recent", "Recently tried"],
             ],
             "Sort challenges",
             "Default order",
@@ -806,18 +898,28 @@ export class DriveLab {
           { class: "practice-backup" },
           h("span", { class: "label" }, "Progress backup"),
           h("button", { type: "button", class: "chip-button", onclick: exportProgress }, "Export JSON"),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "chip-button",
+              onclick: () => {
+                downloadCsv(
+                  `jev-practice-progress-${new Date().toISOString().slice(0, 10)}.csv`,
+                  PROGRESS_CSV_HEADERS,
+                  progressCsvRows(CHALLENGES, practice.records, ROAD_TESTS, roadTests.records),
+                );
+                backupStatus.textContent = "Progress exported as CSV.";
+              },
+            },
+            "Export CSV",
+          ),
           h("label", { class: "chip-button practice-import-label" }, "Import JSON", importInput),
           resetProgressBtn,
           backupStatus,
         ),
-        h(
-          "div",
-          { class: "challenge-library-actions" },
-          count,
-          h("button", { class: "chip-button", onclick: reset }, "Clear filters"),
-          next,
-          surprise,
-        ),
+        h("div", { class: "challenge-library-actions" }, count, clearFilters, next, surprise),
+        chips,
         grid,
         empty,
         h(

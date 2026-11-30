@@ -15,6 +15,7 @@ import { lampPoolTexture } from "./textures.js";
 import { skipInMirror } from "./reflection.js";
 import { glowsAtNight, lighting } from "./atmosphere.js";
 import { LAMP_COLOR, LAMP_SLOTS, nightLights } from "./night-lights.js";
+import { BatchBuilder, multiDrawAvailable } from "./batching.js";
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const REAL_LIGHTS = 6;
@@ -99,7 +100,25 @@ export function buildStreetLights(map, group) {
     position = new THREE.Vector3(),
     scale = new THREE.Vector3(1, 1, 1),
     m = new THREE.Matrix4();
-  for (const tall of [true, false]) {
+  // With multi-draw, both designs' poles, heads and lenses share a batch per material: three draws
+  // for every lamp on the map instead of six, each lamp culled on its own (batching.js).
+  if (multiDrawAvailable()) {
+    const parts = [
+      ["pole", metal, true, group, "Street light poles"],
+      ["head", headMat, true, group, "Street light heads"],
+      ["lens", lensMat, false, luminous, "Street light lenses"],
+    ];
+    const designs = { true: design(true), false: design(false) };
+    const builders = parts.map(([, mat, shadow, , name]) => new BatchBuilder(mat, { name, castShadow: shadow }));
+    for (const l of lamps) {
+      q.setFromAxisAngle(Y_AXIS, l.heading);
+      m.compose(position.set(l.x, 0, -l.y), q, scale);
+      parts.forEach(([part], k) => builders[k].add(designs[l.tall][part], m.clone()));
+    }
+    parts.forEach(([, , , parent], k) => parent.add(builders[k].build()));
+    for (const d of Object.values(designs)) for (const g of Object.values(d)) g.dispose();
+  }
+  for (const tall of multiDrawAvailable() ? [] : [true, false]) {
     const list = lamps.filter((l) => l.tall === tall);
     if (!list.length) continue;
     const d = design(tall);

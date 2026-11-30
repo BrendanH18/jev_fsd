@@ -71,6 +71,8 @@ const REFERENCE_DRIVERS = new Set(["rules", "cautious"]);
 
 export class Autopilot {
   #decisionTrace = null;
+  #profiler = null;
+  #validateSnapshots = false;
 
   constructor(world, { onDecision = () => {}, onEvent = () => {} } = {}) {
     this.world = world;
@@ -78,7 +80,7 @@ export class Autopilot {
     this.brainName = "jev";
     this.enabled = false;
     this.epoch = 0;
-    this.executing = null; // { candidate, law, s0, decidedAt, hazard }
+    this.executing = null; // { candidate, law, s0, decidedAt (sim ms), hazard }
     this.inFlight = null;
     this.lastStart = -Infinity;
     this.lastDecision = null;
@@ -123,6 +125,27 @@ export class Autopilot {
   // The capture running now (null when none), to read without starting a new one.
   get decisionTrace() {
     return this.#decisionTrace;
+  }
+
+  // Time the decision cycle's phases (sense, sample, simulate, state, choose) with a StepProfiler
+  // (sim/step-profile.js), or stop with null. It only reads a clock: decisions stay exactly as they were.
+  setProfiler(profiler) {
+    if (profiler !== null && (typeof profiler?.now !== "function" || typeof profiler?.lap !== "function"))
+      throw new TypeError("Autopilot profiler must have now() and lap() (sim/step-profile.js), or be null");
+    this.#profiler = profiler;
+  }
+  get profiler() {
+    return this.#profiler;
+  }
+
+  // Check every snapshot the autopilot builds (brain/snapshot-validation.js) and fail the step at the first
+  // malformed one, naming the fields: a debugging switch, off by default. Validation only reads the snapshot.
+  setSnapshotValidation(on) {
+    if (typeof on !== "boolean") throw new TypeError("Snapshot validation is switched with true or false");
+    this.#validateSnapshots = on;
+  }
+  get validatesSnapshots() {
+    return this.#validateSnapshots;
   }
 
   get brain() {
@@ -216,7 +239,12 @@ export class Autopilot {
       world.parkAtGoal || world.parkedIn || world.parking
         ? this.parker.update(world, world.route.project(world.ego.x, world.ego.y).s, dt)
         : null;
-    const snap = (this.snap = buildSnapshot(world, this.executing));
+    const profiler = this.#profiler;
+    const sensing = profiler ? profiler.now() : 0;
+    const snap = (this.snap = this.#validateSnapshots
+      ? buildSnapshot(world, this.executing, { validate: true })
+      : buildSnapshot(world, this.executing));
+    if (profiler) profiler.lap("decision", "sense", sensing);
     // Apply clearing limits to the current law while a new decision is pending.
     const currentLaw = this.executing?.law;
     if (currentLaw?.vTarget != null)
@@ -408,8 +436,12 @@ export class Autopilot {
     const world = this.world;
     this.lastStart = now;
     const epoch = this.epoch;
+    const profiler = this.#profiler;
+    let at = profiler ? profiler.now() : 0;
     const candidates = sampleCandidates(snap, world);
+    if (profiler) at = profiler.lap("decision", "sample", at);
     const sim = simulateAll(candidates, snap, world);
+    if (profiler) at = profiler.lap("decision", "simulate", at);
     const { eligible, rejected, mustStop } = this.track === "open" ? openTrack(candidates, sim) : sim;
     // (what Rules and the built-in agents choose among: on the guarded track, every eligible manoeuvre)
     const clear = this.track === "open" ? unflagged(eligible) : eligible;
@@ -422,6 +454,7 @@ export class Autopilot {
     const track = this.track;
     const state = toJevState(snap, candidates, { rejected, routeOptions, track }, this.style);
     const { questions, local } = buildQuestions(snap, eligible, { routeOptions, track });
+    if (profiler) at = profiler.lap("decision", "state", at);
     const request = {
       epoch,
       state,
@@ -454,6 +487,7 @@ export class Autopilot {
         request,
         "local",
       );
+      if (profiler) profiler.lap("decision", "choose", at);
       return;
     }
     if ((!Object.keys(questions).length && this.brain?.questionDriven) || this.brainName === "rules") {
@@ -471,8 +505,10 @@ export class Autopilot {
       // (Rules, like a question nothing needed asking, decides here with no call: local, so a later
       // driver's cumulative counts never credit Rules' decisions to its model)
       this.apply(r, snap, candidates, request, "local");
+      if (profiler) profiler.lap("decision", "choose", at);
       return;
     }
+    if (profiler) profiler.lap("decision", "ask", at);
     return this.ask(snap, epoch, eligible, request, clear, local, candidates);
   }
 
@@ -619,7 +655,9 @@ export class Autopilot {
         law.s0 = s0;
       }
       if (law.stopAtRoute !== undefined) law.stopAt = law.stopAtRoute - s0;
-      this.executing = { candidate: chosen, law, s0, decidedAt: performance.now(), hazard: null };
+      // (stamped with sim time in ms, as the decision clock is, never wall time: a checkpoint of this state replays
+      // exactly)
+      this.executing = { candidate: chosen, law, s0, decidedAt: world.t * 1000, hazard: null };
     }
     if (result.routeId && this.pendingRoutes?.length) {
       const offered = this.pendingRoutes.find((r) => r.id === result.routeId);
@@ -662,7 +700,7 @@ export class Autopilot {
       motion: result.motion,
       ...(world.highBeams ? { headlights: world.ego.highBeam ? "high" : "low" } : {}),
       flags: request.flags,
-      at: performance.now(),
+      at: world.t * 1000,
     };
     if (context && this.#decisionTrace === context.trace) {
       context.trace.record(this.lastDecision, context, request, {

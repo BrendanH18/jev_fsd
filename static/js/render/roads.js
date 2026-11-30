@@ -33,13 +33,16 @@ import {
   grassTexture,
   macroTexture,
   stopSignTexture,
+  yieldSignTexture,
+  YIELD_FACE,
   utilityCoverTexture,
+  tactileTexture,
   withMacroVariation,
   walkSignalTexture,
   handSignalTexture,
   leftArrowTexture,
 } from "./textures.js";
-import { glowsAtNight } from "./atmosphere.js";
+import { glowsAtNight, lighting } from "./atmosphere.js";
 import { hash01 } from "./geo.js";
 import { snowable } from "./weather.js";
 import { buildStreetLights } from "./citylights.js";
@@ -58,7 +61,20 @@ const APPROACH_SOLID = 30; // meters of solid lane line before a signal's stop l
 // Asphalt vertex attributes: aLane = (position in lane widths from the first lane's edge, lanes to
 // its left, lanes to its right); aCurb = (meters from the left and right curbs). Junction fills and
 // roundabouts keep the defaults: outside every lane and far from a curb.
-const ROAD_ATTRIBUTES = { aLane: [0, -1, -1], aCurb: [99, 99] };
+// aAge (0 new to 1 old) is the street's surface age: junction fills are a middling 0.5.
+const ROAD_ATTRIBUTES = { aLane: [0, -1, -1], aCurb: [99, 99], aAge: [0.5] };
+// aWalk: position across a sidewalk, 0 at its street side to 1 at its far side.
+const WALK_ATTRIBUTES = { aWalk: [0.5] };
+const TACTILE_DEPTH_M = 0.6; // a kerb's tactile plate, from the gutter line into the kerb ramp
+export const CURB_RAMP_M = 2; // half the length of the flush kerb at a mid-block crosswalk
+export const LETDOWN_M = 2.2; // half a driveway's dropped kerb
+
+// How old a street's asphalt looks, by hash: arterials are resurfaced more often, so they are
+// darker and newer on the whole than side streets.
+export function streetAge(e) {
+  const k = hash01(e.id, 500);
+  return ARTERIAL.has(e.cls) ? 0.15 + 0.5 * k : 0.3 + 0.7 * k;
+}
 
 // The lane frame of a street's asphalt ribbon, in the edge's lateral coordinate: two-way streets
 // count lanes out from the centreline either way, one-way streets from their first lane's edge.
@@ -81,7 +97,8 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
         asphalt: new GeoBuilder({ attributes: ROAD_ATTRIBUTES }),
         patch: new GeoBuilder(),
         curb: new GeoBuilder(),
-        walk: new GeoBuilder(),
+        walk: new GeoBuilder({ attributes: WALK_ATTRIBUTES }),
+        tactile: new GeoBuilder(),
         curbFace: Object.assign(new GeoBuilder(), { uvScale: 1 / CURB_TILE }),
         white: new GeoBuilder(),
         yellow: new GeoBuilder(),
@@ -90,6 +107,16 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
         island: new GeoBuilder(),
       });
     return chunks.get(key);
+  }
+  // driveways by edge, with their station in the edge's own length (map/mapdata.js keeps `s` in
+  // the edge's nominal length, as the driveway aprons read it)
+  const driveways = new Map();
+  for (const d of map.driveways || []) {
+    const e = map.edges.get(d.edge);
+    if (!e || !Number.isFinite(d.s)) continue;
+    const s = (Math.max(0, Math.min(e.length, d.s)) * e.cum.at(-1)) / Math.max(1e-6, e.length);
+    if (!driveways.has(d.edge)) driveways.set(d.edge, []);
+    driveways.get(d.edge).push({ s, side: d.side });
   }
   const crossingsOn = new Map(); // edge id -> stations of its mid-block crosswalks
   for (const c of map.crosswalks || []) {
@@ -106,11 +133,13 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
     const lo = e.asphalt[0] - GUTTER,
       hi = e.asphalt[1] + GUTTER;
     const frame = laneFrame(e, st.twin);
+    const age = streetAge(e);
     asphalt.ribbon(path, lo, hi, 0, {
       scale: ASPHALT_TILE,
       attrs: (lat) => ({
         aLane: [(lat - frame.base) / frame.width, frame.left, frame.right],
         aCurb: [lat - lo, hi - lat],
+        aAge: age,
       }),
     });
     const [blvd, side] = streetOf(e);
@@ -121,7 +150,11 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
       curb.ribbon(path, Math.min(a, b), Math.max(a, b), 0, { uv: "along", scale: CURB_TILE });
       const w0 = b + sign * blvd,
         w1 = w0 + sign * side;
-      walk.ribbon(path, Math.min(w0, w1), Math.max(w0, w1), 0, { uv: "along", scale: 1.5 });
+      walk.ribbon(path, Math.min(w0, w1), Math.max(w0, w1), 0, {
+        uv: "along",
+        scale: 1.5,
+        attrs: (lat) => ({ aWalk: (lat - w0) / (w1 - w0) }),
+      });
     }
     // markings stay out of junctions and stop short of stop lines
     let from = trimAt(nodeR, legs, e.from),
@@ -166,11 +199,20 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
       if (right > from + 1) drain(cover, e, right, hi - 0.3);
       if (left < to - 1) drain(cover, e, left, lo + 0.3);
     }
+    // the curb drops flush to a ramp at a mid-block crosswalk, and to a letdown where a driveway
+    // crosses it, on that side only
+    const ramps = crossingsOn.get(e.id) ?? [];
+    const letdowns = { 1: [], [-1]: [] };
+    for (const d of driveways.get(e.id) ?? []) letdowns[d.side === "left" ? -1 : 1].push(d.s);
+    for (const d of driveways.get(st.twin?.id) ?? []) letdowns[d.side === "left" ? 1 : -1].push(L - d.s);
     for (const [lat, sign] of [
       [hi, 1],
       [lo, -1],
     ]) {
-      let prev = null;
+      const dropped = (s) =>
+        ramps.some((r) => Math.abs(r - s) < CURB_RAMP_M) || letdowns[sign].some((d) => Math.abs(d - s) < LETDOWN_M);
+      let prev = null,
+        prevS = from;
       for (let s0 = from; s0 <= to + 1e-6; s0 = Math.min(to, s0 + 2) + (s0 >= to ? 1 : 0)) {
         const p = pointAt(e.pts, e.cum, s0),
           h = headingAt(e.pts, e.cum, s0);
@@ -178,7 +220,7 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
           ny = -Math.cos(h);
         const a = [p[0] + nx * lat, p[1] + ny * lat],
           b = [p[0] + nx * (lat + sign * CURB), p[1] + ny * (lat + sign * CURB)];
-        if (prev) {
+        if (prev && !dropped((s0 + prevS) / 2)) {
           const face = [-nx * sign, -ny * sign, 0]; // faces the road
           curbFace.quad(
             [prev.a[0], prev.a[1], 0],
@@ -200,6 +242,7 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
           );
         }
         prev = { a, b };
+        prevS = s0;
         if (s0 >= to) break;
       }
     }
@@ -230,7 +273,10 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
       continue;
     }
     stopBar(white, e, c.s_line, left, right, c.type === "signal" ? 0.6 : 0.5);
-    if (c.type === "signal" && c.s_line + 4.2 < L) crosswalk(white, e, c.s_line + 1.0, c.s_line + 4.0);
+    if (c.type === "signal" && c.s_line + 4.2 < L) {
+      crosswalk(white, e, c.s_line + 1.0, c.s_line + 4.0);
+      tactilePads(edgeChunk(e).tactile, e, c.s_line + 1.0, c.s_line + 4.0);
+    }
   }
   // marked crosswalks between junctions (jev/osm/crossings.py): bars along the traffic, or two lines
   // across it, 3 m apart
@@ -241,6 +287,7 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
     if (c.markings === "lines")
       for (const s of [c.s - 1.5, c.s + 1.5]) stopBar(white, e, s, e.asphalt[0], e.asphalt[1], 0.3);
     else crosswalk(white, e, c.s - 1.5, c.s + 1.5);
+    tactilePads(edgeChunk(e).tactile, e, c.s - 1.5, c.s + 1.5);
   }
 
   // Chunks share their layer materials, but cull independently in the view and shadow passes.
@@ -248,29 +295,14 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
     asphalt: [LAYER.asphalt, () => asphaltMaterial()],
     patch: [LAYER.patch, () => asphaltMaterial({ patch: true })],
     curb: [LAYER.curb, curbMaterial],
-    walk: [
-      LAYER.sidewalk,
-      () => {
-        const { normalMap, roughnessMap } = concreteSurface();
-        return wetReflective(
-          snowable(
-            withMacroVariation(
-              new THREE.MeshStandardMaterial({
-                map: concreteTexture(),
-                normalMap,
-                roughnessMap,
-                aoMap: roughnessMap,
-                aoMapIntensity: 0.7,
-                roughness: 0.9,
-              }),
-              0.07,
-              0.15,
-            ),
-            "concrete",
-          ),
-          0.35,
-        );
-      },
+    walk: [LAYER.sidewalk, sidewalkMaterial],
+    tactile: [
+      LAYER.marking,
+      () =>
+        wetReflective(
+          snowable(new THREE.MeshStandardMaterial({ map: tactileTexture(), roughness: 0.5 }), "paint"),
+          0.5,
+        ),
     ],
     islandCurb: [LAYER.islandCurb, curbMaterial],
     island: [
@@ -313,10 +345,17 @@ export function buildRoads(map, { stopText = "STOP" } = {}) {
   }
 
   const signals = buildSignals(map, group);
-  buildStopSigns(map, group, stopText);
-  buildYieldSigns(map, group);
-  buildCrosswalkSigns(map, group);
-  buildZoneSigns(map, group);
+  // Every regulatory sign's post is the same galvanised steel and every back the same grey, so all
+  // of them merge into one post mesh and one back mesh for the map (a draw each, not one per kind).
+  // Their printed faces (stop, crosswalk and each zone kind) share one atlas and one mesh.
+  const hardware = { posts: [], backs: [], faces: [] };
+  buildStopSigns(map, group, stopText, hardware);
+  buildYieldSigns(map, group, hardware);
+  buildCrosswalkSigns(map, group, hardware);
+  buildZoneSigns(map, group, hardware);
+  addMerged(group, hardware.posts, signPostMaterial(), true, "Sign posts");
+  addMerged(group, hardware.backs, signBackMaterial(), true, "Sign backs");
+  addSignFaces(group, hardware.faces);
   const streetLights = buildStreetLights(map, group);
   return { group, signals, streets, nodeR, legs, streetLights };
 }
@@ -355,42 +394,165 @@ function asphaltMaterial({ patch = false } = {}) {
   return wetReflective(snowable(withMacroVariation(material, 0.05, 0.22), "asphalt"), 1);
 }
 
-// Wheel paths, crack sealing and gutter grime on the asphalt (see ROAD_ATTRIBUTES).
+// Wheel paths, crack sealing and gutter grime on the asphalt (see ROAD_ATTRIBUTES); the concrete
+// gutter pan along each curb; a dark, glossy oil-drip stripe down the middle of each lane; each
+// street's own age (new asphalt dark and smooth, old asphalt pale and grey with its stones showing);
+// rainwater standing in the gutters; and in snow, tyre tracks worn through the snow in each lane
+// while slush banks up in the gutters (SNOW_TRACK, read by snowable in weather.js).
 function roadWear(material) {
   const cracks = crackSealTexture();
+  const macro = macroTexture();
   material.onBeforeCompile = (shader) => {
     shader.uniforms.crackMap = { value: cracks };
+    shader.uniforms.wearMacro = { value: macro };
+    shader.uniforms.roadWet = lighting.wet;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec3 aLane;\nattribute vec2 aCurb;\nvarying vec3 vLane;\nvarying vec2 vCurb;",
+        "#include <common>\nattribute vec3 aLane;\nattribute vec2 aCurb;\nattribute float aAge;\nvarying vec3 vLane;\nvarying vec2 vCurb;\nvarying float vAge;",
       )
-      .replace("#include <uv_vertex>", "#include <uv_vertex>\nvLane = aLane;\nvCurb = aCurb;");
+      .replace("#include <uv_vertex>", "#include <uv_vertex>\nvLane = aLane;\nvCurb = aCurb;\nvAge = aAge;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <map_pars_fragment>",
-        "#include <map_pars_fragment>\nuniform sampler2D crackMap;\nvarying vec3 vLane;\nvarying vec2 vCurb;",
+        `#include <map_pars_fragment>
+        uniform sampler2D crackMap, wearMacro;
+        uniform float roadWet;
+        varying vec3 vLane;
+        varying vec2 vCurb;
+        varying float vAge;
+        // the two polished bands tyres wear in every lane, about 1.8 m apart (0 outside the lanes)
+        float roadWheelPath() {
+          float laneIn = step( - vLane.y - 0.001, vLane.x ) * step( vLane.x, vLane.z + 0.001 );
+          float lanePos = fract( vLane.x );
+          float wheelLeft = ( lanePos - 0.27 ) / 0.075, wheelRight = ( lanePos - 0.73 ) / 0.075;
+          return laneIn * ( exp( - wheelLeft * wheelLeft ) + exp( - wheelRight * wheelRight ) );
+        }
+        // the share of the snow left in place: worn through in the wheel paths, banked in the gutters
+        float roadSnowTrack() {
+          float gutter = 1.0 - smoothstep( 0.2, 0.9, min( vCurb.x, vCurb.y ) );
+          return ( 1.0 - 0.8 * min( roadWheelPath(), 1.0 ) ) * ( 1.0 + 0.7 * gutter );
+        }
+        #define SNOW_TRACK roadSnowTrack()`,
       )
       .replace(
         "#include <map_fragment>",
         `#include <map_fragment>
-        // tyres polish two bands in every lane, about 1.8 m apart
+        float wheelPath = roadWheelPath();
         float laneIn = step( - vLane.y - 0.001, vLane.x ) * step( vLane.x, vLane.z + 0.001 );
         float lanePos = fract( vLane.x );
-        float wheelLeft = ( lanePos - 0.27 ) / 0.075, wheelRight = ( lanePos - 0.73 ) / 0.075;
-        float wheelPath = laneIn * ( exp( - wheelLeft * wheelLeft ) + exp( - wheelRight * wheelRight ) );
-        float crackSeal = texture2D( crackMap, vMapUv * ${(ASPHALT_TILE / CRACK_TILE).toFixed(5)} ).r;
-        float gutterGrime = 1.0 - smoothstep( 0.05, 0.6, min( vCurb.x, vCurb.y ) );
-        diffuseColor.rgb *= ( 1.0 - 0.08 * wheelPath ) * ( 1.0 - 0.55 * crackSeal ) * ( 1.0 - 0.16 * gutterGrime );`,
+        // (older streets have cracked and been sealed more; a newly paved one hardly at all)
+        float crackSeal = texture2D( crackMap, vMapUv * ${(ASPHALT_TILE / CRACK_TILE).toFixed(5)} ).r * smoothstep( 0.1, 0.7, vAge );
+        float curbDist = min( vCurb.x, vCurb.y );
+        float gutterGrime = 1.0 - smoothstep( 0.05, 0.6, curbDist );
+        // the gutter pan: a strip of concrete along the curb, with a crisp seam where the asphalt meets it
+        float panW = fwidth( curbDist ) + 1e-4;
+        float gutterPan = 1.0 - smoothstep( ${GUTTER.toFixed(2)} - panW, ${GUTTER.toFixed(2)} + panW, curbDist );
+        float stone = dot( diffuseColor.rgb, vec3( 0.333 ) );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.56, 0.55, 0.52 ) * ( 0.75 + 0.6 * stone ), gutterPan );
+        // drips from engines and exhausts down the middle of each lane, broken up along it
+        float dripAt = ( lanePos - 0.5 ) / 0.09;
+        float dripBreak = smoothstep( 0.35, 0.65, texture2D( wearMacro, vMapUv * 0.9 ).r );
+        float oilDrip = laneIn * exp( - dripAt * dripAt ) * dripBreak * ( 1.0 - gutterPan );
+        // age: new surface dark and even, old surface paler and greyer, with more stone showing
+        vec3 aged = mix( diffuseColor.rgb, vec3( dot( diffuseColor.rgb, vec3( 0.333 ) ) ), 0.35 ) * 1.14;
+        diffuseColor.rgb = mix( diffuseColor.rgb * 0.84, aged, clamp( vAge, 0.0, 1.0 ) * ( 1.0 - gutterPan ) );
+        diffuseColor.rgb *= ( 1.0 - 0.08 * wheelPath ) * ( 1.0 - 0.55 * crackSeal ) * ( 1.0 - 0.16 * gutterGrime ) * ( 1.0 - 0.14 * oilDrip );
+        // rain runs off the crown and stands along the curb
+        float ponding = roadWet * ( 1.0 - smoothstep( 0.15, 0.75, curbDist ) ) * smoothstep( 0.3, 0.6, texture2D( wearMacro, vMapUv * 0.35 + 0.2 ).r );
+        diffuseColor.rgb *= 1.0 - 0.22 * ponding;`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-        roughnessFactor *= ( 1.0 - 0.22 * wheelPath ) * ( 1.0 - 0.45 * crackSeal );`,
+        roughnessFactor *= ( 1.0 - 0.22 * wheelPath ) * ( 1.0 - 0.45 * crackSeal ) * ( 1.0 - 0.25 * oilDrip ) * ( 1.0 - 0.1 * ( 1.0 - vAge ) );
+        roughnessFactor = mix( roughnessFactor, 0.88, gutterPan * ( 1.0 - roadWet ) );
+        roughnessFactor = mix( roughnessFactor, 0.04, ponding );`,
       );
   };
-  material.customProgramCacheKey = () => "road-wear-v1";
+  material.customProgramCacheKey = () => "road-wear-v2";
   return material;
+}
+
+// The sidewalk: concrete slabs a little different in tint one from the next, scattered dark
+// stains, puddles in the slab hollows when wet, and in snow a trodden line down the middle (aWalk)
+// where people walk.
+function sidewalkMaterial() {
+  const { normalMap, roughnessMap } = concreteSurface();
+  const material = new THREE.MeshStandardMaterial({
+    map: concreteTexture(),
+    normalMap,
+    roughnessMap,
+    aoMap: roughnessMap,
+    aoMapIntensity: 0.7,
+    roughness: 0.9,
+  });
+  const macro = macroTexture();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.walkMacro = { value: macro };
+    shader.uniforms.walkWet = lighting.wet;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float aWalk;\nvarying float vWalk;\nvarying vec2 vWalkXZ;",
+      )
+      .replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\nvWalk = aWalk;\nvWalkXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <map_pars_fragment>",
+        `#include <map_pars_fragment>
+        uniform sampler2D walkMacro;
+        uniform float walkWet;
+        varying float vWalk;
+        varying vec2 vWalkXZ;
+        float walkHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+        float roadSnowTrack() {
+          float tread = ( vWalk - 0.5 ) / 0.2;
+          return 1.0 - 0.6 * exp( - tread * tread );
+        }
+        #define SNOW_TRACK roadSnowTrack()`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+        // each 1.5 m slab poured on its own day
+        float slab = walkHash( vec2( floor( vMapUv.x ), floor( vMapUv.y * 0.25 ) ) + 0.5 );
+        diffuseColor.rgb *= 0.93 + 0.12 * slab;
+        diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.02, 1.0, 0.95 ), step( 0.8, slab ) );
+        // gum and drip stains
+        vec2 stainCell = floor( vWalkXZ / 0.9 );
+        vec2 stainAt = fract( vWalkXZ / 0.9 ) - 0.5 - ( vec2( walkHash( stainCell + 3.0 ), walkHash( stainCell + 7.0 ) ) - 0.5 ) * 0.6;
+        float stain = step( 0.86, walkHash( stainCell ) ) * ( 1.0 - smoothstep( 0.03, 0.09 + 0.08 * walkHash( stainCell + 11.0 ), length( stainAt ) ) );
+        diffuseColor.rgb *= 1.0 - 0.35 * stain;
+        // rain stands in the hollows of old slabs
+        float walkPuddle = walkWet * smoothstep( 0.62, 0.7, texture2D( walkMacro, vWalkXZ * 0.11 ).r * 0.7 + slab * 0.3 );
+        diffuseColor.rgb *= 1.0 - 0.25 * walkPuddle;`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix( roughnessFactor, 0.05, walkPuddle );`,
+      );
+  };
+  material.customProgramCacheKey = () => "sidewalk-wear-v1";
+  return wetReflective(snowable(withMacroVariation(material, 0.07, 0.15), "concrete"), 0.35);
+}
+
+// A tactile warning plate at both kerbs of a signal's crosswalk, from the gutter line into the
+// kerb ramp, as long as the crossing is wide.
+function tactilePads(builder, e, s0, s1) {
+  const s = (s0 + s1) / 2,
+    len = s1 - s0 - 0.6;
+  const p = pointAt(e.pts, e.cum, s),
+    h = headingAt(e.pts, e.cum, s);
+  if (!p || !Number.isFinite(h) || !(len > 0.5)) return;
+  const rx = Math.sin(h),
+    ry = -Math.cos(h);
+  for (const lat of [e.asphalt[1] + GUTTER + TACTILE_DEPTH_M / 2, e.asphalt[0] - GUTTER - TACTILE_DEPTH_M / 2])
+    builder.rect(p[0] + rx * lat, p[1] + ry * lat, h, len, TACTILE_DEPTH_M);
 }
 
 // Lane paint wears through in patches where traffic crosses it, showing the asphalt beneath.
@@ -696,9 +858,22 @@ function buildSignals(map, group) {
     glowMesh.visible = false;
     vehicleHeads.get(key).push({ lamps, glows, glowMesh, mask: hasArrow ? 0b11111 : 0b00111 });
   }
-  addMerged(group, poles, metal());
-  addMerged(group, housings, new THREE.MeshStandardMaterial({ color: 0xd7a91e, roughness: 0.55, metalness: 0.1 }));
-  addMerged(group, plates, new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }));
+  // (named, so a render profile says what each merged mesh is)
+  addMerged(group, poles, metal(), true, "Signal poles");
+  addMerged(
+    group,
+    housings,
+    new THREE.MeshStandardMaterial({ color: 0xd7a91e, roughness: 0.55, metalness: 0.1 }),
+    true,
+    "Signal housings",
+  );
+  addMerged(
+    group,
+    plates,
+    new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }),
+    true,
+    "Signal backplates",
+  );
   for (const batch of [balls, arrows, walks, hands]) batch.mount(group);
   const last = new Map();
   const pedestrians = new Map();
@@ -756,7 +931,10 @@ function buildSignals(map, group) {
   };
 }
 
-function addMerged(group, geos, material, shadow = true) {
+const signPostMaterial = () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 });
+const signBackMaterial = () => new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 });
+
+function addMerged(group, geos, material, shadow = true, name = "") {
   if (!geos.length) {
     material.dispose();
     return;
@@ -764,6 +942,7 @@ function addMerged(group, geos, material, shadow = true) {
   const geometry = mergeGeometries(geos);
   for (const source of geos) source.dispose();
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = name;
   mesh.castShadow = shadow;
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
@@ -789,7 +968,7 @@ function octagon(r, facing) {
   return g;
 }
 
-function buildStopSigns(map, group, text = "STOP") {
+function buildStopSigns(map, group, text = "STOP", hardware = null) {
   const signs = sceneryFor(map).stopSigns;
   if (!signs.length) return;
   const pole = new THREE.CylinderGeometry(0.035, 0.035, 2.35, 8).translate(0, 1.175, 0);
@@ -804,18 +983,90 @@ function buildStopSigns(map, group, text = "STOP") {
     faces.push(placed(face, matrix));
     backs.push(placed(back, matrix));
   }
-  addMerged(group, poles, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 }));
+  addHardware(group, hardware, poles, backs);
+  addFaces(group, hardware, stopSignTexture(text), faces, "Stop sign faces");
+  for (const g of [pole, face, back]) g.dispose();
+}
+
+// A kind of sign's printed faces join the map's atlas mesh, or get a mesh of their own without it.
+function addFaces(group, hardware, texture, geos, name, extra = {}) {
+  if (hardware) {
+    if (geos.length) hardware.faces.push({ texture, geos });
+    return;
+  }
   addMerged(
     group,
-    faces,
-    retroreflective(new THREE.MeshStandardMaterial({ map: stopSignTexture(text), roughness: 0.45 })),
+    geos,
+    retroreflective(new THREE.MeshStandardMaterial({ map: texture, roughness: 0.45, ...extra })),
+    true,
+    name,
   );
-  addMerged(group, backs, new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }));
+}
+
+// The printed faces of every kind of sign drawn into one atlas, a 256-texel cell each (the
+// crosswalk's 128-texel face scaled up), and merged into one cut-out mesh: one draw a pass for every
+// stop, crosswalk and zone sign on the map instead of one per kind. The faces keep their own
+// shapes, so the cut-out only trims each face's own transparent corners.
+export const SIGN_CELL = 256;
+export function signFaceAtlas(textures) {
+  const n = textures.length;
+  const cols = n <= 1 ? 1 : n <= 2 ? 2 : 4;
+  const rows = THREE.MathUtils.ceilPowerOfTwo(Math.ceil(n / cols));
+  const canvas = document.createElement("canvas");
+  canvas.width = cols * SIGN_CELL;
+  canvas.height = rows * SIGN_CELL;
+  const ctx = canvas.getContext("2d");
+  const rects = new Map();
+  textures.forEach((texture, i) => {
+    const x = (i % cols) * SIGN_CELL,
+      y = Math.floor(i / cols) * SIGN_CELL;
+    ctx.drawImage?.(texture.image, x, y, SIGN_CELL, SIGN_CELL);
+    // (half a texel in from the cell's edge, so filtering stays on this face)
+    rects.set(texture, [
+      (x + 0.5) / canvas.width,
+      1 - (y + SIGN_CELL - 0.5) / canvas.height,
+      (x + SIGN_CELL - 0.5) / canvas.width,
+      1 - (y + 0.5) / canvas.height,
+    ]);
+  });
+  const atlas = new THREE.CanvasTexture(canvas);
+  atlas.colorSpace = THREE.SRGBColorSpace;
+  atlas.anisotropy = Math.max(1, ...textures.map((t) => t.anisotropy ?? 1));
+  return { texture: atlas, rects };
+}
+
+// `faces`: [{ texture, geos }], each face's geometries placed and textured over the whole texture.
+function addSignFaces(group, faces) {
+  if (!faces.length) return;
+  const textures = [...new Set(faces.map((f) => f.texture))];
+  const { texture, rects } = signFaceAtlas(textures);
+  const geos = [];
+  for (const face of faces) {
+    const [u0, v0, u1, v1] = rects.get(face.texture);
+    for (const g of face.geos) {
+      const uv = g.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
+      geos.push(g);
+    }
+  }
+  const material = retroreflective(new THREE.MeshStandardMaterial({ map: texture, alphaTest: 0.5, roughness: 0.45 }));
+  addMerged(group, geos, material, true, "Sign faces");
+}
+
+// A sign's posts and backs join the map's shared hardware meshes, or get their own without them.
+function addHardware(group, hardware, posts, backs) {
+  if (hardware) {
+    hardware.posts.push(...posts);
+    hardware.backs.push(...backs);
+    return;
+  }
+  addMerged(group, posts, signPostMaterial(), true, "Sign posts");
+  addMerged(group, backs, signBackMaterial(), true, "Sign backs");
 }
 
 // Crosswalk signs at marked crosswalks between junctions (map/scenery.js places them): a square
 // sign on a post at the curb, facing the traffic coming toward the crosswalk.
-function buildCrosswalkSigns(map, group) {
+function buildCrosswalkSigns(map, group, hardware = null) {
   const signs = sceneryFor(map).crosswalkSigns;
   if (!signs.length) return;
   const pole = new THREE.CylinderGeometry(0.035, 0.035, 2.5, 8).translate(0, 1.25, 0);
@@ -830,18 +1081,14 @@ function buildCrosswalkSigns(map, group) {
     faces.push(placed(face, matrix));
     backs.push(placed(back, matrix));
   }
-  addMerged(group, poles, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 }));
-  addMerged(
-    group,
-    faces,
-    retroreflective(new THREE.MeshStandardMaterial({ map: crosswalkSignTexture(), roughness: 0.45 })),
-  );
-  addMerged(group, backs, new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }));
+  addHardware(group, hardware, poles, backs);
+  addFaces(group, hardware, crosswalkSignTexture(), faces, "Crosswalk sign faces");
+  for (const g of [pole, face, back]) g.dispose();
 }
 
 // School and playground zone signs where each zone starts and ends (map/scenery.js places them): a
 // square face on a post at the curb, facing the traffic going into the zone, one mesh per sign face.
-function buildZoneSigns(map, group) {
+function buildZoneSigns(map, group, hardware = null) {
   const signs = sceneryFor(map).zoneSigns;
   if (!signs.length) return;
   const pole = new THREE.CylinderGeometry(0.035, 0.035, 2.6, 8).translate(0, 1.3, 0);
@@ -858,59 +1105,65 @@ function buildZoneSigns(map, group) {
     if (!faces.has(key)) faces.set(key, []);
     faces.get(key).push(placed(face, matrix));
   }
-  addMerged(group, poles, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 }));
   for (const [key, geos] of faces) {
     const [kind, end] = key.split(":");
-    addMerged(
-      group,
-      geos,
-      retroreflective(
-        new THREE.MeshStandardMaterial({
-          map: zoneSignTexture(kind, end === "true"),
-          transparent: true,
-          alphaTest: 0.5,
-          roughness: 0.45,
-        }),
-      ),
-    );
+    addFaces(group, hardware, zoneSignTexture(kind, end === "true"), geos, "Zone sign faces", {
+      transparent: true,
+      alphaTest: 0.5,
+    });
   }
-  addMerged(group, backs, new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }));
+  addHardware(group, hardware, poles, backs);
+  for (const g of [pole, face, back]) g.dispose();
 }
 
 // Yield signs at roundabout entries: a white inverted triangle with a red border, on a post at the
-// right curb just before the yield line.
-function buildYieldSigns(map, group) {
+// right curb just before the yield line. The face is one triangle printed from the sign-face atlas
+// (one draw for every sign's face, not a red and a white mesh), with a grey back like the others.
+function buildYieldSigns(map, group, hardware = null) {
   const signs = sceneryFor(map).yieldSigns;
   if (!signs.length) return;
-  const tri = (r, x) => {
-    // in the local YZ plane facing -x, point down
+  const r = 0.45;
+  // in the local YZ plane, point down, facing -x (the traffic) or +x (a back); u runs along +z seen
+  // from the front, as on the other faces
+  const tri = (x, facing) => {
+    const { u, v, r: R } = YIELD_FACE;
     const g = new THREE.BufferGeometry();
-    const pts = [0, -r, 0, 0, r / 2, r * 0.866, 0, r / 2, -r * 0.866];
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const corners = [
+      [0, -r, 0, u, v - R],
+      [0, r / 2, r * 0.866, u + 0.866 * R, v + R / 2],
+      [0, r / 2, -r * 0.866, u - 0.866 * R, v + R / 2],
+    ];
+    g.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(
+        corners.flatMap((c) => c.slice(0, 3)),
+        3,
+      ),
+    );
+    g.setAttribute(
+      "uv",
+      new THREE.Float32BufferAttribute(
+        corners.flatMap((c) => c.slice(3)),
+        2,
+      ),
+    );
+    g.setIndex(facing < 0 ? [0, 1, 2] : [0, 2, 1]);
     g.computeVertexNormals();
     return g.translate(x, 2.2, 0);
   };
   const pole = new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8).translate(0, 1.15, 0);
+  const face = tri(-0.07, -1);
+  const back = tri(-0.06, 1);
   const poles = [],
-    reds = [],
-    whites = [];
-  const border = tri(0.45, -0.06);
-  const inset = tri(0.3, -0.075);
+    faces = [],
+    backs = [];
   for (const { x, y, heading: h } of signs) {
     const matrix = placement(x, y, 0, h);
     poles.push(placed(pole, matrix));
-    reds.push(placed(border, matrix));
-    whites.push(placed(inset, matrix));
+    faces.push(placed(face, matrix));
+    backs.push(placed(back, matrix));
   }
-  addMerged(group, poles, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.4, metalness: 0.8 }));
-  addMerged(
-    group,
-    reds,
-    retroreflective(new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.45, side: THREE.DoubleSide })),
-  );
-  addMerged(
-    group,
-    whites,
-    retroreflective(new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.45, side: THREE.DoubleSide })),
-  );
+  addHardware(group, hardware, poles, backs);
+  addFaces(group, hardware, yieldSignTexture(), faces, "Yield sign faces");
+  for (const g of [pole, face, back]) g.dispose();
 }

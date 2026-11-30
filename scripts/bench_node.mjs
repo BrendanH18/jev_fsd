@@ -23,6 +23,8 @@
 // (--check 1 also checks verdicts; --check replay checks replay fidelity alone).
 import { routeCoverage, routeRanges, selectBenchRoutes, SELECTION_OPTIONS } from "./bench_selection.mjs";
 import { WEATHER } from "../static/js/sim/weather.js";
+import { progressText } from "../static/js/bench/progress.js";
+import { rerunSelection } from "./rerun_selection.mjs";
 import { CUSTOM_SUITE, replaySuiteVersion, setRecordingSuiteVersion } from "../static/js/bench/suite-version.js";
 import {
   benchPage,
@@ -67,6 +69,8 @@ const OPTIONS = [
   "checkpoint",
   "summary",
   "baseline",
+  "only-failed",
+  "list-format",
   ...SELECTION_OPTIONS,
 ];
 
@@ -98,6 +102,8 @@ const USAGE = [
   "  --trace <path[.gz]>       capture a single tuned Rules trace",
   "  --trace-from <path[.gz]>  reuse a trace's scenario",
   "  --skip <id,id>            exclude selected scenario IDs",
+  "  --only-failed <path>      rerun only the routes a saved run under the same conditions failed",
+  "  --fail-fast               stop after the first failed route (the report is marked stopped)",
   "  --start-at <id>           start from this scenario, inclusive",
   "  --limit <N>              drive at most N selected scenarios",
   "  --min-length / --max-length <m>  select routes by length in metres",
@@ -111,6 +117,7 @@ const USAGE = [
   "  --require-count           fail if suite generation returns fewer routes than requested",
   "  --progress-finish         emit route verdicts and suite planning progress to stderr",
   "  --list                   print the selected route IDs and tags without driving",
+  "  --list-format <json|markdown>  print --list as JSON (default) or a Markdown table of routes and tags",
   "  --quiet                  emit only the final JSON to stdout",
   "  --progress               report route starts to stderr",
   "  --help, -h                show this help",
@@ -144,6 +151,7 @@ try {
     "coverage",
     "require-count",
     "progress-finish",
+    "fail-fast",
   ]);
 } catch (error) {
   fail(error.message);
@@ -194,6 +202,7 @@ try {
       "trace-from": args["trace-from"],
       // (a named baseline is an input: no output may overwrite it; `newest` is checked once found)
       baseline: args.baseline === "newest" ? undefined : args.baseline,
+      "only-failed": args["only-failed"],
     },
     outputFiles(),
   );
@@ -222,6 +231,14 @@ if (
   fail("--list only plans the suite. Drop drive and output options.");
 
 if (args.record && args.replay) fail("Use --record or --replay, not both.");
+if (args["list-format"] !== undefined && (!args.list || !["json", "markdown"].includes(args["list-format"])))
+  fail("--list-format needs --list and json or markdown.");
+if (args["only-failed"] && (only || args.replay || args.trace || args["trace-from"]))
+  fail("--only-failed selects the routes itself: drop --only, --replay and --trace.");
+// (held-out routes are never rerun to debug them: docs/rules-baseline.md)
+if (args["only-failed"] && args.heldout === "1") fail("--only-failed cannot rerun held-out routes.");
+if (args["fail-fast"] && (args.trace || args.list))
+  fail("--fail-fast needs a suite to drive: drop --trace and --list.");
 if (args["trace-from"] && !args.trace) fail("--trace-from needs --trace.");
 if (args["trace-from"] && args["require-count"]) fail("--require-count requires suite generation.");
 if (args.trace && args.checkpoint) fail("--checkpoint is unavailable with --trace.");
@@ -386,17 +403,42 @@ const config = {
   engine: args.trace && process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`,
 };
 if (args.trace && HELDOUT_SEEDS.includes(config.seed)) fail("--trace cannot use a held-out seed.");
+// (the failed routes of a saved run under these conditions, as --only: the IDs name the same routes)
+if (args["only-failed"]) {
+  const { conditionDifferences } = await import("./bench_baseline.mjs");
+  try {
+    only = rerunSelection(args["only-failed"], "bench", (report) => {
+      if (report.config?.heldout) throw new Error("--only-failed cannot rerun held-out routes.");
+      // (when and where it ran aside: the page's start time and labels, the engine's version)
+      const provenance = ["engine", "started_at", "completed", "stopped", "map_label"];
+      return report.config
+        ? conditionDifferences(report.config, config).filter((key) => !provenance.includes(key))
+        : ["config"];
+    });
+  } catch (error) {
+    fail(error.message);
+  }
+  if (!only.length) {
+    console.error(`--only-failed: every route in ${args["only-failed"]} passed; nothing to rerun.`);
+    process.exit(0);
+  }
+  console.error(`--only-failed: rerunning ${only.join(", ")}`);
+}
 // (found before driving, so a missing or mismatched baseline costs nothing)
 let baseline = null;
 if (args.baseline) {
-  const { findBaseline, readBaseline, RUNS } = await import("./bench_baseline.mjs");
+  const { findBaseline, nearestBaseline, readBaseline, RUNS } = await import("./bench_baseline.mjs");
   try {
     baseline = args.baseline === "newest" ? findBaseline(config) : readBaseline(args.baseline, config);
   } catch (error) {
     fail(error.message);
   }
-  // (with nothing to compare, only --check baseline fails: a report-only comparison skips itself)
-  if (!baseline && args.check === "baseline") fail(`No complete saved run in ${RUNS} matches these conditions.`);
+  // (with nothing to compare, only --check baseline fails: a report-only comparison skips itself; the
+  // message names the nearest committed run and what differs, so the fix is plain)
+  const near = !baseline && args.baseline === "newest" ? nearestBaseline(config) : null;
+  const nearNote = near ? ` The nearest, ${near.path.split(/[\\/]/).pop()}, differs in ${near.differ.join(", ")}.` : "";
+  if (!baseline && args.check === "baseline")
+    fail(`No complete saved run in ${RUNS} matches these conditions.${nearNote}`);
   if (baseline && args.baseline === "newest") {
     try {
       checkFiles({ baseline: baseline.path }, outputFiles());
@@ -405,7 +447,7 @@ if (args.baseline) {
     }
   }
   if (baseline) console.error(`baseline: ${baseline.path} (${baseline.run.config.engine ?? "unknown engine"})`);
-  else console.error(`baseline: no complete saved run in ${RUNS} matches these conditions; not comparing.`);
+  else console.error(`baseline: no complete saved run in ${RUNS} matches these conditions; not comparing.${nearNote}`);
 }
 const features = config.features || "bare";
 const driver = config.brain;
@@ -455,6 +497,15 @@ try {
   selected = selectBenchRoutes(suite, { only, skip, limit, startAt: args["start-at"], ranges });
 } catch (error) {
   fail(error.message);
+}
+if (args.list && args["list-format"] === "markdown") {
+  const { markdownTable } = await import("../static/js/bench/report.js");
+  const headers = ["Route", "Length m", "Signals", "Stops", "Lefts", "Rights"];
+  const rows = selected.map(({ id, tags }) => [id, tags.length_m, tags.signals, tags.stops, tags.lefts, tags.rights]);
+  await new Promise((resolve) =>
+    process.stdout.write(markdownTable(headers, rows, { numeric: headers.slice(1) }), resolve),
+  );
+  process.exit(0);
 }
 if (args.list) {
   await new Promise((resolve) =>
@@ -512,6 +563,8 @@ const promptSizes = {};
 let budgetStop = null;
 const completedVersion = () =>
   !partial && !budgetStop && !trace ? benchSuiteVersion({ ...suiteMetadata, map_sha: mapSha }, results) : CUSTOM_SUITE;
+// (wall time, for the --progress estimate only)
+const drivingSince = Date.now();
 // (written beside the destination and renamed over it, so a run killed while saving keeps the last save)
 for (const [index, sc] of selected.entries()) {
   if (reserve !== null) {
@@ -526,7 +579,10 @@ for (const [index, sc] of selected.entries()) {
       break;
     }
   }
-  if (args.progress) console.error(`[${index + 1}/${selected.length}] Starting ${sc.id}`);
+  if (args.progress)
+    console.error(
+      `[${index + 1}/${selected.length}] Starting ${sc.id} · ${progressText(index, selected.length, Date.now() - drivingSince)}`,
+    );
   const prompt = audit?.promptAudit();
   const tape = recording
     ? recording.tape(sc.id, args.record ? "record" : "replay", { onRequest: prompt?.observe })
@@ -597,6 +653,12 @@ for (const [index, sc] of selected.entries()) {
   say(
     `${r.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} coll=${r.collisions}/${r.at_fault} off=${r.off_road_s} dl=${r.deadlocks} safety=${r.safety_brakes} lc=${r.lane_changes ?? "-"} ${hits}${r.pass ? "" : ` failures=${r.failures.join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}${r.model_recording ? ` model=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`,
   );
+  // (--fail-fast: the report keeps the drives so far and says why it stopped, as a budget stop does)
+  if (args["fail-fast"] && !r.pass && index < selected.length - 1) {
+    budgetStop = `stopped after ${r.id} failed (--fail-fast)`;
+    console.error(budgetStop);
+    break;
+  }
 }
 const summary = aggregate(results);
 const coverage = args.coverage ? { coverage: routeCoverage(suite, selected, results) } : {};
@@ -683,6 +745,8 @@ if (baseline) {
     `${comparison.changed ? `, ${comparison.changed} changed` : ""}${comparison.new ? `, ${comparison.new} not in the baseline` : ""}` +
     `${comparison.missing ? `, ${comparison.missing} in the baseline but not driven` : ""}` +
     `${changed.length ? ` (${changed.join(", ")})` : ""}` +
+    `${comparison.newly_failing.length ? `; newly failing ${comparison.newly_failing.join(", ")}` : ""}` +
+    `${comparison.newly_passing.length ? `; newly passing ${comparison.newly_passing.join(", ")}` : ""}` +
     `${comparison.baseline_engine !== config.engine ? `; baseline engine ${comparison.baseline_engine}, this run ${config.engine}` : ""}`;
   console.error(baselineNote);
   baselineDiffers = comparison.changed + comparison.new + comparison.missing > 0;
@@ -708,6 +772,7 @@ if (args.summary) {
             ? [`${summary.flagged_choices} flagged choices on the open track`]
             : []),
           ...(baselineNote ? [baselineNote] : []),
+          ...(args["only-failed"] ? [`Rerunning the routes ${args["only-failed"].split(/[\\/]/).pop()} failed`] : []),
         ],
       }),
     );

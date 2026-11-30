@@ -40,3 +40,10 @@ jobs:
         run: npm ci
       - name: Lint and check formatting of JavaScript
         run: npm run lint -- --reporter=github
+      # Static checks that need no server and take seconds: imports that would break only when a
+      # page or a Node check loads them, and the repository rules AGENTS.md and the docs state
+      # (scripts/import_graph.mjs, scripts/check_repo.mjs). Findings annotate their lines.
+      - name: Check imports and the headless layer
+        run: node scripts/import_graph.mjs --check --github
+      - name: Check repository rules
+        run: node --experimental-default-type=module scripts/check_repo.mjs --github

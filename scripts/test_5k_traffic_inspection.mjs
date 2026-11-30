@@ -42,12 +42,11 @@ function fixture() {
     nextPull: 1,
     nextPark: 2,
     emergency: { next: -1 },
-    nextPlow: 18,
     buses: { next: 14, target: 0 },
     streetcars: { next: 15, target: 0 },
     schoolBuses: { next: 16, target: 0 },
     trains: { next: 17, target: 0 },
-    plowTarget: 0,
+    plows: { nextPlow: 18, plowTarget: 0 },
   });
   fleet.world = {
     map,
@@ -185,7 +184,7 @@ const fixtures = [
   [
     "fleet_plow_timer",
     ({ fleet }) => {
-      fleet.nextPlow = NaN;
+      fleet.plows.nextPlow = NaN;
     },
   ],
   [
@@ -215,7 +214,7 @@ const fixtures = [
   [
     "fleet_plow_target",
     ({ fleet }) => {
-      fleet.plowTarget = -1;
+      fleet.plows.plowTarget = -1;
     },
   ],
 
