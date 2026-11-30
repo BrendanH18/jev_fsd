@@ -13,6 +13,7 @@ without the checks (for the base tree's "before" pictures).
 import argparse
 import sys
 from pathlib import Path
+from time import sleep
 
 from playwright.sync_api import sync_playwright
 
@@ -123,14 +124,21 @@ CHECKS = """async () => {
 
   // Explorer: arrow keys between cards, Escape empties the search before closing.
   await app.explorer.open();
-  await wait(300);
-  const cards = [...dialog.querySelectorAll('[data-map]:not([disabled])')];
-  if (cards.length >= 2) {
-    cards[0].focus(); key(cards[0], 'ArrowRight');
-    check('Arrow keys move between neighbourhood cards', document.activeElement !== cards[0] && document.activeElement.dataset.map);
+  const mapsView = app.explorer.mapsView;
+  const enabledMaps = () => mapsView.querySelectorAll('[data-map]:not([disabled])');
+  const mapsReady = () => mapsView.getAttribute('aria-busy') === 'false' && enabledMaps().length >= 2;
+  const deadline = performance.now() + 30_000;
+  while (!mapsReady() && performance.now() < deadline) await wait(50);
+  if (mapsReady()) {
+    const firstCard = enabledMaps()[0];
+    firstCard.focus(); key(firstCard, 'ArrowRight');
+    check('Arrow keys move between neighbourhood cards', document.activeElement !== firstCard && document.activeElement.dataset.map);
     key(document.activeElement, 'Home');
-    check('Home goes to the first card', document.activeElement === dialog.querySelector('[data-map]:not([disabled])'));
-  } else check('The explorer lists at least two maps to move between', false, String(cards.length));
+    check('Home goes to the first card', document.activeElement === firstCard);
+  } else {
+    check('The explorer map list becomes ready with at least two enabled cards', false,
+      `${enabledMaps().length} enabled cards, ${app.explorer.mapStatus.textContent}`);
+  }
   const search = app.explorer.search;
   search.focus(); search.value = 'van'; search.dispatchEvent(new Event('input'));
   const spoken = () => app.explorer.mapStatus.textContent;
@@ -665,6 +673,13 @@ def main():
         if not args.shots_only:
             page = browser.new_page(viewport={"width": 1440, "height": 900}, bypass_csp=True)
             page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def slow_map_catalog(route):
+                # Keep the real catalog pending past the old 300 ms wait.
+                sleep(2)
+                route.continue_()
+
+            page.route("**/api/maps", slow_map_catalog)
             page.goto(
                 args.url.rstrip("/") + "/?drive=manual&quality=low&touch=1",
                 wait_until="domcontentloaded",
