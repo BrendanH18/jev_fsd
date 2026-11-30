@@ -422,6 +422,18 @@ memory (its profiler has no estimator).
 | base | Ultra, snow | 570 | 219 | 20 | 169 | 0 | 99 | 10,140,939 | ? | 0 |
 | head | Ultra, snow | 300 (-270) | 104 | 20 | 72 | 0 | 63 | 9,811,961 | 450 | 0 |
 
+The table measures the render pipeline's changes alone. With the same batch's new scenery (parks,
+water, street furniture) and actor details (lamps, lamp pools, a blinking rear lamp that keeps its own
+draw on every bicycle) on top, the same command gave these draw calls (base → head):
+
+| Quality | Dry | Rain | Fog | Snow |
+|---|---:|---:|---:|---:|
+| Low | 337 → 195 | 377 → 229 | 374 → 227 | 381 → 233 |
+| High | 353 → 211 | 523 → 332 | 490 → 323 | 397 → 249 |
+| Ultra | 525 → 289 | 699 → 412 | 666 → 404 | 570 → 328 |
+
+The matched High dry frame stays under the 300 target at 211.
+
 SwiftShader rasterises on the CPU, so the frame times it reports are not GPU timings; check frame
 rate and GPU time in a visible browser with `?stats=1`. Screenshots of the matched frames before and
 after are in [`validation/second-thousand/shots/01-render-pipeline/`](validation/second-thousand/shots/01-render-pipeline/).
