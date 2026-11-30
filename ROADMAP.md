@@ -957,3 +957,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 25 Nov | 5000 improvements in 25 areas ([inventory](docs/validation/five-thousand/README.md)); the registry at 34 of 41 features; actor meshes through the feature adapter |
 | 26 Nov | The registry at 41 of 41 features (3.2); the traffic loop split into stages (3.3); feature rendering in records and Phase 3's exit (3.10); the first compound drive built (9.3); 0.4.0 |
 | 28 Nov | 500 improvements in 10 areas ([inventory](docs/validation/five-hundred/README.md)); R1.1, R1.2, R1.4, R1.5, R1.6, R2.3 and R3.1 to R3.3 done |
+| 29 Nov | 1000 more improvements in 10 areas ([inventory](docs/validation/second-thousand/README.md)); R2.1 done (211 draw calls in the matched High dry frame) |
