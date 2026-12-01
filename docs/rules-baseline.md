@@ -60,6 +60,22 @@ there uses the distance driven, so a longer way round looks like less time lost)
 route length when a road closure re-plans the route (a drive that does not arrive after a detour
 under-reports its progress).
 
+# Contraflow cyclists at blocked junctions — 2026-12-01
+
+Four city smoke routes changed when cyclists began waiting at the line for a crossing car's
+rear to clear. All four still pass. The new two-route references were recorded on simulator
+commit `a0faae25` with Rules, seed 1, 40 traffic cars, dry weather and Node 22.23.5.
+
+| City and changed route | Previous time | New time | Decisions before → after | New reference |
+|---|---:|---:|---:|---|
+| Edmonton `s1-2` | 374.7 s | 345.5 s | 1,422 → 1,317 | [Edmonton run](../data/runs/20261201-144911-rules.json) |
+| Mount Pleasant `s1-2` | 163.5 s | 160.9 s | 606 → 596 | [Mount Pleasant run](../data/runs/20261201-144812-rules.json) |
+| Ottawa `s1-1` | 191.0 s | 191.2 s | 704 → 705 | [Ottawa run](../data/runs/20261201-144628-rules.json) |
+| Victoria `s1-1` | 181.0 s | 179.5 s | 664 → 658 | [Victoria run](../data/runs/20261201-144719-rules.json) |
+
+Both Rules and the cautious driver reproduced their results on all 60 authored challenges
+and both road tests. The four changed routes belong to custom smoke runs. Suite `v2` stays active.
+
 # References on suite v2, after the lane-join parity fix — 2026-11-27
 
 Rules, lockstep, 40 traffic cars, suite seed 1, Node 22.23.5 through `scripts/bench_node.mjs` in a Boat
