@@ -191,6 +191,9 @@ checkouts that support it. On older checkouts, look for
 the terminal line confirming that all drives played out as recorded. The published-drive web
 player provides a visual replay.
 
+Use the [offline tape inspector](../validation/hundred-more/replay.md) to check
+coverage or compare the stored answers and recording conditions without starting a drive.
+
 ## Inspect a saved benchmark
 
 Run these commands from the repository root. The inspector reads saved benchmark JSON and prints JSON to standard output. It works offline with Python 3.10 or newer.

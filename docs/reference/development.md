@@ -377,6 +377,10 @@ find a check's shard. Add `--json` to a lookup, shard listing or full plan to
 read it from another tool. Use `--times PATH` to experiment with an alternate
 timing table and `--require-measured` to identify tests missing timings.
 
+Use [saved Node check reports](../validation/hundred-more/checks.md) to combine
+shard or retry artifacts, find flaky checks, compare durations, and build a
+targeted rerun report.
+
 ## Find broken imports and what a change reaches
 
 `scripts/import_graph.mjs` reads every module under `static/js/`, `static/tests/` and `scripts/`

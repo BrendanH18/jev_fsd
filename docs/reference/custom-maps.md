@@ -58,6 +58,10 @@ that finds no route with the router's reason. `--stats --against DIR` lists each
 differs between the two directories' copies of the map, such as a staged rebuild and the
 committed one.
 
+`uv run scripts/compare_maps.py --area victoria --maps-dir staging --against data/maps` shows the
+individual records and fields that changed. The report can be limited to one layer, collection or
+directed edge, and can export changed geometry for a GIS viewer. [Prepared map comparison examples](../validation/hundred-more/maps.md).
+
 Besides each file's shape, `--audit` checks that the records the importer derives from one another
 agree: an edge starts and ends at its nodes, repeats no point and has a speed limit from 0 to
 36.2 m/s; each lane starts and ends at its offset from the edge; every node is on an edge; the two

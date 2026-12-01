@@ -177,6 +177,30 @@ filtered reports. A report says how it compares with your latest earlier try at 
 ‹ and ›, and **Copy summary** copies it as text. **Practise next** prefers a challenge in the same
 city.
 
+### Offline practice catalog
+
+Run the catalog with Node 22. It reads the authored drives directly from the checkout and can
+inspect a backup from **Progress backup → Export JSON** in the library. Choose a report format
+and use `--output PATH` to save it.
+
+```sh
+node --experimental-default-type=module scripts/practice_catalog.mjs --query "snow stop" --details
+node --experimental-default-type=module scripts/practice_catalog.mjs --backup practice.json --status attempted,untried --after door-zone --group-by province
+node --experimental-default-type=module scripts/practice_catalog.mjs --kind road-test --routes --format csv --output road-tests.csv
+```
+
+Filters on separate options are combined. A comma-separated list matches any of its values.
+Run with `--help` to see the available filters and orders. Progress uses the current authored
+version of each drive. Text and JSON include backup records that can't be matched to a current
+drive. CSV reports these on standard error. Without a backup the catalog treats every drive
+as untried.
+
+Use `--routes` to inspect the initial authored route, including road names, zero-based lane
+indices, offsets along the start and finish lanes, and parking gaps measured along the street
+edge. The initial route is what you see when opening the drive, before any detour.
+The generated launch links use the local app at `http://127.0.0.1:8322/` by default.
+Set `--base` to the app URL for a different local port or the static demo.
+
 ### Arena additions
 
 The line under the arena's controls says what **Run evaluation** will do ("12 drives × 2 agents =
