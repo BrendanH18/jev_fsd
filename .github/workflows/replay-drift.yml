@@ -64,7 +64,11 @@ jobs:
       - name: Replay on main
         id: main-replay
         working-directory: report
-        run: python3 scripts/report_replay_drift.py run . "$TAPE" "$REPLAY_RUNNER" "$DRIVE_COUNT" main
+        run: |
+          mkdir -p "$RUNNER_TEMP/replay-verdicts"
+          python3 scripts/report_replay_drift.py run . "$TAPE" "$REPLAY_RUNNER" "$DRIVE_COUNT" main \
+            --json > "$RUNNER_TEMP/replay-verdicts/main.tmp" &&
+            mv "$RUNNER_TEMP/replay-verdicts/main.tmp" "$RUNNER_TEMP/replay-verdicts/verdict-main.json"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: published
         if: ${{ !cancelled() && (success() || steps.main-replay.outcome == 'failure') }}
@@ -75,4 +79,43 @@ jobs:
       - name: Replay on the published revision
         if: ${{ !cancelled() && steps.published.outcome == 'success' }}
         working-directory: report
-        run: python3 scripts/report_replay_drift.py run ../published "$TAPE" "$REPLAY_RUNNER" "$DRIVE_COUNT" published
+        run: |
+          mkdir -p "$RUNNER_TEMP/replay-verdicts"
+          python3 scripts/report_replay_drift.py run ../published "$TAPE" "$REPLAY_RUNNER" "$DRIVE_COUNT" published \
+            --json > "$RUNNER_TEMP/replay-verdicts/published.tmp" &&
+            mv "$RUNNER_TEMP/replay-verdicts/published.tmp" "$RUNNER_TEMP/replay-verdicts/verdict-published.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: replay-verdict-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/replay-verdicts/verdict-*.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
+  evidence:
+    name: Replay evidence
+    needs: [tapes, replay]
+    if: ${{ !cancelled() && needs.tapes.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: replay-verdict-*
+          path: verdicts
+      - name: Reconcile the saved replay evidence
+        run: |
+          mkdir -p verdicts
+          python3 scripts/replay_evidence.py verdicts --main-commit "$GITHUB_SHA" \
+            --json --summary "$RUNNER_TEMP/replay-evidence.md" > replay-evidence.json
+          cat "$RUNNER_TEMP/replay-evidence.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay-evidence
+          path: replay-evidence.json
+          overwrite: true
+          retention-days: 90

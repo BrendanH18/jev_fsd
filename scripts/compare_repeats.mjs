@@ -191,10 +191,10 @@ function requirePlan(runs, groups, plan) {
   }
 }
 
-function readRepeat(path) {
+function readRepeat(path, readTape) {
   let recording;
   try {
-    recording = ModelRecording.parse(readRecordingJson(path));
+    recording = ModelRecording.parse(readTape(path));
   } catch (error) {
     throw new Error(`${path}: ${error.message}`);
   }
@@ -307,6 +307,7 @@ function readRepeat(path) {
     partial_decisions: measure("partial_decisions"),
     local_decisions: measure("local_decisions"),
     recorded_at: header.recorded_at,
+    results: drives,
     drives: drives.map((drive) => ({
       id: drive.challenge,
       pass: drive.pass,
@@ -379,7 +380,7 @@ export function repeatMarkdown(report) {
   return `${lines.join("\n")}\n`;
 }
 
-function compare(paths, planPath, selectedDriver) {
+export function loadRepeatRuns(paths, planPath, { published } = {}) {
   if (
     new Set(
       paths.map((path) => {
@@ -389,20 +390,47 @@ function compare(paths, planPath, selectedDriver) {
     ).size !== paths.length
   )
     throw new Error("List each recording once.");
-  const runs = paths.map(readRepeat);
+  const runs = paths.map((path) => {
+    const run = readRepeat(path, published?.readTape ?? readRecordingJson);
+    if (!published) return run;
+    const identity = published.identify(run);
+    if (!isCommit(identity?.source) || (run.source && run.source !== identity.source))
+      throw new Error(`${path} does not match a repository publication with a source revision.`);
+    return { ...run, ...identity };
+  });
   if (new Set(runs.map((run) => run.content_sha)).size !== runs.length)
     throw new Error("List each recording once, including copies of the same recording.");
   const first = runs[0];
   if (
     !isCommit(first.source) ||
-    runs.some((run) => run.signature !== first.signature || run.dirty !== false || run.source !== first.source)
+    runs.some(
+      (run) =>
+        run.signature !== first.signature ||
+        (published ? run.dirty === true : run.dirty !== false) ||
+        run.source !== first.source,
+    )
   )
     throw new Error(
       "Record each repeat on the same clean source, suite version, engine, track, maps and authored drives.",
     );
   const groups = Map.groupBy(runs, (run) => run.driver);
+  if (published && groups.size !== runs.length)
+    throw new Error("Published observations require at most one recording per driver.");
   if (planPath) requirePlan(runs, groups, readPlan(planPath));
+  for (const [driver, repeats] of groups) {
+    const { model, prompt, provider_settings } = repeats[0];
+    if (
+      repeats.some((run) => run.model !== model || run.prompt !== prompt || run.provider_settings !== provider_settings)
+    )
+      throw new Error(`Repeats for ${driver} need the same model, prompt and provider settings.`);
+  }
+  return groups;
+}
+
+function compare(paths, planPath, selectedDriver) {
+  const groups = loadRepeatRuns(paths, planPath);
   if (selectedDriver && !groups.has(selectedDriver)) throw new Error(`Unknown driver ${selectedDriver}.`);
+  const first = groups.values().next().value[0];
   return {
     scores_version: SCORES_VERSION,
     suite_version: first.suite_version,
@@ -412,13 +440,7 @@ function compare(paths, planPath, selectedDriver) {
     drives_per_repeat: first.drives.length,
     drivers: [...groups]
       .map(([driver, repeats]) => {
-        const { model, prompt, provider_settings } = repeats[0];
-        if (
-          repeats.some(
-            (run) => run.model !== model || run.prompt !== prompt || run.provider_settings !== provider_settings,
-          )
-        )
-          throw new Error(`Repeats for ${driver} need the same model, prompt and provider settings.`);
+        const { model } = repeats[0];
         const reasons = new Set(repeats.flatMap((run) => Object.keys(run.audited_failures)));
         const failedDrives = new Set(repeats.flatMap((run) => run.failed_drives));
         const fields = [

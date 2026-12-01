@@ -66,6 +66,10 @@ try {
   second.sample(world, autopilot);
   second.write(jsc, { pass: true, arrived: true, time_s: 1 });
   const captures = [v8, jsc].map((path) => JSON.parse(readFileSync(path, "utf8")));
+  for (const capture of captures) {
+    assert.match(capture.source.source_commit, /^[a-f0-9]{40}$/);
+    assert.equal(typeof capture.source.source_dirty, "boolean");
+  }
   assert.deepEqual(compareTraces(...captures).decision, {
     tick: 0,
     path: "decision.headlights",

@@ -1,5 +1,6 @@
 """Published replay checks count drives independently of their verdicts."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import helpers  # noqa: F401 (puts the repository on sys.path)
-from scripts.report_replay_drift import OUTPUT, replay_matrix, replay_status, run_replay
+from scripts.report_replay_drift import OUTPUT, main, replay_matrix, replay_status, run_replay
 
 CLI = OUTPUT.parent.parent / "scripts" / "report_replay_drift.py"
 
@@ -152,6 +153,35 @@ class ReplayDriftTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("positive integer", result.stderr)
             self.assertEqual(len(summary.read_text().splitlines()), 2)
+
+    def test_json_verdict_hashes_the_exact_snapshot_used_for_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            tape = checkout / "tape.json.gz"
+            original = b"first tape"
+            tape.write_bytes(original)
+            script = checkout / "scripts/arena_node.mjs"
+            script.parent.mkdir()
+            script.touch()
+            replay_paths = []
+
+            def replay(_checkout, replay_tape, *_args, **_kwargs):
+                replay_paths.append(replay_tape)
+                tape.write_bytes(b"replacement tape")
+                self.assertEqual(replay_tape.read_bytes(), original)
+                return "Exact", "1 drive matched"
+
+            with (
+                patch("scripts.report_replay_drift.run_replay", side_effect=replay),
+                patch("scripts.report_replay_drift.command_output", return_value=None),
+                patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}),
+                redirect_stdout(StringIO()) as output,
+            ):
+                self.assertEqual(main(["run", tmp, str(tape), script.name, "1", "main", "--json"]), 0)
+            self.assertEqual(json.loads(output.getvalue())["tape_sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(replay_paths[0].name, tape.name)
+            self.assertNotEqual(replay_paths[0], tape)
+            self.assertFalse(replay_paths[0].exists())
 
     def test_custom_timeout_reaches_the_replay_process(self):
         prefix = "scripts.report_replay_drift"

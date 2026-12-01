@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add four offline diagnostic reports with 1,000 selectable views for published replay evidence,
+  matched model repeats, weekly city soak coverage and benchmark trace drift
+  ([inventories](docs/validation/next-thousand/README.md)).
+
 - Build 1000 more improvements in 10 areas of 100, with no seeded result changed
   ([inventory](docs/validation/second-thousand/README.md)):
   - Bicycles, car paint, brake glows, wipers, street lights and road furniture draw in shared

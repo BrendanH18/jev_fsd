@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { checkFiles, commaList, readJson, wholeNumber, writeArtifact } from "./cli_tools.mjs";
+import { source } from "./run_manifest.mjs";
 
 const VERSION = 1;
 const STATE_TOLERANCE = 1e-9;
@@ -41,7 +42,13 @@ export function captureTrace(config, mapSha, scenario) {
   const runtime = process.versions.bun
     ? { name: "Bun (JavaScriptCore)", version: process.versions.bun }
     : { name: "Node (V8)", version: process.version, v8: process.versions.v8 };
-  const trace = { version: VERSION, runtime, inputs: { ...traceSettings(config, mapSha), scenario }, steps: [] };
+  const trace = {
+    version: VERSION,
+    runtime,
+    source: source(),
+    inputs: { ...traceSettings(config, mapSha), scenario },
+    steps: [],
+  };
   return {
     sample(world, autopilot) {
       const d = autopilot.lastDecision;
@@ -61,7 +68,7 @@ export function captureTrace(config, mapSha, scenario) {
   };
 }
 
-function angularDistance(a, b) {
+export function angularDistance(a, b) {
   const circle = 2 * Math.PI;
   const delta = Math.abs((a - b) % circle);
   return Math.min(delta, circle - delta);
@@ -140,6 +147,17 @@ function validateTrace(trace, side, strict) {
       )
         bad(`decision ${field}`);
   }
+}
+
+export function validateTracePair(left, right, strictCapture = false) {
+  validateTrace(left, "left", strictCapture);
+  validateTrace(right, "right", strictCapture);
+  const mismatch = difference(left.inputs, right.inputs, 0);
+  if (mismatch) throw new Error(`Benchmark trace inputs differ at ${mismatch.path}.`);
+}
+
+export function traceDecisionDifference(left, right) {
+  return difference(left, right, 0, "decision");
 }
 
 function projectStep(step, state, actor, unordered) {
@@ -257,10 +275,7 @@ export function compareTraces(
     throw new Error("Explain must be a whole number from 0 to 100.");
   if (!Array.isArray(ignore) || ignore.some((key) => !["decision", "result", "length"].includes(key)))
     throw new Error("Ignore accepts decision, result and length.");
-  validateTrace(left, "left", strictCapture);
-  validateTrace(right, "right", strictCapture);
-  const mismatch = difference(left.inputs, right.inputs, 0);
-  if (mismatch) throw new Error(`Benchmark trace inputs differ at ${mismatch.path}.`);
+  validateTracePair(left, right, strictCapture);
 
   let exactState = null;
   let stateOverTolerance = null;
@@ -303,7 +318,7 @@ export function compareTraces(
       if (summary) ticksOverTolerance++;
     }
     const choice =
-      !ignore.includes("decision") && (!decision || summary) ? difference(aDecision, bDecision, 0, "decision") : null;
+      !ignore.includes("decision") && (!decision || summary) ? traceDecisionDifference(aDecision, bDecision) : null;
     if (choice) {
       if (!decision) decision = { tick, ...choice };
       if (summary) divergentDecisionTicks++;
@@ -387,7 +402,7 @@ export function compareTraces(
           const { decision: aDecision, state: aState } = projected(leftStep);
           const { decision: bDecision, state: bState } = projected(rightStep);
           stateDiff = difference(aState, bState, stateTolerance, "", comparisonOptions);
-          if (!ignore.includes("decision")) decisionDiff = difference(aDecision, bDecision, 0, "decision");
+          if (!ignore.includes("decision")) decisionDiff = traceDecisionDifference(aDecision, bDecision);
         }
         ticks.push({ tick, left: leftStep, right: rightStep, stateDiff, decisionDiff });
       }
