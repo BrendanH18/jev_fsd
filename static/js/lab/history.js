@@ -2,6 +2,7 @@ import { failures, DECIDED_BY, decidedByTotals, decidedByCounts } from "../bench
 import { compatibleSuiteVersions, CUSTOM_SUITE, LEGACY_SUITE } from "../bench/suite-version.js";
 import { FEATURE_METRICS } from "../sim/features/index.js";
 import { hashText } from "../brain/recording.js";
+import { MAX_ARENA_ATTEMPTS, validateArenaPlan } from "./arena-plan.js";
 
 // (v3: decisions no event links to are compact, and repeats are folded together: lab/trace.js)
 export const EVALUATION_SCHEMA = "jev-agent-evaluation-v3";
@@ -89,12 +90,13 @@ function validDecision(d, compactAllowed) {
 export function validateEvaluation(value) {
   if (!value || !SCHEMAS.includes(value.schema))
     throw new Error("Choose a Jev agent evaluation JSON export (v1, v2 or v3).");
+  const status = ["complete", "stopped", "error", "imported"].includes(value.status) ? value.status : "imported";
   if (
     !Number.isSafeInteger(value.challenge_version) ||
     value.challenge_version < 1 ||
     !Array.isArray(value.results) ||
-    !value.results.length ||
-    value.results.length > 300 ||
+    (!value.results.length && (!value.plan || !["stopped", "error"].includes(status))) ||
+    value.results.length > MAX_ARENA_ATTEMPTS ||
     !text(value.created_at) ||
     !Number.isFinite(Date.parse(value.created_at))
   )
@@ -214,7 +216,8 @@ export function validateEvaluation(value) {
     ...(value.suite_version === undefined ? {} : { suite_version: value.suite_version }),
     challenge_version: value.challenge_version,
     created_at: value.created_at,
-    status: ["complete", "stopped", "error", "imported"].includes(value.status) ? value.status : "imported",
+    status,
+    ...(value.plan === undefined ? {} : { plan: validateArenaPlan(value.plan, results, status, text) }),
     results,
   };
 }

@@ -106,6 +106,7 @@ def check(url, chromium=None, output=None):
         expect(page.locator("#comparison-status")).to_contain_text(f"0/{n} attempts match")
         expect(page.locator("#arena-results .comparison-note").first).to_contain_text("simulation version")
         changed = json.loads(export.read_text())
+        changed["plan"]["mode"] = "realtime"
         for r in changed["results"]:
             r["mode"] = "realtime"
         mismatch = Path(directory) / "different-clock.json"
@@ -119,6 +120,7 @@ def check(url, chromium=None, output=None):
         expect(page.locator("#history-status")).to_contain_text("Import failed")
         expect(page.locator("#arena-results tr")).to_have_count(n)
         legacy = json.loads(export.read_text())
+        legacy.pop("plan")
         legacy["schema"] = "jev-agent-evaluation-v1"
         legacy["challenge_version"] = 1
         for r in legacy["results"]:
@@ -145,6 +147,7 @@ def check(url, chromium=None, output=None):
         large = Path(directory) / "large-evaluation.json"
         large_run = json.loads(export.read_text())
         large_run["results"] = large_run["results"][:1]
+        large_run["plan"]["attempts"] = large_run["plan"]["attempts"][:1]
         decision = next(d for d in large_run["results"][0]["decisions_trace"] if d.get("context_recorded"))
         decision["state"]["observations"] = "x" * (5 * 1024 * 1024)
         large.write_text(json.dumps(large_run))
@@ -159,6 +162,7 @@ def check(url, chromium=None, output=None):
         expect(page.locator("#arena-results")).to_contain_text("STOPPED")
         expect(page.locator("#arena-results .pass")).to_have_count(0)
         guarded_and_open = json.loads(export.read_text())
+        guarded_and_open.pop("plan")
         guarded, opened = guarded_and_open["results"][:2]
         opened.update(track="open", flagged_choices=1, flagged_by_check={"red light": 1})
         guarded_and_open["results"] = [guarded, opened]

@@ -20,15 +20,31 @@ node --experimental-default-type=module scripts/preflight_repeats.mjs \
   --dir "$repeat_dir" --jev-model "$jev_model" --reserve "$reserve_usd"
 ```
 
+Add `--dry-run` to preview the plan and check output paths without writing anything. Add `--json`
+for machine-readable paths, drive counts and command arguments. Use `--port` if the recording
+server will use a port other than 8331.
+
 Use a dedicated live Boat sandbox and a loopback server for each repeat after the owner approves
 the repeat budget. In each sandbox, check out the pinned commit, use the pinned Node release,
-configure the pinned driver, and set `JEV_FSD_BUDGET_USD` before starting the server on port 8331.
+configure the pinned driver, and set `JEV_FSD_BUDGET_USD` before starting the server on the port used in preflight.
 Create the output directory at the same absolute path with the recording and summary paths still
 vacant, then run that repeat's printed command from the repository root. Collect the tapes and
 summaries in the preparation directory. Keep every completed repeat, including drives that failed
 or fell back. If the reserve stops a run between drives, retain and disclose the incomplete attempt
 separately. Keep the total within the approved budget and verify recorded usage against the
 providers' charge. The repeat budget remains open in [D7](../../ROADMAP.md#open-decisions).
+
+The workspace inventory checks collection progress offline.
+
+```sh
+node --experimental-default-type=module scripts/repeat_workspace.mjs \
+  --plan "$repeat_dir/repeat-plan.json" --verify
+```
+
+Omit `--verify` for a quick file inventory. Use `--check` to require complete tape/report pairs or
+`--driver ID` to scope the output. Add `--json` for machine-readable statuses and command arguments.
+The workspace lists exact replay commands for complete tapes and a comparison command when all
+planned tapes are complete and the comparison path is free.
 
 Replay all six recordings offline with `arena_node.mjs --replay "$recording" --check replay`
 on the declared tree and runtime. Then compare them with the pinned plan. The comparison checks

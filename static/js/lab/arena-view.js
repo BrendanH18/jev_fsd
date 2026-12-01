@@ -1,15 +1,20 @@
 // Filters and selectors used by the Arena controls and its CSV export.
+import { describeArenaPlan } from "./arena-plan.js";
+
 const normalize = (value) =>
   String(value ?? "")
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
+    .replace(/[‘’ʼ]/g, "'")
+    .replace(/[–—‑]/g, "-")
     .toLowerCase();
 
 export const arenaOutcome = (r) => (r.stopped ? "stopped" : r.simulation_error ? "error" : r.pass ? "pass" : "fail");
 
-export function arenaDrives(challenges, roadTests, { subset, includeRoadTests, selected }) {
+export function arenaDrives(challenges, roadTests, { subset, includeRoadTests, selected, compound = [] }) {
   if (subset === "road-tests") return [...roadTests];
-  if (subset === "custom") return [...challenges, ...roadTests].filter((drive) => selected.has(drive.id));
+  if (subset === "compound") return [...compound];
+  if (subset === "custom") return [...challenges, ...roadTests, ...compound].filter((drive) => selected.has(drive.id));
   const pool = includeRoadTests ? [...challenges, ...roadTests] : challenges;
   return pool.filter((drive) => !subset || drive.map === subset);
 }
@@ -25,7 +30,9 @@ export function filterArenaResults(results, { query, agent, verdict, track }, la
       return false;
     if (!terms.length) return true;
     const search = normalize(
-      [r.brain, labels.agent(r.brain), r.challenge, labels.challenge(r.challenge), r.map].join(" "),
+      [r.brain, labels.agent(r.brain), r.challenge, labels.challenge(r.challenge), r.map, labels.place?.(r.map)].join(
+        " ",
+      ),
     );
     return terms.every((term) => search.includes(term));
   });
@@ -325,9 +332,6 @@ export function runSetup(run) {
   };
 }
 
-// The drives any agent failed (or stopped on, or hit a simulation error) in an evaluation, in run order.
-export const failedDrives = (run) => [...new Set((run?.results ?? []).filter((r) => !r.pass).map((r) => r.challenge))];
-
 // The pass tally of each agent, for the finished evaluation's status line.
 export function agentTallies(results, label) {
   const ids = [...new Set(results.map((r) => r.brain))];
@@ -433,14 +437,18 @@ export function summaryCsvRows(results, label, incidents) {
 
 // One line describing the evaluation shown: when, how many agents and drives, clock and track.
 export function runDescription(run, label = (id) => id) {
-  if (!run?.results?.length) return "";
-  const setup = runSetup(run);
+  if (!run?.plan && !run?.results?.length) return "";
+  const setup = run.plan ? describeArenaPlan(run.plan) : runSetup(run);
+  const finished = run.results.filter((r) => !r.stopped).length;
   const made = Date.parse(run.created_at);
   const s = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   return [
     Number.isFinite(made) ? `Evaluated ${new Date(made).toLocaleString()}` : "Evaluation",
     `${s(setup.agents.length, "agent")} (${setup.agents.map(label).join(", ")})`,
     s(setup.drives.length, "drive"),
+    run.plan && finished !== run.plan.attempts.length
+      ? `${finished}/${run.plan.attempts.length} attempts finished`
+      : null,
     `${setup.mode} clock`,
     `${setup.track} track`,
     run.status && run.status !== "complete" ? run.status : null,
@@ -488,13 +496,6 @@ export function baselineChangesText({ improved, regressed, same }) {
 export function sharedDrives(run, other) {
   const mine = new Set((run?.results ?? []).map((r) => r.challenge));
   return new Set((other?.results ?? []).map((r) => r.challenge).filter((id) => mine.has(id))).size;
-}
-
-// The drives a stopped (or failed) evaluation did not finish for every one of its agents.
-export function unfinishedDrives(run, drives) {
-  const setup = runSetup(run);
-  const done = new Set((run?.results ?? []).filter((r) => !r.stopped).map((r) => `${r.brain}|${r.challenge}`));
-  return drives.filter((id) => setup.agents.some((agent) => !done.has(`${agent}|${id}`)));
 }
 
 // The results of other drivers on one challenge, for your manual attempts: "Rules passed · Cautious failed".

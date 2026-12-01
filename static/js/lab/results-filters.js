@@ -24,6 +24,8 @@ export const RESULTS_FILTERS = {
   sort: "",
   direction: "",
   metric: "",
+  practice: "",
+  replay: "",
 };
 
 export function readResultFilters(params, section, options) {
@@ -43,6 +45,14 @@ export function writeResultFilters(params, section, state) {
   }
 }
 
+export function compareValues(a, b, direction) {
+  if (a == null) return b == null ? 0 : 1;
+  if (b == null) return -1;
+  return (
+    (direction === "desc" ? -1 : 1) * (typeof a === "string" ? a.localeCompare(b, undefined, { numeric: true }) : a - b)
+  );
+}
+
 export function filterResultRows(rows, state, details) {
   const { describe, kind, failed, metric } = details;
   const visible = rows.filter((row) => {
@@ -51,6 +61,8 @@ export function filterResultRows(rows, state, details) {
     if (state.map && row.map !== state.map) return false;
     if (state.kind && kind?.(row) !== state.kind) return false;
     if (state.weather && row.weather !== state.weather) return false;
+    if (state.practice && details.practice?.(row) !== state.practice) return false;
+    if (state.replay && details.replay?.(row, state.driver) !== (state.replay === "available")) return false;
     if (state.driver && !measured.length) return false;
     if (!matchesCoverage(row.cells, state.coverage)) return false;
     if (state.issues === "fail" && !measured.some(failed)) return false;
@@ -65,16 +77,8 @@ export function filterResultRows(rows, state, details) {
     return !state.query || searchMatches(state.query, describe(row));
   });
   if (!state.sort) return visible;
-  const dir = state.direction === "desc" ? -1 : 1;
   return visible
     .map((row) => ({ row, value: metric(row, state.sort, state.metric) }))
-    .sort((a, b) => {
-      if (a.value == null) return b.value == null ? 0 : 1;
-      if (b.value == null) return -1;
-      return (
-        dir *
-        (typeof a.value === "string" ? a.value.localeCompare(b.value, undefined, { numeric: true }) : a.value - b.value)
-      );
-    })
+    .sort((a, b) => compareValues(a.value, b.value, state.direction))
     .map(({ row }) => row);
 }
