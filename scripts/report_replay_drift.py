@@ -3,9 +3,11 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -237,6 +239,22 @@ def positive_int(value):
     return number
 
 
+def tape_fingerprint(path: Path) -> str:
+    """Hash the stored tape bytes, including compression, without loading the tape."""
+    digest = hashlib.sha256()
+    with path.open("rb") as tape:
+        while chunk := tape.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def command_output(command: list[str], *, cwd: Path) -> str | None:
+    try:
+        return subprocess.check_output(command, cwd=cwd, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -286,6 +304,24 @@ def main(argv=None) -> int:
 
     tape = ROOT / args.tape
     elapsed = None
+    tape_sha256 = None
+    provenance = {}
+    if args.json:
+        checkout = args.checkout.resolve()
+        top = command_output(["git", "rev-parse", "--show-toplevel"], cwd=checkout)
+        git_commit = None
+        git_status = None
+        if top and Path(top).resolve() == checkout:
+            git_commit = command_output(["git", "rev-parse", "HEAD"], cwd=checkout)
+            git_status = command_output(
+                ["git", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], cwd=checkout
+            )
+        provenance = {
+            "source_commit": git_commit,
+            "source_dirty": bool(git_status) if git_status is not None else None,
+            "node": command_output(["node", "--version"], cwd=checkout),
+            "v8": command_output(["node", "-p", "process.versions.v8"], cwd=checkout),
+        }
     try:
         if not tape.is_file():
             raise FileNotFoundError(f"Replay tape does not exist: {tape}")
@@ -294,18 +330,19 @@ def main(argv=None) -> int:
         if not (args.checkout / "scripts" / args.runner).is_file():
             raise FileNotFoundError(f"Replay runner is missing from the checkout: {args.runner}")
         redirect = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
-        with redirect:
+        snapshot = tempfile.TemporaryDirectory(prefix="jev-replay-") if args.json else contextlib.nullcontext()
+        with redirect, snapshot as directory:
+            replay_tape = tape
+            if directory:
+                replay_tape = Path(directory) / tape.name
+                shutil.copyfile(tape, replay_tape)
+                tape_sha256 = tape_fingerprint(replay_tape)
             started = time.monotonic()
-            status, detail = run_replay(args.checkout, tape, args.runner, args.count, timeout=args.timeout)
+            status, detail = run_replay(args.checkout, replay_tape, args.runner, args.count, timeout=args.timeout)
             elapsed = round(time.monotonic() - started, 1)
     except OSError as error:
         status, detail = "Error", str(error)
-    try:
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=args.checkout, text=True, stderr=subprocess.DEVNULL
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        revision = "unknown revision"
+    revision = command_output(["git", "rev-parse", "--short", "HEAD"], cwd=args.checkout) or "unknown revision"
     # (how long the replay took, server start included, to set the job's timeout by)
     took = "" if elapsed is None else f" ({duration_text(elapsed)})"
     summary = f"{tape.name} on {args.target} ({revision}) — {status}. {detail}{took}"
@@ -319,12 +356,16 @@ def main(argv=None) -> int:
                     "tape": str(args.tape),
                     "target": args.target,
                     "revision": revision,
+                    **provenance,
+                    "tape_sha256": tape_sha256,
                     "runner": args.runner,
                     "count": args.count,
                     "seconds": elapsed,
                 }
             )
         )
+        if status != "Exact" and os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning::{annotation}", file=sys.stderr)
     else:
         print(summary if status == "Exact" else f"::warning::{annotation}")
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):

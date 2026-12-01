@@ -314,6 +314,9 @@ and CI runs it.
 dry on every change and the full matrix weekly, every job blocking. The scenario freeze lifts under
 D3. What the smoke suite and the soak found on other maps is not frozen work:
 
+The [weekly soak history report](docs/validation/next-thousand/soak.md) tracks coverage, recurring
+issues and matched regressions across the saved dry city and feature-pair configurations.
+
 - [ ] **1.8 The other maps.** (M) The 1.4 smoke suite (city, dry, two routes each) **passed on every
   map** on 11 November (`docs/validation/other-maps-2026-11-11.md`). A second round on 12 November
   fixed every failure the soak sample and the review of #73 had left open: Toronto, Calgary and
@@ -790,11 +793,15 @@ past an agreed amount.
 - [x] **7.3 Check replays apart from verdicts.** (S) Both Node runners accept `--check replay`, which
   passes an exactly reproduced failure. The weekly replay drift job checks published tapes on their
   declared revision and on main and reports both results in its job summary.
+  Its [evidence report](docs/validation/next-thousand/publication.md) retains the verdicts and
+  reconciles them against the tape fingerprints, runtime and source revisions.
 - [x] **7.4 Trace the engine difference.** (M) Was 3.9. The tuned Kitsilano drive shows
   V8 and JavaScriptCore traffic positions already differing at tick 0. The
   [validation record](docs/validation/benchmark-engine-drift-2026-11-21.md) specifies the
   runtimes, and the [benchmark reference](docs/reference/benchmarks.md#trace-a-tuned-rules-drive-across-engines)
   documents trace comparison and the engine each published recording needs for exact replay.
+  The [trace profile catalog](docs/validation/next-thousand/trace.md) measures drift onset,
+  duration and peak across ego and traffic signals, including before the first decision change.
 - [ ] **7.5 Repeat runs and their spread.** (M) Declare the drives and the number of repeats before
   running (suggested: three runs of Jev and of Claude Haiku over the 62 drives on the open track, within
   [D7](#open-decisions)), then report each score with its range and which differences recur. Report
@@ -805,6 +812,8 @@ past an agreed amount.
   The offline preflight pins the clean checkout, runtime and driver settings and lays out the
   recording commands for the six repeats. The collection inventory checks progress and provenance
   as part of the [100 evaluation improvements](docs/validation/next-hundred/README.md).
+  The [repeat evidence report](docs/validation/next-thousand/repeats.md) compares outcomes
+  and driving measures on matching authored panels and reports the available repeat coverage.
   *27 November:* the plan is reissued for suite `v2`, the suite the repeats will be recorded and
   published under ([D9](#open-decisions)); nothing was recorded on `v1`.
   *25 November:* the offline tools validate a repeat plan, report each drive's spread on a fixed
@@ -970,3 +979,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 29 Nov | 1000 more improvements in 10 areas ([inventory](docs/validation/second-thousand/README.md)); R2.1 done (211 draw calls in the matched High dry frame) |
 | 30 Nov | R1–R3 exited with renderer, driving UI and accessibility passes across all twelve graphics and weather cases |
 | 30 Nov | 100 offline map, replay, practice, and developer-tool improvements ([inventory](docs/validation/hundred-more/README.md)) |
+| 30 Nov | 1,000 offline views for published replay evidence, model repeats, weekly city soaks and trace drift ([inventory](docs/validation/next-thousand/README.md)) |

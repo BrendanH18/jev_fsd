@@ -176,6 +176,12 @@ Use tuned seeds for diagnosis.
 `--output comparison.json.gz` writes the comparison directly to a compressed artifact. `--compact`
 omits indentation.
 
+Use `scripts/bench_trace_profile.mjs --baseline LEFT.json --current RIGHT.json` for drift
+coverage, onset, peak and persistence before and after the first recorded decision change. It
+also separates the baseline's moving and stopped ticks, counts unmatched traffic IDs and
+reports displacement along and across the baseline car's heading. See the
+[drift profile catalog](../validation/next-thousand/trace.md) for filters and units.
+
 Bun provides a headless JavaScriptCore comparison on Linux. Safari's WKWebView results remain in
 the [Rules baseline](../rules-baseline.md). See the [engine trace validation](../validation/benchmark-engine-drift-2026-11-21.md).
 
@@ -193,6 +199,8 @@ player provides a visual replay.
 
 Use the [offline tape inspector](../validation/hundred-more/replay.md) to check
 coverage or compare the stored answers and recording conditions without starting a drive.
+The [published replay evidence report](../validation/next-thousand/publication.md) reconciles
+the weekly replay verdicts with the results index, tape bytes and recorded runtime.
 
 ## Inspect a saved benchmark
 
@@ -392,6 +400,8 @@ report still goes to the file.
 For the first repeated comparison, use `--plan FILE` with the pinned
 [open-track arena plan](../validation/arena-repeat-plan.md). The option checks the named
 suite, track, drivers, repeat counts and declared model settings.
+The [Arena evidence report](../validation/next-thousand/repeats.md) uses that same validation
+and adds matched driving metrics by authored panel, with separate coverage for each measure.
 
 ## Suite versions
 
@@ -525,3 +535,7 @@ recorded drive verdict count, and `--require-count` checks the requested number
 of routes completed. `--fail-fast` finishes the report after the first failed
 configuration and lists IDs still queued. The scheduled soak retains its usual
 policies.
+
+Use [weekly city soak history](../validation/next-thousand/soak.md) on raw `soak-0` through
+`soak-7` artifacts to compare multiple weeks, identify missing routes and find recurring failures
+among comparable observations.

@@ -435,10 +435,12 @@ async function main() {
         });
         failed ||= !passed;
         outcomes.push({ id: task.id, status: passed ? "passed" : "failed" });
+        const fingerprints = !hard && !task.heldout && soakFingerprints(run.manifest, task.map);
         const record = {
           ...task,
           suite_version: run.suite_version,
           ...(hard ? { manifest: run.manifest } : {}),
+          ...(fingerprints ? { fingerprints } : {}),
           config: run.config,
           ...categories,
           results: run.results,
@@ -488,6 +490,13 @@ async function main() {
   }
   return failed ? 1 : 0;
 }
+
+function soakFingerprints(manifest, map) {
+  const mapFingerprint = manifest?.maps?.[map]?.fingerprint;
+  const routes = manifest?.suite?.route_sha;
+  return mapFingerprint && routes ? { map: mapFingerprint, routes } : null;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main()
     .then((code) => process.stdout.write("", () => process.exit(code)))
