@@ -33,6 +33,12 @@
 .results-replay pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 84px 10px 12px; margin: 0; background: var(--lab-deepest); color: var(--text); border-radius: 6px; font: 11px var(--mono); }
 .results-copy-btn { position: absolute; top: 6px; right: 6px; font-size: 11px; }
 .published-replay { padding: 18px; margin-bottom: 12px; max-width: 780px; }
+.published-replay:has(.published-replay-pair) { max-width: none; }
+.published-replay-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.results .published-replay-driver { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.published-replay-driver .published-replay-readout { display: block; margin: 8px 0 4px; }
+.published-replay-clock { color: var(--text); font: 11px var(--mono); }
+@media (max-width: 650px) { .published-replay-pair { grid-template-columns: 1fr; } }
 .published-replay h3, .published-replay p { margin: 0 0 8px; }
 .published-replay canvas.published-replay-stage { display: block; width: 100%; height: auto; border-radius: 6px; }
 .published-replay .published-replay-legend { margin-top: 6px; }

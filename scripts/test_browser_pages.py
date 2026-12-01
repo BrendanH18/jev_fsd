@@ -442,6 +442,7 @@ def check_published_replay(page, url):
     }""")
     check_result_controls(page, url)
     check_result_discovery(page, url)
+    check_paired_replay(page, url)
     check_published_debrief(page, url)
     return report(
         "published browser replay",
@@ -629,8 +630,9 @@ def check_result_discovery(page, url):
         headers, decision, *_ = list(csv.reader(saved))
     assert headers == ["Time (s)", "Motion", "Manoeuvre", "Flag"] and len(decision) == 4
     replay.get_by_role("link", name="Compare: Claude Haiku", exact=False).click()
-    assert select.input_value() == "claude-haiku-flagger"
-    assert "loop=" not in page.url
+    replay.get_by_role("region", name="Claude Haiku", exact=True).wait_for()
+    assert select.input_value() == "jev-flagger"
+    assert replay.get_by_role("checkbox", name="Loop playback").is_checked()
     page.go_back()
     assert select.input_value() == "jev-flagger"
     assert float(slider.input_value()) == 2
@@ -677,6 +679,73 @@ def check_result_discovery(page, url):
     assert drivers.count() == 1 and drivers.first.inner_text().startswith("Jev")
     page.unroute("**/api/results", open_track_alias)
     print("✓ leaderboard discovery, evidence, exports and replay navigation", flush=True)
+
+
+def check_paired_replay(page, url):
+    page.goto(url + "?replay=jev-flagger&at=7#replay-heading")
+    replay = page.locator("#published-replay")
+    replay.get_by_role("link", name="Compare: Claude Haiku", exact=False).press("Enter")
+    jev = replay.get_by_role("region", name="Jev", exact=True)
+    haiku = replay.get_by_role("region", name="Claude Haiku", exact=True)
+    jev.wait_for()
+    haiku.wait_for()
+    clock = replay.get_by_role("slider", name="Replay time", exact=True)
+    assert float(clock.input_value()) == 7
+    readouts = [panel.locator(".published-replay-readout") for panel in [jev, haiku]]
+    assert all("7.0 /" in readout.inner_text() for readout in readouts)
+    assert "Chosen: keep_lane_stop" in jev.inner_text()
+    assert "Flagged: runs_flagger_stop" in haiku.inner_text()
+    assert "Open track · Pass" in jev.inner_text() and "Open track · Fail" in haiku.inner_text()
+
+    play = replay.get_by_role("button", name="Play replay", exact=True)
+    play.press("Enter")
+    page.wait_for_function("Number(document.querySelector('#published-replay input[type=range]').value) > 7.3")
+    replay.get_by_role("button", name="Pause replay", exact=True).press("Enter")
+    time = float(clock.input_value())
+    assert all(abs(float(readout.inner_text().split(" /")[0]) - time) < 0.051 for readout in readouts)
+    clock.press("Home")
+    assert all("0.0 /" in readout.inner_text() for readout in readouts)
+
+    # The shorter Jev drive has reached the destination by 60 s. Its last frame
+    # and verdict stay on screen while Haiku's clock continues towards timeout.
+    def seek(seconds):
+        clock.evaluate("(s, value) => { s.value = value; s.dispatchEvent(new Event('input')); }", seconds)
+
+    seek(60)
+    jev_map = jev.get_by_role("img", name="Overhead street map of the recorded drive")
+    last_frame = jev_map.evaluate("c => c.toDataURL()")
+    finished = readouts[0].inner_text()
+    assert "Finished" in finished and "60.0 /" in readouts[1].inner_text()
+    seek(80)
+    assert readouts[0].inner_text() == finished and "80.0 /" in readouts[1].inner_text()
+    assert jev_map.evaluate("c => c.toDataURL()") == last_frame
+    clock.press("End")
+    assert "Finished" in readouts[1].inner_text()
+
+    seek(7)
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true
+    })""")
+    replay.get_by_role("button", name="Copy link to this moment").click()
+    shared = replay.get_by_role("textbox", name="Link to replay moment").input_value()
+    page.goto(shared)
+    haiku.wait_for()
+    assert float(clock.input_value()) == 7 and all("7.0 /" in r.inner_text() for r in readouts)
+    first, second = jev.bounding_box(), haiku.bounding_box()
+    assert first["x"] + first["width"] <= second["x"] + 1
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        first, second = jev.bounding_box(), haiku.bounding_box()
+        assert first["y"] + first["height"] <= second["y"] + 1
+        for element in [jev, haiku, clock, play]:
+            box = element.bounding_box()
+            assert box["width"] > 0 and box["x"] >= 0 and box["x"] + box["width"] <= 391
+        clock.press("End")
+        assert "Finished" in readouts[1].inner_text()
+    finally:
+        page.set_viewport_size(viewport)
+    print("✓ Ottawa replay clocks, decisions, final frame, keyboard, mobile and shared moment", flush=True)
 
 
 def check_published_debrief(page, url):

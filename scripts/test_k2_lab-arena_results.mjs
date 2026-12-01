@@ -47,6 +47,25 @@ test("A different replay starts fresh while a moment URL keeps the selected play
   assert.deepEqual(replaySelection(moment), { id: "jev-flagger", time: 4.239, speed: 0.5, loop: true });
 });
 
+test("A paired moment keeps both recordings and the leaderboard filters", () => {
+  const url = "https://example.org/demo/results.html?suite=legacy";
+  const moment = { time: 75.125, speed: 2, loop: true };
+  for (const [id, compare] of [
+    ["jev-flagger", "claude-haiku-flagger"],
+    ["claude-haiku-flagger", "jev-flagger"],
+  ]) {
+    const pair = publishedReplayUrl(url, id, moment, compare);
+    assert.deepEqual(replaySelection(pair), { id, compare, ...moment });
+    assert.equal(pair.searchParams.get("suite"), "legacy");
+    assert.equal(replaySelection(publishedReplayUrl(pair, id)).compare, undefined);
+    for (const invalid of [id, "jev-unprotected-left", "unknown"]) {
+      pair.searchParams.set("compare", invalid);
+      assert.deepEqual(replaySelection(pair), { id, ...moment });
+      assert.equal(publishedReplayUrl(pair, id, moment, invalid).searchParams.has("compare"), false);
+    }
+  }
+});
+
 test("Pass fractions carry their rounded percentage", () => {
   assert.equal(fractionPercentText({ passed: 57, total: 62 }), "57/62 · 92%");
   assert.equal(fractionPercentText({ passed: 0, total: 0 }), "0/0");
