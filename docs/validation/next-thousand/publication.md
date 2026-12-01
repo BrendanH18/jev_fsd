@@ -10,10 +10,14 @@ Use the commit recorded in that workflow run for the current-revision target. Th
 must contain the published tape bytes referenced by the index.
 
 ```sh
-python3 scripts/replay_evidence.py verdicts --main-commit "$(git rev-parse HEAD)"
-python3 scripts/replay_evidence.py verdicts --group-by driver --metric published_matched_failure_drives
-python3 scripts/replay_evidence.py verdicts --filter track=open --group-by suite_version --json
-python3 scripts/replay_evidence.py verdicts --filter driver=llm:granite --check published
+replay_commit=$(git rev-parse HEAD)  # when HEAD is the workflow run's commit
+python3 scripts/replay_evidence.py verdicts --main-commit "$replay_commit"
+python3 scripts/replay_evidence.py verdicts --main-commit "$replay_commit" \
+  --group-by driver --metric published_matched_failure_drives
+python3 scripts/replay_evidence.py verdicts --main-commit "$replay_commit" \
+  --filter track=open --group-by suite_version --json
+python3 scripts/replay_evidence.py verdicts --main-commit "$replay_commit" \
+  --filter driver=llm:granite --check published
 ```
 
 The audit includes every tape in the published results index. Report rows without a tape do not
