@@ -372,10 +372,12 @@ issues and matched regressions across the saved dry city and feature-pair config
     (`brain/sensors.js`); keep a parker's stuck timeout running through blocked retries
     (`sim/parkers.js`); roll the school bus's corner check all the way to a far corner and check that
     its replacement turn's lane can be reached (`sim/npc.js`); check parked cars and other vehicles on a
-    pedestrian's or a child's way round a car (`sim/pedestrians.js`, `sim/ball-chase.js`); keep a
-    stopped car in a contraflow rider's gap check until its body clears (`sim/contraflow.js`); use the
+    pedestrian's or a child's way round a car (`sim/pedestrians.js`, `sim/ball-chase.js`); use the
     achieved, not commanded, deceleration in `ringJoining` (`sim/roundabout.js`). Tried together, the
     first four broke Kitsilano city dry `s1-12`.
+  - Fixed 1 December: a contraflow cyclist waits at the junction line while a stopped car's rear
+    still blocks its path. The [Montréal regression](scripts/test_contraflow.mjs) also checks that
+    the rider proceeds with a second car waiting short of the crossing.
   - Fixed the arena's shortened time limit and opening pause on drives that cue a signal
     (`rush-hour` advances the simulation clock by about 24 s). Both the limit and real-time pacing
     now use elapsed driving time. `scripts/test_compound_drive.mjs` checks both in the arena.

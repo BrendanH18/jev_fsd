@@ -18,10 +18,11 @@
 // `world.obstaclesNear` and traffic see nothing new.
 
 import { Vehicle, BIKE, comfort } from "./vehicle.js";
-import { cumulative, pointAt, headingAt, joinLanes } from "../map/mapdata.js";
+import { cumulative, pointAt, headingAt, headingOf, joinLanes } from "../map/mapdata.js";
 import { approachPhase, movementSignal } from "./signals.js";
 import { rng } from "../common.js";
 import { crosswalkConflict } from "./pedestrians.js";
+import { segmentHitsBox } from "./crosswalk.js";
 import { current as weather } from "./weather.js";
 import { purePursuit } from "./controller.js";
 import { minPassM } from "./cyclist-pass.js";
@@ -44,8 +45,8 @@ const IDM = { aMax: 1.0, b: 1.6, s0: 1.5, T: 1.0 };
 const TURN_MPS = 3.5;
 const YIELD_MPS = 3.0;
 const BODY_LOOK_M = 10;
-// At a junction it stops at, it goes once nothing moves within JUNCTION_R_M of the junction's centre
-// and nothing heading for it would get there within COMING_S (from up to COMING_M away).
+// A moving vehicle within JUNCTION_R_M of the junction's centre holds the rider, as does one
+// heading for it that would get there within COMING_S (from up to COMING_M away).
 const JUNCTION_R_M = 11;
 const COMING_S = 5;
 const COMING_M = 70;
@@ -86,6 +87,7 @@ const wrap = (a) => {
   while (a <= -Math.PI) a += 2 * Math.PI;
   return a;
 };
+const facing = (a, b) => Math.abs(wrap(a - b)) > (Math.PI * 2) / 3;
 
 // The contraflow record of an edge (jev/osm/contraflow.py: { edge, kind, side }), or null.
 export function contraflowOf(map, edgeId) {
@@ -217,6 +219,40 @@ function withControl(map, e) {
     setback: Math.max(2, e.length - p.s_line),
     node: e.to,
   };
+}
+
+// Follow the rider's actual turn between the stop line and the far side of the junction.
+function crossingOccupied(rider, seg, vehicles, kerb) {
+  const path = rider.path;
+  const from = seg.line;
+  const to = Math.min(path.length, seg.sEnd + seg.control.setback);
+  const start = path.pointAt(from);
+  const halfWidth = rider.spec.width / 2;
+  for (const vehicle of vehicles) {
+    if (vehicle === rider || vehicle.parked) continue;
+    if (Math.hypot(vehicle.x - start[0], vehicle.y - start[1]) > to - from + vehicle.spec.length + halfWidth) continue;
+    const box = vehicle.obb();
+    const bounds = { ...box, halfLength: box.halfLength + halfWidth, halfWidth: box.halfWidth + halfWidth };
+    const oncoming = kerb && seg.contra && Math.abs(vehicle.v) < 0.3 && facing(vehicle.psi, rider.psi);
+    for (let i = 0; i < path.pts.length - 1; i++) {
+      if (path.cum[i] >= to) break;
+      if (path.cum[i + 1] <= from) continue;
+      const a = path.cum[i] < from ? start : path.pts[i];
+      const b = path.cum[i + 1] > to ? path.pointAt(to) : path.pts[i + 1];
+      if (!segmentHitsBox(a, b, bounds)) continue;
+      const heading = headingOf(a, b);
+      if (!oncoming || !facing(vehicle.psi, heading)) return true;
+      // A turning car may face the rider while its rear still cuts across the kerbside line.
+      // Leave the pass to the usual checks only if there is room for it beside this car.
+      // A wider shift belongs to a pass the rider has already checked and begun.
+      const shift = rider.widePass === vehicle ? rider.hug : kerb * HUG_M;
+      const dx = Math.sin(heading) * shift,
+        dy = -Math.cos(heading) * shift;
+      const passing = { ...bounds, halfLength: bounds.halfLength + SQUEEZE_M, halfWidth: bounds.halfWidth + SQUEEZE_M };
+      if (segmentHitsBox([a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy], passing)) return true;
+    }
+  }
+  return false;
 }
 
 export class ContraflowRiders {
@@ -403,9 +439,7 @@ export class ContraflowRiders {
     for (const n of this.riders) this.ride(n, dt);
   }
 
-  // Whether the junction at `node` is clear for a rider going on there: nothing moving within
-  // JUNCTION_R_M of its centre, and nothing heading for it that would get there within COMING_S (with
-  // `right`, where it gives way to the right, only what comes from its right).
+  // Whether the junction at `node` is clear of moving traffic and vehicles about to enter it.
   clear(n, node, right = false) {
     const world = this.world,
       c = world.map.nodes.get(node);
@@ -460,6 +494,9 @@ export class ContraflowRiders {
     if (path.length - path.s < 40) this.extend(n);
     const spec = n.spec,
       front = path.s + spec.length - spec.rearOverhang;
+    // The kerb side of the rider’s line on a contraflow street.
+    const seg0 = path.segs.find((g) => path.s < g.sEnd),
+      kerb = seg0?.contra ? (contraflowOf(map, seg0.id)?.side === "right" ? -1 : 1) : 0;
     // what faces it at the next junction it reaches
     let stopAt = null,
       slow = Infinity;
@@ -498,6 +535,14 @@ export class ContraflowRiders {
       } else if (c.type === "major") {
         if (toLine < 6 && toLine > 0 && !this.clear(n, seg.node) && canStop) stopAt = toLine;
       }
+      // Even with priority, a rider already at its line waits for the crossing vehicle's rear.
+      if (
+        stopAt === null &&
+        toLine >= 0 &&
+        toLine < JUNCTION_R_M &&
+        crossingOccupied(n, seg, [world.ego, ...world.npcs, ...this.riders], kerb)
+      )
+        stopAt = toLine;
       // (a full stop: still at the line for 0.7 s)
       if (stopAt !== null && Math.abs(n.v) < 0.2 && toLine < 3) {
         st.stopped += dt;
@@ -520,9 +565,6 @@ export class ContraflowRiders {
       hug = 0,
       widePass = null;
     const reach = spec.width / 2 + 0.15;
-    // The kerb side of the rider’s line on a contraflow street.
-    const seg0 = path.segs.find((g) => path.s < g.sEnd),
-      kerb = seg0?.contra ? (contraflowOf(map, seg0.id)?.side === "right" ? -1 : 1) : 0;
     const bodies = [
       world.ego,
       ...world.npcs,
@@ -540,9 +582,7 @@ export class ContraflowRiders {
       // (a vehicle standing still facing it, moved over for it, or one it has waited for long enough: it
       // squeezes by, slowly, if it fits)
       const still =
-        o.spec &&
-        Math.abs(o.v || 0) < 0.3 &&
-        (Math.abs(wrap(o.psi - n.psi)) > (Math.PI * 2) / 3 || (n.waitedOn === o && n.waited > BLOCKED_S));
+        o.spec && Math.abs(o.v || 0) < 0.3 && (facing(o.psi, n.psi) || (n.waitedOn === o && n.waited > BLOCKED_S));
       // Once alongside, finish the same pass even if the car starts rolling. Measure
       // both bodies along the car's axis so the rear of the bicycle must clear it.
       let alongside = false;
@@ -554,7 +594,7 @@ export class ContraflowRiders {
       const side = still || alongside ? spec.width / 2 + SQUEEZE_M : reach;
       // (one standing face to face that has not moved over far enough, the driven car stopped short of
       // where it meant to, say: by the kerb, where that fits)
-      if (kerb && (alongside || (still && Math.abs(wrap(o.psi - n.psi)) > (Math.PI * 2) / 3))) {
+      if (kerb && (alongside || (still && facing(o.psi, n.psi)))) {
         const rear = path.s - spec.rearOverhang;
         // Keep the wider passing line and its speed ceiling until the entire bike is past.
         const fromBody = Math.abs(n.hug || 0) > HUG_M ? rear : front;
@@ -669,7 +709,7 @@ export class ContraflowRiders {
       blocker.spec &&
       n.v < 0.2 &&
       Math.abs(blocker.v || 0) < 0.2 &&
-      Math.abs(wrap(blocker.psi - n.psi)) > (Math.PI * 2) / 3;
+      facing(blocker.psi, n.psi);
     n.blocked = stuck ? (n.blocked || 0) + dt : 0;
     if (n.blocked > BLOCKED_S) {
       n.blocked = 0;

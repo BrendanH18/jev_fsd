@@ -742,9 +742,13 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(sorted(v2), ["dry", "fog", "rain", "snow"])
         self.assertEqual({(r["map"], r["passed"], r["total"]) for r in v2.values()}, {("kitsilano", 12, 12)})
         self.assertEqual(v2["snow"]["sources"], ["data/runs/20261127-091927-rules.json"])
-        # The two-route runs on the other maps and the parking run are not suite members: each is its own row.
+        # Each custom run has its own row, including both dates for cities with refreshed references.
         custom = [r for r in rules if r["suite_version"] == "custom"]
-        self.assertEqual(len(custom), 11 + 1)
+        self.assertCountEqual((r["map"] for r in custom if r["date"] == "2026-11-27"), PRESET_BBOXES.keys())
+        self.assertCountEqual(
+            (r["map"] for r in custom if r["date"] == "2026-12-01"),
+            ["edmonton", "mount_pleasant", "ottawa", "victoria"],
+        )
         self.assertEqual(len({r["label"] for r in custom}), len(custom))
         self.assertEqual({r["suite_version"] for r in rules}, {"legacy", "v2", "custom"})
 
