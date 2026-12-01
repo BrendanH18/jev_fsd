@@ -8,7 +8,9 @@ uv run --locked scripts/compare_maps.py --all --against data/maps --maps-dir sta
 uv run --locked scripts/compare_maps.py --area toronto --against data/maps --maps-dir staged-maps --layer crossings --format geojson > crossing-changes.geojson
 ```
 
-The report counts changes from reference to current. Exit status 0 means both sides passed the audit. Add `--check` to require zero changes in the selected scope. A failed audit returns 1 regardless of filters. Invalid and missing required artifacts stay in the audit output, and the tool skips their record comparison. GeoJSON has one feature for each available spatial version of an added, removed, or modified record. The report retains change counts for records without geometry.
+The report counts changes from reference to current. On both sides, the tool always audits the pack and checks for an unfinished import. It audits all layer kinds by default. `--layer` and `--collection` limit the layer audit to the selected kinds.
+
+A failed audit returns 1 even if `--change` or `--edge` filters out all record changes. Add `--check` to also require zero changes in the selected scope. Invalid and missing required artifacts stay in the audit output, and the tool skips their record comparison. GeoJSON has one feature for each available spatial version of an added, removed, or modified record. The report retains change counts for records without geometry.
 
 1. Compare prepared artifacts directly between independent current and reference directories, so staged rebuilds can be reviewed without a Git checkout or raw OpenStreetMap input.
 2. Pass repeatable `--area` arguments to review a chosen subset of presets in one invocation.
