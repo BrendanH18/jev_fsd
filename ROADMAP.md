@@ -376,7 +376,10 @@ issues and matched regressions across the saved dry city and feature-pair config
     first four broke Kitsilano city dry `s1-12`.
   - Fixed 1 December: when another vehicle brakes on its approach to a roundabout, the driven
     car estimates its stopping distance from the deceleration its tires achieve. The
-    [roundabout check](scripts/test_roundabout_joining.mjs) covers low-grip braking.
+    [roundabout check](scripts/test_roundabout_joining.mjs) applies the same brake command on dry
+    pavement and packed snow. The car stops 0.90 m short of the ring on dry pavement and travels
+    11.47 m past the entry on snow. All 94 seeded Rules routes matched their committed baselines.
+    Both Rules and Cautious matched their prior results on all 62 authored drives.
   - Fixed 1 December: a contraflow cyclist waits at the junction line while a stopped car's rear
     still blocks its path. The [Montréal regression](scripts/test_contraflow.mjs) also checks that
     the rider proceeds with a second car waiting short of the crossing.
