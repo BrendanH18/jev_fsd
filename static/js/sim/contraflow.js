@@ -244,7 +244,8 @@ function crossingOccupied(rider, seg, vehicles, kerb) {
       if (!oncoming || !facing(vehicle.psi, heading)) return true;
       // A turning car may face the rider while its rear still cuts across the kerbside line.
       // Leave the pass to the usual checks only if there is room for it beside this car.
-      const shift = kerb * Math.max(HUG_M, RIDE_IN_M - halfWidth - KERB_MARGIN_M);
+      // A wider shift belongs to a pass the rider has already checked and begun.
+      const shift = rider.widePass === vehicle ? rider.hug : kerb * HUG_M;
       const dx = Math.sin(heading) * shift,
         dy = -Math.cos(heading) * shift;
       const passing = { ...bounds, halfLength: bounds.halfLength + SQUEEZE_M, halfWidth: bounds.halfWidth + SQUEEZE_M };
@@ -537,10 +538,11 @@ export class ContraflowRiders {
       // Even with priority, a rider already at its line waits for the crossing vehicle's rear.
       if (
         stopAt === null &&
+        toLine >= 0 &&
         toLine < JUNCTION_R_M &&
         crossingOccupied(n, seg, [world.ego, ...world.npcs, ...this.riders], kerb)
       )
-        stopAt = Math.max(0, toLine);
+        stopAt = toLine;
       // (a full stop: still at the line for 0.7 s)
       if (stopAt !== null && Math.abs(n.v) < 0.2 && toLine < 3) {
         st.stopped += dt;
