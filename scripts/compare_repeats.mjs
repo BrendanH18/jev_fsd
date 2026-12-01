@@ -47,7 +47,7 @@ const DECISION_COUNTS = [
 ];
 const repeatCountValue = (value) => Number.isSafeInteger(value) && value >= 0;
 
-function validateMeasurements(drives, path) {
+export function validateRepeatMeasurements(drives, path) {
   for (const drive of drives) {
     const { challenge: id } = drive;
     for (const field of DECISION_COUNTS) {
@@ -217,7 +217,7 @@ function readRepeat(path) {
   )
     throw new Error(`${path} has an invalid challenge result.`);
   const drives = Object.values(results).sort((a, b) => a.challenge.localeCompare(b.challenge));
-  validateMeasurements(drives, path);
+  validateRepeatMeasurements(drives, path);
   const cost = runCost(drives);
   if (header.manifest?.cost_usd !== undefined && header.manifest.cost_usd !== cost)
     throw new Error(`${path} has a manifest cost that differs from its drives.`);

@@ -4,7 +4,13 @@ import { canonicalJson } from "../static/js/brain/recording.js";
 import { parseArenaTape } from "./arena_tape.mjs";
 import { authoredDrive } from "./canonical_suite.mjs";
 import { isMain, parseOptions } from "./cli_tools.mjs";
-import { checkRepeatModel, readPlan, repeatContentIdentity, repeatModel } from "./compare_repeats.mjs";
+import {
+  checkRepeatModel,
+  readPlan,
+  repeatContentIdentity,
+  repeatModel,
+  validateRepeatMeasurements,
+} from "./compare_repeats.mjs";
 import { readArtifactJson, readRecordingJson } from "./recording_artifacts.mjs";
 import { runCost } from "./run_manifest.mjs";
 
@@ -92,7 +98,10 @@ function inspectTape(recording, path, plan, driver) {
   const finished = drives.filter((drive) => !drive.stopped);
   const complete = finished.length === conditions.ids.length;
   if (complete && header.suite_version !== plan.suite_version) throw new Error("suite version differs from the plan");
-  if (complete) checkRepeatModel({ ...repeatModel(recording, path), path, driver }, plan.drivers[driver]);
+  if (complete) {
+    validateRepeatMeasurements(drives, path);
+    checkRepeatModel({ ...repeatModel(recording, path), path, driver }, plan.drivers[driver]);
+  }
   return {
     complete,
     finished: finished.length,

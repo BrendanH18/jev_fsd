@@ -490,6 +490,7 @@ function filterControls(section, state, config, render) {
     if (url.href === location.href) return;
     try {
       history.replaceState(history.state, "", url);
+      window.dispatchEvent(new Event("results-view-change"));
     } catch {
       // Filtering remains available when the browser throttles URL updates.
     }
@@ -1340,6 +1341,7 @@ async function main() {
       const url = new URL(location.href);
       url.searchParams.set("suite", filter.value);
       history.pushState(history.state, "", url);
+      window.dispatchEvent(new Event("results-view-change"));
       renderVersion();
     });
     window.addEventListener("popstate", () => {

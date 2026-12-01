@@ -538,6 +538,7 @@ export function mountPublishedReplay(root) {
             "a",
             {
               href: publishedReplayUrl(location.href, otherId).href,
+              "data-replay-compare": otherId,
               onclick: (event) => {
                 if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
@@ -582,7 +583,15 @@ export function mountPublishedReplay(root) {
     select.value = id;
     return load(time, false, speed, loop);
   };
-  window.addEventListener("popstate", () => fromUrl());
+  const updateCompareLinks = () => {
+    for (const link of actions.querySelectorAll("[data-replay-compare]"))
+      link.href = publishedReplayUrl(location.href, link.dataset.replayCompare).href;
+  };
+  window.addEventListener("popstate", () => {
+    updateCompareLinks();
+    fromUrl();
+  });
+  window.addEventListener("results-view-change", updateCompareLinks);
   window.addEventListener("published-replay-navigation", () => fromUrl(true));
   return fromUrl();
 }

@@ -639,8 +639,12 @@ def check_result_discovery(page, url):
     page.locator("#results-version").select_option("v2")
     assert page.locator("#results-status").inner_text().startswith("Suite v2")
     assert summary.locator("tbody td").last.inner_text() == "n/a"
+    compare_link = replay.get_by_role("link", name="Compare: Claude Haiku", exact=False)
+    assert "suite=v2" in compare_link.get_attribute("href")
+    assert float(slider.input_value()) == 3
     page.go_back()
     assert page.locator("#results-version").input_value() == "legacy"
+    assert "suite=legacy" in compare_link.get_attribute("href")
     assert float(slider.input_value()) == 3
 
     terminal = page.locator("#results-replay")

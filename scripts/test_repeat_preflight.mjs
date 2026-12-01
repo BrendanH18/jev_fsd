@@ -371,6 +371,13 @@ try {
     "report",
     /suite version for .* differs from the report/,
   );
+  diagnostic(
+    (recording) => {
+      Object.values(recording.results)[0].simulation_error = "test step failure";
+    },
+    "tape",
+    /ended with a simulation error/,
+  );
   rmSync(slots[5].tape);
   for (const slot of slots) fixtureRun(slot);
   copyFileSync(slots[0].tape, slots[1].tape);
