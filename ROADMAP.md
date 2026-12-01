@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-11-30 (the 3D scene rendering and UI rewrite passed its exit checks). Prior audit at
+Last reviewed: 2026-12-01 (published decision summaries, held-out study preparation and replay drift recovery). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -827,11 +827,15 @@ past an agreed amount.
   panel and attribute matched route changes; the live runs are unchanged.
 - [ ] **7.6 Models on the held-out routes.** (S) Jev and Claude Haiku on the held-out Kitsilano
   city routes (`bench/heldout.js`), reported apart and never debugged against.
+  The [offline study tools](docs/validation/three-hundred/heldout.md) prepare this comparison and
+  check the collected runs. The budget and both live runs remain open.
 - [ ] **7.7 The eight drifted tapes.** (S) Record Jev's eight drifted 11 November drives again on main,
   and mark DeepSeek's (no longer run, AGENTS.md) in `results.json` as replaying on `dcfc663` only.
   The generated rows now expose the known replay revisions for the legacy tapes, including DeepSeek.
   *27 November:* ten drives since 3.11 (`scramble` and `bridges-freeze-first` too), and four drives
   of each 20 November arena tape; all replay on their declared revisions.
+  The [replay recovery report](docs/validation/three-hundred/drift.md) identifies individual drives
+  from verified weekly observations on the current and published revisions.
 - [x] **7.8 Version the test.** [Suite `v1`](data/suites/v1.json) pins the 60 challenges, two road
   tests, and Kitsilano's tuned and held-out city routes across four weathers. New reports, manifests
   and tapes declare their suite version. The leaderboard ranks each version separately. A change
@@ -870,6 +874,8 @@ never set beside a model's result on the same drive.
 - [x] **8.3 A gallery of model drives.** Browse four verified recordings, including Jev and Claude
   Haiku at the same Ottawa flagger. The player marks chosen and flagged manoeuvres. The two
   Ottawa drives can also play together on one clock, with a shareable timestamp.
+  The leaderboard also has [248 recorded decision summaries](docs/validation/three-hundred/README.md)
+  for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.
   Both views follow elapsed challenge time using the manual replay controls.
@@ -987,3 +993,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 30 Nov | R1–R3 exited with renderer, driving UI and accessibility passes across all twelve graphics and weather cases |
 | 30 Nov | 100 offline map, replay, practice, and developer-tool improvements ([inventory](docs/validation/hundred-more/README.md)) |
 | 30 Nov | 1,000 offline views for published replay evidence, model repeats, weekly city soaks and trace drift ([inventory](docs/validation/next-thousand/README.md)) |
+| 1 Dec | 248 published decision summaries, 26 held-out evaluation improvements and 26 replay recovery improvements ([inventory](docs/validation/three-hundred/README.md)) |

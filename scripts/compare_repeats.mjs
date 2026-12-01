@@ -68,7 +68,7 @@ export function validateRepeatMeasurements(drives, path) {
 const validDriver = (value) =>
   typeof value === "string" && /^(?:jev|(?:llm|decision):[a-z0-9][a-z0-9_-]{0,31})$/.test(value);
 
-function providerOptions(request) {
+export function providerOptions(request) {
   const { messages: _messages, system: _system, ...settings } = request;
   const format = settings.response_format;
   if (format?.type === "json_schema" && format.json_schema?.name === "driving_decision") {

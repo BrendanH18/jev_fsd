@@ -113,9 +113,14 @@ jobs:
           python3 scripts/replay_evidence.py verdicts --main-commit "$GITHUB_SHA" \
             --json --summary "$RUNNER_TEMP/replay-evidence.md" > replay-evidence.json
           cat "$RUNNER_TEMP/replay-evidence.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/replay_recovery.py verdicts --main-commit "$GITHUB_SHA" \
+            --json --summary "$RUNNER_TEMP/replay-recovery.md" > replay-recovery.json
+          cat "$RUNNER_TEMP/replay-recovery.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: replay-evidence
-          path: replay-evidence.json
+          path: |
+            replay-evidence.json
+            replay-recovery.json
           overwrite: true
           retention-days: 90

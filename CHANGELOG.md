@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Read Jev's and Claude Haiku's recorded answers on 248 drives from the leaderboard. Prepare the
+  held-out model comparison offline and trace individual replay mismatches to their published
+  revisions. [Inventory of all 300 improvements](docs/validation/three-hundred/README.md)
 - Watch Jev pass and Claude Haiku time out at the Ottawa flagger on one replay clock. Share a link to the same moment in both drives.
 - At a roundabout, the driver judges whether an approaching vehicle can stop from the deceleration its tires achieve, including on slippery roads.
 

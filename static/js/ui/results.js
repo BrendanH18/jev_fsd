@@ -8,6 +8,7 @@ import { CHALLENGES } from "../lab/challenges.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 import { CHALLENGE_SCORE_METHOD } from "../lab/score-inputs.js";
 import { mountPublishedReplay, publishedReplayOf, publishedReplayUrl } from "./published-replay.js";
+import { loadRecordedDecisions, mountRecordedDecisions, recordedDecisionLink } from "./recorded-decisions.js";
 import {
   checkResults,
   summary,
@@ -547,7 +548,7 @@ function tableFilters(section, data, table, extra, placeholder, keys) {
   };
 }
 
-function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } = {}) {
+function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE, publications = [] } = {}) {
   if (!matrix.runs.length) return h("p", { class: "muted" }, "No run published yet.");
   const section = open ? "open" : "challenges";
   const practice = open ? null : readPractice();
@@ -555,6 +556,17 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
   const you = !!practice?.available && !!roadTests?.available;
   const galleryId = (row, index) =>
     open && row.cells[index] ? publishedReplayOf(row.id, matrix.drivers[index], matrix.runs[index]) : null;
+  const decisionRuns = matrix.runs.map((run) =>
+    publications.find(
+      (p) =>
+        p.recording === run.recording &&
+        p.driver === run.driver &&
+        p.suite_version === version &&
+        p.track === (open ? "open" : "guarded") &&
+        p.date === run.date &&
+        run.sources.includes(p.report),
+    ),
+  );
   const { state, config } = tableFilters(
     section,
     data,
@@ -761,6 +773,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                 const score = cellScore(cell);
                 const measuredScore = pathScore(cell);
                 const replay = galleryId(row, idx);
+                const publication = decisionRuns[idx];
                 return h(
                   "td",
                   {},
@@ -783,6 +796,17 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                             )
                           : null,
                         cell.failures.length ? h("small", {}, cell.failures.join(", ")) : null,
+                        publication?.drives.some(({ id }) => id === row.id)
+                          ? h(
+                              "small",
+                              {},
+                              recordedDecisionLink(
+                                publication,
+                                row.id,
+                                `${driverDisplayName(data, publication.driver)}, ${rowTitle(row)}, ${publication.track} track`,
+                              ),
+                            )
+                          : null,
                         replay ? h("small", {}, watchReplayLink(replay)) : null,
                       ]
                     : h("span", { class: "muted" }, "not run"),
@@ -1287,7 +1311,11 @@ async function main() {
   const status = $("#results-status");
   status.textContent = "Loading the results…";
   try {
-    const data = checkResults(await api("/api/results"));
+    const [data, initialPublications] = await Promise.all([
+      api("/api/results").then(checkResults),
+      loadRecordedDecisions().catch(() => null),
+    ]);
+    let publications = initialPublications ?? [];
     const versions = resultVersions(data);
     const filter = $("#results-version");
     filter.replaceChildren(
@@ -1326,10 +1354,10 @@ async function main() {
       );
       if (!custom) {
         $("#results-challenges").replaceChildren(
-          challengeTable(challengeMatrix(data, "challenges", version), data, { open: false, version }),
+          challengeTable(challengeMatrix(data, "challenges", version), data, { version, publications }),
         );
         $("#results-open").replaceChildren(
-          challengeTable(challengeMatrix(data, "open", version), data, { open: true, version }),
+          challengeTable(challengeMatrix(data, "open", version), data, { open: true, version, publications }),
         );
         $("#results-city").replaceChildren(cityTable(cityGrid(data, version), data, version));
       }
@@ -1351,6 +1379,26 @@ async function main() {
     renderVersion();
     $("#results-replay").replaceChildren(replayList(recordings(data), data));
     $("#results-sources").replaceChildren(sourceList(data));
+    const reader = $("#recorded-decisions");
+    const mount = () => mountRecordedDecisions(reader, publications, data, (id) => challenge(id)?.title ?? id);
+    if (initialPublications) mount();
+    else {
+      const retry = h("button", { type: "button", class: "chip-button" }, "Retry decision summaries");
+      reader.replaceChildren(h("p", { role: "status" }, "Could not load recorded decisions."), retry);
+      retry.onclick = async () => {
+        retry.disabled = true;
+        try {
+          publications = await loadRecordedDecisions();
+          renderVersion();
+          mount();
+          reader.querySelector("select").focus();
+        } catch {
+          reader.querySelector('[role="status"]').textContent = "Decision summaries are still unavailable.";
+        } finally {
+          retry.disabled = false;
+        }
+      };
+    }
     // The tables above the replay grow after a direct link has already scrolled to its fragment.
     const anchor = document.getElementById(location.hash.slice(1));
     if (anchor?.closest("main") && !anchor.closest("[hidden]")) anchor.scrollIntoView();
