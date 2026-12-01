@@ -356,10 +356,12 @@ export function stepTrain(n, track, dt, others, sees, random) {
     sp = n.spec;
   if (r.gone) return;
   if (!Number.isFinite(dt) || dt < 0) throw new RangeError("Train step duration must be finite and nonnegative.");
+  const speedBefore = n.v;
   const between = (span) => span[0] + random() * (span[1] - span[0]);
   if (r.phase === "dwell") {
     n.v = 0;
     n.a = 0;
+    n.ax = 0;
     r.t += dt;
     if (r.t < r.dwell || r.held) {
       placeTrain(n, track);
@@ -429,6 +431,8 @@ export function stepTrain(n, track, dt, others, sees, random) {
     });
     if (stopping === "stop" || stop) r.next = nextStop(track, r, stop);
   }
+  // Rail motion sets speed directly, including the final stop at a platform.
+  n.ax = dt > 0 ? (n.v - speedBefore) / dt : 0;
   // (off the map's edge: gone)
   if (endKind === "edge" && dir * (rear - end) > -1) {
     r.gone = true;
