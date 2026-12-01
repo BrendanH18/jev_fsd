@@ -969,3 +969,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 28 Nov | 500 improvements in 10 areas ([inventory](docs/validation/five-hundred/README.md)); R1.1, R1.2, R1.4, R1.5, R1.6, R2.3 and R3.1 to R3.3 done |
 | 29 Nov | 1000 more improvements in 10 areas ([inventory](docs/validation/second-thousand/README.md)); R2.1 done (211 draw calls in the matched High dry frame) |
 | 30 Nov | R1–R3 exited with renderer, driving UI and accessibility passes across all twelve graphics and weather cases |
+| 30 Nov | 100 offline map, replay, practice, and developer-tool improvements ([inventory](docs/validation/hundred-more/README.md)) |

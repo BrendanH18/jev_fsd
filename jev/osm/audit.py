@@ -692,13 +692,22 @@ LAYER_LINKS = {
 
 
 def audit_map(area, bbox, maps_dir, *, include_layers=None, require_rail=False):
+    audit, _ = audited_map_data(area, bbox, maps_dir, include_layers=include_layers, require_rail=require_rail)
+    return audit
+
+
+def audited_map_data(area, bbox, maps_dir, *, include_layers=None, require_rail=False):
+    """Return the audit and usable selected artifacts from the same reads."""
     path = pack_path(maps_dir, bbox)
     pack_artifact, pack = _read(path, "pack", PACK_VERSION)
     artifacts = [pack_artifact]
+    selected_data = {}
     refs = None
     if pack is not None:
         refs = References(pack)
         check_pack(pack_artifact, pack, bbox, refs)
+        if pack_artifact.status == "ok":
+            selected_data["pack"] = pack
     pending = path.with_suffix(".layers-pending")
     if pending.exists() or pending.is_symlink():
         artifacts.append(
@@ -725,9 +734,11 @@ def audit_map(area, bbox, maps_dir, *, include_layers=None, require_rail=False):
             found = found or artifact.selected
             if layer is not None:
                 check_layer(artifact, layer, refs)
+                if artifact.selected and artifact.status == "ok":
+                    selected_data[name] = layer
             artifacts.append(artifact)
         if not present:
             status = "omitted" if name in OPTIONAL_LAYERS and not require_rail else "missing"
             filename = f"{cache_key(bbox)}.{name}.v{versions[0]}.json"
             artifacts.append(Artifact(filename, name, status, selected=False))
-    return MapAudit(area, bbox, artifacts)
+    return MapAudit(area, bbox, artifacts), selected_data
