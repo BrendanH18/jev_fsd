@@ -7,7 +7,7 @@ import { driveScores } from "../bench/scores.js";
 import { CHALLENGES } from "../lab/challenges.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 import { CHALLENGE_SCORE_METHOD } from "../lab/score-inputs.js";
-import { mountPublishedReplay, publishedReplayOf } from "./published-replay.js";
+import { mountPublishedReplay, publishedReplayOf, publishedReplayUrl } from "./published-replay.js";
 import {
   checkResults,
   summary,
@@ -25,6 +25,7 @@ import {
   defaultSuite,
   mapDisplayName,
   driverDisplayName,
+  repositoryArtifactUrl,
 } from "../lab/results.js";
 import { CUSTOM_SUITE, LEGACY_SUITE, suiteVersion } from "../bench/suite-version.js";
 
@@ -41,20 +42,20 @@ import {
 } from "../lab/results-insights.js";
 import {
   filterResultRows,
+  compareValues,
   readResultFilters,
   writeResultFilters,
   RESULTS_FILTERS,
   searchMatches,
 } from "../lab/results-filters.js";
 
-const REPO = "https://github.com/BrendanH18/jev_fsd/blob/main/";
 const KITSILANO_REPLAY_SOURCE = "9b53a074ba6e4e17001d904d32fcb67151260eb1";
 const KITSILANO_REPLAY_TAG = "replay/kitsilano-city-2026-11-21";
 const demo = !!document.querySelector('meta[name="jev-demo"]');
 const authoredDrives = new Map([...CHALLENGES, ...ROAD_TESTS].map((drive) => [drive.id, drive]));
 const challenge = (id) => authoredDrives.get(id);
-const source = (path, label = path) =>
-  h("a", { href: REPO + path.split("/").map(encodeURIComponent).join("/"), target: "_blank", rel: "noopener" }, label);
+const source = (path, label = path, fragment = "") =>
+  h("a", { href: repositoryArtifactUrl(path) + fragment, target: "_blank", rel: "noopener" }, label);
 const sources = (row) =>
   row
     ? (row.sources ?? [])
@@ -65,27 +66,18 @@ const verdict = (row, text) =>
   h("span", { class: row ? (row.passed === row.total ? "pass" : "fail") : "muted", title: sources(row) || null }, text);
 const seconds = (s) => (Number.isFinite(s) ? `${s.toFixed(1)} s` : "duration unavailable");
 const submissionSource = (row) => (row?.submitter ? h("small", {}, source(row.sources[0], "Submission report")) : null);
+const runSource = (row) => (row?.sources[0] ? h("small", {}, source(row.sources[0], "Run report")) : null);
 // Open a gallery replay in the player further down the page, keeping the page's other settings.
 function watchReplayLink(id) {
-  const url = new URL(location.href);
-  url.searchParams.set("replay", id);
-  url.searchParams.delete("at");
-  url.searchParams.delete("speed");
-  url.hash = "replay-heading";
   return h(
     "a",
     {
-      href: url.href,
+      href: publishedReplayUrl(location.href, id).href,
       onclick: (event) => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        const target = new URL(location.href);
-        target.searchParams.set("replay", id);
-        target.searchParams.delete("at");
-        target.searchParams.delete("speed");
-        target.hash = "replay-heading";
-        history.pushState(history.state, "", target);
-        window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+        history.pushState(history.state, "", publishedReplayUrl(location.href, id));
+        window.dispatchEvent(new Event("published-replay-navigation"));
         $("#replay-heading").scrollIntoView();
         $("#replay-heading").focus({ preventScroll: true });
       },
@@ -106,7 +98,7 @@ function pathScore(cell) {
 
 function sortHeader(label, activeDir, onclick, extra = null) {
   const arrow = activeDir === "asc" ? "▲" : activeDir === "desc" ? "▼" : "⇅";
-  const ariaSort = activeDir === "asc" ? "ascending" : activeDir === "desc" ? "descending" : "none";
+  const ariaSort = activeDir === "asc" ? "ascending" : activeDir === "desc" ? "descending" : null;
   return h(
     "th",
     { scope: "col", "aria-sort": ariaSort },
@@ -135,9 +127,99 @@ function cycleSort(state, column, first, head, render) {
   if (focused >= 0) head.querySelectorAll(".sort-btn")[focused]?.focus();
 }
 
+function driverFamily(driver) {
+  if (driver.submitter) return "community";
+  if (driver.kind === "rules" || driver.kind === "agent") return "built-in";
+  return "model";
+}
+
+function viewUrl(section, state) {
+  const url = new URL(location.href);
+  const version = $("#results-version").value;
+  if (version) url.searchParams.set("suite", version);
+  writeResultFilters(url.searchParams, section, state);
+  url.hash = `${section}-heading`;
+  return url;
+}
+
+function failedDriveLinks(drives, section) {
+  return h(
+    "small",
+    {},
+    "Failed ",
+    ...drives.flatMap((drive, index) => [
+      index ? ", " : "",
+      h(
+        "a",
+        {
+          href: viewUrl(section, { query: drive.id, kind: challenge(drive.id)?.roadTest ? "road-test" : "challenge" })
+            .href,
+        },
+        challenge(drive.id)?.title ?? drive.id,
+      ),
+    ]),
+  );
+}
+
 function summaryTable(data, { drivers, pilots }, version) {
   const maps = data.maps || {};
   const others = Math.max(0, ...drivers.map((d) => d.others?.maps || 0));
+  const facets = {
+    kind: {
+      label: "Driver type",
+      choices: [
+        ["", "All driver types"],
+        ["built-in", "Built-in drivers"],
+        ["model", "Models"],
+        ["community", "Community submissions"],
+      ],
+    },
+    coverage: {
+      label: "Measured suite",
+      choices: [
+        ["", "Any measured suite"],
+        ["guarded", "Guarded challenges"],
+        ["open", "Open track"],
+        ["city", "City suite"],
+      ],
+    },
+  };
+  const rate = (f) => (f?.total ? f.passed / f.total : null);
+  const columns = {
+    driver: (row) => driverDisplayName(data, row.id),
+    guarded: (row) => rate(row.challenges),
+    open: (row) => rate(row.open),
+    cost: (row) => (row.challenges ?? row.open)?.cost_usd ?? null,
+    decisions: (row) => row.share,
+  };
+  const state = readResultFilters(new URL(location.href).searchParams, "summary", {
+    ...Object.fromEntries(Object.entries(facets).map(([name, facet]) => [name, facet.choices.map(([id]) => id)])),
+    sort: Object.keys(columns),
+    direction: ["asc", "desc"],
+  });
+  const models = new Map();
+  for (const run of data.rows) {
+    if (suiteVersion(run) !== version) continue;
+    if (!models.has(run.driver)) models.set(run.driver, []);
+    models.get(run.driver).push(run.model, run.model_requested);
+  }
+  const visibleDrivers = () =>
+    drivers
+      .filter((driver) => {
+        if (state.kind && state.kind !== driverFamily(driver)) return false;
+        if (state.coverage === "guarded" && !driver.challenges) return false;
+        if (state.coverage === "open" && !driver.open) return false;
+        if (state.coverage === "city" && !driver.others && !Object.values(driver.home).some(Boolean)) return false;
+        return searchMatches(state.query, [
+          driverDisplayName(data, driver.id),
+          driver.id,
+          driver.model,
+          ...(models.get(driver.id) ?? []),
+        ]);
+      })
+      .sort((a, b) =>
+        state.sort ? compareValues(columns[state.sort](a), columns[state.sort](b), state.direction) : 0,
+      );
   const exportCsv = () => {
     const headers = [
       "Driver",
@@ -151,7 +233,7 @@ function summaryTable(data, { drivers, pilots }, version) {
       "Cost USD",
       "Cost track",
     ];
-    const rows = drivers.map((d) => [
+    const rows = visibleDrivers().map((d) => [
       d.label,
       d.model || "none",
       d.challenges ? fractionText(d.challenges) : "not run",
@@ -162,24 +244,131 @@ function summaryTable(data, { drivers, pilots }, version) {
         : "not run",
       d.others ? fractionText(d.others) : "not run",
       d.challenges && d.challenges.model_share !== undefined ? percentText(d.share) : "n/a",
-      d.cost ?? "",
+      columns.cost(d) ?? "",
       d.costTrack ?? (d.challenges ? "guarded" : ""),
     ]);
     downloadCsv(`jev-results-summary-${version}.csv`, headers, rows);
   };
-  const exportJson = () => downloadJson(`jev-results-summary-${version}.json`, { version, drivers, pilots });
+  const exportJson = () =>
+    downloadJson(`jev-results-summary-${version}.json`, {
+      version,
+      filters: { ...state },
+      drivers: visibleDrivers().map((driver) => ({ ...driver, cost: columns.cost(driver) })),
+      pilots,
+    });
   // (the highest pass rate in the challenge and open-track columns, when one driver alone has it)
-  const rate = (f) => (f?.total ? f.passed / f.total : null);
   const bestChallenges = bestIndex(drivers.map((d) => rate(d.challenges)));
   const bestOpen = bestIndex(drivers.map((d) => rate(d.open)));
   const best = (on) => (on ? { class: "best-cell", title: "Highest pass rate in this column" } : {});
+  const thead = h("thead");
+  const tbody = h("tbody");
+  const countEl = h("span", { class: "results-toolbar-count", role: "status" });
+  const sort = (label, column, first) =>
+    sortHeader(label, state.sort === column ? state.direction : null, () =>
+      cycleSort(state, column, first, thead, render),
+    );
+  function render(persist = false) {
+    if (persist) filters.persist();
+    const shown = visibleDrivers();
+    countEl.textContent = `Showing ${shown.length} of ${drivers.length} ranked drivers`;
+    thead.replaceChildren(
+      h(
+        "tr",
+        {},
+        sort("Driver", "driver", "asc"),
+        h("th", { scope: "col" }, "Model"),
+        sort("Challenges and road tests", "guarded", "desc"),
+        sort("Open track", "open", "desc"),
+        h("th", { scope: "col" }, `City suite, ${maps[HOME_MAP] || HOME_MAP}: ${WEATHERS.join(" · ")}`),
+        h("th", { scope: "col" }, `City suite, ${others} other maps (dry)`),
+        sort("Own decisions", "decisions", "desc"),
+        sort("Cost of the challenges", "cost", "asc"),
+      ),
+    );
+    tbody.replaceChildren(
+      ...(shown.length
+        ? shown.map((d) => {
+            const i = drivers.indexOf(d);
+            return h(
+              "tr",
+              {},
+              h("th", { scope: "row" }, driverDisplayName(data, d.id), h("small", {}, d.about)),
+              h(
+                "td",
+                {},
+                d.model ? h("code", {}, d.model) : "none",
+                d.challenges?.model_requested ? h("small", {}, `asked as ${d.challenges.model_requested}`) : null,
+              ),
+              h(
+                "td",
+                best(i === bestChallenges),
+                d.challenges ? verdict(d.challenges, fractionPercentText(d.challenges)) : verdict(null, "not run"),
+                d.challenges?.failed?.length ? failedDriveLinks(d.challenges.failed, "challenges") : null,
+                d.challenges ? h("small", {}, d.challenges.date) : null,
+                submissionSource(d.challenges) ?? runSource(d.challenges),
+              ),
+              h(
+                "td",
+                best(i === bestOpen),
+                d.open ? verdict(d.open, fractionPercentText(d.open)) : verdict(null, "not run"),
+                d.open?.failed?.length ? failedDriveLinks(d.open.failed, "open") : null,
+                d.open
+                  ? h("small", {}, `${d.open.flagged_choices ?? "Unmeasured"} flagged choices · ${d.open.date}`)
+                  : null,
+                submissionSource(d.open) ?? runSource(d.open),
+              ),
+              h(
+                "td",
+                {},
+                Object.values(d.home).some(Boolean)
+                  ? WEATHERS.map((w, i) => [
+                      i ? " · " : "",
+                      verdict(d.home[w], d.home[w] ? fractionText(d.home[w]) : "–"),
+                    ])
+                  : verdict(null, "not run"),
+                Object.values(d.home).some(Boolean)
+                  ? h(
+                      "small",
+                      {},
+                      [
+                        ...new Set(
+                          Object.values(d.home)
+                            .filter(Boolean)
+                            .map((r) => r.date),
+                        ),
+                      ].join(", "),
+                    )
+                  : null,
+              ),
+              h(
+                "td",
+                {},
+                d.others
+                  ? verdict({ ...d.others, sources: d.others.rows.flatMap((r) => r.sources) }, fractionText(d.others))
+                  : verdict(null, "not run"),
+              ),
+              h("td", {}, d.challenges && d.challenges.model_share !== undefined ? percentText(d.share) : "n/a"),
+              h(
+                "td",
+                { title: (d.challenges || d.open)?.cost_basis },
+                moneyText(columns.cost(d)),
+                d.costTrack ? h("small", {}, "open track") : null,
+              ),
+            );
+          })
+        : [h("tr", {}, h("td", { colspan: 8, class: "muted" }, "No ranked drivers match."))]),
+    );
+  }
+  const filters = filterControls("summary", state, { facets, placeholder: "Search drivers and models…" }, render);
+  render();
   return h(
     "div",
     { class: "table-wrap panel" },
     h(
       "div",
       { class: "results-toolbar" },
-      h("span", { class: "results-toolbar-count" }, `${drivers.length} drivers`),
+      ...filters.controls,
+      countEl,
       h("span", { class: "results-toolbar-spacer" }),
       h(
         "div",
@@ -189,100 +378,9 @@ function summaryTable(data, { drivers, pilots }, version) {
       ),
     ),
     h(
-      "table",
-      {},
-      h(
-        "thead",
-        {},
-        h(
-          "tr",
-          {},
-          h("th", {}, "Driver"),
-          h("th", {}, "Model"),
-          h("th", {}, "Challenges and road tests"),
-          h("th", {}, "Open track"),
-          h("th", {}, `City suite, ${maps[HOME_MAP] || HOME_MAP}: ${WEATHERS.join(" · ")}`),
-          h("th", {}, `City suite, ${others} other maps (dry)`),
-          h("th", {}, "Own decisions"),
-          h("th", {}, "Cost of the challenges"),
-        ),
-      ),
-      h(
-        "tbody",
-        {},
-        drivers.map((d, i) =>
-          h(
-            "tr",
-            {},
-            h("td", {}, h("strong", {}, d.label), h("small", {}, d.about)),
-            h(
-              "td",
-              {},
-              d.model ? h("code", {}, d.model) : "none",
-              d.challenges?.model_requested ? h("small", {}, `asked as ${d.challenges.model_requested}`) : null,
-            ),
-            h(
-              "td",
-              best(i === bestChallenges),
-              d.challenges ? verdict(d.challenges, fractionPercentText(d.challenges)) : verdict(null, "not run"),
-              d.challenges?.failed?.length
-                ? h("small", {}, `failed ${d.challenges.failed.map((f) => challenge(f.id)?.title || f.id).join(", ")}`)
-                : null,
-              d.challenges ? h("small", {}, d.challenges.date) : null,
-              submissionSource(d.challenges),
-            ),
-            h(
-              "td",
-              best(i === bestOpen),
-              d.open ? verdict(d.open, fractionPercentText(d.open)) : verdict(null, "not run"),
-              d.open?.failed?.length
-                ? h("small", {}, `failed ${d.open.failed.map((f) => challenge(f.id)?.title || f.id).join(", ")}`)
-                : null,
-              d.open
-                ? h("small", {}, `${d.open.flagged_choices ?? "Unmeasured"} flagged choices · ${d.open.date}`)
-                : null,
-              submissionSource(d.open),
-            ),
-            h(
-              "td",
-              {},
-              Object.values(d.home).some(Boolean)
-                ? WEATHERS.map((w, i) => [
-                    i ? " · " : "",
-                    verdict(d.home[w], d.home[w] ? fractionText(d.home[w]) : "–"),
-                  ])
-                : verdict(null, "not run"),
-              Object.values(d.home).some(Boolean)
-                ? h(
-                    "small",
-                    {},
-                    [
-                      ...new Set(
-                        Object.values(d.home)
-                          .filter(Boolean)
-                          .map((r) => r.date),
-                      ),
-                    ].join(", "),
-                  )
-                : null,
-            ),
-            h(
-              "td",
-              {},
-              d.others
-                ? verdict({ ...d.others, sources: d.others.rows.flatMap((r) => r.sources) }, fractionText(d.others))
-                : verdict(null, "not run"),
-            ),
-            h("td", {}, d.challenges && d.challenges.model_share !== undefined ? percentText(d.share) : "n/a"),
-            h(
-              "td",
-              { title: (d.challenges || d.open)?.cost_basis },
-              moneyText(d.cost),
-              d.costTrack ? h("small", {}, "open track") : null,
-            ),
-          ),
-        ),
-      ),
+      "div",
+      { class: "table-wrap results-scroll", tabindex: 0, role: "region", "aria-labelledby": "summary-heading" },
+      h("table", { class: "results-matrix", "aria-labelledby": "summary-heading" }, thead, tbody),
     ),
     pilots.length
       ? h(
@@ -320,6 +418,7 @@ function filterControls(section, state, config, render) {
         if (search.isConnected) persist();
       }, 180);
     },
+    onchange: () => persist(),
   });
   controls.set("query", search);
   for (const [key, { label, choices }] of Object.entries(config.facets)) {
@@ -352,6 +451,13 @@ function filterControls(section, state, config, render) {
   );
   // (the filters are in the address already; the link opens this table with them)
   const copyStatus = h("span", { class: "results-copy-status", role: "status" });
+  const copyFallback = h("input", {
+    type: "url",
+    class: "results-share-value",
+    readonly: true,
+    hidden: true,
+    "aria-label": `Link to the ${section} view`,
+  });
   const copyLink = h(
     "button",
     {
@@ -360,9 +466,16 @@ function filterControls(section, state, config, render) {
       onclick: async () => {
         clearTimeout(debounce);
         persist();
-        const url = new URL(location.href);
-        url.hash = `${section}-heading`;
-        copyStatus.textContent = (await copyText(url.href)) ? "Link copied." : `Copy this link: ${url.href}`;
+        const url = viewUrl(section, state);
+        const copied = await copyText(url.href);
+        if (!copyLink.isConnected) return;
+        copyFallback.hidden = copied;
+        copyStatus.textContent = copied ? "Link copied." : "Copy the selected link.";
+        if (!copied) {
+          copyFallback.value = url.href;
+          copyFallback.focus();
+          copyFallback.select();
+        }
       },
     },
     "Copy link to this view",
@@ -381,7 +494,7 @@ function filterControls(section, state, config, render) {
       // Filtering remains available when the browser throttles URL updates.
     }
   };
-  return { controls: [...controls.values(), reset, copyLink, copyStatus], persist };
+  return { controls: [...controls.values(), reset, copyLink, copyFallback, copyStatus], persist };
 }
 
 const coverage = {
@@ -436,11 +549,41 @@ function tableFilters(section, data, table, extra, placeholder, keys) {
 function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } = {}) {
   if (!matrix.runs.length) return h("p", { class: "muted" }, "No run published yet.");
   const section = open ? "open" : "challenges";
+  const practice = open ? null : readPractice();
+  const roadTests = open ? null : readRoadTests();
+  const you = !!practice?.available && !!roadTests?.available;
+  const galleryId = (row, index) =>
+    open && row.cells[index] ? publishedReplayOf(row.id, matrix.drivers[index], matrix.runs[index]) : null;
   const { state, config } = tableFilters(
     section,
     data,
     matrix,
     {
+      ...(open
+        ? {
+            replay: {
+              label: "Browser replay availability",
+              choices: [
+                ["", "All replay availability"],
+                ["available", "Has a browser replay"],
+                ["missing", "No browser replay"],
+              ],
+            },
+          }
+        : {}),
+      ...(you
+        ? {
+            practice: {
+              label: "Your practice status",
+              choices: [
+                ["", "All practice status"],
+                ["untried", "Untried"],
+                ["attempted", "Attempted"],
+                ["completed", "Completed or passed"],
+              ],
+            },
+          }
+        : {}),
       kind: {
         label: "Drive type",
         choices: [
@@ -470,9 +613,6 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
   const tfoot = h("tfoot");
   const hardest = h("p", { class: "results-note results-hardest" });
   // (your own practice on this browser beside the published drivers; guarded table only)
-  const practice = open ? null : readPractice();
-  const roadTests = open ? null : readRoadTests();
-  const you = practice?.available !== false && !open;
   const yourStatus = (row) => {
     const c = challenge(row.id);
     if (!c) return null;
@@ -492,6 +632,11 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
         ...row.cells.flatMap((cell) => cell?.failures ?? []),
       ],
       kind: (row) => (challenge(row.id)?.roadTest ? "road-test" : "challenge"),
+      practice: (row) => {
+        const status = yourStatus(row);
+        return status === "passed" ? "completed" : status;
+      },
+      replay: (row, driver) => matrix.drivers.some((id, index) => (!driver || id === driver) && galleryId(row, index)),
       failed: (cell) => !cell.pass,
       metric: (row, column, metric) => {
         if (column === "challenge") return rowTitle(row);
@@ -614,7 +759,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
               ...row.cells.map((cell, idx) => {
                 const score = cellScore(cell);
                 const measuredScore = pathScore(cell);
-                const galleryId = open && cell ? publishedReplayOf(row.id, matrix.drivers[idx]) : null;
+                const replay = galleryId(row, idx);
                 return h(
                   "td",
                   {},
@@ -637,7 +782,7 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                             )
                           : null,
                         cell.failures.length ? h("small", {}, cell.failures.join(", ")) : null,
-                        galleryId ? h("small", {}, watchReplayLink(galleryId)) : null,
+                        replay ? h("small", {}, watchReplayLink(replay)) : null,
                       ]
                     : h("span", { class: "muted" }, "not run"),
                 );
@@ -654,11 +799,22 @@ function challengeTable(matrix, data, { open = false, version = LEGACY_SUITE } =
                 {},
                 c
                   ? [
-                      h("a", { href: appUrl("", { challenge: row.id }) }, "Drive it"),
+                      h(
+                        "a",
+                        { href: appUrl("", { challenge: row.id }), "aria-label": `Drive it: ${rowTitle(row)}` },
+                        "Drive it",
+                      ),
                       h(
                         "small",
                         {},
-                        h("a", { href: appUrl("", { challenge: row.id, drive: "rules" }) }, "Watch Rules"),
+                        h(
+                          "a",
+                          {
+                            href: appUrl("", { challenge: row.id, drive: "rules" }),
+                            "aria-label": `Watch Rules: ${rowTitle(row)}`,
+                          },
+                          "Watch Rules",
+                        ),
                       ),
                     ]
                   : null,
@@ -868,13 +1024,11 @@ function cityTable(grid, data, version = LEGACY_SUITE) {
                   cell
                     ? [
                         verdict(cell, fractionText(cell)),
-                        h(
-                          "small",
-                          {},
-                          cell.failed?.length
-                            ? cell.failed.map((f) => `${f.id}: ${f.failures.join(", ")}`).join("; ")
-                            : cell.date,
-                        ),
+                        cell.failed?.length
+                          ? h("small", {}, cell.failed.map((f) => `${f.id}: ${f.failures.join(", ")}`).join("; "))
+                          : null,
+                        cell.date ? h("small", {}, h("time", { datetime: cell.date }, cell.date)) : null,
+                        runSource(cell),
                         cell.model
                           ? h(
                               "small",
@@ -973,6 +1127,29 @@ function replayList(list, data) {
     "aria-label": "Search terminal replays",
     oninput: () => render(),
   });
+  const tracks = h(
+    "select",
+    {
+      "aria-label": "Terminal replay track",
+      onchange: () => render(),
+    },
+    h("option", { value: "" }, "All tracks"),
+    h("option", { value: "guarded" }, "Guarded track"),
+    h("option", { value: "open" }, "Open track"),
+  );
+  const engine = h(
+    "select",
+    {
+      "aria-label": "Terminal replay engine",
+      onchange: () => render(),
+    },
+    ...facet(
+      "Engine",
+      "All recorded engines",
+      list.map((row) => row.engine || "unknown"),
+      (name) => (name === "unknown" ? "Engine not recorded" : name),
+    ).choices.map(([value, title]) => h("option", { value }, title)),
+  );
   const version = h(
     "select",
     { "aria-label": "Terminal replay suite", onchange: () => render() },
@@ -987,6 +1164,8 @@ function replayList(list, data) {
     const rows = list.filter(
       (r) =>
         (!version.value || version.value === r.suite_version) &&
+        (!tracks.value || tracks.value === r.track) &&
+        (!engine.value || engine.value === (r.engine || "unknown")) &&
         searchMatches(search.value, [
           driverDisplayName(data, r.driver),
           r.label,
@@ -1030,7 +1209,7 @@ function replayList(list, data) {
       "li",
       {},
       h("strong", {}, driverDisplayName(data, r.driver)),
-      ` · ${suiteLabel(r.suite_version)} · ${r.label} · `,
+      ` · ${suiteLabel(r.suite_version)} · ${r.track === "open" ? "Open track" : "Guarded track"} · ${r.label} · `,
       source(r.recording),
       r.sourceCommit
         ? h(
@@ -1044,8 +1223,9 @@ function replayList(list, data) {
             r.legacyReplay ? "Look for the terminal line confirming that all drives played out as recorded. " : null,
             kitsilano
               ? source(
-                  "docs/validation/city-model-pilots.md#replay-the-city-recordings",
+                  "docs/validation/city-model-pilots.md",
                   "Replay worktree instructions",
+                  "#replay-the-city-recordings",
                 )
               : null,
           )
@@ -1069,7 +1249,7 @@ function replayList(list, data) {
       h("code", {}, "uv run server.py"),
       ") and run the replay in another terminal.",
     ),
-    h("div", { class: "results-toolbar" }, search, version, counts),
+    h("div", { class: "results-toolbar" }, search, version, tracks, engine, counts),
     items,
     h(
       "p",
@@ -1079,6 +1259,27 @@ function replayList(list, data) {
       ".",
     ),
   );
+}
+
+function sourceList(data) {
+  const paths = [...new Set(data.rows.flatMap((row) => row.sources))].sort();
+  const items = h("ul");
+  const count = h("p", { role: "status", class: "results-note" });
+  const search = h("input", {
+    type: "search",
+    "aria-label": "Search result sources",
+    placeholder: "Search result sources…",
+    oninput: () => render(),
+  });
+  function render() {
+    const shown = paths.filter((path) => searchMatches(search.value, [path]));
+    count.textContent = shown.length
+      ? `Showing ${shown.length} of ${paths.length} source files`
+      : "No source files match.";
+    items.replaceChildren(...shown.map((path) => h("li", {}, source(path))));
+  }
+  render();
+  return h("div", {}, h("div", { class: "results-toolbar" }, search, count), items);
 }
 
 async function main() {
@@ -1138,7 +1339,7 @@ async function main() {
     filter.addEventListener("change", () => {
       const url = new URL(location.href);
       url.searchParams.set("suite", filter.value);
-      history.replaceState(history.state, "", url);
+      history.pushState(history.state, "", url);
       renderVersion();
     });
     window.addEventListener("popstate", () => {
@@ -1147,13 +1348,7 @@ async function main() {
     });
     renderVersion();
     $("#results-replay").replaceChildren(replayList(recordings(data), data));
-    $("#results-sources").replaceChildren(
-      h(
-        "ul",
-        {},
-        [...new Set(data.rows.flatMap((r) => r.sources))].sort().map((path) => h("li", {}, source(path))),
-      ),
-    );
+    $("#results-sources").replaceChildren(sourceList(data));
     // The tables above the replay grow after a direct link has already scrolled to its fragment.
     const anchor = document.getElementById(location.hash.slice(1));
     if (anchor?.closest("main") && !anchor.closest("[hidden]")) anchor.scrollIntoView();

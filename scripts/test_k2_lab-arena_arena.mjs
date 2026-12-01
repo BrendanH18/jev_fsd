@@ -15,14 +15,12 @@ import {
   runDescription,
   sharedDrives,
   summaryCsvRows,
-  unfinishedDrives,
   agentTallies,
   arenaCsv,
   attemptSummary,
   baselineCsvColumns,
   evaluationPlan,
   evaluationPlanText,
-  failedDrives,
   failureBreakdown,
   failureBreakdownText,
   filterArenaFacets,
@@ -40,6 +38,7 @@ import {
   writeArenaPrefs,
 } from "../static/js/lab/arena-view.js";
 import { incidentCount } from "../static/js/lab/history.js";
+import { arenaRetryPlan, makeArenaPlan } from "../static/js/lab/arena-plan.js";
 
 const attempt = (brain, challenge, pass, extra = {}) => ({
   brain,
@@ -154,9 +153,11 @@ test("A saved evaluation sets up again with its agents, clock, track and drives 
   const open = { results: [attempt("jev", "a", true, { track: "open", mode: "realtime" })] };
   assert.deepEqual([runSetup(open).mode, runSetup(open).track], ["realtime", "open"]);
   assert.deepEqual(runSetup(null), { agents: [], mode: "lockstep", track: "guarded", drives: [] });
-  // the failed drives include a stopped attempt, once each
-  assert.deepEqual(failedDrives(run), ["four-way-stop", "flagger"]);
-  assert.deepEqual(failedDrives({ results: [attempt("r", "a", true)] }), []);
+  assert.deepEqual(arenaRetryPlan(run, "failed").attempts, [
+    ["four-way-stop", "cautious"],
+    ["flagger", "rules"],
+  ]);
+  assert.equal(arenaRetryPlan({ results: [attempt("r", "a", true)] }, "failed"), null);
 });
 
 test("Remembered arena choices keep the subset and individually chosen drives", () => {
@@ -296,7 +297,7 @@ test("Against a baseline, outcomes are counted as now passing, now failing or un
   assert.equal(sharedDrives(run, null), 0);
 });
 
-test("A stopped evaluation's unfinished drives are those some agent had not finished", () => {
+test("Resume takes exactly the unfinished pairs from a saved schedule", () => {
   const stopped = {
     results: [
       attempt("rules", "a", true),
@@ -305,8 +306,20 @@ test("A stopped evaluation's unfinished drives are those some agent had not fini
       attempt("cautious", "b", false, { stopped: true }),
     ],
   };
-  assert.deepEqual(unfinishedDrives(stopped, ["a", "b", "c"]), ["b", "c"]);
-  assert.deepEqual(unfinishedDrives({ results: [] }, ["a"]), []);
+  assert.deepEqual(arenaRetryPlan(stopped, "unfinished").attempts, [["b", "cautious"]]);
+  const plan = makeArenaPlan(["a", "b", "c"], ["rules", "cautious"], "lockstep", "guarded");
+  assert.deepEqual(arenaRetryPlan({ ...stopped, plan }, "unfinished").attempts, [
+    ["b", "cautious"],
+    ["c", "rules"],
+    ["c", "cautious"],
+  ]);
+  assert.deepEqual(arenaRetryPlan({ ...stopped, plan }, "all"), plan);
+  assert.equal(arenaRetryPlan({ results: [] }, "unfinished"), null);
+  assert.equal(
+    arenaRetryPlan({ results: [attempt("rules", "a", true), attempt("rules", "b", true, { mode: "realtime" })] }),
+    null,
+  );
+  assert.match(runDescription({ ...stopped, plan, status: "stopped" }), /3\/6 attempts finished/);
 });
 
 test("Your drives list how the agents shown did on the same drive", () => {

@@ -20,13 +20,14 @@
       <label>Decision clock <select id="arena-mode" aria-describedby="arena-mode-help"><option value="lockstep">Lockstep · compare choices</option><option value="realtime">Realtime · include latency</option></select></label>
       <label title="Guarded: the safety filter removes every manoeuvre that fails a road-rule check. Open: it flags them instead, and the driver's own judgment decides">Track <select id="arena-track" aria-describedby="arena-track-help"><option value="guarded">Guarded · the filter removes rule breaks</option><option value="open">Open · the filter flags them, the driver decides</option></select></label>
       <label><input type="checkbox" id="arena-road-tests" aria-describedby="arena-road-tests-help"> Include road tests (longer drives)</label>
-      <label>Challenge subset <select id="arena-subset" aria-controls="arena-custom-wrap"><option value="">All challenges</option><option value="road-tests">Road tests only</option><option value="custom">Choose individual drives</option></select></label>
+      <label>Challenge subset <select id="arena-subset" aria-controls="arena-custom-wrap"><option value="">All challenges</option><option value="road-tests">Road tests only</option><option value="compound">Compound drives only</option><option value="custom">Choose individual drives</option></select></label>
       <div id="arena-custom-wrap" class="arena-custom" hidden><label>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help arena-custom-count"></select></label><button id="arena-custom-all" class="toggle" type="button">Select all</button><button id="arena-custom-none" class="toggle" type="button">Clear selection</button><span id="arena-custom-count" role="status"></span></div>
       <p id="arena-plan" class="arena-plan" role="status" aria-live="polite"></p>
-      <button id="arena-run" class="toggle on" aria-controls="arena-progress arena-results-section" aria-describedby="arena-plan">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
+      <details id="arena-targeted" hidden><summary>Selected agent and drive pairs</summary><ul id="arena-targeted-list"></ul><button id="arena-clear-targeted" class="toggle" type="button">Edit selection</button></details>
+      <button id="arena-run" class="toggle on" disabled aria-controls="arena-progress arena-results-section" aria-describedby="arena-plan">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
       <p id="arena-status" role="status">Loading the arena…</p>
       <progress id="arena-progress" aria-label="Evaluation progress" hidden aria-describedby="arena-status"></progress>
-      <details><summary>Add a trusted local agent</summary><label>Module path <input id="agent-module" placeholder="./js/agents/my-agent.js" aria-describedby="agent-module-help" autocapitalize="none" spellcheck="false" autocomplete="off"></label><button id="arena-load" class="toggle">Load agent</button><p>Export a default definition with id, label and create(). JavaScript runs in this browser. See <a href="https://github.com/BrendanH18/jev_fsd/blob/main/docs/agents.md">the adapter guide</a>.</p></details>
+      <details><summary>Add a trusted local agent</summary><form id="arena-load-form"><label>Module path <input id="agent-module" required placeholder="./js/agents/my-agent.js" aria-describedby="agent-module-help" autocapitalize="none" spellcheck="false" autocomplete="off"></label><button id="arena-load" class="toggle" type="submit">Load agent</button></form><p>Export a default definition with id, label and create(). JavaScript runs in this browser. See <a href="https://github.com/BrendanH18/jev_fsd/blob/main/docs/agents.md">the adapter guide</a>.</p></details>
     </section>
     <section class="panel arena-history" aria-labelledby="history-heading">
       <h2 id="history-heading">Saved evaluations</h2>
@@ -35,8 +36,8 @@
         <label class="import-button toggle">Import JSON<input id="arena-import" type="file" accept=".json,application/json" aria-describedby="arena-import-help"></label>
         <button id="arena-delete" class="toggle" disabled aria-describedby="arena-delete-help">Delete saved run</button>
         <button id="arena-repeat" class="toggle" type="button" disabled aria-describedby="arena-repeat-help">Set up this evaluation again</button>
-        <button id="arena-rerun-failed" class="toggle" type="button" disabled aria-describedby="arena-rerun-failed-help">Set up its failed drives</button>
-        <button id="arena-unfinished" class="toggle" type="button" hidden aria-describedby="arena-unfinished-help">Set up the drives it did not finish</button>
+        <button id="arena-rerun-failed" class="toggle" type="button" disabled aria-describedby="arena-rerun-failed-help">Set up failed attempts</button>
+        <button id="arena-unfinished" class="toggle" type="button" hidden aria-describedby="arena-unfinished-help">Set up unfinished attempts</button>
       </div>
       <p id="arena-drop-hint" class="arena-drop-hint">Or drop an exported evaluation JSON file on this panel to import it.</p>
       <p id="history-status" role="status">The latest evaluations are saved on this browser. Export a run to keep a permanent copy.</p>
@@ -88,7 +89,7 @@
   <span id="arena-baseline-help" hidden>Compares drives with matching challenge conditions from a saved evaluation.</span>
   <span id="arena-baseline-agent-help" hidden>Choose a driver from the saved baseline above.</span>
   <span id="arena-repeat-help" hidden>Selects the agents, decision clock, track and drives of the evaluation shown, ready to run again.</span>
-  <span id="arena-rerun-failed-help" hidden>Selects the agents of the evaluation shown and only the drives that one of them did not pass.</span>
-  <span id="arena-unfinished-help" hidden>Selects the agents of a stopped evaluation and the drives that one of them had not finished.</span>
+  <span id="arena-rerun-failed-help" hidden>Selects each failed agent and drive pair in the evaluation shown.</span>
+  <span id="arena-unfinished-help" hidden>Selects each planned agent and drive pair that did not finish.</span>
   <span id="arena-csv-help" hidden>Exports the matching rows from the table, with each attempt's agent, challenge, map, seed and conditions, and the baseline's outcome and deltas when one is chosen.</span>
 </body></html>

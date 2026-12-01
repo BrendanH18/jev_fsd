@@ -87,7 +87,27 @@ try {
   assert.equal(info.status, 0, info.stderr);
   assert.equal(JSON.parse(info.stdout).track, "open");
   assert.equal(JSON.parse(info.stdout).planned, 62);
+  const tapeInfo = JSON.parse(info.stdout);
+  assert.equal(tapeInfo.remaining_ids.length, tapeInfo.planned - tapeInfo.drives);
   assert.ok(JSON.parse(info.stdout).answers > 0);
+  const partialTape = readRecordingJson(committed);
+  const omitted = partialTape.header.arena.ids.slice(-2);
+  for (const id of omitted) {
+    delete partialTape.results[id];
+    delete partialTape.drives[id];
+  }
+  const partialPath = join(dir, "partial-arena-tape.json");
+  writeFileSync(partialPath, JSON.stringify(partialTape));
+  const inspection = arena("--tape-info", "--replay", partialPath);
+  assert.equal(inspection.status, 0, inspection.stderr);
+  assert.deepEqual(JSON.parse(inspection.stdout).remaining_ids, omitted);
+  const matches = arena("--list", "--set", "compound", "--query", "kitsilano west 4th", "--list-format", "ids");
+  assert.equal(matches.status, 0, matches.stderr);
+  assert.equal(matches.stdout, "rush-hour\n");
+  const empty = arena("--list", "--query", "no-match-here", "--expect-drives", "0", "--list-format", "ids");
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout, "");
+  expect(arena("--port", "1", "--only", "no-such-drive"), /No drive no-such-drive/);
 
   assert.match(latitude("--help").stdout, /--check/);
   expect(latitude("--every", "Infinity"), /finite positive/);

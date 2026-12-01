@@ -123,18 +123,29 @@ under a directory of its own with the same file names, and compare them offline:
 node --experimental-default-type=module scripts/compare_runs.mjs --markdown --check before/ after/
 ```
 
-`compare_runs.mjs` pairs the reports by file name and prints one row per pair: the drives
+`compare_runs.mjs` pairs the reports by file name, then pairs a remaining `.json` file with its
+`.json.gz` counterpart. It prints one row per pair with the drives
 compared, how many are identical, the passes before and after, and what differs. Every field a
 drive measured is compared, its verdict included; timings (`wall_ms` and model latencies), run
 provenance (the manifest, saved name and time, the engine's version) and suite labels are left
 out. The drives' total wall time is printed beside the comparison, never part of it. A run made
 under other conditions (driver, map, seed, weather, preset, track, runtime and the rest) is
-refused with status 2 unless `--any-conditions` is given; benchmark and arena reports never mix.
+refused with status 2 unless `--any-conditions` is given. Differences show both values, including
+changes in recorded conditions for individual arena drives. Benchmark and arena reports never mix.
 `--ignore field,field` leaves fields out, `--fields pass,failures` compares only those,
-`--only id,id` narrows the drives, `--limit N` sets how many differences are listed per drive (12),
-`--json FILE` keeps the comparison (`jev-run-comparison/1`), `--summary FILE` appends the table to a
-job summary and `--check` exits 1 when any pair differs or a report has no namesake. Two files
-compare the same way as two directories.
+`--only id,id` selects exact IDs and `--match 's1-[1-4]'` selects a pattern. Add `--exclude id,id`
+to omit IDs. Use `--limit N` to set the maximum number of field differences shown per drive (12)
+or `--summary-only` to keep the terminal and job summaries compact.
+
+`--check` exits 1 when any pair differs or a report has no counterpart. Use `--check-regressions`
+when the gate should fail only for a recorded pass becoming a recorded fail, even if a new pass
+elsewhere offsets the loss. That gate requires complete paired verdicts from tuned runs and
+returns 2 for coverage gaps, including early stops. Held-out comparisons show aggregate results.
+
+Use `-` for either input to read a plain or gzipped report from stdin. `--json FILE` saves the
+comparison (`jev-run-comparison/1`), compressing a `.gz` destination. `--json -` sends JSON to
+stdout for pipelines. `--summary FILE` appends the Markdown summary to a job summary. Use `--`
+before file names beginning with `--`.
 
 ## Trace a tuned Rules drive across engines
 

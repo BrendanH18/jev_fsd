@@ -18,6 +18,7 @@ import {
   timelineTypes,
 } from "../static/js/lab/arena-view.js";
 import { EvaluationTrace } from "../static/js/lab/trace.js";
+import { makeArenaPlan } from "../static/js/lab/arena-plan.js";
 
 const result = {
   challenge: "door-zone",
@@ -65,6 +66,28 @@ const values = new Map(),
 test("saved evaluations survive reload and retain original timestamps", () => {
   saveEvaluation(run, storage);
   assert.deepEqual(readEvaluations(storage), [run]);
+});
+test("an interrupted plan survives a round trip even without any results", () => {
+  const plan = makeArenaPlan(["door-zone", "four-way-stop"], ["rules"], "lockstep", "guarded");
+  for (const results of [[], [result]]) {
+    const partial = { ...run, status: "stopped", plan, results };
+    saveEvaluation(partial, storage);
+    assert.deepEqual(readEvaluations(storage)[0], partial);
+  }
+  assert.throws(() => validateEvaluation({ ...run, plan }), /disagree with its attempt plan/);
+  assert.throws(
+    () => validateEvaluation({ ...run, status: "stopped", plan: { ...plan, attempts: [plan.attempts[1]] } }),
+    /disagree with its attempt plan/,
+  );
+  assert.throws(
+    () =>
+      validateEvaluation({
+        ...run,
+        status: "stopped",
+        plan: { ...plan, attempts: [plan.attempts[0], plan.attempts[0]] },
+      }),
+    /disagree with its attempt plan/,
+  );
 });
 test("history is bounded and deleting one persisted run keeps the others", () => {
   for (let i = 0; i < 15; i++)
@@ -493,6 +516,10 @@ const filtered = (options) => filterArenaResults(mixedResults, options, labels);
 test("Search Arena attempts by multiple accent-insensitive terms across map, challenge and driver", () => {
   assert.deepEqual(filtered({ query: "SAINTÉ  montreal cautious " }), [mixedResults[1]]);
   assert.deepEqual(filtered({ query: "ice follower" }), mixedResults.slice(2));
+});
+test("Search Arena titles with either straight or typographic punctuation", () => {
+  const names = { ...labels, challenge: () => "L’hôtel – detour" };
+  assert.deepEqual(filterArenaResults(mixedResults, { query: "l'hotel - detour" }, names), mixedResults);
 });
 test("Filter Arena rows by track while preserving older guarded results", () => {
   assert.deepEqual(filtered({ track: "guarded" }), [mixedResults[0], mixedResults[3]]);

@@ -54,6 +54,7 @@ const OPTIONS = [
   "weather",
   "hazard",
   "difficulty",
+  "query",
   "skip",
   "limit",
   "expect-drives",
@@ -86,6 +87,7 @@ const USAGE = [
   "  --weather <name,name>        restrict drives by authored weather",
   "  --hazard <id,id>             restrict drives by authored hazard",
   "  --difficulty <name,name>     restrict drives by difficulty",
+  "  --query <text>               search drive ID, title, place and hazard",
   "  --skip <id,id>               exclude drive IDs",
   "  --only-failed <path[.gz]>    rerun only the drives a saved --json report (same driver, set and track) failed",
   "  --fail-fast                 stop after the first failed drive (the report is marked stopped)",
@@ -95,11 +97,11 @@ const USAGE = [
   "  --list                      list matching drives as JSON without a server",
   "  --quiet                     emit only the final JSON to stdout",
   "  --progress                  report drive starts to stderr",
-  "  --expect-drives <N>         require exactly N selected drives",
+  "  --expect-drives <N>         require exactly N selected drives (zero allowed with --list)",
   "  --summary <path>             append a Markdown summary of the run (for example, GITHUB_STEP_SUMMARY)",
   "  --checkpoint <path[.gz]>     save a partial per-drive report after each finished drive",
   "  --details                   include authored conditions in --list output",
-  "  --list-format <json|markdown>  print --list as JSON (default) or a Markdown table",
+  "  --list-format <json|markdown|ids>  print --list as JSON (default), a Markdown table or one ID per line",
   "  --tape-info                 inspect answer counts for a recording without replaying",
   "  --help, -h                   show this help",
 ].join("\n");
@@ -157,7 +159,7 @@ try {
   skip = commaList("skip", args.skip);
   limit = wholeNumber("limit", args.limit, Number.MAX_SAFE_INTEGER, { min: 1 });
   if (args["expect-drives"] !== undefined)
-    expected = wholeNumber("expect-drives", args["expect-drives"], undefined, { min: 1 });
+    expected = wholeNumber("expect-drives", args["expect-drives"], undefined, { min: args.list ? 0 : 1 });
   filters = FILTERS.flatMap((name) => (args[name] ? [[name, commaList(name, args[name])]] : []));
   checkFiles(
     { replay: args.replay, agent: args.agent, baseline: args.baseline, "only-failed": args["only-failed"] },
@@ -171,6 +173,7 @@ try {
     },
   );
   if (args["start-at"] !== undefined && !args["start-at"].trim()) throw new Error("--start-at needs a drive ID.");
+  if (args.query !== undefined && !args.query.trim()) throw new Error("--query needs search text.");
 } catch (error) {
   fail(error.message);
 }
@@ -179,7 +182,7 @@ if (args["only-failed"] && (only || args.replay))
   fail("--only-failed selects the drives itself: drop --only and --replay.");
 if (args["fail-fast"] && (args.list || args["tape-info"])) fail("--fail-fast needs drives to run: drop --list.");
 const partial = Boolean(
-  only || skip || filters.length || args.limit || args["parking-only"] || startAt || args["only-failed"],
+  only || skip || filters.length || args.query || args.limit || args["parking-only"] || startAt || args["only-failed"],
 );
 if (
   args.list &&
@@ -198,8 +201,9 @@ if (
   fail("--list only lists drives. Drop driver, check and output options.");
 
 if (args.details && !args.list) fail("--details requires --list.");
-if (args["list-format"] !== undefined && (!args.list || !["json", "markdown"].includes(args["list-format"])))
-  fail("--list-format needs --list and json or markdown.");
+if (args["list-format"] !== undefined && (!args.list || !["json", "markdown", "ids"].includes(args["list-format"])))
+  fail("--list-format needs --list and json, markdown or ids.");
+if (args.details && args["list-format"] === "ids") fail("--details needs JSON or Markdown output.");
 if (args["tape-info"]) {
   if (!args.replay || Object.keys(args).some((key) => !["replay", "tape-info"].includes(key)))
     fail("--tape-info uses only --replay.");
@@ -210,6 +214,7 @@ if (args["tape-info"]) {
       JSON.stringify({
         driver: tape.header.driver,
         planned: tape.header.arena.ids.length,
+        remaining_ids: tape.header.arena.ids.filter((id) => !Object.hasOwn(tape.results, id)),
         track: tape.header.arena.track ?? "guarded",
         ...tapeCounts(tape),
       }),
@@ -264,20 +269,27 @@ if (!["guarded", "open"].includes(track)) fail(`Unknown track "${track}": use gu
 
 if (comparisonOutput && track !== "guarded") fail("--comparison-json requires a guarded recording.");
 
-const { base, token } = args.list
-  ? {}
-  : await benchPage(args.port ?? process.env.PORT ?? "8331").catch((error) => fail(error.message));
-globalThis.document = { querySelector: (sel) => (sel.includes("jev-csrf") ? { content: token } : null) };
-const nativeFetch = globalThis.fetch;
-if (!args.list)
-  globalThis.fetch = (path, opts) =>
-    nativeFetch(String(path).startsWith("/") ? base + path : path, { ...opts, redirect: "error" });
+async function connect() {
+  const { base, token } = await benchPage(args.port ?? process.env.PORT ?? "8331").catch((error) =>
+    fail(error.message),
+  );
+  // Drive metadata is safe to load first. Attach the session token only to the local API requests.
+  globalThis.document = { querySelector: () => null };
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = (path, opts) => {
+    if (!String(path).startsWith("/")) return nativeFetch(path, { ...opts, redirect: "error" });
+    const headers = new Headers(opts?.headers);
+    headers.set("X-Jev-Token", token);
+    return nativeFetch(base + path, { ...opts, headers, redirect: "error" });
+  };
+}
 
 const { api } = await import("../static/js/common.js");
 const { MapData } = await import("../static/js/map/mapdata.js");
 const { CHALLENGES, COMPOUND_DRIVES } = await import("../static/js/lab/challenges.js");
 const { ROAD_TESTS } = await import("../static/js/lab/road-tests.js");
-const { challengeProvince } = await import("../static/js/lab/practice.js");
+const { challengeCity, challengeNeighbourhood, challengeProvince } = await import("../static/js/lab/practice.js");
+const { searchMatches } = await import("../static/js/lab/results-filters.js");
 const fieldOf = (drive, name) => (name === "region" ? challengeProvince(drive) : drive[name]);
 const { agentDefinitions, registerAgent } = await import("../static/js/brain/registry.js");
 const rec = await import("../static/js/brain/recording.js");
@@ -318,6 +330,7 @@ if (replayJson) {
 }
 // (a local agent is loaded first, so its id is the driver a saved report must match)
 if (args.agent) {
+  await connect();
   try {
     const { default: definition } = await import(pathToFileURL(args.agent).href);
     registerAgent(checkedLocalDefinition(definition));
@@ -358,11 +371,25 @@ drives = drives
       (!only || only.includes(drive.id)) &&
       !skip?.includes(drive.id) &&
       (!args["parking-only"] || drive.park) &&
+      (!args.query ||
+        searchMatches(args.query, [
+          drive.id,
+          drive.title,
+          drive.map,
+          challengeCity(drive),
+          challengeNeighbourhood(drive),
+          challengeProvince(drive),
+          drive.hazard,
+        ])) &&
       filters.every(([name, values]) => values.includes(fieldOf(drive, name))),
   )
   .slice(0, limit);
 if (expected !== undefined && drives.length !== expected)
   fail(`Expected ${expected} selected drives, found ${drives.length}.`);
+if (args.list && args["list-format"] === "ids") {
+  await new Promise((resolve) => process.stdout.write(drives.map((drive) => `${drive.id}\n`).join(""), resolve));
+  process.exit(0);
+}
 if (args.list && args["list-format"] === "markdown") {
   const { markdownTable } = await import("../static/js/bench/report.js");
   const headers = ["Drive", "Title", "Map", "Region", "Weather", "Hazard", "Difficulty", "Parks"];
@@ -411,6 +438,7 @@ if (args.list) {
   process.exit(0);
 }
 if (!drives.length) fail(replayJson ? "The recording has no matching drives." : "The selection leaves no drives.");
+if (!args.agent) await connect();
 if (/^(?:decision|llm):/.test(brain) && !replayJson) {
   const status = await api("/api/status");
   (await import("../static/js/brain/decision.js")).registerDecisionAgents(status.decision);
@@ -804,6 +832,7 @@ if (args.summary) {
           set,
           `${track} track`,
           ...filters.map(([name, values]) => `${name} ${values.join(", ")}`),
+          ...(args.query ? [`search ${args.query}`] : []),
           ...(args["parking-only"] ? ["parking drives"] : []),
           ...(args["only-failed"] ? [`failed drives of ${args["only-failed"].split(/[\\/]/).pop()}`] : []),
           ...(partial ? ["partial selection"] : []),

@@ -803,7 +803,8 @@ past an agreed amount.
   drives and repeat count. The comparison checks the plan and reports the score spread and
   recurring failures per drive. The repeated live runs and their results are still due.
   The offline preflight pins the clean checkout, runtime and driver settings and lays out the
-  recording commands for the six repeats.
+  recording commands for the six repeats. The collection inventory checks progress and provenance
+  as part of the [100 evaluation improvements](docs/validation/next-hundred/README.md).
   *27 November:* the plan is reissued for suite `v2`, the suite the repeats will be recorded and
   published under ([D9](#open-decisions)); nothing was recorded on `v1`.
   *25 November:* the offline tools validate a repeat plan, report each drive's spread on a fixed

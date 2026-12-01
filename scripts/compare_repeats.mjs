@@ -127,6 +127,40 @@ export function readPlan(path) {
   }
 }
 
+export const repeatContentIdentity = (recording) => hash("sha256", canonicalJson(recording));
+
+export function repeatModel(recording, path) {
+  const { header } = recording;
+  const models = new Set();
+  const providerSettings = new Set();
+  for (const tape of Object.values(recording.drives))
+    for (const outcomes of Object.values(tape))
+      for (const outcome of outcomes) {
+        const model = outcome.response?.meta?.model;
+        if (model != null && !isId(model)) throw new Error(`${path} has an invalid answer model identifier.`);
+        if (model) models.add(model);
+        const request = outcome.response?.trace?.request;
+        if (driverKind(header.driver) === "llm" && request != null) {
+          if (!isRecord(request)) throw new Error(`${path} has an invalid provider request trace.`);
+          providerSettings.add(providerOptions(request));
+        }
+      }
+  if (models.size !== 1) throw new Error(`${path} needs answers from exactly one model version.`);
+  if (driverKind(header.driver) === "llm" && providerSettings.size !== 1)
+    throw new Error(`${path} needs matching provider settings in its request traces.`);
+  return { model: [...models][0], provider_settings: [...providerSettings][0] ?? null };
+}
+
+export function checkRepeatModel(run, { model, provider_url, effort }) {
+  const settings = JSON.parse(run.provider_settings);
+  if (
+    (model && run.model !== model) ||
+    (provider_url && settings?.url !== provider_url) ||
+    (effort && settings?.output_config?.effort !== effort)
+  )
+    throw new Error(`${run.path} needs the model and provider settings declared for ${run.driver}.`);
+}
+
 function requirePlan(runs, groups, plan) {
   const { suite, drivers, repeats_per_driver: count } = plan;
   if (groups.size !== Object.keys(drivers).length || Object.keys(drivers).some((id) => !groups.has(id)))
@@ -153,16 +187,7 @@ function requirePlan(runs, groups, plan) {
   }
   for (const [driver, repeats] of groups) {
     if (repeats.length !== count) throw new Error(`The repeat plan requires ${count} recordings for ${driver}.`);
-    const { model, provider_url, effort } = drivers[driver];
-    for (const run of repeats) {
-      const settings = JSON.parse(run.provider_settings);
-      if (
-        (model && run.model !== model) ||
-        (provider_url && settings?.url !== provider_url) ||
-        (effort && settings?.output_config?.effort !== effort)
-      )
-        throw new Error(`${run.path} needs the model and provider settings declared for ${driver}.`);
-    }
+    for (const run of repeats) checkRepeatModel(run, drivers[driver]);
   }
 }
 
@@ -225,26 +250,9 @@ function readRepeat(path) {
   const failures = new Map();
   for (const drive of drives)
     for (const reason of new Set(drive.failures)) failures.set(reason, (failures.get(reason) || 0) + 1);
-  const models = new Set();
-  const providerSettings = new Set();
-  for (const tape of Object.values(recording.drives))
-    for (const outcomes of Object.values(tape))
-      for (const outcome of outcomes) {
-        const model = outcome.response?.meta?.model;
-        if (model != null && !isId(model)) throw new Error(`${path} has an invalid answer model identifier.`);
-        if (model) models.add(model);
-        const request = outcome.response?.trace?.request;
-        if (driverKind(header.driver) === "llm" && request != null) {
-          if (!isRecord(request)) throw new Error(`${path} has an invalid provider request trace.`);
-          providerSettings.add(providerOptions(request));
-        }
-      }
-  if (models.size !== 1) throw new Error(`${path} needs answers from exactly one model version.`);
-  if (driverKind(header.driver) === "llm" && providerSettings.size !== 1)
-    throw new Error(`${path} needs matching provider settings in its request traces.`);
   const measure = (field) => (drives.some((drive) => drive[field] !== undefined) ? sum(field) : null);
   return {
-    content_sha: hash("sha256", canonicalJson(recording)),
+    content_sha: repeatContentIdentity(recording),
     suite_version: suiteVersion(header),
     set: header.arena.set,
     maps: header.maps,
@@ -270,8 +278,7 @@ function readRepeat(path) {
       ]),
     }),
     driver: header.driver,
-    model: [...models][0],
-    provider_settings: [...providerSettings][0] ?? null,
+    ...repeatModel(recording, path),
     source: header.manifest?.source_commit ?? null,
     dirty: header.manifest?.source_dirty,
     prompt: header.manifest?.prompt_hash ?? header.versions?.llm_prompt ?? null,

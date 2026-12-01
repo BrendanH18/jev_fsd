@@ -252,6 +252,9 @@ def check_k2_arena(page, url, errors):
     expect(page.locator("#arena-run-description")).to_contain_text("2 agents (Rules")
     expect(page.locator("#arena-run-description")).to_contain_text("2 drives · lockstep clock · guarded track")
     expect(page.locator("#arena-results tr")).to_have_count(4)
+    page.locator("#arena-search").fill("Beltline")
+    expect(page.locator("#arena-match-count")).to_have_text("2 of 4 attempts")
+    page.locator("#arena-search").clear()
     expect(page.locator("#arena-totals")).to_contain_text("4 attempts shown")
     expect(page.locator("#manual-attempts")).to_contain_text("In the evaluation shown: Rules ")
     page.get_by_role("button", name="Copy link to this view").click()
@@ -327,7 +330,7 @@ def check_k2_arena(page, url, errors):
     # Set up again selects the run's drives and agents.
     page.locator("#arena-repeat").click()
     expect(page.locator("#arena-custom-count")).to_contain_text("2 of ")
-    expect(page.locator("#arena-status")).to_contain_text("Set up again: 2 drives with 2 agents selected")
+    expect(page.locator("#arena-plan")).to_have_text("4 selected attempts · no model calls")
     expect(page.locator("#arena-run")).to_be_focused()
     page.reload()
     expect(page.locator("#arena-status")).to_contain_text("Ready", timeout=TIMEOUT_MS)
@@ -339,6 +342,93 @@ def check_k2_arena(page, url, errors):
     assert page.evaluate("document.documentElement.scrollWidth") <= 391
     page.set_viewport_size({"width": 1440, "height": 900})
     print("✓ k2 arena: plan, facets, totals, details, summary CSV, drop import, baseline, set up again", flush=True)
+
+
+def check_arena_recovery(page, url, _errors):
+    page.route("**/api/status", lambda route: route.abort())
+    page.goto(url + "/arena")
+    expect(page.locator("#arena-status")).to_contain_text("Ready · server status unavailable")
+    subset = page.locator("#arena-subset")
+    subset.select_option("compound")
+    expect(page.locator("#arena-plan")).to_contain_text("1 drive × 2 agents = 2 attempts")
+    expect(page.locator("#arena-road-tests")).to_be_disabled()
+    subset.select_option("custom")
+    catalog = page.locator("#arena-custom")
+    assert catalog.locator("optgroup").evaluate_all("(groups) => groups.map(g => g.label)") == [
+        "Challenges",
+        "Road tests",
+        "Compound drives",
+    ]
+    catalog.select_option(["door-zone", "four-way-stop"])
+    page.locator('#agents input[value="rules"]').uncheck()
+    page.locator('#agents input[value="cautious"]').uncheck()
+    page.reload()
+    expect(page.locator("#arena-plan")).to_have_text("Select at least one agent.")
+    expect(page.locator("#arena-run")).to_be_disabled()
+    assert set(catalog.evaluate("(el) => [...el.selectedOptions].map(o => o.value)")) == {"door-zone", "four-way-stop"}
+    page.locator('#agents input[value="rules"]').check()
+    page.route("**/api/map?*", lambda route: route.abort())
+    page.locator("#arena-run").click()
+    expect(page.locator("#arena-status")).to_contain_text("Evaluation failed")
+    expect(page.locator("#arena-run-description")).to_contain_text("0/2 attempts finished")
+    with page.expect_download() as exported:
+        page.locator("#arena-export").click()
+    saved = json.loads(exported.value.path().read_text(encoding="utf-8"))
+    assert saved["results"] == []
+    assert saved["plan"]["attempts"] == [["door-zone", "rules"], ["four-way-stop", "rules"]]
+    page.reload()
+    expect(page.locator("#arena-status")).to_contain_text("Ready")
+    page.locator("#arena-history").select_option("0")
+    page.locator("#arena-unfinished").click()
+    expect(page.locator("#arena-plan")).to_have_text("2 selected attempts · no model calls")
+    page.locator("#arena-targeted summary").click()
+    expect(page.locator("#arena-targeted-list li")).to_have_count(2)
+    expect(catalog).to_be_disabled()
+    page.locator("#arena-clear-targeted").click()
+    expect(catalog).to_be_enabled()
+
+    page.unroute("**/api/map?*")
+    held = []
+    page.route("**/api/map?*", lambda route: held.append(route))
+    with page.expect_request("**/api/map?*"):
+        page.locator("#arena-run").click()
+    page.get_by_role("button", name="Stop evaluation").click()
+    expect(page.locator("#arena-run")).to_be_disabled()
+    expect(page.locator("#arena-status")).to_contain_text("Stopping")
+    held[0].fulfill(json={})
+    expect(page.locator("#arena-status")).to_contain_text("Stopped")
+    expect(page.locator("#arena-run")).to_be_enabled()
+    subset.select_option("")
+    page.locator('#agents input[value="cautious"]').check()
+    page.locator("#arena-road-tests").check()
+    page.get_by_text("Add a trusted local agent").click()
+
+    def serve_agent(route):
+        index = route.request.url.rsplit("-", 1)[-1].removesuffix(".js")
+        route.fulfill(
+            body=f'export default {{ id: "arena-test-{index}", label: "Arena test {index}", create() {{}} }};',
+            content_type="text/javascript",
+        )
+
+    page.route("**/arena-test-agent-*.js", serve_agent)
+    for i in range(3):
+        field = page.locator("#agent-module")
+        field.fill(f"/arena-test-agent-{i}.js")
+        field.press("Enter")
+        expect(page.locator(f'#agents input[value="arena-test-{i}"]')).to_be_checked()
+    expect(page.locator("#arena-plan")).to_contain_text("Choose at most 300 attempts")
+    expect(page.locator("#arena-run")).to_be_disabled()
+    saved["plan"]["attempts"] = [["door-zone", "jev"]]
+    page.locator("#arena-import").set_input_files(
+        {"name": "jev-recovery.json", "mimeType": "application/json", "buffer": json.dumps(saved).encode()}
+    )
+    expect(page.locator("#arena-status")).to_contain_text("Imported 0 attempts")
+    page.locator("#arena-unfinished").click()
+    expect(page.locator("#arena-plan")).to_contain_text("1 call a model and use your API budget")
+    expect(page.locator("#arena-run")).to_be_disabled()
+    print(
+        "✓ arena recovery: offline setup, compound selection, pre-run preferences and zero-result recovery", flush=True
+    )
 
 
 def check_k2_app(page, url):
@@ -507,6 +597,7 @@ def check(url, chromium=None):
             ("app", check_app),
             ("results", check_results),
             ("arena", check_k2_arena),
+            ("arena", check_arena_recovery),
             ("app", check_k2_app),
             ("results", check_k2_results),
         ):

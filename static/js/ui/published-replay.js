@@ -2,8 +2,9 @@ import { copyText, h } from "../common.js";
 import { REPORT_INCIDENT_TIME_TOLERANCE_S } from "../lab/playback.js";
 import { interpolatePose } from "../sim/interpolate.js";
 
-import { downloadBlob, downloadJson } from "./export.js";
-import { repositoryArtifact, suiteLabel } from "../lab/results.js";
+import { downloadBlob, downloadCsv, downloadJson } from "./export.js";
+import { repositoryArtifact, repositoryArtifactUrl, suiteLabel } from "../lab/results.js";
+import { LEGACY_SUITE, suiteVersion } from "../bench/suite-version.js";
 
 const SIZE = [1100, 600];
 const SIGNALS = { red: "#ff7777", yellow: "#ffca66", green: "#80f2ad" };
@@ -222,9 +223,20 @@ export function publishedReplayFor(challenge) {
 
 // The leaderboard's driver ids for the models the gallery recorded.
 const GALLERY_DRIVERS = { "jev-latest": "jev", "claude-haiku-5-5": "llm:claude-haiku-5-5" };
+const GALLERY_RECORDINGS = {
+  "jev-latest": "data/recordings/jev-open-2026-11-20.json.gz",
+  "claude-haiku-5-5": "data/recordings/claude-haiku-open-2026-11-20.json.gz",
+};
 // The gallery replay of one leaderboard driver's open-track drive of a challenge, or null.
-export function publishedReplayOf(challenge, driver) {
-  return drives.find(([, , id, , model]) => id === challenge && GALLERY_DRIVERS[model] === driver)?.[0] ?? null;
+export function publishedReplayOf(challenge, driver, run) {
+  return (
+    drives.find(
+      ([, , id, , model]) =>
+        id === challenge &&
+        GALLERY_DRIVERS[model] === driver &&
+        (!run || (suiteVersion(run) === LEGACY_SUITE && run.recording === GALLERY_RECORDINGS[model])),
+    )?.[0] ?? null
+  );
 }
 
 // The playback rates the player offers; a shared link may name one of them.
@@ -382,6 +394,19 @@ export function replaySelection(url) {
   };
 }
 
+export function publishedReplayUrl(url, id, moment = null) {
+  const target = new URL(url);
+  target.hash = "replay-heading";
+  target.searchParams.set("replay", id);
+  if (moment) target.searchParams.set("at", moment.time.toFixed(3));
+  else target.searchParams.delete("at");
+  if (moment && moment.speed !== 1) target.searchParams.set("speed", String(moment.speed));
+  else target.searchParams.delete("speed");
+  if (moment?.loop) target.searchParams.set("loop", "1");
+  else target.searchParams.delete("loop");
+  return target;
+}
+
 export async function loadPublishedDrive(id, signal) {
   const entry = drives.find(([candidate]) => candidate === id);
   if (!entry) throw new Error("Unknown published replay");
@@ -410,6 +435,7 @@ export function mountPublishedReplay(root) {
   );
   const player = h("div");
   const actions = h("div", { class: "published-replay-bar" });
+  let selectionKey;
   // (the gallery's previous and next drives, wrapping, as choosing one in the list does)
   const neighbour = (direction) =>
     h(
@@ -441,23 +467,25 @@ export function mountPublishedReplay(root) {
       if (signal.aborted || !root.isConnected) return;
       const controls = showDrive(player, replay, undefined, time, speed, looping);
       signal.addEventListener("abort", controls.pause, { once: true });
-      const fallback = h("textarea", { readonly: true, hidden: true, "aria-label": "Link to replay moment" });
+      const fallback = h("textarea", {
+        readonly: true,
+        hidden: true,
+        class: "results-share-value",
+        "aria-label": "Link to replay moment",
+      });
       const feedback = h("span", { "aria-live": "polite" });
-      actions.append(
+      const playbackActions = [
         h(
           "button",
           {
             type: "button",
             class: "chip-button",
             onclick: async () => {
-              const url = new URL(location.href);
-              url.hash = "replay-heading";
-              url.searchParams.set("replay", id);
-              url.searchParams.set("at", controls.time().toFixed(3));
-              if (controls.speed() !== 1) url.searchParams.set("speed", String(controls.speed()));
-              else url.searchParams.delete("speed");
-              if (controls.looping()) url.searchParams.set("loop", "1");
-              else url.searchParams.delete("loop");
+              const url = publishedReplayUrl(location.href, id, {
+                time: controls.time(),
+                speed: controls.speed(),
+                loop: controls.looping(),
+              });
               const copied = await copyText(url.href);
               if (signal.aborted) return;
               fallback.hidden = copied;
@@ -476,9 +504,51 @@ export function mountPublishedReplay(root) {
           { type: "button", class: "chip-button", onclick: () => downloadJson(`${id}-replay.json`, replay) },
           "Download replay JSON",
         ),
+        replay.choices.length
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "chip-button",
+                onclick: () =>
+                  downloadCsv(
+                    `${id}-decisions.csv`,
+                    ["Time (s)", "Motion", "Manoeuvre", "Flag"],
+                    replay.choices.map((choice) => [choice.t, choice.motion, choice.id, choice.flag]),
+                  ),
+              },
+              "Download decisions CSV",
+            )
+          : null,
+        replay.source
+          ? h(
+              "a",
+              { href: repositoryArtifactUrl(replay.source), target: "_blank", rel: "noopener" },
+              "Source recording",
+            )
+          : null,
         fallback,
         feedback,
-      );
+      ];
+      actions.append(...playbackActions.filter(Boolean));
+      for (const [otherId, title] of publishedReplayFor(replay.challenge)) {
+        if (otherId === id) continue;
+        actions.append(
+          h(
+            "a",
+            {
+              href: publishedReplayUrl(location.href, otherId).href,
+              onclick: (event) => {
+                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                navigate(otherId);
+                select.focus();
+              },
+            },
+            `Compare: ${title}`,
+          ),
+        );
+      }
       if (focus && document.activeElement === document.body) controls.focus();
     } catch (error) {
       if (!signal.aborted) {
@@ -497,21 +567,23 @@ export function mountPublishedReplay(root) {
       if (!signal.aborted) player.removeAttribute("aria-busy");
     }
   }
-  select.onchange = () => {
-    const url = new URL(location.href);
-    url.searchParams.set("replay", select.value);
-    url.searchParams.delete("at");
-    url.searchParams.delete("speed");
-    url.searchParams.delete("loop");
-    history.replaceState(history.state, "", url);
-    load();
+  const navigate = (id) => {
+    if (id === current().id) return;
+    history.pushState(history.state, "", publishedReplayUrl(location.href, id));
+    fromUrl();
   };
-  const fromUrl = () => {
-    const { id, time, speed, loop } = current();
+  select.onchange = () => navigate(select.value);
+  const fromUrl = (force = false) => {
+    const selection = current();
+    const key = JSON.stringify(selection);
+    if (!force && key === selectionKey) return;
+    selectionKey = key;
+    const { id, time, speed, loop } = selection;
     select.value = id;
     return load(time, false, speed, loop);
   };
-  window.addEventListener("popstate", fromUrl);
+  window.addEventListener("popstate", () => fromUrl());
+  window.addEventListener("published-replay-navigation", () => fromUrl(true));
   return fromUrl();
 }
 

@@ -60,6 +60,7 @@ body.arena { background: radial-gradient(ellipse at 80% 0, #193a34, var(--lab-de
 #arena-progress { width: min(100%, 360px); accent-color: var(--accent); }
 .arena-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-basis: 100%; }
 .arena-custom span { color: var(--lab-text); font-size: 12px; }
+#arena-targeted-list { max-height: 14rem; overflow: auto; padding-inline-start: 22px; overflow-wrap: anywhere; }
 .arena .toggle.confirming { border-color: var(--rose); color: var(--rose); }
 .details-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 4px; }
 .details-position { color: var(--lab-dim); font-size: 12px; }

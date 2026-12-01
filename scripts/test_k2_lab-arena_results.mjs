@@ -21,6 +21,8 @@ import {
   digitReplayTime,
   neighbourReplay,
   pathDistances,
+  publishedReplayOf,
+  publishedReplayUrl,
   replaySelection,
   stepReplaySpeed,
   validatePublishedReplay,
@@ -28,6 +30,22 @@ import {
 
 const data = checkResults(JSON.parse(readFileSync(new URL("../data/results.json", import.meta.url), "utf8")));
 const cell = (pass, extra = {}) => ({ pass, failures: pass ? [] : ["collision"], ...extra });
+
+test("Only the run that supplied a gallery recording points to it", () => {
+  const run = data.rows.find((r) => r.driver === "jev" && r.suite === "open" && r.recording);
+  assert.equal(publishedReplayOf("flagger", "jev", run), "jev-flagger");
+  assert.equal(publishedReplayOf("flagger", "jev", { ...run, suite_version: "v2" }), null);
+  assert.equal(publishedReplayOf("flagger", "jev", { ...run, recording: "" }), null);
+});
+
+test("A different replay starts fresh while a moment URL keeps the selected playback settings", () => {
+  const original = "https://example.org/demo/results.html?suite=legacy&at=5&speed=2&loop=1";
+  const fresh = publishedReplayUrl(original, "jev-flagger");
+  assert.equal(fresh.href, "https://example.org/demo/results.html?suite=legacy&replay=jev-flagger#replay-heading");
+  const moment = publishedReplayUrl(fresh, "jev-flagger", { time: 4.2394, speed: 0.5, loop: true });
+  assert.equal(moment.searchParams.get("at"), "4.239");
+  assert.deepEqual(replaySelection(moment), { id: "jev-flagger", time: 4.239, speed: 0.5, loop: true });
+});
 
 test("Pass fractions carry their rounded percentage", () => {
   assert.equal(fractionPercentText({ passed: 57, total: 62 }), "57/62 · 92%");

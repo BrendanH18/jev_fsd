@@ -356,7 +356,7 @@ def check_published_replay(page, url):
     driver_header = page.locator("#results-challenges thead th").nth(1)
     sort_button = driver_header.get_by_role("button")
     sort_button.focus()
-    for direction in ("descending", "ascending", "none"):
+    for direction in ("descending", "ascending", None):
         page.keyboard.press("Enter")
         assert driver_header.get_attribute("aria-sort") == direction
         assert sort_button.evaluate("button => button === document.activeElement")
@@ -441,6 +441,7 @@ def check_published_replay(page, url):
       return { hidden, removed: button.textContent === 'Play replay' };
     }""")
     check_result_controls(page, url)
+    check_result_discovery(page, url)
     check_published_debrief(page, url)
     return report(
         "published browser replay",
@@ -559,6 +560,119 @@ def check_result_controls(page, url):
     terminal.get_by_role("searchbox", name="Search terminal replays").fill("")
     terminal.get_by_role("button", name="Copy command").first.click()
     terminal.get_by_text("Use your keyboard to copy the selected command.", exact=True).wait_for()
+
+
+def check_result_discovery(page, url):
+    page.goto(url + "?suite=legacy&summary-query=jev&replay=jev-flagger&at=2&loop=1#summary-heading")
+    summary = page.locator("#results-summary")
+    drivers = summary.locator("tbody th[scope=row]")
+    assert drivers.first.inner_text().startswith("Jev")
+    assert drivers.count() == 1
+    summary.get_by_role("region", name="Summary").focus()
+    assert summary.get_by_role("region", name="Summary").evaluate("(region) => region === document.activeElement")
+    driver_type = summary.get_by_role("combobox", name="Driver type")
+    driver_type.select_option("built-in")
+    assert summary.get_by_text("No ranked drivers match.").is_visible()
+    summary.get_by_role("button", name="Reset filters").click()
+    driver_type.select_option("built-in")
+    assert drivers.count() == 2
+    summary.get_by_role("combobox", name="Measured suite").select_option("open")
+    summary.get_by_role("button", name="Driver", exact=True).click()
+    assert drivers.first.inner_text().startswith("Cautious agent")
+    assert summary.locator("thead th[aria-sort=ascending]").count() == 1
+    with page.expect_download() as event:
+        summary.get_by_role("button", name="Export JSON").click()
+    with event.value.path().open(encoding="utf-8") as saved:
+        payload = json.load(saved)
+    assert payload["filters"]["coverage"] == "open"
+    assert [row["id"] for row in payload["drivers"]] == ["cautious", "rules"]
+    assert summary.get_by_role("link", name="Run report").count() > 0
+
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true
+    })""")
+    summary.get_by_role("button", name="Copy link to this view").click()
+    shared = summary.get_by_role("textbox", name="Link to the summary view")
+    assert "summary-coverage=open" in shared.input_value() and shared.input_value().endswith("#summary-heading")
+    assert shared.evaluate("(input) => input.selectionEnd === input.value.length")
+
+    summary.get_by_role("button", name="Reset filters").click()
+    failure = summary.locator("td small").filter(has_text="Failed").first.get_by_role("link").first
+    assert "query=" in failure.get_attribute("href")
+    city_failure = page.locator("#results-city tbody tr:has(.fail)").first
+    assert city_failure.locator("td:has(.fail) time[datetime]").count() > 0
+    assert city_failure.get_by_role("link", name="Run report").count() > 0
+    challenges = page.locator("#results-challenges")
+    assert challenges.get_by_role("link", name="Drive it:", exact=False).count() > 0
+    challenges.get_by_role("combobox", name="Your practice status").select_option("untried")
+    assert challenges.locator("tbody .you-untried").count() > 0
+
+    open_track = page.locator("#results-open")
+    open_track.get_by_role("combobox", name="Browser replay availability").select_option("available")
+    assert open_track.locator("tbody tr").count() == 3
+    assert open_track.get_by_role("link", name="Watch the replay").count() == 4
+    row_link = open_track.get_by_role("link", name="Watch the replay").first
+    assert "loop=" not in row_link.get_attribute("href")
+
+    replay = page.locator("#published-replay")
+    slider = replay.get_by_role("slider", name="Replay time")
+    select = replay.get_by_role("combobox", name="Published drive")
+    assert float(slider.input_value()) == 2
+    assert (
+        replay.get_by_role("link", name="Source recording")
+        .get_attribute("href")
+        .endswith("/jev-open-2026-11-20.json.gz")
+    )
+    with page.expect_download() as event:
+        replay.get_by_role("button", name="Download decisions CSV").click()
+    with event.value.path().open(encoding="utf-8-sig") as saved:
+        headers, decision, *_ = list(csv.reader(saved))
+    assert headers == ["Time (s)", "Motion", "Manoeuvre", "Flag"] and len(decision) == 4
+    replay.get_by_role("link", name="Compare: Claude Haiku", exact=False).click()
+    assert select.input_value() == "claude-haiku-flagger"
+    assert "loop=" not in page.url
+    page.go_back()
+    assert select.input_value() == "jev-flagger"
+    assert float(slider.input_value()) == 2
+    assert replay.get_by_role("checkbox", name="Loop playback").is_checked()
+    replay.get_by_role("button", name="+1 s", exact=True).click()
+    page.locator("#results-version").select_option("v2")
+    assert page.locator("#results-status").inner_text().startswith("Suite v2")
+    assert summary.locator("tbody td").last.inner_text() == "n/a"
+    page.go_back()
+    assert page.locator("#results-version").input_value() == "legacy"
+    assert float(slider.input_value()) == 3
+
+    terminal = page.locator("#results-replay")
+    terminal.get_by_role("combobox", name="Terminal replay track").select_option("open")
+    assert all("Open track" in text for text in terminal.locator("li").all_text_contents())
+    engine = terminal.get_by_role("combobox", name="Terminal replay engine")
+    assert engine.locator("option").count() > 1
+    engine_value = engine.select_option(index=1)[0]
+    engines = terminal.locator("li p code").all_text_contents()
+    assert engine_value in engines and all(text == engine_value or len(text) == 40 for text in engines)
+    worktree = terminal.get_by_role("link", name="Replay worktree instructions").first
+    terminal.get_by_role("combobox", name="Terminal replay track").select_option("")
+    engine.select_option("")
+    assert worktree.get_attribute("href").endswith(".md#replay-the-city-recordings")
+    sources = page.locator("#results-sources")
+    sources.get_by_role("searchbox", name="Search result sources").fill("source-file-does-not-exist")
+    assert sources.get_by_role("status").inner_text() == "No source files match."
+    sources.get_by_role("searchbox", name="Search result sources").fill("jev-open")
+    assert sources.get_by_role("link").count() == 2
+
+    def open_track_alias(route):
+        payload = route.fetch().json()
+        run = next(row for row in payload["rows"] if row.get("track") == "open" and row["driver"] == "jev")
+        run["model_requested"] = "open-only-test-alias"
+        route.fulfill(json=payload)
+
+    page.route("**/api/results", open_track_alias)
+    page.goto(url + "?suite=legacy&summary-query=open-only-test-alias")
+    drivers.first.wait_for()
+    assert drivers.count() == 1 and drivers.first.inner_text().startswith("Jev")
+    page.unroute("**/api/results", open_track_alias)
+    print("✓ leaderboard discovery, evidence, exports and replay navigation", flush=True)
 
 
 def check_published_debrief(page, url):

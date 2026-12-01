@@ -20,6 +20,9 @@ export function repositoryArtifact(path) {
   );
 }
 
+export const repositoryArtifactUrl = (path) =>
+  `https://github.com/BrendanH18/jev_fsd/blob/main/${path.split("/").map(encodeURIComponent).join("/")}`;
+
 function checkRun(row, index) {
   const require = (valid, field) => {
     if (!valid) throw new Error(`Results row ${index + 1} has invalid ${field}.`);
@@ -270,6 +273,7 @@ export function recordings(data) {
       const runner = r.map ? "bench_node" : "arena_node";
       return {
         driver: r.driver,
+        track: r.track ?? (r.suite === "open" ? "open" : "guarded"),
         suite_version: suiteVersion(r),
         label: r.label,
         recording: r.recording,
