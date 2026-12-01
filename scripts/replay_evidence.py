@@ -232,9 +232,11 @@ def assess(entry: dict, target: str, observation: dict | None, main_commit: str 
             continue
         if required is None or value != required:
             result["issues"].append(field)
-    drive_ids = entry["drive_ids"]
-    if status == "drift" and drive_ids is not None and not observation["drifted_ids"] <= drive_ids:
-        result["issues"].append("drifted_ids")
+    if status == "drift":
+        drive_ids = entry["drive_ids"]
+        drifted = observation["drifted_ids"]
+        if (drive_ids is not None and not drifted <= drive_ids) or len(drifted - entry["failed_ids"]) > entry["passed"]:
+            result["issues"].append("drifted_ids")
     if result["issues"]:
         result["status"] = "stale"
         return result

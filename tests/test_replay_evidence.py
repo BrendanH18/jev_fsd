@@ -181,6 +181,19 @@ class ReplayEvidenceTest(unittest.TestCase):
         self.save(verdict(), name="published.tmp").write_text("", encoding="utf-8")
         self.assertEqual(len(evidence.read_verdicts([self.reports])), 2)
 
+    def test_legacy_drift_cannot_exceed_the_number_of_passing_drives(self):
+        publication = index()
+        del publication["rows"][0]["drives"]
+        for detail, status, matched in [("x, y", "stale", 0), ("a, x", "drift", 1)]:
+            with self.subTest(detail=detail):
+                path = self.save(verdict(status="Drift", detail=detail))
+                observations = evidence.read_verdicts([path])
+                report = evidence.audit(publication, observations, self.root, MAIN, [])
+                actual = report["tapes"][0]["published"]
+                self.assertEqual(actual["status"], status)
+                self.assertEqual(actual["matched_drives"], matched)
+                self.assertEqual(actual["matched_failure_drives"], matched)
+
     def test_all_250_measurements_are_available_and_partition_counts(self):
         self.save(verdict())
         self.save(verdict(target="main"))
