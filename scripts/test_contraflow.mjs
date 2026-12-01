@@ -12,6 +12,7 @@ const { MapData, pointAt, headingAt, projectPoint } = await import("../static/js
 const { World } = await import("../static/js/sim/world.js");
 const { NpcFleet, NpcPath } = await import("../static/js/sim/npc.js");
 const { Vehicle, CAR } = await import("../static/js/sim/vehicle.js");
+const { obbOverlap } = await import("../static/js/sim/collision.js");
 const { StopMemory, approachPhase, movementSignal } = await import("../static/js/sim/signals.js");
 const { stepWorld } = await import("../static/js/sim/step.js");
 const { setWeather } = await import("../static/js/sim/weather.js");
@@ -199,6 +200,79 @@ await test("a cyclist coming out at an all-way stop stops at the line before goi
   }
   assert.ok(stood >= 0.7, `stood ${stood.toFixed(2)} s at the line`);
   assert.ok(wentOn, "then went on");
+});
+
+await test("a cyclist waits at the junction line until the crossing car's rear clears", () => {
+  for (const edge of ["e303", VILLENEUVE, "e159"]) {
+    const { world: w } = world();
+    const rider = w.contraflow.place({ edge, at: MTL.edges.get(edge).length - 16, v: 2, v0: 4.5 });
+    const seg = rider.path.segs[0];
+    const crossing = seg.sEnd + 2;
+    const [x, y] = rider.path.pointAt(crossing);
+    const heading = rider.path.headingAt(crossing) + Math.PI / 2;
+    const placeAcross = (car, axle) => {
+      Object.assign(car, { x: x + axle * Math.cos(heading), y: y + axle * Math.sin(heading), psi: heading, v: 0 });
+    };
+    const trafficCar = new Vehicle(0, 0, heading, 0, CAR);
+    w.npcs.push(trafficCar);
+    const [crossingCar, follower] = edge === VILLENEUVE ? [trafficCar, w.ego] : [w.ego, trafficCar];
+    const placeCrossingCar = (cleared) => {
+      if (edge === "e159") {
+        // Partway through the turn into Laurier, the car already faces the rider while its rear
+        // still cuts across the riding line. Let it finish that same turn to clear the junction.
+        const turn = new NpcPath(MTL, () => 0.5);
+        turn.append("e158", 0);
+        turn.append(edge, turn.laneInto("e158", 0, edge));
+        const at = turn.edges[0].sEnd + (cleared ? 20 : -0.75);
+        const [tx, ty] = turn.pointAt(at);
+        Object.assign(crossingCar, { x: tx, y: ty, psi: turn.headingAt(at), v: 0 });
+      } else {
+        placeAcross(crossingCar, CAR.rearOverhang + (cleared ? 2 : -0.2));
+      }
+    };
+    placeCrossingCar(false);
+    placeAcross(follower, -FRONT - 2);
+    const front = () => rider.path.s + rider.spec.length - rider.spec.rearOverhang;
+    const ride = () => {
+      w.contraflow.ride(rider, 1 / 60);
+      w.t += 1 / 60;
+    };
+    // At the signal, hold for a full cycle so the rider gets a green with the crossing blocked.
+    const cycle = seg.control.type === "signal" ? MTL.intersections.get(seg.control.id).plan.cycle : 0;
+    for (let tick = 0; tick < 60 * (18 + cycle); tick++) {
+      ride();
+      assert.ok(front() <= seg.line + 0.3, `${edge}: crossed the line with the car's rear still in the way`);
+    }
+    assert.ok(front() > seg.line - 2 && rider.v < 0.2, `${edge}: came to rest at the line`);
+    // The follower still waits two metres short of the rider's line.
+    placeCrossingCar(true);
+    for (let tick = 0; tick < 60 * (20 + cycle) && front() < crossing + 3; tick++) ride();
+    assert.ok(front() >= crossing + 3, `${edge}: rode through once the crossing was clear`);
+  }
+});
+
+await test("a cyclist stopped beside an oncoming car at the all-way stop finishes passing it along the kerb", () => {
+  const { world: w } = world();
+  const rider = w.contraflow.place({ edge: "e303", at: 40, v: 3, v0: 4.5 });
+  const { path } = rider;
+  const line = path.segs[0].line;
+  // The car straddles the stop line facing the rider. Its flank leaves 0.30 m to the nominal
+  // riding line and 0.50 m to the line the rider takes when it hugs the kerb.
+  const axle = line + 2;
+  const [x, y] = path.offsetPointAt(axle, -(CAR.width / 2 + 0.3));
+  Object.assign(w.ego, { x, y, psi: path.headingAt(axle) + Math.PI, v: 0 });
+  let stopped = false;
+  let passed = false;
+  for (let tick = 0; tick < 60 * 30 && !passed; tick++) {
+    w.contraflow.ride(rider, 1 / 60);
+    w.t += 1 / 60;
+    const front = path.s + rider.spec.length - rider.spec.rearOverhang;
+    if (rider.held && Math.abs(front - line) < 1) stopped = true;
+    assert.equal(obbOverlap(rider.obb(), w.ego.obb(), 0), false, "rode clear of the car");
+    passed = rider.corners().every(([cx, cy]) => w.ego.toLocal(cx, cy).ahead < -CAR.rearOverhang);
+  }
+  assert.ok(stopped, "stopped at the line beside the car");
+  assert.ok(passed, "the rear of the bicycle cleared the stationary car");
 });
 
 await test("a cyclist coming out at a signal waits for its green", () => {

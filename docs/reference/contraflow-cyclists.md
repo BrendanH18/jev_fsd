@@ -25,6 +25,10 @@ only to traffic from its right), or `major`. A signal that is dark, or flashing 
 body in its way just ahead. Riders are `kind: "bike"` with `contra: true`; `world.obstaclesNear`,
 collisions, sight lines and the forward sims see them; `world.npcs` does not hold them.
 
+Before entering a junction, a rider checks its path from the stop line through the turn. A
+crossing car that stops with its rear across that path holds the rider at the line. Once the
+rear clears, a car waiting short of the crossing on the other side leaves the rider room to go.
+
 When an oncoming car is standing still, the rider checks whether it can pass at up to 2 m/s with
 0.1 m of clearance. It usually moves 0.2 m toward the kerb. On a straight stretch where that falls
 short, it can use the remaining width down to 0.025 m between its body and the kerb. Before using
