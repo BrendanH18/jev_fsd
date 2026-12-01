@@ -25,7 +25,7 @@ const { rng } = await import("../static/js/common.js");
       r = 4 + random() * 26;
     const o = new Vehicle(Math.cos(a) * r, Math.sin(a) * r, random() * 2 * Math.PI, random() * 12);
     o.id = `v${k}`;
-    o.a = random() * 4 - 3;
+    o.ax = random() * 4 - 3;
     const extra = random() * 4;
     for (const ring of [rb, { ...rb, ccw: false }]) {
       const blocker = ringBlocker(ring, node, [o], null, extra);

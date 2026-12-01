@@ -221,8 +221,14 @@ export function publishedReplayFor(challenge) {
   return drives.filter(([, , id]) => id === challenge).map(([id, title]) => [id, title]);
 }
 
+function sameChallenge(id, otherId) {
+  const entry = drives.find(([value]) => value === id);
+  return entry && drives.some(([value, , challenge]) => value === otherId && value !== id && challenge === entry[2]);
+}
+
 // The leaderboard's driver ids for the models the gallery recorded.
 const GALLERY_DRIVERS = { "jev-latest": "jev", "claude-haiku-5-5": "llm:claude-haiku-5-5" };
+const MODEL_NAMES = { "jev-latest": "Jev", "claude-haiku-5-5": "Claude Haiku" };
 const GALLERY_RECORDINGS = {
   "jev-latest": "data/recordings/jev-open-2026-11-20.json.gz",
   "claude-haiku-5-5": "data/recordings/claude-haiku-open-2026-11-20.json.gz",
@@ -382,11 +388,13 @@ export function replayMoment(items, time, direction, wrap = false) {
 
 export function replaySelection(url) {
   const id = url.searchParams.get("replay");
+  const compare = url.searchParams.get("compare");
   const time = url.searchParams.get("at");
   const valid = drives.some(([value]) => value === id);
   const speed = url.searchParams.get("speed");
   return {
     id: valid ? id : drives[0][0],
+    ...(sameChallenge(id, compare) ? { compare } : {}),
     time: valid && /^(?:\d+(?:\.\d+)?)$/.test(time ?? "") && Number.isFinite(Number(time)) ? Number(time) : 0,
     speed: valid && REPLAY_SPEEDS.includes(speed) ? Number(speed) : 1,
     // (a link copied with Loop on plays the moment on repeat)
@@ -394,10 +402,12 @@ export function replaySelection(url) {
   };
 }
 
-export function publishedReplayUrl(url, id, moment = null) {
+export function publishedReplayUrl(url, id, moment = null, compare = null) {
   const target = new URL(url);
   target.hash = "replay-heading";
   target.searchParams.set("replay", id);
+  if (sameChallenge(id, compare)) target.searchParams.set("compare", compare);
+  else target.searchParams.delete("compare");
   if (moment) target.searchParams.set("at", moment.time.toFixed(3));
   else target.searchParams.delete("at");
   if (moment && moment.speed !== 1) target.searchParams.set("speed", String(moment.speed));
@@ -436,6 +446,7 @@ export function mountPublishedReplay(root) {
   const player = h("div");
   const actions = h("div", { class: "published-replay-bar" });
   let selectionKey;
+  let refreshLinks;
   // (the gallery's previous and next drives, wrapping, as choosing one in the list does)
   const neighbour = (direction) =>
     h(
@@ -454,19 +465,22 @@ export function mountPublishedReplay(root) {
   const toolbar = h("div", { class: "published-replay-bar" }, neighbour(-1), select, neighbour(1), actions);
   root.replaceChildren(toolbar, player);
   let request;
-  async function load(time = 0, focus = false, speed = 1, looping = false) {
+  async function load({ id, compare, time, speed, loop }, focus = false) {
     request?.abort();
     request = new AbortController();
     const { signal } = request;
-    const id = select.value;
+    refreshLinks = null;
     actions.replaceChildren();
     player.setAttribute("aria-busy", "true");
     player.replaceChildren(h("p", { role: "status" }, "Loading replay…"));
     try {
-      const replay = await loadPublishedDrive(id, signal);
+      const [replay, other] = await Promise.all(
+        (compare ? [id, compare] : [id]).map((value) => loadPublishedDrive(value, signal)),
+      );
       if (signal.aborted || !root.isConnected) return;
-      const controls = showDrive(player, replay, undefined, time, speed, looping);
+      const controls = showDrive(player, replay, undefined, time, speed, loop, other);
       signal.addEventListener("abort", controls.pause, { once: true });
+      const moment = () => ({ time: controls.time(), speed: controls.speed(), loop: controls.looping() });
       const fallback = h("textarea", {
         readonly: true,
         hidden: true,
@@ -481,11 +495,7 @@ export function mountPublishedReplay(root) {
             type: "button",
             class: "chip-button",
             onclick: async () => {
-              const url = publishedReplayUrl(location.href, id, {
-                time: controls.time(),
-                speed: controls.speed(),
-                loop: controls.looping(),
-              });
+              const url = publishedReplayUrl(location.href, id, moment(), compare);
               const copied = await copyText(url.href);
               if (signal.aborted) return;
               fallback.hidden = copied;
@@ -499,12 +509,13 @@ export function mountPublishedReplay(root) {
           },
           "Copy link to this moment",
         ),
-        h(
-          "button",
-          { type: "button", class: "chip-button", onclick: () => downloadJson(`${id}-replay.json`, replay) },
-          "Download replay JSON",
-        ),
-        replay.choices.length
+        !other &&
+          h(
+            "button",
+            { type: "button", class: "chip-button", onclick: () => downloadJson(`${id}-replay.json`, replay) },
+            "Download replay JSON",
+          ),
+        !other && replay.choices.length
           ? h(
               "button",
               {
@@ -520,7 +531,7 @@ export function mountPublishedReplay(root) {
               "Download decisions CSV",
             )
           : null,
-        replay.source
+        !other && replay.source
           ? h(
               "a",
               { href: repositoryArtifactUrl(replay.source), target: "_blank", rel: "noopener" },
@@ -531,61 +542,78 @@ export function mountPublishedReplay(root) {
         feedback,
       ];
       actions.append(...playbackActions.filter(Boolean));
-      for (const [otherId, title] of publishedReplayFor(replay.challenge)) {
-        if (otherId === id) continue;
-        actions.append(
-          h(
-            "a",
-            {
-              href: publishedReplayUrl(location.href, otherId).href,
-              "data-replay-compare": otherId,
-              onclick: (event) => {
-                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                navigate(otherId);
-                select.focus();
-              },
+      const links = [];
+      const addLink = (title, nextId, partner) => {
+        const url = () => publishedReplayUrl(location.href, nextId, moment(), partner);
+        const refresh = () => {
+          link.href = url().href;
+        };
+        const link = h(
+          "a",
+          {
+            href: url().href,
+            onfocus: refresh,
+            oncontextmenu: refresh,
+            onpointerdown: refresh,
+            onclick: (event) => {
+              refresh();
+              if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigate(link.href);
+              select.focus();
             },
-            `Compare: ${title}`,
-          ),
+          },
+          title,
         );
+        links.push(refresh);
+        actions.append(link);
+      };
+      if (other) {
+        addLink(`Watch ${MODEL_NAMES[replay.model]} alone`, id);
+        addLink(`Watch ${MODEL_NAMES[other.model]} alone`, compare);
+      } else {
+        for (const [otherId, title] of publishedReplayFor(replay.challenge)) {
+          if (otherId !== id) addLink(`Compare: ${title}`, id, otherId);
+        }
       }
+      refreshLinks = () => links.forEach((refresh) => refresh());
       if (focus && document.activeElement === document.body) controls.focus();
     } catch (error) {
       if (!signal.aborted) {
         const retry = h(
           "button",
-          { type: "button", class: "chip-button", onclick: () => load(time, true, speed, looping) },
+          { type: "button", class: "chip-button", onclick: () => load({ id, compare, time, speed, loop }, true) },
           "Retry replay",
         );
         player.replaceChildren(
           h("p", { role: "status" }, `Could not load the browser replay. ${error.message}.`),
           retry,
         );
+        if (compare) {
+          const alone = publishedReplayUrl(location.href, id, { time, speed, loop });
+          player.append(h("a", { href: alone.href }, "Open single replay"));
+        }
         if (focus && document.activeElement === document.body) retry.focus();
       }
     } finally {
       if (!signal.aborted) player.removeAttribute("aria-busy");
     }
   }
-  const navigate = (id) => {
-    if (id === current().id) return;
-    history.pushState(history.state, "", publishedReplayUrl(location.href, id));
+  const navigate = (url) => {
+    history.pushState(history.state, "", url);
     fromUrl();
   };
-  select.onchange = () => navigate(select.value);
+  select.onchange = () => navigate(publishedReplayUrl(location.href, select.value));
   const fromUrl = (force = false) => {
     const selection = current();
     const key = JSON.stringify(selection);
     if (!force && key === selectionKey) return;
     selectionKey = key;
-    const { id, time, speed, loop } = selection;
-    select.value = id;
-    return load(time, false, speed, loop);
+    select.value = selection.id;
+    return load(selection);
   };
   const updateCompareLinks = () => {
-    for (const link of actions.querySelectorAll("[data-replay-compare]"))
-      link.href = publishedReplayUrl(location.href, link.dataset.replayCompare).href;
+    refreshLinks?.();
   };
   window.addEventListener("popstate", () => {
     updateCompareLinks();
@@ -596,14 +624,10 @@ export function mountPublishedReplay(root) {
   return fromUrl();
 }
 
-export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpeed = 1, initialLoop = false) {
-  const { frames } = replay,
-    duration = frames.at(-1).t,
-    interactive = alignedTime === undefined;
-  const flaggedChoices = replay.choices.filter((c) => c.flag);
-  const flaggedTimes = flaggedChoices.map((c) => c.t);
+function replayView(replay, paired) {
+  const { frames } = replay;
+  const duration = frames.at(-1).t;
   const driven = pathDistances(frames);
-
   const canvas = h("canvas", {
     class: "published-replay-stage",
     width: SIZE[0],
@@ -612,6 +636,82 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     "aria-label": "Overhead street map of the recorded drive",
   });
   const draw = streetView(canvas, replay);
+  const readout = h("span", { class: "published-replay-readout" });
+  const event = h("p", { class: "results-note", role: "status" });
+  const choice = h("p", { class: "results-note" });
+  function egoCues(index, selected, time) {
+    const frame = frames[index];
+    const prev = frames[Math.max(0, index - 1)];
+    const dt = Math.max(0.05, frame.t - prev.t);
+    const decelKmhPerS = (prev.ego.speed - frame.ego.speed) / dt;
+    const braking =
+      decelKmhPerS > 5 || selected?.id === "hard_brake" || (selected?.motion === "stop" && frame.ego.speed > 0.5);
+    let signal = frame.ego.signal || null;
+    if (!signal) {
+      const look = frames[Math.max(index, replayIndex(frames, frame.t + 1.5))];
+      const dPsi = wrapAngle((look?.ego.psi ?? frame.ego.psi) - frame.ego.psi);
+      if (dPsi > 0.28 || /left/.test(selected?.id || "")) signal = "left";
+      else if (dPsi < -0.28 || /right/.test(selected?.id || "")) signal = "right";
+    }
+    return { braking, signal, blink: time % 0.8 < 0.45 };
+  }
+
+  let renderedTime;
+  function render(at) {
+    const time = clampReplayTime(at, duration);
+    const selectedIndex = replayIndex(replay.choices, time);
+    // A shorter recording holds its last frame until the shared clock returns to it.
+    if (time === renderedTime) return selectedIndex;
+    renderedTime = time;
+    const ended = time >= duration;
+    const index = replayIndex(frames, time);
+    const frame = frames[index],
+      next = frames[index + 1];
+    const alpha = next ? (time - frame.t) / (next.t - frame.t) : 0;
+    const selected = selectedIndex >= 0 ? replay.choices[selectedIndex] : null;
+    draw(frame, next, alpha, egoCues(index, selected, time));
+    const speed = Math.round(frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha);
+    const metres = Math.round(driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha);
+    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(speed)} km/h${speed < 0 ? " reversing" : ""} · ${metres} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
+    choice.textContent = selected
+      ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
+      : "Awaiting first decision";
+    const latest =
+      replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
+    const message =
+      latest === "Authored hazard triggered"
+        ? triggerLabels[replay.challenge] || "Hazard begins"
+        : latest || "Drive started";
+    if (message !== event.textContent) event.textContent = message;
+    return selectedIndex;
+  }
+
+  const verdict = h(
+    "p",
+    { class: "results-note" },
+    `${replay.model} · Open track · ${replay.pass ? "Pass" : "Fail"}${replay.suite_version ? ` · ${suiteLabel(replay.suite_version)}` : ""}`,
+  );
+  return { canvas, choice, event, readout, verdict, render };
+}
+
+export function showDrive(
+  root,
+  replay,
+  alignedTime,
+  initialTime = 0,
+  initialSpeed = 1,
+  initialLoop = false,
+  other = null,
+) {
+  const { frames } = replay;
+  const primary = replayView(replay, !!other);
+  const secondary = other ? replayView(other, true) : null;
+  const duration = Math.max(frames.at(-1).t, other?.frames.at(-1).t ?? 0);
+  const interactive = alignedTime === undefined;
+  const detailed = interactive && !other;
+  const flaggedChoices = replay.choices.filter((c) => c.flag);
+  const flaggedTimes = flaggedChoices.map((c) => c.t);
+  const sharedReadout = other ? h("span", { class: "published-replay-clock" }) : null;
   const play = h("button", { class: "chip-button", type: "button", disabled: duration <= 0 }, "Play replay");
   const scrub = h("input", {
     type: "range",
@@ -627,10 +727,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     REPLAY_SPEEDS.map((value) => h("option", { value, selected: Number(value) === initialSpeed || null }, `${value}×`)),
   );
   const loop = h("input", { type: "checkbox", "aria-label": "Loop playback", checked: initialLoop === true });
-  const readout = h("span", { class: "published-replay-readout" });
-  const event = h("p", { class: "results-note", role: "status" });
-  const choice = h("p", { class: "results-note" });
-  const sparkline = interactive
+  const sparkline = detailed
     ? h("canvas", {
         class: "published-replay-sparkline",
         width: 720,
@@ -647,7 +744,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     animation = null,
     activeChoiceIndex = -1;
 
-  const logItems = interactive
+  const logItems = detailed
     ? replay.choices.map((c, idx) => {
         const li = h(
           "li",
@@ -692,48 +789,13 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
       )
     : null;
 
-  function egoCues(index, selected) {
-    const frame = frames[index];
-    const prev = frames[Math.max(0, index - 1)];
-    const dt = Math.max(0.05, frame.t - prev.t);
-    const decelKmhPerS = (prev.ego.speed - frame.ego.speed) / dt;
-    const braking =
-      decelKmhPerS > 5 || selected?.id === "hard_brake" || (selected?.motion === "stop" && frame.ego.speed > 0.5);
-    let signal = frame.ego.signal || null;
-    if (!signal) {
-      const look = frames[Math.max(index, replayIndex(frames, frame.t + 1.5))];
-      const dPsi = wrapAngle((look?.ego.psi ?? frame.ego.psi) - frame.ego.psi);
-      if (dPsi > 0.28 || /left/.test(selected?.id || "")) signal = "left";
-      else if (dPsi < -0.28 || /right/.test(selected?.id || "")) signal = "right";
-    }
-    return { braking, signal, blink: time % 0.8 < 0.45 };
-  }
-
   function render(at) {
     time = clampReplayTime(at, duration);
-    const ended = time >= duration;
-    const index = replayIndex(frames, time);
-    const frame = frames[index],
-      next = frames[index + 1];
-    const alpha = next ? (time - frame.t) / (next.t - frame.t) : 0;
-    const selectedIndex = replayIndex(replay.choices, time);
-    const selected = selectedIndex >= 0 ? replay.choices[selectedIndex] : null;
-    draw(frame, next, alpha, egoCues(index, selected));
+    const selectedIndex = primary.render(time);
+    secondary?.render(time);
+    if (sharedReadout) sharedReadout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s`;
     scrub.value = time;
     scrub.setAttribute("aria-valuetext", `${time.toFixed(1)} of ${duration.toFixed(1)} seconds`);
-    const speed = Math.round(frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha);
-    const metres = Math.round(driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha);
-    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(speed)} km/h${speed < 0 ? " reversing" : ""} · ${metres} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}`;
-    choice.textContent = selected
-      ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
-      : "Awaiting first decision";
-    const latest =
-      replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
-    const message =
-      latest === "Authored hazard triggered"
-        ? triggerLabels[replay.challenge] || "Hazard begins"
-        : latest || "Drive started";
-    if (message !== event.textContent) event.textContent = message;
     chart?.draw(time);
     if (logList && selectedIndex !== activeChoiceIndex) {
       if (activeChoiceIndex >= 0 && logItems[activeChoiceIndex]) {
@@ -751,7 +813,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           logList.scrollTop += item.top - sheet.top - (logList.clientHeight - item.height) / 2;
       }
     }
-    return ended;
+    return time >= duration;
   }
   function pauseOnHide() {
     if (document.hidden) pause();
@@ -763,7 +825,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     play.textContent = time >= duration ? "Play again" : "Play replay";
   }
   function advance(now) {
-    if (!root.contains(canvas) || !root.isConnected || document.hidden) pause();
+    if (!root.contains(primary.canvas) || !root.isConnected || document.hidden) pause();
     else if (render(((now - startedAt) / 1000) * speedRate)) {
       // (looping restarts from the first frame instead of stopping at the end)
       if (loop.checked && duration > 0) {
@@ -799,12 +861,12 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
   };
   // (the frame as drawn, as a PNG named for the drive and moment)
   const saveFrame = () =>
-    canvas.toBlob((blob) => {
+    primary.canvas.toBlob((blob) => {
       if (blob) downloadBlob(`${replay.challenge}-${replay.model}-${time.toFixed(1)}s.png`, blob);
     }, "image/png");
   const fullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen?.();
-    else canvas.requestFullscreen?.()?.catch?.(() => {});
+    else primary.canvas.requestFullscreen?.()?.catch?.(() => {});
   };
   const stepFlag = (dir) => seek(replayMoment(flaggedChoices, time, dir, true));
   const stepEvent = (dir) => seek(replayMoment(replay.events, time, dir));
@@ -825,7 +887,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
     });
   }
 
-  const markerButtons = interactive
+  const markerButtons = detailed
     ? [
         ...replay.events.map((e) => {
           const isHazard = e.message === "Authored hazard triggered";
@@ -852,6 +914,16 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
       ]
     : [];
 
+  function stepButtons(label, items, step) {
+    return [-1, 1].map((direction) =>
+      h(
+        "button",
+        { class: "chip-button", type: "button", disabled: !items.length, onclick: () => step(direction) },
+        `${direction < 0 ? "Prev" : "Next"} ${label}`,
+      ),
+    );
+  }
+
   const controls = interactive
     ? h(
         "div",
@@ -865,46 +937,13 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           h("button", { class: "chip-button", type: "button", onclick: () => seek(duration) }, "End"),
           h("button", { class: "chip-button", type: "button", onclick: () => stepTime(-1) }, "−1 s"),
           h("button", { class: "chip-button", type: "button", onclick: () => stepTime(1) }, "+1 s"),
-          h(
-            "button",
-            { class: "chip-button", type: "button", onclick: () => stepDecision(-1), disabled: !replay.choices.length },
-            "Prev decision",
-          ),
-          h(
-            "button",
-            { class: "chip-button", type: "button", onclick: () => stepDecision(1), disabled: !replay.choices.length },
-            "Next decision",
-          ),
-          h(
-            "button",
-            { class: "chip-button", type: "button", onclick: () => stepEvent(-1), disabled: !replay.events.length },
-            "Prev event",
-          ),
-          h(
-            "button",
-            { class: "chip-button", type: "button", onclick: () => stepEvent(1), disabled: !replay.events.length },
-            "Next event",
-          ),
-          h(
-            "button",
-            {
-              class: "chip-button",
-              type: "button",
-              disabled: !flaggedChoices.length,
-              onclick: () => stepFlag(-1),
-            },
-            "Prev flag",
-          ),
-          h(
-            "button",
-            {
-              class: "chip-button",
-              type: "button",
-              disabled: !flaggedChoices.length,
-              onclick: () => stepFlag(1),
-            },
-            "Next flag",
-          ),
+          detailed
+            ? [
+                stepButtons("decision", replay.choices, stepDecision),
+                stepButtons("event", replay.events, stepEvent),
+                stepButtons("flag", flaggedChoices, stepFlag),
+              ]
+            : null,
         ),
         h(
           "div",
@@ -916,15 +955,29 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
         h(
           "div",
           { class: "published-replay-bar" },
-          readout,
+          other ? sharedReadout : primary.readout,
           h("label", { class: "published-replay-loop" }, loop, "Loop"),
-          h("button", { class: "chip-button", type: "button", onclick: saveFrame }, "Save frame"),
-          document.fullscreenEnabled
+          detailed ? h("button", { class: "chip-button", type: "button", onclick: saveFrame }, "Save frame") : null,
+          detailed && document.fullscreenEnabled
             ? h("button", { class: "chip-button", type: "button", onclick: fullscreen }, "Full screen")
             : null,
         ),
       )
-    : readout;
+    : primary.readout;
+
+  function panel(view, model) {
+    const name = MODEL_NAMES[model];
+    return h(
+      "section",
+      { class: "published-replay-driver", "aria-label": name },
+      h("h3", {}, name),
+      view.verdict,
+      view.canvas,
+      view.readout,
+      view.choice,
+      view.event,
+    );
+  }
 
   const wrapper = h(
     "div",
@@ -953,7 +1006,7 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
             } else if (ev.target === wrapper && (ev.key === "Home" || ev.key === "End")) {
               ev.preventDefault();
               seek(ev.key === "Home" ? 0 : duration);
-            } else if ((ev.key === "," || ev.key === ".") && replay.choices.length) {
+            } else if ((ev.key === "," || ev.key === ".") && detailed && replay.choices.length) {
               // (the previous or next logged decision, as the Prev and Next decision buttons do)
               ev.preventDefault();
               stepDecision(ev.key === "," ? -1 : 1);
@@ -967,19 +1020,17 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
           }
         : null,
     },
-    h(
-      "p",
-      { class: "results-note" },
-      `${replay.model} · Open track · ${replay.pass ? "Pass" : "Fail"}${replay.suite_version ? ` · ${suiteLabel(replay.suite_version)}` : ""}`,
-    ),
-    interactive
+    other ? controls : primary.verdict,
+    detailed
       ? h(
           "p",
           { class: "results-note" },
           `${flaggedChoices.length} flagged choices in ${replay.choices.length} logged decisions`,
         )
       : null,
-    canvas,
+    other
+      ? h("div", { class: "published-replay-pair" }, panel(primary, replay.model), panel(secondary, other.model))
+      : primary.canvas,
     h(
       "p",
       { class: "published-replay-legend results-note" },
@@ -989,13 +1040,15 @@ export function showDrive(root, replay, alignedTime, initialTime = 0, initialSpe
       ? h(
           "p",
           { class: "published-replay-keys results-note" },
-          "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, [ and ] change the speed, 0 to 9 jump to that tenth of the drive, Home and End jump to the ends.",
+          other
+            ? "With the player focused, Space plays or pauses both drives. Use ← and → to step a second, or hold Shift to step five."
+            : "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, [ and ] change the speed, 0 to 9 jump to that tenth of the drive, Home and End jump to the ends.",
         )
       : null,
-    controls,
+    other ? null : controls,
     chart ? sparkline : null,
-    choice,
-    event,
+    other ? null : primary.choice,
+    other ? null : primary.event,
     logFilter,
     logList,
   );

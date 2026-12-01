@@ -372,9 +372,14 @@ issues and matched regressions across the saved dry city and feature-pair config
     (`brain/sensors.js`); keep a parker's stuck timeout running through blocked retries
     (`sim/parkers.js`); roll the school bus's corner check all the way to a far corner and check that
     its replacement turn's lane can be reached (`sim/npc.js`); check parked cars and other vehicles on a
-    pedestrian's or a child's way round a car (`sim/pedestrians.js`, `sim/ball-chase.js`); use the
-    achieved, not commanded, deceleration in `ringJoining` (`sim/roundabout.js`). Tried together, the
+    pedestrian's or a child's way round a car (`sim/pedestrians.js`, `sim/ball-chase.js`). Tried together, the
     first four broke Kitsilano city dry `s1-12`.
+  - Fixed 1 December: when another vehicle brakes on its approach to a roundabout, the driven
+    car estimates its stopping distance from the deceleration its tires achieve. The
+    [roundabout check](scripts/test_roundabout_joining.mjs) applies the same brake command on dry
+    pavement and packed snow. The car stops 0.90 m short of the ring on dry pavement and travels
+    11.47 m past the entry on snow. All 94 seeded Rules routes matched their committed baselines.
+    Both Rules and Cautious matched their prior results on all 62 authored drives.
   - Fixed 1 December: a contraflow cyclist waits at the junction line while a stopped car's rear
     still blocks its path. The [Montréal regression](scripts/test_contraflow.mjs) also checks that
     the rider proceeds with a second car waiting short of the crossing.
@@ -863,8 +868,8 @@ never set beside a model's result on the same drive.
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
 - [x] **8.3 A gallery of model drives.** Browse four verified recordings, including Jev and Claude
-  Haiku at the same Ottawa flagger. The player loads only the selected drive and marks the chosen
-  and flagged manoeuvres.
+  Haiku at the same Ottawa flagger. The player marks chosen and flagged manoeuvres. The two
+  Ottawa drives can also play together on one clock, with a shareable timestamp.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.
   Both views follow elapsed challenge time using the manual replay controls.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Watch Jev pass and Claude Haiku time out at the Ottawa flagger on one replay clock. Share a link to the same moment in both drives.
+- At a roundabout, the driver judges whether an approaching vehicle can stop from the deceleration its tires achieve, including on slippery roads.
+
 - Add four offline diagnostic reports with 1,000 selectable views for published replay evidence,
   matched model repeats, weekly city soak coverage and benchmark trace drift
   ([inventories](docs/validation/next-thousand/README.md)).

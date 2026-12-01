@@ -141,7 +141,9 @@ test("the streetcar runs its line: in from the map's edge, at each stop, its ter
   const next = () => (random = (random * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 60 * 900 && !n.rail.gone; i++) {
     const was = n.rail.phase;
+    const speedBefore = n.v;
     rail.stepTrain(n, TRACK, 1 / 60, [], () => true, next);
+    near(n.ax, (n.v - speedBefore) * 60, 1e-8, "achieved acceleration through braking and dwell");
     if (was === "run" && n.rail.phase === "dwell") stops.push(rail.trainSpan(n).front);
     top = Math.max(top, n.v);
     if (n.rail.gong) {
