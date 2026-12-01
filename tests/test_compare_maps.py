@@ -16,6 +16,8 @@ from jev.osm.cache import decode_json, write_json
 from jev.osm.fetch import cache_key
 from jev.osm.map_diff import collection_changes, fields_between, mapped_geometry
 from jev.osm.pack import pack_path
+from jev.osm.parks import parks_path
+from jev.osm.zones import zones_path
 from scripts import compare_maps
 
 BBOX = PRESET_BBOXES["kitsilano"]
@@ -158,6 +160,31 @@ class MapDiffTests(unittest.TestCase):
         self.assertEqual(ring[0], ring[-1])
         for lng, lat in ring:
             self.assertTrue(-124 < lng < -122 and 49 < lat < 50, (lng, lat))
+
+    def test_geojson_exports_changed_park_areas_as_polygons_and_rivers_as_lines(self):
+        parks = decode_json(parks_path(MAPS_DIR, BBOX).read_bytes())
+        park = next(area for area in parks["areas"] if area["closed"] and len(area["rings"]) == 1)
+        park["name"] += " updated"
+        write_json(parks_path(self.current, BBOX), parks)
+        data = self.compare("--collection", "parks.areas", format="geojson")
+        self.assertEqual([item["geometry"]["type"] for item in data["features"]], ["Polygon", "Polygon"])
+        line = [[0, 0], [1, 1]]
+        river = {"kind": "river", "closed": False, "rings": [], "lines": [line]}
+        self.assertEqual(mapped_geometry("parks", "areas", river, {}), ("MultiLineString", [line]))
+
+    def test_geojson_exports_changed_zone_with_cropped_spans_on_both_sides(self):
+        zones = decode_json(zones_path(MAPS_DIR, BBOX).read_bytes())
+        zone = next(zone for zone in zones["zones"] if zone["spans"])
+        span = zone["spans"][0]
+        span["from"] = round((span["from"] + span["to"]) / 2, 1)
+        write_json(zones_path(self.current, BBOX), zones)
+        data = self.compare("--collection", "zones.zones", format="geojson")
+        before, after = data["features"]
+        self.assertEqual([before["properties"]["side"], after["properties"]["side"]], ["before", "after"])
+        self.assertEqual([before["geometry"]["type"], after["geometry"]["type"]], ["MultiLineString"] * 2)
+        old, new = [feature["geometry"]["coordinates"][0] for feature in (before, after)]
+        self.assertNotEqual(old[0], new[0])
+        self.assertEqual(old[-1], new[-1])
 
     def test_arg_errors_and_negative_bbox(self):
         raw = ",".join(map(str, BBOX))

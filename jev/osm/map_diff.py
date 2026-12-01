@@ -225,6 +225,17 @@ def compare_map(area, bbox, reference, current, *, kinds, collections, change_ty
     return report, before, after
 
 
+def span_points(points, start, end):
+    cum = g.cumulative_s(points)
+    if start >= cum[-1]:
+        return [points[-1]]
+    return [
+        g.point_at(points, start, cum),
+        *(point for point, station in zip(points, cum) if start < station < end),
+        g.point_at(points, end, cum),
+    ]
+
+
 def mapped_geometry(kind, collection, record, edges):
     """Find a spatial representation in the source's projected coordinates."""
     scope = (kind, collection)
@@ -236,26 +247,36 @@ def mapped_geometry(kind, collection, record, edges):
         return "LineString", points
     if type(record.get("x")) in (int, float) and type(record.get("y")) in (int, float):
         return "Point", [record["x"], record["y"]]
-    if (kind, collection) == ("parks", "areas"):
-        lines = record["rings"] or record["lines"]
+    if scope == ("parks", "areas"):
+        rings = record["rings"]
+        if record["closed"] and rings:
+            polygons = []
+            # The park importer stores only outer rings, including disconnected parts.
+            for points in rings:
+                area = g.polygon_area(points)
+                if area:
+                    ring = points if points[0] == points[-1] else [*points, points[0]]
+                    polygons.append([ring if area > 0 else ring[::-1]])
+            if polygons:
+                return ("Polygon", polygons[0]) if len(polygons) == 1 else ("MultiPolygon", polygons)
+        if rings or record["lines"]:
+            return "MultiLineString", rings or record["lines"]
+    if scope == ("zones", "zones"):
+        lines = [
+            span_points(edges[span["edge"]]["pts"], span["from"], span["to"])
+            for span in record["spans"]
+            if span["edge"] in edges
+        ]
+        lines = [line for line in lines if len(line) > 1]
         if lines:
-            return "MultiLineString", [
-                [*line, line[0]] if record["closed"] and line[0] != line[-1] else line for line in lines
-            ]
+            return "MultiLineString", lines
     if isinstance(record.get("edge"), str):
         edge = edges.get(record["edge"])
         if edge is not None:
             points = edge["pts"]
             if scope in {("bridges", "spans"), ("parks", "spans")}:
-                cum = g.cumulative_s(points)
-                start, end = record["from"], record["to"]
-                if start >= cum[-1]:
-                    return "Point", points[-1]
-                return "LineString", [
-                    g.point_at(points, start, cum),
-                    *(point for point, station in zip(points, cum) if start < station < end),
-                    g.point_at(points, end, cum),
-                ]
+                span = span_points(points, record["from"], record["to"])
+                return ("Point", span[0]) if len(span) == 1 else ("LineString", span)
             if scope == ("pack", "yields"):
                 return "Point", g.point_at(points, record["s_line"])
             return "LineString", points
