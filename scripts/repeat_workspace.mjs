@@ -115,6 +115,8 @@ function inspectReport(path, plan, driver, tape) {
     if (!row || !Object.hasOwn(expected, row.challenge) || ids.has(row.challenge) || typeof row.pass !== "boolean")
       throw new Error("drive results contain an unknown, duplicate, or invalid drive");
     ids.add(row.challenge);
+    if (row.suite_version !== suite_version)
+      throw new Error(`suite version for ${row.challenge} differs from the report`);
     if (!same(authoredDrive(row), expected[row.challenge]) || (row.track ?? "guarded") !== plan.track)
       throw new Error(`conditions for ${row.challenge} differ from the plan`);
     if (tape && tape.results[row.challenge]?.pass !== row.pass)

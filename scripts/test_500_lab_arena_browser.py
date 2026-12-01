@@ -426,6 +426,9 @@ def check_arena_recovery(page, url, _errors):
     page.locator("#arena-unfinished").click()
     expect(page.locator("#arena-plan")).to_contain_text("1 call a model and use your API budget")
     expect(page.locator("#arena-run")).to_be_disabled()
+    page.locator("#arena-history").select_option("0")
+    expect(page.locator("#arena-targeted")).to_be_hidden()
+    expect(page.locator('#agents input[value="jev"]')).not_to_be_checked()
     print(
         "✓ arena recovery: offline setup, compound selection, pre-run preferences and zero-result recovery", flush=True
     )

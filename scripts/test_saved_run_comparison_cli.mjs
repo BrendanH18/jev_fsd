@@ -57,6 +57,13 @@ try {
   assert.match(arenaChanged.stdout, /conditions for cones: seed: 20 → 21/);
   expectStatus(run(["arena-base.json", "arena-next.json", "--any-conditions"]), 0);
 
+  save("arena-unknown.json", arena({ challenge: "cones", map: "kitsilano", pass: true }));
+  const missingSeed = run(["arena-base.json", "arena-unknown.json", "--json", "-"]);
+  expectStatus(missingSeed, 2);
+  assert.deepEqual(JSON.parse(missingSeed.stdout).pairs[0].comparison.drive_conditions[0].values, [
+    { field: "seed", before: 20, after: null },
+  ]);
+
   // Pipelines can consume and emit reports without temporary files.
   expectStatus(run(["-", "next.json", "--check-regressions"], JSON.stringify(base)), 1);
   expectStatus(run(["base.json", "-", "--check-regressions"], gzipSync(JSON.stringify(next))), 1);

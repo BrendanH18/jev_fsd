@@ -183,13 +183,11 @@ export function compareReports(
     const beforeVerdict = knownVerdict(old);
     if (beforeVerdict !== null && afterVerdict !== null) matchedVerdicts++;
     if (kind === "arena") {
-      const changed = ARENA_DRIVE_CONDITIONS.filter(
-        (name) => old[name] != null && result[name] != null && !sameValue(old[name], result[name]),
-      );
+      const changed = ARENA_DRIVE_CONDITIONS.filter((name) => !sameValue(old[name], result[name]));
       if (changed.length) {
         drive_conditions.push({
           id,
-          values: changed.map((field) => ({ field, before: old[field], after: result[field] })),
+          values: changed.map((field) => ({ field, before: old[field] ?? null, after: result[field] ?? null })),
         });
       }
     }

@@ -364,6 +364,13 @@ try {
     "tape",
     /model and provider settings/,
   );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].suite_version = "v1";
+    },
+    "report",
+    /suite version for .* differs from the report/,
+  );
   rmSync(slots[5].tape);
   for (const slot of slots) fixtureRun(slot);
   copyFileSync(slots[0].tape, slots[1].tape);

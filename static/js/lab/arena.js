@@ -987,6 +987,13 @@ function applySetup(plan) {
   }
 }
 
+function clearTargetedPlan({ keepSelection = false } = {}) {
+  if (!targetedPlan) return;
+  targetedPlan = null;
+  $("#arena-targeted").hidden = true;
+  if (!keepSelection) agents();
+}
+
 function updateCustomCount() {
   const custom = $("#arena-custom");
   $("#arena-custom-count").textContent = `${custom.selectedOptions.length} of ${custom.options.length} drives selected`;
@@ -1141,6 +1148,7 @@ async function importRun(file) {
     if (file.size > MAX_IMPORT_BYTES)
       throw new Error(`Choose an export no larger than ${MAX_IMPORT_BYTES / (1024 * 1024)} MiB.`);
     const imported = validateEvaluation(JSON.parse(await file.text()));
+    clearTargetedPlan();
     current = imported;
     results = imported.results;
     $("#arena-history").value = "current";
@@ -1214,8 +1222,7 @@ async function boot() {
   for (const id of ["#arena-subset", "#arena-custom", "#arena-road-tests", "#arena-mode", "#arena-track", "#agents"])
     $(id).addEventListener("change", rememberSetup);
   $("#arena-clear-targeted").addEventListener("click", () => {
-    targetedPlan = null;
-    $("#arena-targeted").hidden = true;
+    clearTargetedPlan({ keepSelection: true });
     busy(false);
     rememberSetup();
     $("#arena-subset").focus();
@@ -1318,6 +1325,9 @@ async function boot() {
     downloadCsv(exportName(run, "csv"), csv.headers, csv.rows);
   });
   $("#arena-history").addEventListener("change", () => {
+    clearTargetedPlan();
+    busy(false);
+    updatePlan();
     $("#arena-details").hidden = true;
     disarmDelete();
     render();
