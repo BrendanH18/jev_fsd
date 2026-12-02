@@ -236,10 +236,17 @@ test("native progress works without Web Locks and a refused lock cannot trigger 
     const snapshot = await exportPracticeBackup();
     assert.equal(snapshot.practice[challenge.id].attempts, 1);
     assert.equal(snapshot.road_tests[challenge.id].passes, 1);
+    await assert.rejects(
+      importPracticeBackup(backup(), undefined, () => true),
+      /requires browser Web Locks/,
+    );
     Object.defineProperty(globalThis.navigator, "locks", {
       configurable: true,
       value: { request: () => Promise.reject(new Error("Lock denied")) },
     });
+    const ineligible = { ...goodReport, driver: "rules" };
+    assert.equal((await savePractice(challenge, ineligible)).available, true);
+    assert.equal((await saveRoadTest(challenge, ineligible, sheet)).available, true);
     assert.equal((await savePractice(challenge, { ...goodReport, started_at: nextStart })).available, false);
     assert.equal((await resetPractice()).available, false);
     await assert.rejects(

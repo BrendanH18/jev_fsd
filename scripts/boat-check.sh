@@ -639,7 +639,13 @@ base="" last_id="" last_tree=""
 [ ! -f "$pushed_file" ] || read -r last_id last_tree <"$pushed_file" || true
 if [ -n "$last_id" ] && [ "$last_id" = "$id" ] && git cat-file -e "$last_tree^{tree}" 2>/dev/null; then base=$last_tree; fi
 if [ -z "$base" ]; then
-    candidate=$(run_remote "$id" probe "" "") || candidate=""
+    if candidate=$(run_remote "$id" probe "" ""); then
+        :
+    else
+        rc=$?
+        [ "$rc" != 2 ] || exit "$rc"   # the remote lock timed out
+        candidate=""
+    fi
     if [[ "$candidate" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && git cat-file -e "$candidate^{tree}" 2>/dev/null; then
         base=$candidate
         echo "boat-check: using the sandbox checkout as the synchronization base" >&2

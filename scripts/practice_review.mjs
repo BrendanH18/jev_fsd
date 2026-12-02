@@ -272,6 +272,7 @@ function summarizeCohort(attempts, publications) {
 
 export function reviewPractice(inputs, index, { drives = null, drivers = DEFAULT_DRIVERS } = {}) {
   checkResults(index);
+  index = { ...index, rows: index.rows.toSorted((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? ""))) };
   for (const driver of drivers)
     if (!Object.hasOwn(index.drivers, driver)) throw new Error(`Unknown published driver: ${driver}.`);
   const collection = collectReports(inputs);

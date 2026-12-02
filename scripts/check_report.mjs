@@ -1,4 +1,5 @@
 // Triage saved Node check reports without rerunning checks or replaying their captured output.
+import { statSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkFiles, commaList, isMain, parseOptions, readJson, wholeNumber, writeArtifact } from "./cli_tools.mjs";
@@ -372,8 +373,14 @@ function main(argv) {
     artifactPlans.push([args["rerun-report"], plan]);
   }
   if (args["focus-report"]) {
-    const plan = checkSelection(selected.map(({ file }) => file));
-    artifactPlans.push([args["focus-report"], plan]);
+    const { files } = checkSelection(selected.map(({ file }) => file));
+    const available = files.filter((file) => {
+      if (statSync(resolve(root, file), { throwIfNoEntry: false })?.isFile()) return true;
+      console.error(`Skipping unavailable check: ${file}`);
+      return false;
+    });
+    if (!available.length) throw new Error("No selected check files are available in this checkout.");
+    artifactPlans.push([args["focus-report"], checkSelection(available)]);
   }
   if (artifactPlans.length) {
     for (const { file } of selected) if (isRepositoryCheck(file)) checkFiles({ check: resolve(root, file) }, outputs);

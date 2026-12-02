@@ -100,12 +100,16 @@ function cli(argv) {
   if (args.output && !args.output.endsWith(".json")) throw new Error("--output needs a .json file for browser import.");
   checkFiles(Object.fromEntries(files.map((file, index) => [`backup-${index + 1}`, file])), { output: args.output });
   const choices = selectedChoices(args.choose);
+  const maxBytes = 1024 * 1024;
   const { report, backup } = mergePracticeBackups(
-    files.map((file) => ({ file, data: readJson(file, { maxBytes: 1024 * 1024 }) })),
+    files.map((file) => ({ file, data: readJson(file, { maxBytes }) })),
     choices,
   );
   if (args.output && backup) {
-    const text = `${JSON.stringify({ ...backup, exported_at: new Date().toISOString() }, null, 2)}\n`;
+    const saved = { ...backup, exported_at: new Date().toISOString() };
+    let text = `${JSON.stringify(saved, null, 2)}\n`;
+    if (Buffer.byteLength(text) > maxBytes) text = `${JSON.stringify(saved)}\n`;
+    if (Buffer.byteLength(text) > maxBytes) throw new Error("Merged backup exceeds the 1 MiB input limit.");
     writeArtifact(args.output, text);
   }
   console.log(JSON.stringify(report, null, 2));

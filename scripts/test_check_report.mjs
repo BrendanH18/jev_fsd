@@ -201,6 +201,11 @@ try {
   assert.equal(focused.rows[0].file, target);
   assert.deepEqual(readJson(focus), { format: "jev-node-check-selection/1", files: [target] });
   assert.match(runner("--list", "--selection", focus).stdout, /scripts\/test_bench_options\.mjs/);
+  const focusBaseline = run("focus-baseline.json", [check(removed, 1), check(target, 1)]);
+  const retained = cli("--reports", focusBaseline, "--focus-report", focus);
+  assert.equal(retained.status, 0, retained.stderr);
+  assert.match(retained.stderr, /Skipping unavailable check: scripts\/test_removed\.mjs/);
+  assert.deepEqual(readJson(focus).files, [target]);
   assert.equal(runner("--selection", focus, "--rerun", retry).status, 2);
   assert.equal(runner("--selection", focus, "--json", focus).status, 2);
   assert.equal(runner("--selection", focus, "--", target).status, 2);

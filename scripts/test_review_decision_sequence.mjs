@@ -133,6 +133,15 @@ assert.deepEqual(reviewDecisionSequence(offset), single);
 assert.deepEqual(reviewDecisionSequence(offset, undefined, { event: 4, radius: 0 }), roundedEnd);
 assert.equal(reviewDecisionSequence(offset, synthetic).comparison.first_disagreement, null);
 assert.equal(offset.frames[0].t, 23);
+const earlyMarkers = {
+  ...offset,
+  choices: [{ ...offset.choices[0], t: 22.99 }, ...offset.choices.slice(1)],
+  events: [{ ...offset.events[0], t: 22.98 }, ...offset.events.slice(1)],
+};
+const earlyOffset = reviewDecisionSequence(earlyMarkers, undefined, { event: 1 }).left;
+const firstEvent = earlyOffset.window.markers.find(({ kind, number }) => kind === "event" && number === 1);
+assert.equal(firstEvent.t, 0);
+assert.equal(firstEvent.latest_choice.t, 0);
 
 const capture = captureBrowserReplay();
 const captureRoute = {

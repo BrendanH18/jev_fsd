@@ -10,7 +10,7 @@ If saved progress changes while the preview is open, selecting **Restore this ba
 
 On browsers with Web Locks, challenge saves, road-test saves, imports, resets and JSON exports take turns under one lock shared by tabs on the same origin. Confirmation happens before the restore requests the lock. Once it acquires the lock, the restore checks both collections against the preview again. Cancelling a queued restore leaves progress untouched. The finish report waits for the saved outcome, and an export reads both collections together.
 
-On browsers without Web Locks, Drive Lab keeps its existing local-storage operations, snapshot checks and rollback. Simultaneous operations in different tabs can still overlap there. If a browser offers Web Locks but refuses the request, Drive Lab reports the operation as unavailable.
+Browsers without Web Locks can still save and export progress. Restoring a backup requires Web Locks to protect progress saved by another tab. If a browser offers Web Locks but refuses the request, Drive Lab reports the operation as unavailable.
 
 If a finish is waiting on another tab, switching cities, applying world settings or starting another authored drive in the same tab waits for progress and drive history to be saved. Explorer shows the destination city while it waits. Closing the tab or using the browser's reload control can interrupt a pending save.
 

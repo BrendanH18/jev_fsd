@@ -7,7 +7,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from scripts import demo_manifest
 
@@ -112,8 +112,8 @@ class DemoManifestTests(unittest.TestCase):
         path, expected = self.manifest()
         archive = self.directory / "site.zip"
         with ZipFile(archive, "w") as stream:
-            stream.mkdir("downloads")
-            stream.mkdir("downloads/site")
+            stream.writestr("downloads/", b"")
+            stream.writestr("downloads/site/", b"")
             for entry in expected["files"]:
                 asset = entry["path"]
                 stream.write(self.site / asset, f"downloads/site/{asset}")
@@ -138,19 +138,42 @@ class DemoManifestTests(unittest.TestCase):
             stream.writestr(info, "site")
         self.assertIn("non-regular ZIP entry", self.cli("verify", archive, path)[2])
 
+    def test_rejects_corrupt_deflate_data_with_invalid_artifact_status(self):
+        path, _ = self.manifest()
+        archive = self.directory / "site.zip"
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED) as stream:
+            stream.writestr("index.html", "broken" * 100)
+        with archive.open("r+b") as stream:
+            stream.seek(30 + len("index.html"))
+            stream.write(b"\x07")  # Invalid DEFLATE block type in the first payload byte.
+        code, output, error = self.cli("verify", archive, path)
+        self.assertEqual(code, 2)
+        self.assertIsNone(output)
+        self.assertIn("invalid block type", error)
+
     def test_rejects_a_file_used_as_a_directory_ancestor_in_either_entry_order(self):
         path, expected = self.manifest()
         archive = self.directory / "site.zip"
         for directory_first in (False, True):
             with self.subTest(directory_first=directory_first), ZipFile(archive, "w") as stream:
                 if directory_first:
-                    stream.mkdir("INDEX.HTML/extra")
+                    stream.writestr("INDEX.HTML/extra/", b"")
                 for entry in expected["files"]:
                     asset = entry["path"]
                     stream.write(self.site / asset, asset)
                 if not directory_first:
-                    stream.mkdir("index.html/extra")
+                    stream.writestr("index.html/extra/", b"")
             code, output, error = self.cli("verify", archive, path)
             self.assertEqual(code, 2)
             self.assertIsNone(output)
             self.assertIn("Conflicting file and directory paths", error)
+
+    def test_rejects_a_file_directory_conflict_in_a_detached_manifest(self):
+        path, expected = self.manifest()
+        asset = next(entry for entry in expected["files"] if entry["path"] == "index.html")
+        expected["files"].insert(0, {**asset, "path": "INDEX.HTML/extra"})
+        path.write_text(json.dumps(expected), encoding="utf-8")
+        code, output, error = self.cli("compare", path, path)
+        self.assertEqual(code, 2)
+        self.assertIsNone(output)
+        self.assertIn("Conflicting file and directory paths", error)

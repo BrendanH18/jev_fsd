@@ -30,11 +30,18 @@ const latest = (items, t) => items[replayIndex(items, t)] ?? null;
 function elapsedReplay(replay) {
   const start = replay?.frames?.[0]?.t;
   if (!Number.isFinite(start) || start <= 0) return replay;
-  const shift = (items) =>
+  const shift = (items, earliest = -Infinity) =>
     Array.isArray(items)
-      ? items.map((item) => (Number.isFinite(item?.t) ? { ...item, t: round(item.t - start) } : item))
+      ? items.map((item) =>
+          Number.isFinite(item?.t) ? { ...item, t: Math.max(earliest, round(item.t - start)) } : item,
+        )
       : items;
-  return { ...replay, frames: shift(replay.frames), choices: shift(replay.choices), events: shift(replay.events) };
+  return {
+    ...replay,
+    frames: shift(replay.frames),
+    choices: shift(replay.choices, 0),
+    events: shift(replay.events, 0),
+  };
 }
 
 function inspectInput(input) {

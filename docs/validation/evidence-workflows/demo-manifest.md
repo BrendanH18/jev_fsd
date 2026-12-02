@@ -13,7 +13,7 @@ Keep the manifest outside the package and obtain it through a trusted source whe
 download. The manifest itself has no signature.
 
 ```sh
-python3 -S demo_manifest.py verify ./downloaded-demo ./jev-demo-manifest.json
+python3 -S scripts/demo_manifest.py verify ./downloaded-demo ./jev-demo-manifest.json
 ```
 
 The verifier is a standalone Python file. It scans the downloaded directory and reports added,

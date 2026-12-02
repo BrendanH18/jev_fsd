@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import sys
+import zlib
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -49,6 +50,10 @@ def index(manifest):
             raise ValueError(f"Repeated or case-conflicting demo asset {path!r}.")
         names.add(folded)
         entries[path] = {"bytes": size, "sha256": digest}
+    for path in entries:
+        parts = path.casefold().split("/")
+        if any("/".join(parts[:depth]) in names for depth in range(1, len(parts))):
+            raise ValueError(f"Conflicting file and directory paths at demo asset {path!r}.")
     return entries
 
 
@@ -199,7 +204,7 @@ def main(argv=None):
         else:
             result = compare(load(args.before), load(args.after))
             code = 1 if args.check and not result["match"] else 0
-    except (BadZipFile, NotImplementedError, OSError, ValueError) as error:
+    except (BadZipFile, NotImplementedError, OSError, ValueError, zlib.error) as error:
         print(str(error), file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))

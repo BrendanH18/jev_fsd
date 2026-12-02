@@ -237,10 +237,13 @@ export function practiceReportNote(practice) {
 
 export function savePractice(challenge, report, storage) {
   const outcome = practiceOutcome(challenge, report);
+  if (!outcome) {
+    const state = { ...readPractice(storage), outcome };
+    return storage ? state : Promise.resolve(state);
+  }
   return withProgressLock(storage, save, () => ({ records: readPractice(storage).records, outcome, available: false }));
   function save() {
     const state = readPractice(storage);
-    if (!outcome) return { ...state, outcome };
     const previous = practiceStatus(challenge, state.records) === "untried" ? null : state.records[challenge.id];
     if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
     const score = outcome === "completed" && finite(report.score) && report.score <= 100 ? report.score : null;
@@ -334,6 +337,10 @@ export function saveRoadTest(test, report, sheet, storage) {
       ? { pass: sheet.pass, demerits: sheet.demerits, fails: sheet.fails.length, at: report.started_at }
       : null;
   const outcome = validBest(attempt) ? (attempt.pass ? "passed" : "failed") : null;
+  if (!outcome) {
+    const state = { ...readRoadTests(storage), outcome };
+    return storage ? state : Promise.resolve(state);
+  }
   return withProgressLock(storage, save, () => ({
     records: readRoadTests(storage).records,
     outcome,
@@ -341,7 +348,6 @@ export function saveRoadTest(test, report, sheet, storage) {
   }));
   function save() {
     const state = readRoadTests(storage);
-    if (!outcome) return { ...state, outcome };
     const previous = roadTestRecord(test, state.records);
     if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
     state.records[test.id] = {
@@ -414,6 +420,8 @@ function prepareRestore(backup, storage) {
     if (!current()) throw new PracticeProgressChanged("Saved progress changed after the preview.");
   };
   function apply(confirmReplace = () => false, active = () => true) {
+    if (!storage && !globalThis.navigator?.locks)
+      return Promise.reject(new Error("Restoring progress requires browser Web Locks support."));
     checkCurrent();
     // Do not rewrite identical backups or prompt when the only stored data belongs to an empty record set.
     if (previous.some((raw, i) => raw !== next[i] && raw !== null && !/^(?:\s*|\s*\{\s*\}\s*)$/.test(raw))) {

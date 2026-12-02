@@ -1,46 +1,58 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { benchmarkArchive, benchmarkHistory } from "./bench_history.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { readJson } from "./cli_tools.mjs";
 import { checkoutGitEnvironment } from "./run_manifest.mjs";
 
 const fixture = fileURLToPath(new URL("../data/runs/20261201-144911-rules.json", import.meta.url));
 const previous = "data/runs/20261127-090232-rules.json";
-const script = fileURLToPath(new URL("./bench_history.mjs", import.meta.url));
-const git = (...args) =>
+const checkout = fileURLToPath(new URL("../", import.meta.url));
+const git = (cwd, ...args) =>
   execFileSync("git", args, {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    cwd,
     env: checkoutGitEnvironment(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
-function archiveRevision() {
+function archiveCheckout() {
   try {
-    git("cat-file", "-e", "HEAD:data/runs/20261201-144911-rules.json");
-    return "HEAD";
+    git(checkout, "cat-file", "-e", "HEAD:data/runs/20261201-144911-rules.json");
+    return checkout;
   } catch {
     // Boat syncs the worker's index. Its warm checkout can have an older HEAD.
-    return git(
+    const directory = mkdtempSync(join(tmpdir(), "jev-bench-archive-"));
+    process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+    for (const tree of ["scripts", "static/js", "data/suites"]) {
+      cpSync(join(checkout, tree), join(directory, tree), { recursive: true });
+    }
+    mkdirSync(join(directory, "data/runs"), { recursive: true });
+    for (const file of git(checkout, "ls-files", "-z", "--", "data/runs/").split("\0").filter(Boolean)) {
+      cpSync(join(checkout, file), join(directory, file));
+    }
+    git(directory, "init", "-q");
+    git(directory, "add", "--", "data/runs");
+    git(
+      directory,
       "-c",
       "user.name=Fixture",
       "-c",
       "user.email=fixture@example.net",
       "-c",
       "commit.gpgsign=false",
-      "commit-tree",
-      git("write-tree"),
-      "-m",
+      "commit",
+      "-qm",
       "Use the synchronized contents for archive checks",
     );
+    return directory;
   }
 }
-
-const revision = archiveRevision();
+const script = join(archiveCheckout(), "scripts/bench_history.mjs");
+const { benchmarkArchive, benchmarkHistory } = await import(pathToFileURL(script));
+const revision = "HEAD";
 const history = benchmarkHistory(fixture, { revision });
 const archive = benchmarkArchive(revision);
 assert.match(history.archive_commit, /^[\da-f]{40}$/);
