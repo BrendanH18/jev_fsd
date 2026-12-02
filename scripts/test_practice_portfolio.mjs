@@ -19,7 +19,10 @@ const next = "2026-12-02T19:05:00Z";
 
 function nativeReport(id, started_at = first, { finish = "arrived", ...updates } = {}) {
   const drive = challengeById(id);
-  const coach = new DriveScore({ ego: { v: 0 }, violations: {} }, { title: "private destination", map: drive.map });
+  const coach = new DriveScore(
+    { ego: { v: 0 }, violations: {} },
+    { title: "private destination", map: "private map display label" },
+  );
   coach.distance = 160;
   coach.elapsed = 20;
   coach.incident("private type", "private incident message", { vehicle: "private vehicle", coordinates: [49, -123] });
@@ -144,7 +147,7 @@ test("excludes mixed drivers and changed, reset, replay and old authored attempt
     { ...original, branched: true },
     { ...original, modified: true },
     { ...original, resets: 1 },
-    { ...original, map: "private location" },
+    { ...original, config: { ...original.config, map: "different-map" } },
     { ...original, config: { ...original.config, version: 99 } },
     { ...original, config: { challenge: "private place" } },
     { ...original, config: { map: "kitsilano" } },

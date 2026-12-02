@@ -116,8 +116,6 @@ function describeAttempt({ report, sources }, number) {
   const differences = Object.entries(authored ?? {}).flatMap(([field, expected]) =>
     report.config?.[field] === expected ? [] : [{ field, expected, saved: report.config?.[field] ?? null }],
   );
-  if (authored && authored.map !== report.map)
-    differences.push({ field: "report.map", expected: authored.map, saved: report.map });
   const eligibility = eligibilityOf(challenge, report, differences);
   const eligible = eligibility === "eligible";
   const pack = text(report.config?.pack) ? report.config.pack : null;

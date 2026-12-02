@@ -98,13 +98,15 @@ test("joins every published guarded Rules drive to an exact-config report", (con
 });
 
 test("reads the coaching snapshot used by the actual Drive Report exporter", () => {
-  const { config, title, map } = reportFor("door-zone");
-  const coach = new DriveScore({ ego: { v: 0 }, violations: {} }, { title, map });
+  const { config, title } = reportFor("door-zone");
+  const coach = new DriveScore({ ego: { v: 0 }, violations: {} }, { title, map: "Kitsilano" });
   const report = { ...coach.finish(), config, modified: false, branched: false, started_at: firstAt };
   const {
     cohorts: [cohort],
   } = review([report]);
   const [attempt] = cohort.attempts;
+  assert.equal(attempt.map, "Kitsilano");
+  assert.equal(attempt.config.map, config.map);
   assert.deepEqual(attempt.benchmark_verdict, { pass: false, failures: ["timeout"] });
   assert.equal(attempt.corridor.status, "unavailable");
   assert.equal(attempt.coaching_score, null);
@@ -137,7 +139,10 @@ test("deduplicates overlapping history and single reports, preserves their sourc
 test("reports changed setups and excluded attempts without publishing their deltas", () => {
   const original = reportFor("door-zone");
   const mutations = [
-    [{ config: { ...original.config, version: 99, weather: "snow" } }, "different-authored-setup"],
+    [
+      { config: { ...original.config, map: "different-map", version: 99, weather: "snow" } },
+      "different-authored-setup",
+    ],
     [{ config: { ...original.config, challenge: "retired-drive" } }, "unknown-drive"],
     [{ config: { ...original.config, challenge: undefined } }, "free-drive"],
     [{ branched: true }, "replay-branch"],
@@ -157,6 +162,7 @@ test("reports changed setups and excluded attempts without publishing their delt
   );
   assert.deepEqual(unmatched[0].setup_differences, [
     { field: "version", expected: 1, saved: 99 },
+    { field: "map", expected: original.config.map, saved: "different-map" },
     { field: "weather", expected: challengeById("door-zone").weather, saved: "snow" },
   ]);
   assert.ok(unmatched.every((row) => row.benchmark_verdict === null && !Object.hasOwn(row, "publication_deltas")));

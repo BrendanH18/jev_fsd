@@ -65,13 +65,7 @@ function selectedAttempts(data, { drives, since, until }) {
     if (!report || report.model_version !== SCORE_VERSION || typeof report.status !== "string")
       throw new Error(`Entry ${index + 1} is not a Drive Report (coaching format ${SCORE_VERSION}).`);
     const drive = challengeById(report.config?.challenge);
-    if (
-      !drive ||
-      (drives && !drives.includes(drive.id)) ||
-      report.map !== drive.map ||
-      !practiceEligible(drive, report)
-    )
-      continue;
+    if (!drive || (drives && !drives.includes(drive.id)) || !practiceEligible(drive, report)) continue;
     const time = Date.parse(report.started_at);
     const calendar = new Date(time).toISOString().slice(0, 10);
     if ((since && calendar < since) || (until && calendar > until)) continue;
