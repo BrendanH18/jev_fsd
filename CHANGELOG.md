@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Connect a SubQ model from Subquadratic's own API: pick **SubQ** in Connect a model, paste a
+  `SUBQ_API_KEY` and choose a model. Low reasoning effort, room for its reasoning and current prices
+  fill in. [Connect a model](docs/agents.md)
 - Compare committed benchmark runs with matching conditions, inspect timed replay differences,
   review repeat-study verdicts and compare exported practice attempts offline.
   [Driving evidence workflows](docs/validation/evidence-workflows/README.md)

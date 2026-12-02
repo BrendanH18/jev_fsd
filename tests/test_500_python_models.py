@@ -165,6 +165,22 @@ class SetupAndDecisions(unittest.TestCase):
         self.assertEqual(llm_setup.claude_alias("claude-opus-5-5-20261101"), "claude-opus-5-5")
         self.assertEqual(llm_setup.claude_alias("claude-opus-5-5"), "claude-opus-5-5")
 
+    def test_subq_catalog_prices_chat_models_and_hides_snap(self):
+        rows = {"object": "list", "data": [{"id": "subq-savant-1.4"}, {"id": "subq-snap-1.2"}, {"id": "subq-next"}]}
+        with patch.object(llm_setup, "fetch_json", return_value=rows) as fetch:
+            out = llm_setup.list_models(
+                Settings({"SUBQ_API_KEY": "fixture"}, Path(tempfile.gettempdir()) / "no-such-dir" / ".env"),
+                {"provider": "subq"},
+            )
+        self.assertEqual(fetch.call_args[0][0], "https://api.subq.ai/v1/models")
+        by_id = {m["id"]: m for m in out["models"]}
+        self.assertEqual(sorted(by_id), ["subq-next", "subq-savant-1.4"])
+        self.assertEqual(
+            (by_id["subq-savant-1.4"]["price_per_mtok_input"], by_id["subq-savant-1.4"]["price_per_mtok_output"]),
+            (0.1, 0.5),
+        )
+        self.assertNotIn("price_per_mtok_input", by_id["subq-next"])
+
     def test_dated_claude_snapshot_gets_the_effort_default(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

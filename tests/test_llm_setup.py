@@ -179,6 +179,13 @@ class SaveTests(SetupTestCase):
             ),
             ("xai", "grok-4.7", "https://api.x.ai/v1", "XAI_API_KEY", {"extra_body": {"reasoning_effort": "low"}}),
             ("mistral", "mistral-small-latest", "https://api.mistral.ai/v1", "MISTRAL_API_KEY", {}),
+            (
+                "subq",
+                "subq-savant-1.4",
+                "https://api.subq.ai/v1",
+                "SUBQ_API_KEY",
+                {"max_tokens": 16384, "temperature": None, "extra_body": {"reasoning_effort": "low"}},
+            ),
         ]
         for provider, model, base_url, key_env, defaults in cases:
             with self.subTest(provider=provider):
@@ -194,6 +201,25 @@ class SaveTests(SetupTestCase):
         self.assertNotIn(
             "extra_body", next(e for e in self.file()["endpoints"] if e["model"] == "mistral-small-latest")
         )
+
+    def test_a_subq_request_keeps_to_subqs_documented_limits(self):
+        # docs.subq.ai: temperature other than 1 is refused, send max_tokens (above 16,000: it counts the
+        # reasoning), reasoning cannot be turned off, and structured output is json_schema with every
+        # property required and no others allowed.
+        saved = self.save(provider="subq", model="subq-savant-1.4", api_key=KEY)
+        config = self.registry.get(saved["saved"]).config
+        expect = {"motion": ["drive", "stop"], "candidate": ["keep", "slow"]}
+        payload = llm.openai_payload(config, [{"role": "system", "content": "s"}], expect, config.response_format)
+        self.assertNotIn("temperature", payload)
+        self.assertNotIn("max_completion_tokens", payload)
+        self.assertGreater(payload["max_tokens"], 16000)
+        self.assertEqual(payload["reasoning_effort"], "low")
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["response_format"]["type"], "json_schema")
+        schema = payload["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
+        self.assertIs(schema["additionalProperties"], False)
 
     def test_moving_a_name_to_another_provider_drops_the_old_providers_settings(self):
         self.save(provider="ollama", name="main", model="llama3.2")
@@ -469,7 +495,19 @@ class ServerTests(unittest.TestCase):
         providers = llm_setup.public(server.settings, server.llm_registry)["providers"]
         self.assertEqual(
             [p["id"] for p in providers],
-            ["openrouter", "anthropic", "openai", "gemini", "xai", "mistral", "groq", "ollama", "lmstudio", "custom"],
+            [
+                "openrouter",
+                "anthropic",
+                "openai",
+                "gemini",
+                "xai",
+                "mistral",
+                "groq",
+                "subq",
+                "ollama",
+                "lmstudio",
+                "custom",
+            ],
         )
         self.assertTrue(all(p["local"] for p in providers if p["id"] in ("ollama", "lmstudio")))
 

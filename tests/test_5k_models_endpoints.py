@@ -500,7 +500,7 @@ class SetupTests(unittest.TestCase):
 
     def test_catalog_requires_auth_before_network(self):
         with patch.object(llm_setup, "fetch_json") as fetch:
-            for provider in ("openai", "gemini", "groq", "mistral", "xai"):
+            for provider in ("openai", "gemini", "groq", "mistral", "xai", "subq"):
                 with self.subTest(provider=provider), self.assertRaises(llm_setup.SetupAuthError):
                     llm_setup.list_models(self.settings, {"provider": provider})
         fetch.assert_not_called()
@@ -609,6 +609,7 @@ class SetupTests(unittest.TestCase):
             ("groq", "llama-3.3", "GROQ_API_KEY", "max_completion_tokens", "system", 0, {}),
             ("gemini", "gemini-2.0-flash", "GEMINI_API_KEY", "max_tokens", "system", 0, {}),
             ("xai", "grok-3", "XAI_API_KEY", "max_tokens", "system", 0, {}),
+            ("subq", "subq-savant-1.4", "SUBQ_API_KEY", "max_tokens", "system", None, {"reasoning_effort": "low"}),
         ]
         for pid, model, key_env, token_field, system_role, temperature, extra in rows:
             self.settings.environ[key_env] = "fixture"

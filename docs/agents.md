@@ -277,11 +277,13 @@ so several models can be compared side by side under identical conditions.
 Click **LLM** to connect your first LLM. To add another, choose **LLM ▾ → Connect or manage
 models…**. You can also open **Settings → Connect a model** and select the **LLMs** tab.
 
-1. Pick a provider: OpenRouter, Claude Platform, OpenAI, Google Gemini, xAI, Mistral, Groq, Ollama,
-   LM Studio, or **Other** for any OpenAI-compatible URL. Gemini, xAI and Mistral go through each
-   lab's own OpenAI-compatible endpoint; Gemini and xAI start with `reasoning_effort: low` (their
-   newer models always reason), and Gemini with `max_tokens` 2048. None of the three has been
-   checked against its live API yet.
+1. Pick a provider: OpenRouter, Claude Platform, OpenAI, Google Gemini, xAI, Mistral, Groq, SubQ,
+   Ollama, LM Studio, or **Other** for any OpenAI-compatible URL. Gemini, xAI, Mistral and SubQ go
+   through each lab's own OpenAI-compatible endpoint; Gemini, xAI and SubQ start with
+   `reasoning_effort: low` (their newer models always reason), Gemini with `max_tokens` 2048, and
+   SubQ with `max_tokens` 16384 (its reasoning counts toward it) and no temperature (its API refuses
+   any but 1). SubQ's model list leaves out Snap, which answers only SubQ's Decisions endpoint, and
+   fills in prices for current models. None of the four has been checked against its live API yet.
 2. Paste your API key (local servers need none). **Get a key** links to the provider's key page.
 3. Choose a model. The list loads from the provider's `/models` (OpenRouter lists without a key,
    with prices; Claude Platform's list needs the key, and prices fill in for current Claude
@@ -290,7 +292,7 @@ models…**. You can also open **Settings → Connect a model** and select the *
 
 The server saves the key in `.env` under the provider's usual variable (`OPENROUTER_API_KEY`,
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY`,
-`GROQ_API_KEY`) and adds the endpoint to `data/llm-endpoints.json`, then reloads
+`GROQ_API_KEY`, `SUBQ_API_KEY`) and adds the endpoint to `data/llm-endpoints.json`, then reloads
 without a restart. It refuses to write the key unless `.env` is gitignored and untracked, and keeps
 the file owner-only. The key is never sent back to the browser; the dialog only shows whether one is
 saved. A preset always uses its provider's URL, so a saved provider key only goes to that provider.

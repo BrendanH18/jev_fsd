@@ -79,6 +79,12 @@ CLAUDE_PRICES = {
 # The Claude models that take output_config.effort: every listed one but Claude Haiku 4.5, which
 # rejects it. Other models (older ones, or ones newer than this list) get no effort default.
 CLAUDE_EFFORT_MODELS = tuple(m for m in CLAUDE_PRICES if m != "claude-haiku-4-5")
+# SubQ's list prices, USD per million (input, output) tokens, as of December 2026; its Models API lists
+# none. Reasoning tokens bill as output. Update with https://docs.subq.ai/using-the-api/models/.
+SUBQ_PRICES = {
+    "subq-savant-1.4": (0.1, 0.5),
+    "subq-savant-latest": (0.1, 0.5),
+}
 _SNAPSHOT_DATE = re.compile(r"-20\d{6}$")
 
 
@@ -173,6 +179,24 @@ PROVIDERS = (
         "response_format": "json_object",
         "token_field": "max_completion_tokens",
         "hint": "Fast hosted open models.",
+    },
+    {
+        "id": "subq",
+        "label": "SubQ",
+        "base_url": "https://api.subq.ai/v1",
+        "key_env": "SUBQ_API_KEY",
+        "key_url": "https://console.subq.ai/api-keys",
+        "timeout_s": 20,
+        # SubQ's models always reason and max_tokens counts the reasoning: its docs ask for more than
+        # 16,000 or none, and a reply cut short is billed with no answer. Low effort keeps a decision
+        # quick. Its API refuses any temperature but 1, so none is sent.
+        "max_tokens": 16384,
+        "temperature": None,
+        "extra_body": {"reasoning_effort": "low"},
+        "prices": SUBQ_PRICES,
+        # Snap answers only SubQ's Decisions endpoint, not Chat Completions.
+        "hide_models": re.compile(r"^subq-snap(?:-|$)"),
+        "hint": "SubQ's long-context models from Subquadratic's own API. Prices fill in for current models.",
     },
     {
         "id": "ollama",
@@ -507,11 +531,17 @@ def fetch_json(url: str, key: Optional[str], label: str, timeout_s: float, api: 
 
 
 def parse_models(
-    data: Any, prices_by_id: bool = False, secret: Optional[str] = None, modality: Optional[str] = None
+    data: Any,
+    prices_by_id: bool = False,
+    secret: Optional[str] = None,
+    modality: Optional[str] = None,
+    price_list: Optional[Dict[str, Tuple[float, float]]] = None,
+    hide: Optional[re.Pattern] = None,
 ) -> List[dict]:
     """{data: [...]} or a bare list -> [{id, name?, price_per_mtok_input?, price_per_mtok_output?,
     context_length?}], sorted by id. OpenRouter's per-token prices become USD per million tokens.
-    Anthropic's list has no prices, so with `prices_by_id` they come from CLAUDE_PRICES."""
+    Anthropic's list has no prices, so with `prices_by_id` they come from CLAUDE_PRICES; another
+    provider's list prices come from `price_list`. Ids matching `hide` are left out."""
     items = data.get("data") if isinstance(data, dict) else data
     if isinstance(data, dict) and not isinstance(items, list):
         items = data.get("models")
@@ -526,6 +556,8 @@ def parse_models(
         if not model_id.strip() or model_id in seen:
             continue
         if not model_id.isprintable() or model_id != model_id.strip():
+            continue
+        if hide is not None and hide.match(model_id):
             continue
         architecture = item.get("architecture")
         outputs = architecture.get("output_modalities") if isinstance(architecture, dict) else None
@@ -549,7 +581,7 @@ def parse_models(
                     model["price_per_mtok_input"], model["price_per_mtok_output"] = (round(v, 6) for v in prices)
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
-        listed = CLAUDE_PRICES.get(claude_alias(item["id"])) if prices_by_id else None
+        listed = CLAUDE_PRICES.get(claude_alias(model_id)) if prices_by_id else (price_list or {}).get(model_id)
         if listed:
             model["price_per_mtok_input"], model["price_per_mtok_output"] = listed
         for field in ("context_length", "max_input_tokens"):
@@ -579,7 +611,12 @@ def list_models(settings: Settings, body: dict) -> dict:
         "provider": p["id"],
         "endpoint": public_url(base_url),
         "models": parse_models(
-            data, prices_by_id=api == "anthropic", secret=key, modality="text" if p["id"] == "openrouter" else None
+            data,
+            prices_by_id=api == "anthropic",
+            secret=key,
+            modality="text" if p["id"] == "openrouter" else None,
+            price_list=p.get("prices"),
+            hide=p.get("hide_models"),
         ),
     }
 

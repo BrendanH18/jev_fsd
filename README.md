@@ -126,7 +126,7 @@ checks, and watch what happens.
 |---|---|---|
 | **Rules** | Plain code that scores each safe manoeuvre | Nothing. Free and offline. |
 | **Decision models** | Jev, or another model that answers typed questions with probabilities, through TypeSafe or OpenRouter's Decisions API | A key, or a local server |
-| **LLMs** | Claude, OpenAI, Gemini, Grok and Mistral models from each lab's own API, or any chat model behind an OpenAI-compatible API: OpenRouter, Groq, vLLM, LM Studio, Ollama… | A key, or a local server |
+| **LLMs** | Claude, OpenAI, Gemini, Grok and Mistral models from each lab's own API, SubQ models from Subquadratic's API, or any chat model behind an OpenAI-compatible API: OpenRouter, Groq, vLLM, LM Studio, Ollama… | A key, or a local server |
 | **Your own agent** | A JavaScript module with one `decide()` function | A local clone and a text editor |
 
 Your own agent can be this small. Save it as `static/js/agents/my-driver.js`:
@@ -255,7 +255,7 @@ Connect a model from the driving screen. You don't edit any files.
    any model is connected, the click opens the **Connect a model** dialog. Later, it's under the
    **▾** menu next to each button.
 2. Pick a provider: **TypeSafe** for Jev, OpenRouter, Claude Platform, OpenAI, Google Gemini, xAI,
-   Mistral, Groq, Ollama, LM Studio, or any OpenAI-compatible server. Paste a key if it needs one and pick or
+   Mistral, Groq, SubQ, Ollama, LM Studio, or any OpenAI-compatible server. Paste a key if it needs one and pick or
    type the model. For Jev, keep the preselected model.
 3. Click **Save and drive**. Then set a destination (open the minimap and pick a point, or choose a drive in
    **Explore cities**) and the model drives. On a route you already have, press `J` to switch
