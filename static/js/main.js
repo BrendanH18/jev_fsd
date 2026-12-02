@@ -654,10 +654,12 @@ export async function boot() {
   async function modelsChanged(result) {
     if (result.decision) status.decision = result.decision;
     if (result.llm) status.llm = result.llm;
+    if (result.keys) status.keys = result.keys;
     status.configured = !!status.decision?.jev?.configured;
     syncBrains([...registerDecisionAgents(status.decision), ...registerLlmAgents(status.llm)]);
     setup.setStatus("decision", status.decision);
     setup.setStatus("llm", status.llm);
+    setup.setStatus("keys", status.keys);
     agentsChanged();
     await checkEndpoints();
   }
@@ -674,10 +676,12 @@ export async function boot() {
   });
   setup.setStatus("decision", status.decision);
   setup.setStatus("llm", status.llm);
+  setup.setStatus("keys", status.keys);
   new ModelMenu($("#decision-menu-toggle"), {
     agents: KINDS.decision.agents,
     onPick: (id) => selectBrain(id),
     onSetup: () => setup.open("decision"),
+    onKeys: status.demo ? null : () => setup.open("keys"),
     current: () => pillarDefault("decision"),
     label: "decision models",
   });
@@ -685,6 +689,7 @@ export async function boot() {
     agents: KINDS.llm.agents,
     onPick: (id) => selectBrain(id),
     onSetup: () => setup.open("llm"),
+    onKeys: status.demo ? null : () => setup.open("keys"),
     current: () => pillarDefault("llm"),
   });
   function selectBrain(name) {

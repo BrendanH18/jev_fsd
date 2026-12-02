@@ -1,11 +1,13 @@
 // "Connect a model": set up a decision-model or LLM driver without editing files, and the ▾ menus
 // next to the Decision and LLM buttons for choosing which model each button drives with.
 //
-// One dialog with a tab per pillar. It picks a provider preset, takes a key and a model, and posts
-// them to /api/decision/save or /api/llm/save. The server writes the key to .env and the endpoint to
-// its endpoints file, then reloads (jev/llm_setup.py, jev/decision_setup.py). The key is sent once and
-// never comes back: the dialog only learns whether a provider already has one saved. On the Decision
-// tab, TypeSafe with the built-in Jev's model saves only TYPESAFE_API_KEY, which turns Jev on.
+// One dialog with a tab per pillar and an API keys tab. A pillar tab picks a provider preset, takes a
+// model (and the provider's key if none is saved yet), and posts them to /api/decision/save or
+// /api/llm/save. The server writes the key to .env and the endpoint to its endpoints file, then reloads
+// (jev/llm_setup.py, jev/decision_setup.py). The API keys tab keeps one key per provider, shared by its
+// decision models and LLMs (/api/keys/save, jev/key_setup.py). A key is sent once and never comes
+// back: the dialog only learns whether a provider has one saved. On the Decision tab, TypeSafe with the
+// built-in Jev's model saves only TYPESAFE_API_KEY, which turns Jev on.
 
 import { api, h } from "../common.js";
 import { agentDefinitions, agentOptionLabel } from "../brain/registry.js";
@@ -20,8 +22,7 @@ export const KINDS = {
     api: "/api/decision",
     heading: "Add a decision model",
     listsWithoutKey: ["openrouter", "typesafe"],
-    intro:
-      "Decision models answer the driving questions with probabilities, from exactly the state Jev sees. The key is saved in .env on this computer and never reaches the browser again.",
+    intro: "Decision models answer the driving questions with probabilities, from exactly the state Jev sees.",
     prices: "Price, USD per million input tokens (optional; output is free)",
     priceNote:
       "When the provider reports each call's cost (OpenRouter does), that is counted instead. Spend counts toward JEV_FSD_BUDGET_USD.",
@@ -35,7 +36,7 @@ export const KINDS = {
     api: "/api/llm",
     heading: "Add a model",
     listsWithoutKey: ["openrouter"],
-    intro: "Drive with your own LLM. The key is saved in .env on this computer and never reaches the browser again.",
+    intro: "Drive with a language model from any provider, or one running on this computer.",
     prices: "Price, USD per million tokens (optional)",
     priceNote:
       "With prices, spend counts toward JEV_FSD_BUDGET_USD and stops at the cap. Without them, cost shows as unknown.",
@@ -43,6 +44,8 @@ export const KINDS = {
   },
 };
 const endpointOf = (d) => d.decision || d.llm;
+const KEYS_TAB = "API keys";
+const USED_BY = { decision: "Decision models", llm: "LLMs" };
 
 export class ModelSetup {
   // onSaved(result): the server's {llm, decision, id?, saved?, removed?, notes} after a save or removal.
@@ -51,6 +54,7 @@ export class ModelSetup {
     Object.assign(this, { onSaved, onUse, onPause, request });
     this.kind = "decision";
     this.providers = { decision: [], llm: [] };
+    this.keys = []; // /api/status `keys`: one entry per provider key, never the key itself
     this.chosen = {}; // kind -> provider id last selected
     this.models = [];
     this.session = 0;
@@ -75,16 +79,29 @@ export class ModelSetup {
 
   // `block` is /api/status's `decision` or `llm` block, or the same block from a save reply.
   setStatus(kind, block) {
+    if (kind === "keys") {
+      if (Array.isArray(block)) this.keys = block;
+      return;
+    }
     if (Array.isArray(block?.providers)) this.providers[kind] = block.providers;
     if (kind === "decision" && block?.jev) this.jevModel = block.jev.model;
   }
 
   open(kind = this.kind, providerId = null) {
-    if (this.mutation || !this.providers[kind]?.length) return;
-    if (this.dialog.open && kind === this.kind && (!providerId || providerId === this.provider.id)) return;
+    if (this.mutation || (kind === "keys" ? !this.keys.length : !this.providers[kind]?.length)) return;
+    if (this.dialog.open && kind === this.kind && (kind === "keys" || !providerId || providerId === this.provider.id))
+      return;
     this.modelRequest?.abort();
     this.session++;
     this.kind = kind;
+    if (kind === "keys") {
+      this.render();
+      if (!this.dialog.open) {
+        this.setPaused(true);
+        this.dialog.showModal();
+      }
+      return;
+    }
     if (providerId) this.chosen[kind] = providerId;
     const providers = this.providers[kind];
     this.provider = providers.find((p) => p.id === this.chosen[kind]) || providers[0];
@@ -105,8 +122,11 @@ export class ModelSetup {
     this.session++;
     this.modelRequest?.abort();
     this.modelRequest = null;
-    this.key.value = "";
-    this.key.type = "password";
+    if (this.key) {
+      this.key.value = "";
+      this.key.type = "password";
+    }
+    for (const input of this.dialog.querySelectorAll(".key-row input")) input.value = "";
     this.setPaused(false);
   }
   setPaused(on) {
@@ -117,7 +137,6 @@ export class ModelSetup {
   }
 
   render() {
-    const kind = KINDS[this.kind];
     const move = (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing || this.mutation) return;
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) return;
@@ -149,14 +168,32 @@ export class ModelSetup {
           class: "llm-provider",
           "data-kind": k,
           "aria-selected": String(k === this.kind),
-          disabled: !this.providers[k].length,
+          disabled: k === "keys" ? !this.keys.length : !this.providers[k].length,
           tabindex: k === this.kind ? 0 : -1,
           onclick: () => {
             if (k !== this.kind) this.open(k);
           },
         },
-        KINDS[k].tab,
+        KINDS[k]?.tab ?? KEYS_TAB,
       );
+    const top = [
+      h(
+        "div",
+        { class: "dialog-header" },
+        h("h2", { id: "llm-setup-title" }, "Connect a model"),
+        h("button", { class: "chip-button", "aria-label": "Close", onclick: () => this.close() }, "×"),
+      ),
+      h(
+        "div",
+        { class: "model-tabs", role: "tablist", "aria-label": "Models and keys", onkeydown: move },
+        [...Object.keys(KINDS), "keys"].map(tab),
+      ),
+    ];
+    if (this.kind === "keys") {
+      this.dialog.replaceChildren(...top, ...this.renderKeys());
+      return;
+    }
+    const kind = KINDS[this.kind];
     const radio = (p) =>
       h(
         "button",
@@ -172,17 +209,7 @@ export class ModelSetup {
         p.label,
       );
     this.dialog.replaceChildren(
-      h(
-        "div",
-        { class: "dialog-header" },
-        h("h2", { id: "llm-setup-title" }, "Connect a model"),
-        h("button", { class: "chip-button", "aria-label": "Close", onclick: () => this.close() }, "×"),
-      ),
-      h(
-        "div",
-        { class: "model-tabs", role: "tablist", "aria-label": "Kind of model", onkeydown: move },
-        Object.keys(KINDS).map(tab),
-      ),
+      ...top,
       h("p", { class: "muted" }, kind.intro),
       (this.saved = h("section", { class: "llm-saved", "aria-label": "Your models" })),
       h("h3", { class: "label llm-add-heading" }, kind.heading),
@@ -236,6 +263,13 @@ export class ModelSetup {
           )),
           (this.keyLink = h("a", { target: "_blank", rel: "noopener noreferrer" }, "Get a key ↗")),
         ),
+        (this.keyNote = h("small", { class: "muted" })),
+      )),
+      (this.keySaved = h(
+        "p",
+        { class: "llm-key-saved", hidden: true },
+        (this.keySavedText = h("span", {})),
+        h("button", { type: "button", class: "chip-button", onclick: () => this.open("keys") }, "Manage keys"),
       )),
       h(
         "label",
@@ -262,22 +296,27 @@ export class ModelSetup {
       ),
       (this.modelStatus = h("p", { class: "muted llm-status", role: "status" })),
       h(
-        "fieldset",
-        { class: "llm-prices" },
-        h("legend", { class: "label" }, kind.prices),
+        "details",
+        { class: "llm-prices-details" },
+        (this.priceSummary = h("summary", { class: "label" }, "Price")),
         h(
-          "label",
-          {},
-          "Input ",
-          (this.priceIn = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
+          "fieldset",
+          { class: "llm-prices" },
+          h("legend", { class: "label" }, kind.prices),
+          h(
+            "label",
+            {},
+            "Input ",
+            (this.priceIn = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
+          ),
+          (this.priceOutLabel = h(
+            "label",
+            { hidden: this.kind === "decision" },
+            "Output ",
+            (this.priceOut = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
+          )),
+          h("p", { class: "muted" }, kind.priceNote),
         ),
-        (this.priceOutLabel = h(
-          "label",
-          { hidden: this.kind === "decision" },
-          "Output ",
-          (this.priceOut = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
-        )),
-        h("p", { class: "muted" }, kind.priceNote),
       ),
       h(
         "div",
@@ -366,16 +405,20 @@ export class ModelSetup {
     this.hint.textContent = p.hint;
     this.urlRow.hidden = p.id !== "custom";
     this.url.value = "";
-    this.keyRow.hidden = p.local;
+    // A provider key that is already saved is used as is; it is replaced or removed on the API keys tab.
+    const shared = p.needs_key && p.key_set;
+    this.keyRow.hidden = p.local || shared;
+    this.keySaved.hidden = !shared;
+    this.keySavedText.textContent = shared ? `Uses your saved ${p.label} key.` : "";
+    const both = this.keys.find((k) => k.key_env === p.key_env)?.used_by?.length > 1;
+    this.keyNote.textContent = p.needs_key
+      ? `Saved once in .env and kept on the API keys tab${both ? ", for this provider's decision models and LLMs" : ""}.`
+      : "";
     this.key.value = "";
     this.key.type = "password";
     this.showKey.textContent = "Show key";
     this.showKey.setAttribute("aria-pressed", "false");
-    this.key.placeholder = p.key_set
-      ? `Saved (${p.key_env}). Paste a new key to replace it.`
-      : p.needs_key
-        ? `Paste your ${p.label} key`
-        : "Only if your server needs one";
+    this.key.placeholder = p.needs_key ? `Paste your ${p.label} key` : "Only if your server needs one";
     this.keyLink.hidden = !p.key_url;
     if (p.key_url) this.keyLink.href = p.key_url;
     else this.keyLink.removeAttribute("href");
@@ -475,6 +518,11 @@ export class ModelSetup {
       if (!field.value || field.value === this.autoPrices[i]) field.value = value;
       this.autoPrices[i] = value;
     });
+    const set = [
+      this.priceIn.value !== "" && `$${this.priceIn.value} per M input`,
+      this.kind === "llm" && this.priceOut.value !== "" && `$${this.priceOut.value} per M output`,
+    ].filter(Boolean);
+    this.priceSummary.textContent = set.length ? `Price: ${set.join(" · ")}` : "Price: not set (optional)";
   }
 
   label(model, listed) {
@@ -574,7 +622,115 @@ export class ModelSetup {
   // Both pillars come back after any save: a provider key (OpenRouter's) can serve both.
   async applied(res) {
     for (const kind of Object.keys(KINDS)) this.setStatus(kind, res[kind]);
+    this.setStatus("keys", res.keys);
     await this.onSaved(res);
+  }
+
+  // The API keys tab: one row per provider key, shared by that provider's decision models and LLMs.
+  renderKeys() {
+    const status = (k) => (k.from_shell ? "set in your shell" : k.key_set ? "saved" : "not set");
+    const row = (k) => {
+      const input = h("input", {
+        type: "password",
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": `${k.label} API key`,
+        placeholder: k.key_set ? "Paste a new key to replace it" : `Paste your ${k.label} key`,
+        onkeydown: (ev) => {
+          if (ev.key === "Enter") this.saveKey(k, input);
+        },
+      });
+      return h(
+        "div",
+        { class: "llm-saved-row key-row", "data-key": k.id },
+        h(
+          "span",
+          {},
+          h("strong", {}, k.label),
+          h("small", { class: "muted" }, k.used_by.map((kind) => USED_BY[kind]).join(" · ")),
+          h("small", { class: `key-status${k.key_set ? " key-set" : ""}` }, status(k)),
+        ),
+        h(
+          "span",
+          { class: "llm-inline" },
+          input,
+          h(
+            "button",
+            { type: "button", class: "chip-button", disabled: !!this.mutation, onclick: () => this.saveKey(k, input) },
+            "Save",
+          ),
+          k.key_set && !k.from_shell
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "chip-button",
+                  "aria-label": `Remove the ${k.label} key`,
+                  disabled: !!this.mutation,
+                  onclick: () => this.removeKey(k),
+                },
+                "Remove",
+              )
+            : null,
+          k.key_url ? h("a", { href: k.key_url, target: "_blank", rel: "noopener noreferrer" }, "Get a key ↗") : null,
+        ),
+      );
+    };
+    return [
+      h(
+        "p",
+        { class: "muted" },
+        "One key per provider, saved in .env on this computer. It serves every model from that provider and never reaches the browser again.",
+      ),
+      h("section", { class: "llm-saved key-list", "aria-label": "API keys" }, ...this.keys.map(row)),
+      h("div", { class: "dialog-footer" }, (this.status = h("p", { class: "muted llm-status", role: "status" }))),
+    ];
+  }
+
+  async saveKey(entry, input) {
+    if (this.mutation) return;
+    const key = input.value.trim();
+    if (!key) {
+      this.status.textContent = `Paste your ${entry.label} key first.`;
+      input.focus();
+      return;
+    }
+    await this.keyChange(
+      `Saving the ${entry.label} key…`,
+      "/api/keys/save",
+      { provider: entry.id, api_key: key },
+      (res) => (res.notes?.length ? res.notes.join(" ") : `Saved the ${entry.label} key.`),
+    );
+  }
+
+  async removeKey(entry) {
+    if (this.mutation) return;
+    await this.keyChange(`Removing the ${entry.label} key…`, "/api/keys/remove", { provider: entry.id }, (res) =>
+      [
+        `Removed the ${entry.label} key. Its models stay saved and work again with a new key.`,
+        ...(res.notes || []),
+      ].join(" "),
+    );
+  }
+
+  async keyChange(action, path, body, done) {
+    this.mutation = action;
+    this.status.textContent = action;
+    this.dialog.setAttribute("aria-busy", "true");
+    for (const control of this.dialog.querySelectorAll(".key-row button, .key-row input")) control.disabled = true;
+    let message;
+    try {
+      const res = await this.request(path, body);
+      await this.applied(res);
+      message = done(res);
+    } catch (error) {
+      message = `Could not change the key. ${error.message}`;
+    } finally {
+      this.mutation = null;
+      this.dialog.removeAttribute("aria-busy");
+    }
+    if (this.dialog.open && this.kind === "keys") this.render();
+    if (this.status) this.status.textContent = message;
   }
 }
 
@@ -588,8 +744,8 @@ function priceText(m) {
 // A ▾ menu: pick which model a pillar button drives with, or open the setup dialog.
 export class ModelMenu {
   // agents(): the definitions to list. current(): the id the button drives with, marked in the menu.
-  constructor(toggle, { agents, onPick, onSetup, current, label = "models" }) {
-    Object.assign(this, { toggle, agents, onPick, onSetup, current, label });
+  constructor(toggle, { agents, onPick, onSetup, onKeys, current, label = "models" }) {
+    Object.assign(this, { toggle, agents, onPick, onSetup, onKeys, current, label });
     this.menu = h("div", {
       class: "llm-menu panel",
       role: "menu",
@@ -688,6 +844,23 @@ export class ModelMenu {
           ? `Connect or manage ${this.label}…`
           : `Connect ${this.label === "models" ? "a model" : `a ${this.label.replace(/s$/, "")}`}…`,
       ),
+      this.onKeys
+        ? h(
+            "button",
+            {
+              type: "button",
+              role: "menuitem",
+              tabindex: "-1",
+              class: "llm-menu-setup llm-menu-keys",
+              onclick: () => {
+                this.setOpen(false);
+                this.toggle.focus();
+                this.onKeys();
+              },
+            },
+            "API keys…",
+          )
+        : null,
     );
   }
 }

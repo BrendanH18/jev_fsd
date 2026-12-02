@@ -284,7 +284,9 @@ models…**. You can also open **Settings → Connect a model** and select the *
    SubQ with `max_tokens` 16384 (its reasoning counts toward it) and no temperature (its API refuses
    any but 1). SubQ's model list leaves out Snap, which answers only SubQ's Decisions endpoint, and
    fills in prices for current models. None of the four has been checked against its live API yet.
-2. Paste your API key (local servers need none). **Get a key** links to the provider's key page.
+2. Paste your API key the first time you use a provider (local servers need none). **Get a key**
+   links to the provider's key page. Once saved, the key serves every model from that provider,
+   decision models and LLMs alike, and the dialog says so instead of asking again.
 3. Choose a model. The list loads from the provider's `/models` (OpenRouter lists without a key,
    with prices; Claude Platform's list needs the key, and prices fill in for current Claude
    models); type to search, or type any model id.
@@ -299,6 +301,11 @@ saved. A preset always uses its provider's URL, so a saved provider key only goe
 An **Other** endpoint's key gets a variable of its own (`JEV_FSD_LLM_KEY_<NAME>_<hash>`), and moving it to a
 different URL needs the key again. If the variable is also set in the shell that started the
 server, the shell value wins; the dialog says so.
+
+The **API keys** tab of the same dialog (also **API keys…** in the ▾ menus) lists every provider's
+key once, with the kinds of model it serves and whether it is saved. Paste a key there to add or
+replace it, or remove it from `.env`; the models that use it stay saved and work again with a new
+key (`POST /api/keys/save`, `POST /api/keys/remove`).
 
 With prices (filled in from OpenRouter's list or the Claude price table, or typed), spend counts toward
 `JEV_FSD_BUDGET_USD`. The **LLM** button drives with the last model chosen; the ▾ menu switches
