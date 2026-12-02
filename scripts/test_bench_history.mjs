@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { benchmarkArchive, benchmarkHistory } from "./bench_history.mjs";
+import { readJson } from "./cli_tools.mjs";
+
+const fixture = fileURLToPath(new URL("../data/runs/20261201-144911-rules.json", import.meta.url));
+const previous = "data/runs/20261127-090232-rules.json";
+const script = fileURLToPath(new URL("./bench_history.mjs", import.meta.url));
+const revision = process.env.JEV_BENCH_TEST_ARCHIVE ?? "HEAD";
+const history = benchmarkHistory(fixture, { revision });
+const archive = benchmarkArchive(revision);
+assert.match(history.archive_commit, /^[\da-f]{40}$/);
+assert.equal(history.conditions.route_fingerprint, "dc0a9ee9357751d1");
+assert.equal(history.coverage.drives, 2);
+assert.equal(history.inventory.find((entry) => entry.path === previous)?.status, "matched");
+assert.equal(history.inventory.find((entry) => fixture.endsWith(entry.path))?.status, "reference-copy");
+assert.equal(history.drives[0].archive.find((row) => row.path === previous)?.changed, false);
+assert.equal(history.drives[1].archive.find((row) => row.path === previous)?.changed, true);
+assert.equal(history.drives[1].archive.find((row) => row.path === previous)?.measurements.time_s, 374.7);
+assert.equal(history.drives[1].reference.measurements.time_s, 345.5);
+assert.equal(
+  history.inventory.some((entry) => entry.differences?.includes("map")),
+  true,
+);
+assert.equal(
+  history.inventory.some((entry) => entry.status === "held-out"),
+  false,
+);
+assert.equal(archive.archive_commit, history.archive_commit);
+assert.equal(archive.held_out_files, history.coverage.held_out_files);
+const cohort = archive.cohorts.find(
+  (group) =>
+    group.conditions.route_fingerprint === history.conditions.route_fingerprint &&
+    group.reports.some((report) => fixture.endsWith(report.path)),
+);
+assert.equal(
+  cohort?.reports.some((report) => report.path === previous),
+  true,
+);
+assert.deepEqual(cohort?.drive_ids, ["s1-1", "s1-2"]);
+assert.throws(() => benchmarkHistory(fixture, { revision, id: "unknown" }), /Unknown reference drive/);
+
+const temp = mkdtempSync(join(tmpdir(), "jev-bench-history-"));
+try {
+  const reference = readJson(fixture);
+  const path = join(temp, "reference.json");
+  const run = (...args) =>
+    spawnSync(
+      process.execPath,
+      ["--experimental-default-type=module", script, "--reference", path, "--revision", revision, ...args],
+      {
+        encoding: "utf8",
+      },
+    );
+  const save = () => writeFileSync(path, JSON.stringify(reference));
+  Object.assign(reference.results[0], { pass: false, failures: ["timeout"], min_ttc_s: null });
+  save();
+  const check = run("--drive", "s1-1", "--check");
+  assert.equal(check.status, 1, check.stderr);
+  const { drives } = JSON.parse(check.stdout);
+  assert.equal(drives.length, 1);
+  assert.equal(drives[0].verdict_change, "regressed");
+  assert.equal(drives[0].reference.measurements.min_ttc_s, null);
+  assert.equal(drives[0].reference.failures[0], "timeout");
+
+  reference.manifest.suite.route_sha = "aaaaaaaaaaaaaaaa";
+  save();
+  const unmatched = run("--check");
+  assert.equal(unmatched.status, 2, unmatched.stderr);
+  assert.equal(JSON.parse(unmatched.stdout).latest_match, null);
+
+  reference.config.seed = 101;
+  save();
+  const heldOut = run();
+  assert.equal(heldOut.status, 2);
+  assert.match(heldOut.stderr, /held-out/);
+  assert.equal(heldOut.stdout, "");
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}
+console.log(
+  "Benchmark history distinguishes complete tuned matches, context changes, reference copies, and regressions.",
+);

@@ -118,6 +118,10 @@ baseline line also names the routes whose verdict moved (`newly failing`, `newly
 `node --experimental-default-type=module scripts/bench_baseline.mjs RUN.json [--check]` does the
 same comparison offline for a report saved earlier.
 
+Use [benchmark history](../validation/evidence-workflows/benchmark-history.md) to find all
+committed reports with matching map and route fingerprints and follow each route's saved results
+across those reports. Its inventory also explains why archive reports could not be compared.
+
 To compare two trees, save each one's reports (`bench_node.mjs --json`, `arena_node.mjs --json`)
 under a directory of its own with the same file names, and compare them offline:
 

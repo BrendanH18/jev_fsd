@@ -222,6 +222,9 @@ try {
       pass: index > 0,
       cost_usd: 0.001,
       failures: index === 0 ? ["collision"] : [],
+      time_s: 25.5,
+      safety_brakes: 0,
+      comparison_score_inputs: { distance_m: 25 },
       ...activeSuite.arena.drives[challenge],
     }));
     const settings = plan.drivers[driver];
@@ -340,6 +343,41 @@ try {
     },
     "report",
     /verdict for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].failures = [];
+    },
+    "report",
+    /failures for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].time_s += 0.5;
+    },
+    "report",
+    /time_s for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      delete summary.results[0].safety_brakes;
+    },
+    "report",
+    /safety_brakes for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].comparison_score_inputs.distance_m++;
+    },
+    "report",
+    /comparison_score_inputs for .* differs/,
+  );
+  diagnostic(
+    (recording) => {
+      recording.header.manifest.cost_usd = 0;
+    },
+    "tape",
+    /manifest cost differs/,
   );
   diagnostic(
     (_recording, summary) => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { challengeById } from "../static/js/lab/challenges.js";
-import { arenaEvidence, evidenceCatalog, publishedEvidence } from "./arena_evidence.mjs";
+import { arenaEvidence, arenaVerdictEvidence, evidenceCatalog, publishedEvidence } from "./arena_evidence.mjs";
 import { activeSuite } from "./canonical_suite.mjs";
 import { loadRepeatRuns } from "./compare_repeats.mjs";
 import { artifactBytes, MAX_RECORDING_BYTES } from "./recording_artifacts.mjs";
@@ -134,6 +134,7 @@ try {
   const b = repeat("jev", 2);
   const c = repeat(right, 1);
   const d = repeat(right, 2);
+  b.results["fog-junction"].failures.push("timeout");
   const paths = [save("c", c), save("b", b), save("d", d), save("a", a)];
   const groups = loadRepeatRuns(paths, plan);
   const catalog = evidenceCatalog();
@@ -189,6 +190,44 @@ try {
   assert.equal(view("all/hard-brakes").comparisons[0].range_relation, "left-above");
   assert.notEqual(view("all/score").comparisons[0].influence[0].change_vs_full, 0);
 
+  const verdicts = arenaVerdictEvidence(groups, { planChecked: true });
+  assert.equal(verdicts.format, "jev-arena-verdict-evidence/1");
+  assert.equal(verdicts.plan_checked, true);
+  assert.equal(verdicts.drives.length, 62);
+  assert.match(verdicts.drivers[0].recordings[0].content_sha, /^[0-9a-f]{64}$/);
+  assert.deepEqual(verdicts, arenaVerdictEvidence(loadRepeatRuns([...paths].reverse(), plan), { planChecked: true }));
+  const fogVerdict = verdicts.drives.find(({ id }) => id === "fog-junction");
+  assert.equal(fogVerdict.drivers[0].verdict, "mixed");
+  assert.deepEqual(fogVerdict.drivers[0].failure_reasons, [{ reason: "timeout", occurrences: 1 }]);
+  assert.deepEqual(fogVerdict.drivers[0].observations[1], {
+    repeat: 2,
+    pass: false,
+    failures: ["timeout"],
+    decisions: 10,
+    flagged_choices: 4,
+    flags_per_100_decisions: 40,
+    audits: { collisions: 0, at_fault: 0, red_lights: 0, stop_signs: 0, failed_to_yield: 0, off_road_s: 0 },
+    safety_brakes: 1,
+    fallbacks: 0,
+  });
+  assert.deepEqual(fogVerdict.pairs[0], {
+    left: "jev",
+    right,
+    evidence: "repeated",
+    both_passed: 1,
+    both_failed: 1,
+    left_only_passed: 1,
+    right_only_passed: 1,
+    direction: "reverses",
+    unanimous_difference: false,
+    pass_gap_percentage_points: 0,
+  });
+  const doorVerdict = verdicts.drives.find(({ id }) => id === "door-zone");
+  assert.equal(doorVerdict.drivers[0].verdict, "always-passed");
+  assert.equal(doorVerdict.pairs[0].direction, "tied");
+  assert.equal(doorVerdict.pairs[0].both_passed, 4);
+  assert.throws(() => arenaVerdictEvidence(groups, { drives: ["unknown-drive"] }), /Unknown drive/);
+
   const guarded = save("guarded", repeat("jev", 1, tracks.guarded));
   const small = arenaEvidence(loadRepeatRuns([guarded]), evidenceCatalog(["all"], ["flags", "pass-rate"]));
   assert.equal(small.views[0].matched_drives.length, 0);
@@ -204,6 +243,8 @@ try {
     drive.model_decisions = 0;
     drive.partial_decisions = 0;
   }
+  zero.results["fog-junction"].decisions = 0;
+  zero.results["fog-junction"].flagged_choices = 0;
   const zeroReport = arenaEvidence(
     loadRepeatRuns([save("unexposed", zero), paths[0]]),
     evidenceCatalog(["all"], ["partial-share"]),
@@ -213,6 +254,12 @@ try {
   assert.equal(zeroReport.views[0].drivers[0].observations[0].exposed_drives, 0);
   assert.equal(zeroReport.views[0].comparisons[0].evidence, "unmeasured");
   assert.equal(zeroReport.views[0].comparisons[0].possible_pairings, 1);
+  const zeroVerdict = arenaVerdictEvidence(loadRepeatRuns([save("no-exposure", zero)]), {
+    drives: ["fog-junction"],
+  });
+  assert.equal(zeroVerdict.drives[0].drivers[0].verdict, "observed");
+  assert.equal(zeroVerdict.drives[0].drivers[0].observations[0].flagged_choices, 0);
+  assert.equal(zeroVerdict.drives[0].drivers[0].observations[0].flags_per_100_decisions, null);
 
   const listed = JSON.parse(execFileSync(process.execPath, [...node, "--list"], { encoding: "utf8" }));
   assert.deepEqual(listed, catalog);
@@ -227,6 +274,17 @@ try {
   assert.match(markdown, /road-tests\/pass-rate \| 2 \| jev \| 2 \| repeated/);
   assert.match(markdown, /\| jev \| llm:fixture \| 4 \| repeated \| 0 \/ 0 \/ 0 \| same-bounds/);
   assert.doesNotMatch(markdown, /example\.net|fixture\.json/);
+  const verdictMarkdown = execFileSync(
+    process.execPath,
+    [...node, "--plan", plan, "--verdicts", "--drive", "fog-junction", "--markdown", ...paths],
+    { encoding: "utf8" },
+  );
+  assert.match(verdictMarkdown, /fog-junction \| jev \| 1 \| 1 \| mixed \| timeout \(1\)/);
+  assert.match(verdictMarkdown, /fog-junction \| jev \| llm:fixture \| 1 \| 1 \| 1 \| 1 \| repeated/);
+  assert.doesNotMatch(verdictMarkdown, /door-zone/);
+  const badMode = spawnSync(process.execPath, [...node, "--verdicts", "--metric", "score"], { encoding: "utf8" });
+  assert.equal(badMode.status, 1);
+  assert.match(badMode.stderr, /Use --verdicts with drive IDs/);
 
   // Boat may sync working files over a warm clone whose HEAD has an older results index.
   const checkout = join(dir, "publication");
@@ -258,11 +316,10 @@ try {
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Publish a tape");
   const publication = publishedEvidence(checkout);
   assert.throws(() => publication.readTape(paths[0]), /does not match a repository publication/);
-  const historical = arenaEvidence(
-    loadRepeatRuns(published, undefined, { published: publication }),
-    evidenceCatalog(["all"], ["pass-rate", "flags"]),
-    { published: true },
-  );
+  const historicalGroups = loadRepeatRuns(published, undefined, { published: publication });
+  const historical = arenaEvidence(historicalGroups, evidenceCatalog(["all"], ["pass-rate", "flags"]), {
+    published: true,
+  });
   assert.equal(historical.provenance, "published-observations");
   assert.equal(historical.suite_version, "legacy");
   assert.match(historical.source_commit, /^[0-9a-f]{40}$/);
@@ -273,6 +330,13 @@ try {
   assert.equal(historical.views[0].drivers[1].observations[0].numerator, 61);
   assert.equal(historical.views[1].drivers[0].observations[0].numerator, 8);
   assert.equal(historical.views[1].drivers[1].observations[0].numerator, 216);
+  const historicalVerdicts = arenaVerdictEvidence(historicalGroups, { published: true });
+  assert.equal(historicalVerdicts.drives.length, 62);
+  assert.equal(historicalVerdicts.provenance, "published-observations");
+  const difference = historicalVerdicts.drives.find(({ pairs }) => pairs[0].unanimous_difference);
+  assert.equal(difference.pairs[0].direction, "left");
+  assert.equal(difference.pairs[0].evidence, "observed");
+  assert.equal(difference.pairs[0].pass_gap_percentage_points, 100);
 
   const [tape] = published;
   const edited = publication.readTape(tape);

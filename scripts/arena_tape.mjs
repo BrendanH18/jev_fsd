@@ -5,6 +5,49 @@ import { isArenaSet, isId, isRecord, isTrack } from "./recording_artifacts.mjs";
 
 export const sameArenaTrack = (result, arena) => (result.track ?? "guarded") === (arena.track ?? "guarded");
 
+const ARENA_REPORT_FIELDS = [
+  "challenge",
+  "suite_version",
+  "seed",
+  "version",
+  "map",
+  "pack",
+  "pass",
+  "failures",
+  "arrived",
+  "time_s",
+  "progress",
+  "distance_m",
+  "rms_jerk",
+  "max_lat_accel",
+  "min_ttc_s",
+  "min_headway_s",
+  "comparison_score_inputs",
+  "collisions",
+  "at_fault",
+  "hard_brakes",
+  "safety_brakes",
+  "decisions",
+  "fallbacks",
+  "model_share",
+  "local_share",
+  "fallback_share",
+  "cost_usd",
+  "input_tokens",
+  "output_tokens",
+  "simulation_error",
+  "stopped",
+  "track",
+  "flagged_choices",
+  "flagged_by_check",
+];
+
+export function arenaReportDrive(result) {
+  return Object.fromEntries(
+    ARENA_REPORT_FIELDS.filter((field) => result[field] !== undefined).map((field) => [field, result[field]]),
+  );
+}
+
 export function parseArenaTape(value) {
   const tape = value?.format === LOCAL_RECORDING_FORMAT ? LocalRecording.parse(value) : ModelRecording.parse(value);
   const { header, results, drives } = tape;

@@ -9,13 +9,14 @@ import { CHALLENGES, challengeById } from "../static/js/lab/challenges.js";
 import { checkResults } from "../static/js/lab/results.js";
 import { parseHour } from "../static/js/sim/world-clock.js";
 import { commaList, isMain } from "./cli_tools.mjs";
-import { loadRepeatRuns } from "./compare_repeats.mjs";
+import { AUDIT_FIELDS, loadRepeatRuns } from "./compare_repeats.mjs";
 import { MAX_RECORDING_BYTES, parseArtifactJson, readArtifactBytes } from "./recording_artifacts.mjs";
 import { checkoutGitEnvironment } from "./run_manifest.mjs";
 
 const USAGE = [
   "Usage: node scripts/arena_evidence.mjs [--plan FILE | --published] [--panel IDS] [--metric IDS] [--markdown] RECORDING [...]",
   "       node scripts/arena_evidence.mjs --list [--panel IDS] [--metric IDS]",
+  "       node scripts/arena_evidence.mjs --verdicts [--plan FILE | --published] [--drive IDS] [--markdown] RECORDING [...]",
 ].join("\n");
 const challenges = new Set(CHALLENGES.map(({ id }) => id));
 
@@ -307,10 +308,9 @@ function measureView(view, grouped, ids) {
   return { ...view, matched_drives: matched, drivers, comparisons };
 }
 
-export function arenaEvidence(groups, views, { planChecked = false, published = false } = {}) {
+function orderedRuns(groups) {
   const ordered = [...groups].sort(([left], [right]) => left.localeCompare(right));
-  const first = ordered[0][1][0];
-  const grouped = new Map(
+  return new Map(
     ordered.map(([driver, runs]) => [
       driver,
       [...runs]
@@ -320,6 +320,23 @@ export function arenaEvidence(groups, views, { planChecked = false, published = 
         .map((run) => ({ ...run, drives: new Map(run.results.map((drive) => [drive.challenge, drive])) })),
     ]),
   );
+}
+
+function evidenceProvenance(first, planChecked, published) {
+  return {
+    suite_version: first.suite_version,
+    source_commit: first.source,
+    engine: first.engine,
+    engine_version: first.manifest?.engine_version ?? null,
+    track: first.track,
+    plan_checked: planChecked,
+    provenance: published ? "published-observations" : "recording-manifests",
+  };
+}
+
+export function arenaEvidence(groups, views, { planChecked = false, published = false } = {}) {
+  const grouped = orderedRuns(groups);
+  const first = grouped.values().next().value[0];
   const panelIds = new Set(views.map(({ panel }) => panel));
   const panels = [...panelIds].map((id) => ({
     id,
@@ -332,14 +349,8 @@ export function arenaEvidence(groups, views, { planChecked = false, published = 
   const panelById = new Map(panels.map((panel) => [panel.id, panel]));
   return {
     format: "jev-arena-evidence/1",
-    suite_version: first.suite_version,
-    source_commit: first.source,
-    engine: first.engine,
-    engine_version: first.manifest?.engine_version ?? null,
-    track: first.track,
+    ...evidenceProvenance(first, planChecked, published),
     scores_version: SCORES_VERSION,
-    plan_checked: planChecked,
-    provenance: published ? "published-observations" : "recording-manifests",
     panels,
     drivers: [...grouped].map(([driver, runs]) => ({
       driver,
@@ -347,6 +358,101 @@ export function arenaEvidence(groups, views, { planChecked = false, published = 
       recordings: runs.map(({ recorded_at }, i) => ({ repeat: i + 1, recorded_at })),
     })),
     views: views.map((view) => measureView(view, grouped, panelById.get(view.panel).drives)),
+  };
+}
+
+function driveVerdicts(driver, runs, id) {
+  const failureCounts = new Map();
+  const observations = runs.map((run, index) => {
+    const drive = run.drives.get(id);
+    const failures = [...new Set(drive.failures)].sort();
+    for (const reason of failures) failureCounts.set(reason, (failureCounts.get(reason) ?? 0) + 1);
+    const flags = METRICS.flags.sample(drive);
+    return {
+      repeat: index + 1,
+      pass: drive.pass,
+      failures,
+      decisions: drive.decisions ?? null,
+      flagged_choices: drive.track === "open" ? (drive.flagged_choices ?? null) : null,
+      flags_per_100_decisions: flags?.[1] ? decimal((flags[0] / flags[1]) * 100) : null,
+      audits: Object.fromEntries(
+        AUDIT_FIELDS.filter((field) => measured(drive[field])).map((field) => [field, drive[field]]),
+      ),
+      safety_brakes: drive.safety_brakes ?? null,
+      fallbacks: drive.fallbacks ?? null,
+    };
+  });
+  const passed = observations.filter(({ pass }) => pass).length;
+  const failed = observations.length - passed;
+  return {
+    driver,
+    passed,
+    failed,
+    verdict:
+      observations.length === 1
+        ? "observed"
+        : failed === 0
+          ? "always-passed"
+          : passed === 0
+            ? "always-failed"
+            : "mixed",
+    failure_reasons: [...failureCounts]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([reason, occurrences]) => ({ reason, occurrences })),
+    observations,
+  };
+}
+
+function verdictPair(left, right) {
+  const both_passed = left.passed * right.passed;
+  const both_failed = left.failed * right.failed;
+  const left_only_passed = left.passed * right.failed;
+  const right_only_passed = left.failed * right.passed;
+  const total = both_passed + both_failed + left_only_passed + right_only_passed;
+  const direction =
+    left_only_passed && right_only_passed
+      ? "reverses"
+      : left_only_passed
+        ? "left"
+        : right_only_passed
+          ? "right"
+          : "tied";
+  return {
+    left: left.driver,
+    right: right.driver,
+    evidence: left.observations.length > 1 && right.observations.length > 1 ? "repeated" : "observed",
+    both_passed,
+    both_failed,
+    left_only_passed,
+    right_only_passed,
+    direction,
+    unanimous_difference: left_only_passed === total || right_only_passed === total,
+    pass_gap_percentage_points: decimal(((left_only_passed - right_only_passed) / total) * 100),
+  };
+}
+
+export function arenaVerdictEvidence(groups, { drives, planChecked = false, published = false } = {}) {
+  const grouped = orderedRuns(groups);
+  const first = grouped.values().next().value[0];
+  const ids = drives ?? [...first.drives.keys()];
+  const comparisons = [...ids].sort().map((id) => {
+    if (!first.drives.has(id)) throw new Error(`Unknown drive "${id}" in the matched recordings.`);
+    const drivers = [...grouped].map(([driver, runs]) => driveVerdicts(driver, runs, id));
+    return {
+      id,
+      drivers,
+      pairs: drivers.flatMap((left, index) => drivers.slice(index + 1).map((right) => verdictPair(left, right))),
+    };
+  });
+  return {
+    format: "jev-arena-verdict-evidence/1",
+    ...evidenceProvenance(first, planChecked, published),
+    drivers: [...grouped].map(([driver, runs]) => ({
+      driver,
+      model: runs[0].model,
+      recordings: runs.map(({ recorded_at, content_sha }, i) => ({ repeat: i + 1, recorded_at, content_sha })),
+    })),
+    drives: comparisons,
   };
 }
 
@@ -437,6 +543,33 @@ function evidenceMarkdown(report) {
   ].join("\n");
 }
 
+function verdictMarkdown(report) {
+  return [
+    `# Arena verdicts, ${cell(report.suite_version)} · ${report.track} track`,
+    "",
+    "Each row compares every repeat on the left with every repeat on the right for the same drive.",
+    "",
+    "| Drive | Driver | Passed | Failed | Verdict | Failure occurrences |",
+    "| --- | --- | ---: | ---: | --- | --- |",
+    ...report.drives.flatMap(({ id, drivers }) =>
+      drivers.map(({ driver, passed, failed, verdict, failure_reasons }) => {
+        const reasons = failure_reasons.map(({ reason, occurrences }) => `${cell(reason)} (${occurrences})`).join(", ");
+        return `| ${cell(id)} | ${cell(driver)} | ${passed} | ${failed} | ${verdict} | ${reasons || "—"} |`;
+      }),
+    ),
+    "",
+    "| Drive | Left | Right | Both passed | Both failed | Left only passed | Right only passed | Evidence |",
+    "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
+    ...report.drives.flatMap(({ id, pairs }) =>
+      pairs.map(
+        ({ left, right, both_passed, both_failed, left_only_passed, right_only_passed, evidence }) =>
+          `| ${cell(id)} | ${cell(left)} | ${cell(right)} | ${both_passed} | ${both_failed} | ${left_only_passed} | ${right_only_passed} | ${evidence} |`,
+      ),
+    ),
+    "",
+  ].join("\n");
+}
+
 if (isMain(import.meta.url)) {
   try {
     const { positionals: paths, values } = parseArgs({
@@ -444,6 +577,8 @@ if (isMain(import.meta.url)) {
         plan: { type: "string" },
         panel: { type: "string" },
         metric: { type: "string" },
+        drive: { type: "string" },
+        verdicts: { type: "boolean" },
         markdown: { type: "boolean" },
         list: { type: "boolean" },
         published: { type: "boolean" },
@@ -453,7 +588,13 @@ if (isMain(import.meta.url)) {
     });
     if (values.help) console.log(USAGE);
     else {
-      const views = evidenceCatalog(commaList("panel", values.panel), commaList("metric", values.metric));
+      if (values.drive !== undefined && !values.verdicts) throw new Error("--drive requires --verdicts.");
+      if (values.verdicts && (values.list || values.panel !== undefined || values.metric !== undefined))
+        throw new Error("Use --verdicts with drive IDs, or use panel and metric views.");
+      const views = values.verdicts
+        ? []
+        : evidenceCatalog(commaList("panel", values.panel), commaList("metric", values.metric));
+      const drives = commaList("drive", values.drive);
       if (values.list) {
         if (paths.length || values.plan || values.markdown || values.published)
           throw new Error("--list only accepts view selectors.");
@@ -467,8 +608,12 @@ if (isMain(import.meta.url)) {
         });
         if ([...groups.values()].some((runs) => runs.some((run) => !run.lockstep)))
           throw new Error("Arena evidence requires lockstep recordings with matching drive tracks.");
-        const report = arenaEvidence(groups, views, { planChecked: Boolean(values.plan), published: values.published });
-        console.log(values.markdown ? evidenceMarkdown(report) : JSON.stringify(report, null, 2));
+        const options = { planChecked: Boolean(values.plan), published: values.published };
+        const report = values.verdicts
+          ? arenaVerdictEvidence(groups, { ...options, drives })
+          : arenaEvidence(groups, views, options);
+        const markdown = values.verdicts ? verdictMarkdown : evidenceMarkdown;
+        console.log(values.markdown ? markdown(report) : JSON.stringify(report, null, 2));
       }
     }
   } catch (error) {

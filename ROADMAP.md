@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-12-02 (limited-visibility roundabouts and U-turn guidance). Prior audit at
+Last reviewed: 2026-12-02 (offline driving evidence workflows). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -824,6 +824,8 @@ past an agreed amount.
   and driving measures on matching authored panels and reports the available repeat coverage.
   The [published outcome catalog](docs/validation/next-five-thousand/published-outcomes.md) shows
   the archived outcome measurements and score coverage per drive across the existing publications.
+  The [repeat verdict review](docs/validation/evidence-workflows/repeat-study.md) shows per-drive
+  observations, cross-driver verdict pairings and the recorded source for each repeat.
   *27 November:* the plan is reissued for suite `v2`, the suite the repeats will be recorded and
   published under ([D9](#open-decisions)); nothing was recorded on `v1`.
   *25 November:* the offline tools validate a repeat plan, report each drive's spread on a fixed
@@ -854,6 +856,8 @@ past an agreed amount.
   that account for the distance, time or decisions recorded on each drive. The
   [100 matched rate reports](docs/reference/benchmarks.md#matched-rate-changes) measure changes
   on complete route pairs within fixed baseline cohorts.
+  [Benchmark history](docs/validation/evidence-workflows/benchmark-history.md) finds committed
+  reports with matching conditions and tracks each route's verdicts and measurements over time.
 
 Exit: a clean checkout verifies every published row on its declared tree, failed drives included, and
 a repeated comparison reports its spread.
@@ -873,6 +877,8 @@ never set beside a model's result on the same drive.
   incidents remain available when a published drive only has the older planner-based score.
   The [practice baseline catalog](docs/validation/next-five-thousand/practice-baselines.md) adds
   per-drive reference views for Rules and Cautious on both tracks, with historical setup coverage.
+  The [offline practice review](docs/validation/evidence-workflows/practice-review.md) combines
+  exported attempts and compares each unchanged setup with its earlier attempts and guarded results.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
@@ -883,6 +889,8 @@ never set beside a model's result on the same drive.
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
   The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows
   how the recorded request outcomes and answer frequencies differ by driver or track on each drive.
+  [Timed replay review](docs/validation/evidence-workflows/decision-sequence.md) finds the first
+  retained choice difference and locates the recorded decisions and movement around an incident.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.
   Both views follow elapsed challenge time using the manual replay controls.

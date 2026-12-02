@@ -294,7 +294,7 @@ const fieldOf = (drive, name) => (name === "region" ? challengeProvince(drive) :
 const { agentDefinitions, registerAgent } = await import("../static/js/brain/registry.js");
 const rec = await import("../static/js/brain/recording.js");
 const { checkedLocalDefinition, LOCAL_RECORDING_FORMAT, LocalRecording } = await import("./local_recording.mjs");
-const { parseArenaTape } = await import("./arena_tape.mjs");
+const { arenaReportDrive, parseArenaTape } = await import("./arena_tape.mjs");
 let parsedTape;
 if (replayJson) {
   try {
@@ -552,43 +552,6 @@ const trimmed = (result) =>
 // Comparison inputs are display measurements. Their availability does not determine replay fidelity.
 const resultSha = ({ comparison_score_inputs: _comparison, ...result }) =>
   rec.hashText(rec.canonicalJson(rec.comparableResult(result)));
-const SUMMARY = [
-  "challenge",
-  "suite_version",
-  "seed",
-  "version",
-  "map",
-  "pack",
-  "pass",
-  "failures",
-  "arrived",
-  "time_s",
-  "progress",
-  "distance_m",
-  "rms_jerk",
-  "max_lat_accel",
-  "min_ttc_s",
-  "min_headway_s",
-  "comparison_score_inputs",
-  "collisions",
-  "at_fault",
-  "hard_brakes",
-  "safety_brakes",
-  "decisions",
-  "fallbacks",
-  "model_share",
-  "local_share",
-  "fallback_share",
-  "cost_usd",
-  "input_tokens",
-  "output_tokens",
-  "simulation_error",
-  "stopped",
-  "track",
-  "flagged_choices",
-  "flagged_by_check",
-];
-
 const results = [],
   drifted = [],
   comparisons = {};
@@ -688,9 +651,7 @@ for (const [index, challenge] of drives.entries()) {
             next: drives[index + 1]?.id ?? null,
             engine: `node ${process.version}`,
           },
-          results: results.map((result) =>
-            Object.fromEntries(SUMMARY.filter((k) => result[k] !== undefined).map((k) => [k, result[k]])),
-          ),
+          results: results.map(arenaReportDrive),
         },
         null,
         1,
@@ -757,9 +718,7 @@ if (args.json)
         ...(manifest ? { manifest } : {}),
         ...(budgetStop ? { stopped: budgetStop } : {}),
         summary,
-        results: results.map((r) =>
-          Object.fromEntries(SUMMARY.filter((k) => r[k] !== undefined).map((k) => [k, r[k]])),
-        ),
+        results: results.map(arenaReportDrive),
       },
       null,
       1,
