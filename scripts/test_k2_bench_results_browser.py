@@ -99,6 +99,63 @@ def check_bench(page, url):
     print("✓ bench: conditions, reasons, searches, comparison column and filter, exports, kept view", flush=True)
 
 
+def check_decision_comparison(page, url):
+    page.goto(url + "/results?suite=legacy&decisions=jev-open%2Fflagger#decisions-heading")
+    reader = page.locator("#recorded-decisions")
+    other = reader.get_by_role("combobox", name="Compare with")
+    other.select_option("haiku-open")
+    measure = reader.get_by_role("combobox", name="Measure")
+    table = reader.get_by_role("region", name="Manoeuvre comparison").get_by_role("table")
+    row = table.get_by_role("row", name="keep lane stop", exact=False)
+    assert row.locator("td").all_text_contents() == ["73 (34.3%)", "656 (94.9%)", "+60.7"]
+    assert "213 recognized answers" in reader.inner_text() and "691" in reader.inner_text()
+    assert reader.get_by_role("link", name="Source recording").count() == 2
+    assert "c18b8436019517f5" in reader.inner_text()
+    reader.get_by_role("button", name="Reverse comparison").press("Enter")
+    assert row.locator("td").all_text_contents() == ["656 (94.9%)", "73 (34.3%)", "-60.7"]
+    share = reader.get_by_role("link", name="Link to this comparison").get_attribute("href")
+    assert "suite=legacy" in share and "decision-with=jev-open" in share
+    measure.select_option("route")
+    expect(reader).to_contain_text("Neither recording has a recognized answer")
+    page.go_back()
+    expect(measure).to_have_value("candidate")
+    other.select_option("haiku-guarded")
+    expect(reader).to_contain_text("Flagged choices unavailable")
+    measure.select_option("answer-coverage")
+    coverage = reader.get_by_role("region", name="Questions answered comparison")
+    assert coverage.get_by_role("row").count() == 5
+    assert coverage.get_by_role("row", name="Route", exact=False).locator("td").all_text_contents() == [
+        "0 (0.0%)",
+        "0 (0.0%)",
+        "0.0",
+    ]
+    page.reload()
+    expect(other).to_have_value("haiku-guarded")
+    expect(measure).to_have_value("answer-coverage")
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        for element in [coverage, other, measure]:
+            box = element.bounding_box()
+            assert 0 <= box["x"] and box["x"] + box["width"] <= 391
+    finally:
+        page.set_viewport_size(viewport)
+    page.goto(share)
+    expect(other).to_have_value("jev-open")
+    measure.select_option("requests")
+    expect(reader.get_by_role("region", name="Call outcomes comparison")).to_contain_text("Timeouts")
+    other.select_option("")
+    expect(measure).to_be_hidden()
+    assert "decision-with" not in page.url and "decision-measure" not in page.url
+    other.select_option("jev-guarded")
+    expect(reader).to_contain_text("differ in publication date and simulation revision")
+    page.goto(url + "/results?decisions=jev-open%2Fflagger&decision-with=unknown")
+    expect(reader.get_by_role("status")).to_contain_text("no matching published setup")
+    other.select_option("haiku-open")
+    expect(row).to_contain_text("+60.7")
+    print("✓ published decision comparison, unavailable evidence, reversal, links and mobile layout", flush=True)
+
+
 def check(url, chromium=None):
     errors = []
     with sync_playwright() as p:
@@ -108,6 +165,7 @@ def check(url, chromium=None):
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         check_bench(page, url)
+        check_decision_comparison(page, url)
         context.close()
         browser.close()
     if errors:

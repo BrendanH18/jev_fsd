@@ -359,6 +359,8 @@ source names a changed data file; the selection comes from `scripts/import_graph
 quick first pass, so CI still runs every check. `--rerun report.json` runs the failures of a
 saved `--json` report again (`--include-skipped` adds the checks it never started), and
 `--order measured|name|input` dispatches longest first (the default), by name or as given.
+Use `--selection FILE` to run exactly the paths exported by the
+[check history tool](../validation/evidence-workflows/check-history.md), including selected passes.
 `--timeout S` and `--kill-grace S` bound each check and the wait between SIGTERM and SIGKILL,
 `--output-kib N` caps the output kept per check, `--node-arg FLAG` passes a Node flag to every
 check, `--quiet` drops the success lines and `--github` annotates failures for GitHub Actions.

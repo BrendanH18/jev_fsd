@@ -712,6 +712,8 @@ A scenario is ready when all of these hold:
 
 [Scenario readiness](docs/validation/evidence-workflows/scenario-readiness.md) checks authored
 setup and version changes offline and points to the remaining runtime evidence.
+[Admission evidence](docs/validation/evidence-workflows/admission-evidence.md) reconciles saved
+setup captures, parity and city reports, model evidence and storage measurements.
 
 ---
 
@@ -888,6 +890,8 @@ never set beside a model's result on the same drive.
   exported attempts and compares each unchanged setup with its earlier attempts and guarded results.
   The [practice portfolio](docs/validation/evidence-workflows/practice-portfolio.md) shares a
   selected practice history with progress goals and can restore a private backup from saved reports.
+  [Practice backup merge](docs/validation/evidence-workflows/practice-backups.md) reconciles
+  overlapping exports from separate profiles before browser import.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
@@ -900,6 +904,8 @@ never set beside a model's result on the same drive.
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
   The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows
   how the recorded request outcomes and answer frequencies differ by driver or track on each drive.
+  [Published answer comparison](docs/validation/evidence-workflows/published-decision-ui.md)
+  brings matching verdicts, answer shares and call outcomes to the results page.
   [Timed replay review](docs/validation/evidence-workflows/decision-sequence.md) finds the first
   retained choice difference and locates the recorded decisions and movement around an incident.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the

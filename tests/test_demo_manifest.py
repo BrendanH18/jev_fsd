@@ -95,3 +95,13 @@ class DemoManifestTests(unittest.TestCase):
         link.unlink()
         link.symlink_to(path)
         self.assertIn("asset is not a regular file", self.cli("verify", self.site, path)[2])
+
+    def test_rejects_incomplete_manifest_even_against_empty_directory(self):
+        empty = self.directory / "empty"
+        empty.mkdir()
+        path = self.directory / "incomplete.json"
+        path.write_text(json.dumps({"format": demo_manifest.FORMAT, "files": []}), encoding="utf-8")
+        code, output, error = self.cli("verify", empty, path)
+        self.assertEqual(code, 2)
+        self.assertIsNone(output)
+        self.assertIn("index.html", error)

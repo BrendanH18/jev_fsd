@@ -12,6 +12,9 @@
   transferred demo against its detached file manifest.
 - Jump to a recorded event or disagreement in a paired replay and compare speed and distance on
   the shared clock.
+- Compare published model answers on the results page and combine private practice backups across
+  browser profiles.
+- Reconcile saved parity, city, model and storage evidence for a candidate scenario.
 - Creep up to a traffic circle that remains obscured in the stop zone, even while waiting for a
   model reply. Buildings now count when checking the view around the ring.
 - Announce a relocated U-turn before the next turn when the U-turn comes first on the route.

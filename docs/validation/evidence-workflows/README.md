@@ -18,7 +18,10 @@ inspect repeat-study verdicts and review practice attempts.
 | [Node check history](check-history.md) | 11 | Two genuine reports compared and a focused selection rerun |
 | [Paired replay review](replay-comparison-ui.md) | 4 | One pair with 2,364 sampled frames, six disagreement intervals and nine events |
 | [Demo manifest](demo-manifest.md) | 5 | A 435-file build verified from a copied standalone script |
-| Total | 121 | |
+| [Practice backup merge](practice-backups.md) | 6 | Challenge and road-test backups imported by the browser's validator |
+| [Published answer comparison](published-decision-ui.md) | 5 | 372 publication pairs across 62 setups and 6,875 generated comparison rows |
+| [Scenario admission evidence](admission-evidence.md) | 12 | A saved 2-route Ottawa city report and controlled parity, snapshot and storage checks |
+| Total | 144 | |
 
 ## Benchmark history
 
@@ -225,3 +228,45 @@ keyboard controls. `scripts/test_5k_arena-ui_replay.mjs` checks the comparison t
 
 `tests/test_demo_manifest.py` checks a copied package, a changed file with the same byte count,
 missing and extra files, and invalid entries. A standalone copy of the tool verified a built demo.
+
+## Practice backup merge
+
+1. Validate exported progress with the browser's own import rules.
+2. Combine disjoint challenge and road-test records across backups.
+3. Deduplicate identical aggregate records without adding attempt counts.
+4. Show each differing record together with its source backups.
+5. Choose a specific source for each conflict, including different authored versions.
+6. Write a separate importable backup after every conflict is resolved and preserve the inputs.
+
+`scripts/test_merge_practice_backups.mjs` exercises overlapping histories, conflicting versions,
+the native backup round trip, and the command's output protection.
+
+## Published answer comparison
+
+1. Compare two publications on a matching authored drive with verdicts and source provenance.
+2. Rank changes in recognized answer shares in the selected comparison direction.
+3. Compare the share of replies containing each recognized question answer.
+4. Compare recorded call dispositions for replies, timeouts, cancellations and errors.
+5. Reverse or share the comparison and restore the selected drive and measure from its link.
+
+The focused Node check exercises all four publications. Chromium verifies the matching choices,
+shared URL state and existing single-summary selection on desktop and mobile.
+
+## Scenario admission evidence
+
+1. Collect saved admission evidence while distinguishing missing, invalid and unconfirmed inputs.
+2. Check the candidate's membership in before and after setup captures.
+3. Bind saved parity outputs to the declared clean setup revisions and runtime.
+4. Verify complete paired bare runs and their saved route fingerprints.
+5. Compare every existing standard challenge and road-test result in the paired Arena runs.
+6. Validate a complete passing city report.
+7. Report city feature exclusions and the availability of audit measurements for the candidate.
+8. Check a saved model snapshot offline and measure each question's instruction length.
+9. Reconcile a saved live result with the matching snapshot digest.
+10. Check measured decision input tokens and report when usage was not recorded.
+11. Require matched, traced, passing Rules and Cautious runs for the storage measurement.
+12. Measure the saved payload and the fallback store's actual retention for two entries.
+
+`scripts/test_admission_evidence.mjs` checks all evidence classes and confirms a passing archived
+city report alone does not demonstrate coverage for a candidate. The tool reads existing model
+evidence and leaves manual admission decisions visible.

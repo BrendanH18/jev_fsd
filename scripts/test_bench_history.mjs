@@ -11,7 +11,36 @@ import { checkoutGitEnvironment } from "./run_manifest.mjs";
 const fixture = fileURLToPath(new URL("../data/runs/20261201-144911-rules.json", import.meta.url));
 const previous = "data/runs/20261127-090232-rules.json";
 const script = fileURLToPath(new URL("./bench_history.mjs", import.meta.url));
-const revision = process.env.JEV_BENCH_TEST_ARCHIVE ?? "HEAD";
+const git = (...args) =>
+  execFileSync("git", args, {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: checkoutGitEnvironment(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+
+function archiveRevision() {
+  try {
+    git("cat-file", "-e", "HEAD:data/runs/20261201-144911-rules.json");
+    return "HEAD";
+  } catch {
+    // Boat syncs the worker's index. Its warm checkout can have an older HEAD.
+    return git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.net",
+      "-c",
+      "commit.gpgsign=false",
+      "commit-tree",
+      git("write-tree"),
+      "-m",
+      "Use the synchronized contents for archive checks",
+    );
+  }
+}
+
+const revision = archiveRevision();
 const history = benchmarkHistory(fixture, { revision });
 const archive = benchmarkArchive(revision);
 assert.match(history.archive_commit, /^[\da-f]{40}$/);

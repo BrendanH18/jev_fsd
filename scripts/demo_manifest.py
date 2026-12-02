@@ -114,15 +114,18 @@ def compare(expected, actual):
 
 def load(path):
     with path.open(encoding="utf-8") as file:
-        return json.load(file)
+        return require_demo_assets(json.load(file))
+
+
+def require_demo_assets(manifest):
+    missing = sorted(ROOT_ASSETS - index(manifest).keys())
+    if missing:
+        raise ValueError(f"Demo manifest lacks {', '.join(missing)}.")
+    return manifest
 
 
 def create_manifest(directory):
-    manifest = inventory(directory)
-    missing = sorted(ROOT_ASSETS - {entry["path"] for entry in manifest["files"]})
-    if missing:
-        raise ValueError(f"Demo package lacks {', '.join(missing)}.")
-    return manifest
+    return require_demo_assets(inventory(directory))
 
 
 def main(argv=None):
