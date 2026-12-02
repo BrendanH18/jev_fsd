@@ -79,7 +79,12 @@ export function arenaSuiteVersion(metadata, results, canonical = activeSuite) {
   return versionFor(arenaSuiteIssues(metadata, results, canonical), canonical);
 }
 
-export function benchSuiteIssues({ config, ids, route_sha, map_sha }, results, canonical = activeSuite) {
+export function benchSuiteIssues(
+  { config, ids, route_sha, map_sha },
+  results,
+  canonical = activeSuite,
+  { aggregateOnly = false } = {},
+) {
   const { bench, maps } = canonical;
   const issues = [];
   const check = (key, wanted, actual) => {
@@ -97,15 +102,20 @@ export function benchSuiteIssues({ config, ids, route_sha, map_sha }, results, c
   if (config.stopped) issues.push(issue("config.stopped", false, config.stopped));
 
   const { seeds, count } = bench.heldout;
-  const expected = config.heldout
-    ? seeds.flatMap((seed) => Array.from({ length: count }, (_, i) => `s${seed}-${i + 1}`))
-    : bench.ids;
+  const expectedCount = config.heldout ? seeds.length * count : bench.ids.length;
   if (config.heldout) {
     check("config.seed", seeds[0], config.seed);
-    check("config.count", expected.length, config.count);
+    check("config.count", expectedCount, config.count);
     check("config.seeds", seeds, config.seeds);
   }
   check("route_sha", config.heldout ? bench.heldout.route_sha : bench.route_sha, route_sha);
+  if (aggregateOnly) {
+    check("ids.length", expectedCount, ids?.length);
+    return issues;
+  }
+  const expected = config.heldout
+    ? seeds.flatMap((seed) => Array.from({ length: count }, (_, i) => `s${seed}-${i + 1}`))
+    : bench.ids;
   check("ids", expected, ids);
   check(
     "results.ids",
