@@ -58,10 +58,11 @@ Requires [uv](https://docs.astral.sh/uv/) (which fetches Python 3.10+ and the si
 ```sh
 git clone https://github.com/BrendanH18/OpenStreetDrive
 cd OpenStreetDrive
-uv run server.py
+uv run openstreetdrive
 ```
 
-Open **<http://127.0.0.1:8322>**. Without an API key, `Rules` works offline immediately.
+Open **<http://localhost:8322>**. Without an API key, `Rules` works offline immediately. Your browser keeps saved arena runs, practice progress and settings per address, so if you
+used `http://127.0.0.1:8322` before, keep using it to see them.
 
 ### Connecting a model
 

@@ -9,7 +9,7 @@ scripts/boat-check.sh [--full] [-- CMD]                     # the checks below i
 npm ci                                                      # install the pinned Biome (once)
 uv run --locked ruff check && uv run --locked ruff format --check && npm run lint   # lint and format checks
 uv run --locked ruff check --fix && uv run --locked ruff format && npm run format   # apply safe fixes and formatting
-uv run server.py                                            # serves http://127.0.0.1:8322 (PORT to change)
+uv run openstreetdrive                                      # serves http://localhost:8322 (PORT to change); same as uv run server.py
 uv run python -m unittest discover -s tests                 # offline Python tests
 node scripts/node_checks.mjs --list --since main            # the Node checks a branch's changes reach
 node scripts/import_graph.mjs --check                       # imports resolve; sim, brain and bench never reach three, render/ or ui/

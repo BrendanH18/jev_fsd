@@ -31,10 +31,10 @@ Python 3.10 or newer; `uv` manages Python and the project dependency.
 ```sh
 git clone https://github.com/BrendanH18/OpenStreetDrive
 cd OpenStreetDrive
-uv run server.py
+uv run openstreetdrive   # the same as uv run server.py
 ```
 
-Open [127.0.0.1:8322](http://127.0.0.1:8322). Without an API key, the app selects the free Rules
+Open [localhost:8322](http://localhost:8322). Without an API key, the app selects the free Rules
 driver. There is no frontend build step; the simulation and renderer use JavaScript and Three.js,
 and the local server uses Python. The pinned Three.js runtime and all twelve map packs are bundled,
 so driving with Rules needs no external network after installing the Python dependencies.
