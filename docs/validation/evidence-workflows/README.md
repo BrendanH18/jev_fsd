@@ -304,3 +304,15 @@ three standstill episodes and one proximity episode. Its first braking peak was 
 
 The practice library checks cover the preview and protection against overwriting concurrent state.
 Chromium exercised file parsing, keyboard navigation, the mobile layout, cancellation and consent.
+
+## Second batch
+
+| Workflow | Independent improvements | Verified coverage |
+| --- | ---: | --- |
+| [Suite evolution](suite-evolution.md) | 8 | Two frozen definitions, 130 archived artifacts and 260 compatibility entries |
+| [Browser practice goals](practice-goals-ui.md) | 8 | 63 authored drives and a real finished-drive report |
+| [Explorer route plans](explorer-route-plans.md) | 5 | Four Toronto plans across the local app and the built demo |
+| [Saved route trips](route-trip.md) | 10 | Two Toronto legs, four saved alternatives and two comparable plans |
+| [Map pack evolution](map-pack-evolution.md) | 8 | 12 historical maps and 6,960 retained directed edges |
+| Batch total | 39 | |
+| Cumulative total | 200 | |
