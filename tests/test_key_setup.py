@@ -58,6 +58,24 @@ class KeySetupTests(unittest.TestCase):
         )
         self.assertIn("set in the shell", key_setup.remove(shell, {"provider": "openai"})["notes"][0])
 
+    def test_a_typesafe_key_is_refused_while_jev_points_at_another_server(self):
+        with self.assertRaisesRegex(llm_setup.SetupError, "TYPESAFE_BASE_URL overrides"):
+            key_setup.save(self.settings, {"provider": "typesafe", "api_key": KEY}, "https://elsewhere.example.com")
+        self.assertFalse((self.root / ".env").exists())
+        typesafe = key_setup.DECISION.by_id["typesafe"]["base_url"]
+        self.assertEqual(
+            key_setup.save(self.settings, {"provider": "typesafe", "api_key": KEY}, typesafe)["saved"], "typesafe"
+        )
+
+    def test_a_key_is_not_removed_from_an_env_file_git_could_commit(self):
+        (self.root / ".env").write_text("OPENAI_API_KEY=%s\n" % KEY)
+        (self.root / ".gitignore").unlink()
+        self.settings.reload_file()
+        self.assertTrue(self.entry("openai")["in_file"])
+        with self.assertRaisesRegex(llm_setup.SetupError, "not listed in .gitignore"):
+            key_setup.remove(self.settings, {"provider": "openai"})
+        self.assertIn(KEY, (self.root / ".env").read_text())
+
     def test_unknown_providers_and_empty_keys_are_refused(self):
         with self.assertRaisesRegex(llm_setup.SetupError, "Choose a provider"):
             key_setup.save(self.settings, {"provider": "custom", "api_key": KEY})
@@ -72,7 +90,10 @@ class KeyRouteTests(unittest.TestCase):
             self.assertNotIn(("GET", path), server.ROUTES)
         keys = server.key_setup.public(server.settings)
         self.assertTrue(
-            all(set(e) == {"id", "label", "key_env", "key_url", "used_by", "key_set", "from_shell"} for e in keys)
+            all(
+                set(e) == {"id", "label", "key_env", "key_url", "used_by", "key_set", "from_shell", "in_file"}
+                for e in keys
+            )
         )
 
 

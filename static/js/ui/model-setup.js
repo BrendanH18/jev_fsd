@@ -333,6 +333,7 @@ export class ModelSetup {
     [this.priceIn, this.priceOut].forEach((field, i) => {
       field.addEventListener("input", () => {
         this.priceEdited[i] = true;
+        this.updatePriceSummary();
       });
     });
     this.renderSaved();
@@ -518,6 +519,10 @@ export class ModelSetup {
       if (!field.value || field.value === this.autoPrices[i]) field.value = value;
       this.autoPrices[i] = value;
     });
+    this.updatePriceSummary();
+  }
+
+  updatePriceSummary() {
     const set = [
       this.priceIn.value !== "" && `$${this.priceIn.value} per M input`,
       this.kind === "llm" && this.priceOut.value !== "" && `$${this.priceOut.value} per M output`,
@@ -659,7 +664,7 @@ export class ModelSetup {
             { type: "button", class: "chip-button", disabled: !!this.mutation, onclick: () => this.saveKey(k, input) },
             "Save",
           ),
-          k.key_set && !k.from_shell
+          k.in_file
             ? h(
                 "button",
                 {
@@ -719,17 +724,33 @@ export class ModelSetup {
     this.dialog.setAttribute("aria-busy", "true");
     for (const control of this.dialog.querySelectorAll(".key-row button, .key-row input")) control.disabled = true;
     let message;
+    let changed = false;
     try {
       const res = await this.request(path, body);
       await this.applied(res);
       message = done(res);
+      changed = true;
     } catch (error) {
       message = `Could not change the key. ${error.message}`;
     } finally {
       this.mutation = null;
       this.dialog.removeAttribute("aria-busy");
     }
-    if (this.dialog.open && this.kind === "keys") this.render();
+    const rows = () => [...this.dialog.querySelectorAll(".key-row")];
+    if (changed && this.dialog.open && this.kind === "keys") {
+      // Show the new state, keeping what was typed in the other rows and the focus on this one.
+      const drafts = new Map(rows().map((row) => [row.dataset.key, row.querySelector("input").value]));
+      drafts.delete(body.provider);
+      this.render();
+      for (const row of rows()) row.querySelector("input").value = drafts.get(row.dataset.key) ?? "";
+      rows()
+        .find((row) => row.dataset.key === body.provider)
+        ?.querySelector("input")
+        .focus();
+    } else {
+      // A failed change keeps the typed key for another try.
+      for (const control of this.dialog.querySelectorAll(".key-row button, .key-row input")) control.disabled = false;
+    }
     if (this.status) this.status.textContent = message;
   }
 }

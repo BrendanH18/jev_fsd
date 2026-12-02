@@ -854,7 +854,9 @@ def api_llm_remove(body, _query):
 
 def api_keys_save(body, _query):
     """Save one provider's API key from the dialog's API keys tab; it serves every model of that provider."""
-    return _mutate_setup(lambda b: key_setup.save(settings, b), body, "key setup: saved the %s key", "saved")
+    return _mutate_setup(
+        lambda b: key_setup.save(settings, b, client.base_url), body, "key setup: saved the %s key", "saved"
+    )
 
 
 def api_keys_remove(body, _query):

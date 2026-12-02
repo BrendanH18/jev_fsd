@@ -11,7 +11,7 @@ Custom ("Other") endpoints keep their private per-endpoint keys; they are not li
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from . import envfile
 from .config import Settings
@@ -44,6 +44,7 @@ def public(settings: Settings) -> List[dict]:
             **entry,
             "key_set": bool(settings.get(entry["key_env"])),
             "from_shell": bool(settings.environ.get(entry["key_env"])),
+            "in_file": bool(settings.file_values.get(entry["key_env"])),
         }
         for entry in _providers().values()
     ]
@@ -57,18 +58,26 @@ def _provider(body: dict) -> dict:
     raise SetupError("Choose a provider: %s." % ", ".join(e["id"] for e in _providers().values()))
 
 
-def save(settings: Settings, body: dict) -> dict:
-    """Write one provider key to .env. The caller reloads both registries."""
+def save(settings: Settings, body: dict, jev_base_url: Optional[str] = None) -> dict:
+    """Write one provider key to .env. The caller reloads both registries. `jev_base_url` is the
+    built-in Jev driver's URL: the TypeSafe key is refused while TYPESAFE_BASE_URL points it elsewhere,
+    as on the Decision models tab, so a key typed for TypeSafe never goes to another server."""
     entry = _provider(body)
     key = text(body, "api_key", 512)
     if not key:
         raise SetupError("Paste your %s API key." % entry["label"])
+    typesafe = DECISION.by_id["typesafe"]
+    if entry["key_env"] == typesafe["key_env"] and jev_base_url not in (None, typesafe["base_url"]):
+        raise SetupError("TYPESAFE_BASE_URL overrides the built-in driver URL. Clear it before saving a TypeSafe key.")
     return {"saved": entry["id"], "notes": write_key(settings, entry["key_env"], key)}
 
 
 def remove(settings: Settings, body: dict) -> dict:
     """Remove one provider key from .env. Models that use it stay saved and come back with a new key."""
     entry = _provider(body)
+    problems = envfile.preflight(settings.env_file.parent, settings.env_file.name)
+    if problems:
+        raise SetupError("The key was not removed: %s" % " ".join(problems))
     try:
         removed = envfile.forget_key(settings.env_file.parent, settings.env_file.name, var=entry["key_env"])
     except envfile.EnvFileError as err:
