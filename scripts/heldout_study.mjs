@@ -314,13 +314,11 @@ function observedModel(tape, expected) {
         // The recorder preserves a rejected tick or epoch as null in a raw response.
         const wrongEcho = outcome.raw_response && (reply?.tick === null || reply?.epoch === null);
         const answer = reply?.[answerField];
-        const hasAnswer =
-          isRecord(answer) &&
-          (answerField !== "answers" || Object.keys(answer).length > 0) &&
-          !wrongEcho &&
-          (invalid == null || invalid === false || invalid === "");
+        const hasAnswer = isRecord(answer) && !wrongEcho && (invalid == null || invalid === false || invalid === "");
         if (model == null || model === "") {
-          need(applied === 0 || !hasAnswer, unidentified);
+          // Jev can reject an empty reply or use local defaults. Only identified replies can cover the count.
+          const emptyJev = answerField === "answers" && hasAnswer && Object.keys(answer).length === 0;
+          need(applied === 0 || !hasAnswer || emptyJev, unidentified);
           continue;
         }
         need(model === expected.model && (reply.meta?.model == null || reply.meta.model === model), mismatch);

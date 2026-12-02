@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { aggregate } from "../static/js/bench/metrics.js";
 import { driverScores } from "../static/js/bench/scores.js";
+import { decisionResult } from "../static/js/brain/jev.js";
 import { comparableResult, RECORDING_FORMAT } from "../static/js/brain/recording.js";
 import { activeSuite } from "./canonical_suite.mjs";
 import { benchRouteFingerprint, checkoutGitEnvironment } from "./run_manifest.mjs";
@@ -338,6 +339,23 @@ try {
   assert.equal(report(0, "--check").drivers[0].observed_model, null);
   assert.equal(report(0).drivers[0].measures.model_share, 0);
   assert.equal(report(0).drivers[0].measures.score, null);
+  const optionalJev = artifacts(plan, "jev", ids.length);
+  const optionalRow = optionalJev.report.results[1];
+  const { response: optionalReply } = optionalJev.tape.drives[optionalRow.id].query[0];
+  optionalReply.answers = {};
+  const optionalRequest = {
+    local: { vector: { type: "choice", choice: "keep_lane" } },
+    questions: { route: { criteria: { main: "Keep the route", detour: "Take the detour" } } },
+  };
+  const decision = decisionResult(optionalReply, optionalRequest, [{ id: "keep_lane" }], optionalReply.meta);
+  assert.equal(decision.candidateId, "keep_lane");
+  assert.equal(decision.routeId, null);
+  save(j.report, optionalJev.report);
+  save(j.tape, optionalJev.tape);
+  assert.equal(report(0, "--check").drivers[0].observed_model, "jev-fixture-version");
+  delete optionalReply.trace.response.model;
+  save(j.tape, optionalJev.tape);
+  assert.match(report(2).drivers[0].reason, /model identity/);
   const rejectedJev = artifacts(plan, "jev", ids.length);
   const jevRow = rejectedJev.report.results[0];
   const jevReplies = rejectedJev.tape.drives[jevRow.id].query;
