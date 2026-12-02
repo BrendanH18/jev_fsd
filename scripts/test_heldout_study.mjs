@@ -363,6 +363,10 @@ try {
   jevRow.model_recording.calls = jevReplies.length;
   save(j.report, rejectedJev.report);
   save(j.tape, rejectedJev.tape);
+  assert.match(report(2).drivers[0].reason, /model identity/);
+  jevReplies[1].raw_response = true;
+  jevReplies[1].response.tick = null;
+  save(j.tape, rejectedJev.tape);
   assert.equal(report(0, "--check").drivers[0].observed_model, "jev-fixture-version");
   save(j.report, failedCalls.report);
   save(j.tape, failedCalls.tape);
