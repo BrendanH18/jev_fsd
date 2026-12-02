@@ -4,6 +4,7 @@ import { hash } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";
+import { presetOptions } from "../static/js/bench/options.js";
 import { characterCount, QUESTION_CHAR_TARGET } from "../static/js/brain/model-contract.js";
 import { canonicalJson } from "../static/js/brain/recording.js";
 import { saveEvaluation, validateEvaluation } from "../static/js/lab/history.js";
@@ -212,9 +213,17 @@ function cityRun(file, { path, candidate, afterSetup }) {
   revision(report, afterSetup, "City", issues, pending);
   const features = candidate?.features?.filter(({ value }) => Boolean(value)) ?? [];
   if (!candidate) pending.push("The candidate's configured feature options need an after setup capture.");
-  const excluded = features.filter(
-    ({ option }) => config.without?.includes(option) || (option === "park" && !config.park),
-  );
+  const { world, fleet } = presetOptions("city", config);
+  const options = features.map(({ option, audit_metric }) => {
+    const effective = (Object.hasOwn(fleet, option) ? fleet[option] : world[option]) ?? null;
+    return {
+      option,
+      effective,
+      excluded: !effective,
+      measured_routes: audit_metric ? results.filter((drive) => Number.isFinite(drive[audit_metric])).length : null,
+    };
+  });
+  const excluded = options.filter((option) => option.excluded);
   if (excluded.length)
     issues.push(`City excludes the candidate options: ${excluded.map(({ option }) => option).join(", ")}.`);
   if (config.cover !== undefined) issues.push("A covering row is not a full city configuration.");
@@ -227,11 +236,7 @@ function cityRun(file, { path, candidate, afterSetup }) {
     routes: results.length,
     passed: results.length - failed.length,
     failed,
-    options: features.map(({ option, audit_metric }) => ({
-      option,
-      excluded: excluded.some((feature) => feature.option === option),
-      measured_routes: audit_metric ? results.filter((drive) => Number.isFinite(drive[audit_metric])).length : null,
-    })),
+    options,
   });
 }
 

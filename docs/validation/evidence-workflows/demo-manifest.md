@@ -19,7 +19,7 @@ python3 -S demo_manifest.py verify ./downloaded-demo ./jev-demo-manifest.json
 The verifier is a standalone Python file. It scans the downloaded directory and reports added,
 removed and changed files separately. It returns 1 on a difference and 2 on an unreadable or
 invalid artifact. It reports changes even when the byte count is identical. Symbolic links,
-non-regular files and case-conflicting asset names are invalid.
+non-regular files, case-conflicting asset names and file-directory path conflicts are invalid.
 
 `create` and `verify` also read ZIP files without extracting them. When the ZIP wraps the entire
 package in a directory, select that directory with `--archive-root`.

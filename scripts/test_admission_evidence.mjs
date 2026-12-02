@@ -200,6 +200,23 @@ try {
   const mixed = run({ ...evidence, city: [save("excludes.json", excludes), save("fails.json", failed)] }, 1);
   assert.match(mixed.city[0].issues[0], /excludes.*geese/);
   assert.deepEqual(mixed.city[1].failed, [{ id: "s1-1", failures: ["red light"] }]);
+  const schools = save(
+    "schools-setup.json",
+    capture(after, [
+      old,
+      {
+        ...candidate,
+        features: [{ option: "schoolBuses", value: 1, audit_metric: null }],
+      },
+    ]),
+  );
+  const atNight = bench(after, "city");
+  atNight.config.hour = 20;
+  const schoolHours = run({ ...evidence, after_setup: schools, city: [...city, save("city-night.json", atNight)] }, 1);
+  assert.ok(schoolHours.city[0].options[0].effective > 0);
+  assert.equal(schoolHours.city[0].options[0].excluded, false);
+  assert.equal(schoolHours.city[1].options[0].effective, 0);
+  assert.match(schoolHours.city[1].issues[0], /excludes.*schoolBuses/);
   const contradiction = bench(after, "city");
   contradiction.results[0].failures = ["collision"];
   const inconsistent = run({ ...evidence, city: [save("contradiction.json", contradiction)] }, 1);

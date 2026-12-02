@@ -82,6 +82,7 @@ def directory_assets(root):
 def zip_assets(source, archive_root):
     prefix = f"{archive_root}/" if archive_root else ""
     paths = set()
+    files, directories = set(), set()
     with ZipFile(source) as archive:
         for entry in archive.infolist():
             name = entry.orig_filename
@@ -89,9 +90,19 @@ def zip_assets(source, archive_root):
             mode = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
             if not asset_path(path) or mode not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
                 raise ValueError(f"Invalid or non-regular ZIP entry {name!r}.")
-            if path.casefold() in paths:
+            folded = path.casefold()
+            if folded in paths:
                 raise ValueError(f"Repeated or case-conflicting ZIP entry {name!r}.")
-            paths.add(path.casefold())
+            paths.add(folded)
+            parts = folded.split("/")
+            ancestors = {"/".join(parts[:index]) for index in range(1, len(parts))}
+            if files & ancestors or (not entry.is_dir() and folded in directories):
+                raise ValueError(f"Conflicting file and directory paths at ZIP entry {name!r}.")
+            directories.update(ancestors)
+            if entry.is_dir():
+                directories.add(folded)
+            else:
+                files.add(folded)
             if entry.is_dir() and archive_root and (path == archive_root or archive_root.startswith(f"{path}/")):
                 continue
             if not name.startswith(prefix):

@@ -34,10 +34,9 @@ An added challenge may appear in the after report without contributing to the pa
 comparison. The comparison applies the repository's existing timing and provenance
 exclusions. Held-out benchmarks lie outside this workflow.
 
-A city report identifies failed drives, whether it excluded a configured candidate
-option, and how many rows saved that option's audit measurement when one exists.
-The recorded city configuration and a saved audit value cover different evidence.
-An option's appearance in a configuration does not show that a drive encountered it.
+A city report identifies failed drives, the candidate options active under the saved clock and
+preset, and how many rows saved each available audit measurement. A zero fleet count is an
+exclusion. Encounter evidence comes from the drive itself.
 
 The saved model snapshot is validated by `verify_jev.py --offline`. Use a saved log
 for that single case and the snapshot's SHA-256 captured with the run to associate the

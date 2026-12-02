@@ -137,3 +137,20 @@ class DemoManifestTests(unittest.TestCase):
             info.external_attr = stat.S_IFLNK << 16
             stream.writestr(info, "site")
         self.assertIn("non-regular ZIP entry", self.cli("verify", archive, path)[2])
+
+    def test_rejects_a_file_used_as_a_directory_ancestor_in_either_entry_order(self):
+        path, expected = self.manifest()
+        archive = self.directory / "site.zip"
+        for directory_first in (False, True):
+            with self.subTest(directory_first=directory_first), ZipFile(archive, "w") as stream:
+                if directory_first:
+                    stream.mkdir("INDEX.HTML/extra")
+                for entry in expected["files"]:
+                    asset = entry["path"]
+                    stream.write(self.site / asset, asset)
+                if not directory_first:
+                    stream.mkdir("index.html/extra")
+            code, output, error = self.cli("verify", archive, path)
+            self.assertEqual(code, 2)
+            self.assertIsNone(output)
+            self.assertIn("Conflicting file and directory paths", error)
