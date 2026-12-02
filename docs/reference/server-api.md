@@ -119,6 +119,7 @@ result, so routes are identical either way.
 | `POST /api/llm/models`, `POST /api/decision/models` | A provider's model list for the Connect a model dialog |
 | `POST /api/llm/save`, `POST /api/decision/save` | Save a model: its key to `.env`, its endpoint to the endpoints file |
 | `POST /api/llm/remove`, `POST /api/decision/remove` | Remove a saved model |
+| `POST /api/keys/save`, `POST /api/keys/remove` | Save or remove one provider's API key in `.env`; it serves that provider's decision models and LLMs |
 
 A refused decision request names what is wrong: an unknown question with the four there are, the
 question and option id, how many options were given, and for a size limit the size that was sent

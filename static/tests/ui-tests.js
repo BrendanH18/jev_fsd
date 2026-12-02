@@ -726,6 +726,7 @@ async function checkModelSetup(check) {
     );
     setup.priceOut.value = "0.075";
     setup.priceOut.dispatchEvent(new Event("input"));
+    check("A price edited by hand shows in the folded price summary", setup.priceSummary.textContent.includes("0.075"));
     setup.key.value = "mock";
     setup.key.dispatchEvent(new Event("input"));
     check("Credential edits invalidate old suggestions immediately", setup.list.options.length === 0);
@@ -758,6 +759,60 @@ async function checkModelSetup(check) {
     check(
       "A custom endpoint needs a URL before a model test can start",
       requests.length === 4 && setup.modelStatus.textContent.includes("valid server URL"),
+    );
+    const key = (id, label, used_by, key_set) => ({
+      id,
+      label,
+      key_env: `${id.toUpperCase()}_API_KEY`,
+      used_by,
+      key_set,
+      from_shell: false,
+      in_file: key_set,
+    });
+    setup.setStatus("keys", [
+      key("openrouter", "OpenRouter", ["decision", "llm"], true),
+      key("groq", "Groq", ["llm"], false),
+    ]);
+    setup.setStatus("llm", {
+      providers: [{ id: "groq", label: "Groq", key_env: "GROQ_API_KEY", needs_key: true, key_set: true }],
+    });
+    setup.open("llm");
+    check("A saved provider key is used, not asked for again", setup.keyRow.hidden && !setup.keySaved.hidden);
+    setup.open("keys");
+    const rows = setup.dialog.querySelectorAll(".key-row");
+    check(
+      "The API keys tab lists one row per provider key with the models it serves",
+      rows.length === 2 && rows[0].textContent.includes("Decision models · LLMs"),
+    );
+    rows[0].querySelector("input").value = "draft";
+    const input = rows[1].querySelector("input");
+    input.value = " gsk-test ";
+    const keyed = setup.saveKey({ id: "groq", label: "Groq" }, input);
+    const sent = requests.at(-1);
+    check(
+      "Saving a key posts only the provider and the trimmed key",
+      sent.path === "/api/keys/save" && sent.body.provider === "groq" && sent.body.api_key === "gsk-test",
+    );
+    sent.resolve({
+      saved: "groq",
+      notes: [],
+      keys: [key("openrouter", "OpenRouter", ["decision", "llm"], true), key("groq", "Groq", ["llm"], true)],
+    });
+    await keyed;
+    check(
+      "The key list shows the saved key after the reply and keeps another row's draft",
+      setup.dialog.querySelector('[data-key="groq"] .key-status')?.textContent === "saved" &&
+        !setup.dialog.querySelector('[data-key="groq"] input').value &&
+        setup.dialog.querySelector('[data-key="openrouter"] input').value === "draft",
+    );
+    const retry = setup.dialog.querySelector('[data-key="groq"] input');
+    retry.value = "gsk-other";
+    const failing = setup.saveKey({ id: "groq", label: "Groq" }, retry);
+    requests.at(-1).resolve(Promise.reject(new Error("refused")));
+    await failing;
+    check(
+      "A failed key save keeps the typed key and says why",
+      retry.value === "gsk-other" && !retry.disabled && setup.status.textContent.includes("refused"),
     );
   } finally {
     setup.close();

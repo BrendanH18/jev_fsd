@@ -37,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from jev import VERSION, decide, decision, decision_setup, llm, llm_setup, security, serving
+from jev import VERSION, decide, decision, decision_setup, key_setup, llm, llm_setup, security, serving
 from jev.client import PRICE_PER_INPUT_TOKEN_USD, JevClient, JevError
 from jev.config import (
     DEFAULT_PORT,
@@ -556,6 +556,7 @@ def api_status(_body, query):
         "npcs": settings.npcs,
         "llm": llm_setup.public(settings, llm_registry),
         "decision": decision_setup.public(settings, decision_registry, client),
+        "keys": key_setup.public(settings),
         "map": {
             **map_identity(entry["bbox"]),
             "bbox": list(entry["bbox"]),
@@ -822,6 +823,7 @@ def _saved(result):
             **result,
             "llm": llm_setup.public(settings, llm_registry),
             "decision": decision_setup.public(settings, decision_registry, client),
+            "keys": key_setup.public(settings),
         }
 
 
@@ -848,6 +850,18 @@ def api_llm_remove(body, _query):
     return _mutate_setup(
         lambda b: llm_setup.remove(settings, llm_registry, b), body, "llm setup: removed llm:%s", "removed"
     )
+
+
+def api_keys_save(body, _query):
+    """Save one provider's API key from the dialog's API keys tab; it serves every model of that provider."""
+    return _mutate_setup(
+        lambda b: key_setup.save(settings, b, client.base_url), body, "key setup: saved the %s key", "saved"
+    )
+
+
+def api_keys_remove(body, _query):
+    """Remove one provider's API key from .env. Its models stay saved and wait for a new key."""
+    return _mutate_setup(lambda b: key_setup.remove(settings, b), body, "key setup: removed the %s key", "removed")
 
 
 def api_decision_decide(body, _query):
@@ -1280,6 +1294,8 @@ ROUTES = {
     ("POST", "/api/decision/models"): api_decision_models,
     ("POST", "/api/decision/save"): api_decision_save,
     ("POST", "/api/decision/remove"): api_decision_remove,
+    ("POST", "/api/keys/save"): api_keys_save,
+    ("POST", "/api/keys/remove"): api_keys_remove,
     ("POST", "/api/snapshot/save"): api_snapshot_save,
     ("GET", "/api/snapshots"): api_snapshots,
     ("POST", "/api/bench/save"): api_bench_save,

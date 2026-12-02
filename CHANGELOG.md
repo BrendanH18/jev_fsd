@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep API keys in one place: the new **API keys** tab of Connect a model (and **API keys…** in the
+  ▾ menus) holds one key per provider for its decision models and LLMs alike. A provider whose key
+  is saved no longer asks for it again, and the dialog is shorter: one-line intros and a folded
+  price box. [Connect a model](docs/agents.md)
 - Connect a SubQ model from Subquadratic's own API: pick **SubQ** in Connect a model, paste a
   `SUBQ_API_KEY` and choose a model. Low reasoning effort, room for its reasoning and current prices
   fill in. [Connect a model](docs/agents.md)
