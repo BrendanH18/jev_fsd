@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Creep up to a traffic circle that remains obscured in the stop zone, even while waiting for a
+  model reply. Buildings now count when checking the view around the ring.
+- Announce a relocated U-turn before the next turn when the U-turn comes first on the route.
 - Add 5,000 offline views across recorded-answer comparisons, published drive outcomes, built-in
   practice baselines and open-track flag evidence. [Evidence catalogs](docs/validation/next-five-thousand/README.md)
 - Read Jev's and Claude Haiku's recorded answers on 248 drives from the leaderboard. Prepare the

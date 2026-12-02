@@ -579,6 +579,16 @@ export function sampleCandidates(snap, world) {
     speed: "brake hard",
   });
   for (const adjust of ADJUST_FINISH) adjust({ snap }, list);
+  const ringSpeed = snap.intersection?.roundabout?.approach_speed_mps;
+  if (ringSpeed !== undefined) {
+    for (const candidate of list) {
+      const { law } = candidate;
+      if (law.kind !== "lane" || law.vTarget <= ringSpeed) continue;
+      law.vTarget = ringSpeed;
+      const speed = `up to ${ringSpeed.toFixed(1)} m/s for the roundabout`;
+      candidate.speed = law.stopAtRoute === undefined ? speed : `${speed}, then stop`;
+    }
+  }
   return list;
 }
 

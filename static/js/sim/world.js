@@ -3,7 +3,7 @@
 import { Vehicle, CAR } from "./vehicle.js";
 import { headingAt } from "../map/mapdata.js";
 import { surfaceDistance } from "../map/junctions.js";
-import { approachPhase, movementSignal, phaseOf, StopMemory } from "./signals.js";
+import { approachPhase, movementSignal, phaseOf, STOP_ZONE_M, StopMemory } from "./signals.js";
 import { obbOverlap } from "./collision.js";
 import { ringBusy } from "./roundabout.js";
 import { ParkedCars, PARKED_DENSITY } from "./parking.js";
@@ -167,6 +167,7 @@ export class World {
     this.giveWay = null; // the junction it last crossed a line into, giving way there
     this.egoPeek = null; // the control it has stopped at to look past a building, giving way
     this.egoPeekAt = 0; // (since when)
+    this.roundaboutCrawl = null; // the yield line to approach at walking pace
     this.turnaround = null; // the three-point turn the car is making (sim/turnaround.js)
     this.besideRight = new Map(); // cyclist id -> when it last rode on the car's right, going its way
     this.hookCounted = new Map(); // cyclist id -> when cutting across it was last counted
@@ -347,6 +348,7 @@ export class World {
     this.arrowCheck = null;
     this.giveWay = null;
     this.egoPeek = null;
+    this.roundaboutCrawl = null;
     this.turnaround = null;
     this.allWayCounted = null;
     this.besideRight.clear();
@@ -538,6 +540,12 @@ export class World {
       routeProjection.distance < AUDIT_ROUTE_CORRIDOR_M &&
       Math.abs(wrap(this.ego.psi - routeProjection.heading)) < AUDIT_ROUTE_HEADING_RAD;
     const frontS = routeProjection ? routeProjection.s + FRONT : null;
+    const crawl = this.roundaboutCrawl;
+    if (
+      crawl &&
+      (crawl.route !== this.route || !followsRoute || frontS < crawl.lineS - STOP_ZONE_M || frontS > crawl.lineS)
+    )
+      this.roundaboutCrawl = null;
     // (a junction without a sign has nothing more to check once the car has crossed its line, so
     // it does not hide a signal or a stop just beyond it)
     const rc = followsRoute

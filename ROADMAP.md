@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-12-02 (offline decision, outcome, practice and flag evidence). Prior audit at
+Last reviewed: 2026-12-02 (limited-visibility roundabouts and U-turn guidance). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -340,18 +340,17 @@ issues and matched regressions across the saved dry city and feature-pair config
   - Unprotected lefts in fog: 28 m of sight is too short to judge 11 m/s oncoming traffic
     (`docs/validation/night-2026-11-12.md`); the fog-night `s1-6` failure is gone for now only because
     traffic changed.
-  - Traffic circles in fog. *Fixed 27 November:* the car slows as for a stop until it can see round
-    the ring (Kitsilano fog `s1-3`, `scripts/test_fog_approach_speed.mjs`). Still open: with 28 m of
-    sight a car can come in at the far entry after the driven car has seen the ring empty and gone
-    (2 of 31 arrival times in the check's sweep, 4 of 31 before the fix), and the audit counts it.
-    Behind it, Rules scores a manoeuvre on its end speed alone, so before a bend that slows every
-    manoeuvre it takes the fastest one and reaches a yield line above its own target speed; scoring
-    the peak speed fixed the sweep but changed most suites and failed two dry city routes (a close
-    pass of a cyclist on `s1-7`, parking on `s1-12`), so it was not merged
-    ([record](docs/validation/lane-join-parity-2026-11-26.md#fog-s1-3)).
-    From the review of #136: the precaution reads weather and light range only, so a ring hidden by a
-    building within range counts as seen, and it ends at the stop zone even where the far side of a
-    large ring is still out of sight.
+  - Traffic circles in fog. *Fixed 27 November:* the car slows as for a stop until it can see around
+    the ring (Kitsilano fog `s1-3`, [record](docs/validation/lane-join-parity-2026-11-26.md#fog-s1-3)).
+    *Fixed 2 December:* buildings now block that sight check. If the ring is still obscured at
+    the start of the stop zone, the car creeps through the final 6 m up to the yield line. The
+    [regression](scripts/test_fog_approach_speed.mjs) confirms the ceiling even while a model reply
+    is pending. On the shorter-visibility empty circle the car enters at about 1.5 m/s.
+    Still open: two of 31 far-side arrivals after the ring comes into view. Slowing even when the
+    ring was clear by the stop zone removed both failures in the sweep, but changed the seeded
+    fog route `s1-3` enough to expose a failure to yield to an ambulance at the Larch Street
+    destination. The earlier [lane-join record](docs/validation/lane-join-parity-2026-11-26.md#fog-s1-3)
+    has the original approach and sweep.
   - Edge spans at shortening joins (review of #136). At 29 lane joins on the bundled maps (13 on
     Kitsilano, most at entries to traffic circles; about half of the 29 predate 3.11) the joined
     path is shorter than the previous edge's recorded end, so `NpcPath.append` (`sim/npc.js`) gives
@@ -367,8 +366,10 @@ issues and matched regressions across the saved dry city and feature-pair config
     edge lengths; the car's own contraflow sensing keeps the old junction-entry rule.
   - The committed Jev and DeepSeek challenge recordings replay exactly on 52 of 62 drives on this tree
     (54 before 3.11; `docs/model-results.md`); re-record the other ten (7.7).
-  - From the review of #75, each changing traffic, so each needs its own re-baseline: re-sort turns
-    after a U-turn moves (`map/route.js`); a rounding tolerance on the lanes a pull-over can cross
+  - Fixed 2 December: when geometry moves a U-turn earlier than another instruction, navigation
+    announces the U-turn first. [Navigation regression](scripts/test_turnaround_drift.mjs)
+  - From the review of #75, each changing traffic, so each needs its own re-baseline: a rounding
+    tolerance on the lanes a pull-over can cross
     (`brain/sensors.js`); keep a parker's stuck timeout running through blocked retries
     (`sim/parkers.js`); roll the school bus's corner check all the way to a far corner and check that
     its replacement turn's lane can be reached (`sim/npc.js`); check parked cars and other vehicles on a
