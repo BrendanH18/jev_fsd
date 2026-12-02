@@ -473,6 +473,24 @@ class SetupTests(DecisionTestCase):
         self.assertEqual(llm_setup.LLM.by_id["subq"]["key_env"], entry["api_key_env"])  # one key, both kinds
         self.assertEqual(self.reg.get(entry["name"]).config.model, "subq-snap-1.2")
 
+    def test_the_system_one_providers_save_their_url_path_and_key(self):
+        cases = (
+            ("liquid", "d1.2", "https://api.liquid.ai/decisions", "LIQUID_API_KEY"),
+            ("baseten", "decision-models/baseten-joey-2b-latest", "https://inference.baseten.co", "BASETEN_API_KEY"),
+            ("deepinfra", "Cloudflare/clef-flash", "https://api.deepinfra.com/typesafe", "DEEPINFRA_API_KEY"),
+            ("fireworks", "accounts/fireworks/models/rune", "https://api.fireworks.ai/inference", "FIREWORKS_API_KEY"),
+            ("morph", "reflex", "https://api.morphllm.com", "MORPH_API_KEY"),
+        )
+        for provider, model, base_url, key_env in cases:
+            with self.subTest(provider=provider):
+                self.save(provider=provider, model=model, api_key=SECRET)
+                entry = next(e for e in self.file()["endpoints"] if e["model"] == model)
+                self.assertEqual(
+                    (entry["base_url"], entry["path"], entry["api_key_env"], entry["timeout_s"]),
+                    (base_url, "/v1/systemone", key_env, 5),
+                )
+                self.assertIn("%s=%s" % (key_env, SECRET), (self.root / ".env").read_text())
+
     def test_llama_cpp_needs_no_key_and_skips_the_rate_limit(self):
         self.save(provider="llamacpp", model="kev-4b-q4_k_m.gguf")
         entry = self.file()["endpoints"][0]
@@ -566,6 +584,33 @@ class ModelListTests(DecisionTestCase):
         self.assertEqual([(m["id"], m.get("price_per_mtok_input")) for m in res["models"]], [("subq-snap-1.2", 0.04)])
         with self.assertRaises(llm_setup.SetupAuthError):
             decision_setup.list_models(self.s, {"provider": "subq"})
+
+    def list_from(self, provider, listed):
+        mock = self.mock(lambda h, body: (200, listed, {}))
+        preset = dict(decision_setup.DECISION.by_id[provider], base_url=base(mock))
+        with patch.dict(decision_setup.DECISION.by_id, {provider: preset}):
+            res = decision_setup.list_models(self.s, {"provider": provider, "api_key": SECRET})
+        self.assertEqual(mock.requests[0]["path"], "/v1/models")
+        return [(m["id"], m.get("price_per_mtok_input")) for m in res["models"]]
+
+    def test_each_providers_list_keeps_its_decision_models_with_their_prices(self):
+        typesafe_shape = {"models": [{"name": "d1.2", "description": "d1.2"}, {"name": "d1"}]}
+        self.assertEqual(self.list_from("liquid", typesafe_shape), [("d1", None), ("d1.2", 0.02)])
+        baseten = {"data": [{"id": "decision-models/baseten-bison-latest"}, {"id": "deepseek-ai/DeepSeek-V4"}]}
+        self.assertEqual(self.list_from("baseten", baseten), [("decision-models/baseten-bison-latest", 0.1)])
+        deepinfra = {"models": [{"name": "Cloudflare/clef-flash"}, {"name": "nace-ai/drex-max"}]}
+        self.assertEqual(
+            self.list_from("deepinfra", deepinfra), [("Cloudflare/clef-flash", 0.038), ("nace-ai/drex-max", 0.12)]
+        )
+        morph = {"object": "list", "data": [{"id": "morph-v3-fast"}, {"id": "reflex"}, {"id": "prism-text"}]}
+        self.assertEqual(self.list_from("morph", morph), [("reflex", 0.042)])
+
+    def test_fireworks_offers_its_documented_model_without_a_request_or_key(self):
+        res = decision_setup.list_models(self.s, {"provider": "fireworks"})
+        self.assertEqual(
+            [(m["id"], m["price_per_mtok_input"]) for m in res["models"]], [("accounts/fireworks/models/rune", 0.042)]
+        )
+        self.assertEqual(res["endpoint"], "https://api.fireworks.ai/inference/v1/systemone")
 
     def test_a_local_server_lists_its_models(self):
         mock = self.mock(lambda h, body: (200, {"data": [{"id": "kev-4b.gguf"}]}, {}))

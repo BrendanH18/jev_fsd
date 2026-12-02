@@ -65,7 +65,7 @@ Open **<http://127.0.0.1:8322>**. Without an API key, `Rules` works offline imme
 
 ### Connecting a model
 
-In the driving HUD, click **Decision** (TypeSafe for Jev, or OpenRouter Decisions) or **LLM** (Anthropic, OpenAI, Google Gemini, xAI, Mistral, Groq, SubQ, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint), paste an API key if needed, pick a model, and click **Save and drive**.
+In the driving HUD, click **Decision** (TypeSafe for Jev, OpenRouter Decisions, SubQ, Liquid AI, Baseten, DeepInfra, Fireworks, or Morph) or **LLM** (Anthropic, OpenAI, Google Gemini, xAI, Mistral, Groq, SubQ, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint), paste an API key if needed, pick a model, and click **Save and drive**.
 
 Keys are saved locally to `.env`. The server defaults to a $1 budget per run (`JEV_FSD_BUDGET_USD`) and a shared limit of 240 model calls per minute (`JEV_FSD_RPM`). See [the agent guide](docs/agents.md) for provider details, pricing, and limits.
 
