@@ -197,6 +197,9 @@ test("checks generated and selected membership for custom benchmark manifests", 
   const partial = benchReport({ label: "custom" });
   Object.assign(partial.manifest.suite, { ids: v2.bench.ids.slice(0, 1), only: true });
   assert.deepEqual(reviewArtifact(partial, SUITES).manifest_issues, []);
+  const tape = aTape(benchReport({ label: "custom" }));
+  tape.header.manifest.suite.ids = [{ toString: null }];
+  assert.deepEqual(reviewArtifact(tape, SUITES).manifest_issues, ["manifest.suite.ids"]);
 });
 
 test("matches authored Arena membership and flags a tape result stored under another drive", () => {

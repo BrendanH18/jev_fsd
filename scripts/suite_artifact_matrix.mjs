@@ -8,7 +8,7 @@ import { benchSelectionIssue } from "./run_manifest.mjs";
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
 
 // Tape results are a dictionary. Route order comes from the selection in the manifest.
-function tapeResults(results, suite, issues) {
+function tapeResults(results, suite, issues, selectionValid) {
   if (!isRecord(results)) {
     issues.push("results");
     return [];
@@ -16,7 +16,7 @@ function tapeResults(results, suite, issues) {
   const idField = suite?.kind === "bench" ? "id" : "challenge";
   const keys = Object.keys(results);
   if (suite && keys.some((id) => results[id]?.[idField] !== id)) issues.push("results.keys");
-  if (suite?.kind !== "bench" || !Array.isArray(suite.ids)) return Object.values(results);
+  if (suite?.kind !== "bench" || !selectionValid) return Object.values(results);
   const selected = new Set(suite.ids);
   return [...suite.ids.filter((id) => Object.hasOwn(results, id)), ...keys.filter((id) => !selected.has(id))].map(
     (id) => results[id],
@@ -50,8 +50,19 @@ export function reviewArtifact(artifact, definitions) {
     label_issues.push("version 1 manifest predates suite labels");
   if (manifest && manifest.suite_version !== label) label_issues.push("manifest.suite_version disagrees");
 
+  // Check the tuned selection before using its IDs as keys in a tape.
+  let selectionIssue;
+  if (!heldout && suite?.kind === "bench") {
+    const generated = suite.generated_ids ?? (manifest.format === "jev-run-manifest/1" ? suite.ids : undefined);
+    selectionIssue = benchSelectionIssue(suite, generated);
+    if (selectionIssue) manifest_issues.push(`manifest.suite.${selectionIssue.field}`);
+  }
   // On the held-out panel the review reads only declared aggregate membership and fingerprints.
-  const results = heldout ? null : tape ? tapeResults(artifact.results, suite, manifest_issues) : artifact.results;
+  const results = heldout
+    ? null
+    : tape
+      ? tapeResults(artifact.results, suite, manifest_issues, !selectionIssue)
+      : artifact.results;
   if (results?.some((row) => !isRecord(row))) manifest_issues.push("results");
   if (results?.some((row) => isRecord(row) && row.suite_version !== label))
     label_issues.push("result suite_version disagrees or is missing");
@@ -69,11 +80,6 @@ export function reviewArtifact(artifact, definitions) {
       manifest_issues.push("manifest.suite.kind");
     if (suite?.kind === "bench") {
       if (!isRecord(suite.config)) manifest_issues.push("manifest.suite.config");
-      if (!heldout) {
-        const generated = suite.generated_ids ?? (manifest.format === "jev-run-manifest/1" ? suite.ids : undefined);
-        const issue = benchSelectionIssue(suite, generated);
-        if (issue) manifest_issues.push(`manifest.suite.${issue.field}`);
-      }
       if (manifest.format === "jev-run-manifest/2" && !isFingerprint(suite.route_sha))
         manifest_issues.push("manifest.suite.route_sha");
       if (config && !same(config, suite.config)) manifest_issues.push(tape ? "header.bench" : "config");
