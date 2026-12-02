@@ -305,7 +305,9 @@ if (replayJson) {
 }
 const localTape = replayJson?.format === LOCAL_RECORDING_FORMAT || Boolean(args.agent && args.record);
 if (localTape && (browserOutput || comparisonOutput)) fail("Replay exports currently require a model recording.");
-const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor } = await import("./canonical_suite.mjs");
+const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor, submissionSuiteMatches } = await import(
+  "./canonical_suite.mjs"
+);
 const { driverScores, driveScores } = await import("../static/js/bench/scores.js");
 const capture = args["browser-replay"] ? (await import("./browser_replay.mjs")).captureBrowserReplay() : null;
 
@@ -698,7 +700,7 @@ const exactReplay =
 if (checkSubmission) {
   if (replayManifest.cost_usd !== summary.cost_usd) fail("The manifest cost differs from the replay.");
   const version = arenaSuiteVersion({ ...suite, maps: shas }, results, definitionFor(recording.header));
-  if (![CUSTOM_SUITE, version].includes(recording.header.suite_version))
+  if (!submissionSuiteMatches(recording.header.suite_version, version))
     fail("The recording declares a different suite version.");
 }
 if (checkReplay && replayManifest?.engine === summary.engine && exactReplay) manifest = replayManifest;

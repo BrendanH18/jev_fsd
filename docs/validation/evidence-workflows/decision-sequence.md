@@ -33,6 +33,7 @@ different scenes. Time before both sides have retained choices is reported as un
 and motion differences can overlap. Flags are counted by reason.
 
 Each replay summary includes the recorded verdict, source recording and result hash when present.
+Captures that start after an authored signal cue use elapsed time from their first frame.
 It also gives time by recorded motion, the longest stop-choice span, sampled distance and peak
 absolute speed. A stop-choice span measures time between retained choices. Actual vehicle speed
 comes from the frames. Frame context uses the latest sample at or before the requested time and

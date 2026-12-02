@@ -136,6 +136,18 @@ try {
   const d = repeat(right, 2);
   b.results["fog-junction"].failures.push("timeout");
   const paths = [save("c", c), save("b", b), save("d", d), save("a", a)];
+  const invalid = structuredClone(a);
+  invalid.results["fog-junction"].failures = ["timeout"];
+  assert.throws(
+    () => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan),
+    /invalid challenge result/,
+  );
+  invalid.results["fog-junction"].pass = false;
+  invalid.results["fog-junction"].failures = [];
+  assert.throws(
+    () => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan),
+    /invalid challenge result/,
+  );
   const groups = loadRepeatRuns(paths, plan);
   const catalog = evidenceCatalog();
   assert.equal(catalog.length, 250);

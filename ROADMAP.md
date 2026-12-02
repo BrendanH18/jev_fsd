@@ -690,6 +690,8 @@ New scenarios resume here, one at a time, each passing the rule below, and not b
   [provincial coverage and gap analysis](docs/reference/provincial-rules.md) is ready for choosing
   the next city or rule. The [map gap evidence](docs/reference/phase-six-map-gaps.md) lists what
   each of 17 map and provincial-rule gaps needs before it is chosen.
+  The [prepared-map audit](docs/validation/evidence-workflows/map-audit.md) finds shared
+  feature sites and checks how local turn connectivity changes over the day.
 - ~~Driving with a gamepad or on a touch screen.~~ Done 14 November: `ui/gamepad.js`, `ui/touch.js`
   (input only; see [Gamepad and touch](docs/drive-experience.md#gamepad-and-touch)).
 - ~~Longer drives that string several situations together, like the road tests.~~ Moved to 9.3.
@@ -705,6 +707,9 @@ A scenario is ready when all of these hold:
 4. The `city` suite still passes with it on.
 5. It has one saved model case, checked live, and stays under the decision cost ceiling of 2.2.
 6. Arena storage has been measured again.
+
+[Scenario readiness](docs/validation/evidence-workflows/scenario-readiness.md) checks authored
+setup and version changes offline and points to the remaining runtime evidence.
 
 ---
 
@@ -879,6 +884,8 @@ never set beside a model's result on the same drive.
   per-drive reference views for Rules and Cautious on both tracks, with historical setup coverage.
   The [offline practice review](docs/validation/evidence-workflows/practice-review.md) combines
   exported attempts and compares each unchanged setup with its earlier attempts and guarded results.
+  The [practice portfolio](docs/validation/evidence-workflows/practice-portfolio.md) shares a
+  selected practice history with progress goals and can restore a private backup from saved reports.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
@@ -953,6 +960,8 @@ Exit: on a set built for it, Rules, Jev and Claude Haiku differ by a stated marg
   generated leaderboard. The report binds the tape by SHA-256 and keeps attribution in both
   versioned rankings and custom runs. A local driver submission replayed exactly across all 62
   suite `v1` drives (the active suite then; it is `v2` since 27 November).
+  [Submission preflight](docs/validation/evidence-workflows/submission-review.md) checks tape,
+  report, suite and checkout compatibility before replay, and checked packing validates before writing.
 - [x] **10.3 Where recordings live.** (M) [New recordings](docs/agents.md#record-a-model-run-and-replay-it-without-a-key)
   stay in Git and rebuild exact prompt and metadata copies at replay time. Re-encoding the two
   published Claude Haiku arena tapes and the dry Kitsilano city tape reduced their gzip sizes

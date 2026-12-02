@@ -27,7 +27,19 @@ const encodeChoice = ({ t, id, motion, flag }) => ({ t, id: id ?? null, motion, 
 const durationOf = ({ frames }) => frames.at(-1).t;
 const latest = (items, t) => items[replayIndex(items, t)] ?? null;
 
-function inspectInput(replay) {
+function elapsedReplay(replay) {
+  const start = replay?.frames?.[0]?.t;
+  if (!Number.isFinite(start) || start <= 0) return replay;
+  const shift = (items) =>
+    Array.isArray(items)
+      ? items.map((item) => (Number.isFinite(item?.t) ? { ...item, t: round(item.t - start) } : item))
+      : items;
+  return { ...replay, frames: shift(replay.frames), choices: shift(replay.choices), events: shift(replay.events) };
+}
+
+function inspectInput(input) {
+  // Signal cues can advance the simulation clock before the capture's first sample.
+  const replay = elapsedReplay(input);
   validatePublishedReplay(replay);
   if (!isId(replay.challenge)) throw new Error("The replay needs a challenge ID.");
   const suite = suiteVersion(replay);

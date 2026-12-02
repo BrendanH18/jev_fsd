@@ -212,7 +212,8 @@ function readRepeat(path, readTape) {
         !isId(drive?.challenge) ||
         typeof drive.pass !== "boolean" ||
         !Array.isArray(drive.failures) ||
-        drive.failures.some((reason) => !isId(reason)),
+        drive.failures.some((reason) => !isId(reason)) ||
+        drive.pass !== (drive.failures.length === 0),
     )
   )
     throw new Error(`${path} has an invalid challenge result.`);

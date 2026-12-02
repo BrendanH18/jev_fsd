@@ -5,6 +5,9 @@
 - Compare committed benchmark runs with matching conditions, inspect timed replay differences,
   review repeat-study verdicts and compare exported practice attempts offline.
   [Driving evidence workflows](docs/validation/evidence-workflows/README.md)
+- Check outside-driver submissions, inspect authored scenario changes and find prepared-map
+  feature sites. Export a practice portfolio with progress goals and a private backup option.
+- Sync the first Boat check from the warm clone's Git tree when the same tree is available locally.
 - Creep up to a traffic circle that remains obscured in the stop zone, even while waiting for a
   model reply. Buildings now count when checking the view around the ring.
 - Announce a relocated U-turn before the next turn when the U-turn comes first on the route.

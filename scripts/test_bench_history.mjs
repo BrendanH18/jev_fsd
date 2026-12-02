@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { benchmarkArchive, benchmarkHistory } from "./bench_history.mjs";
 import { readJson } from "./cli_tools.mjs";
+import { checkoutGitEnvironment } from "./run_manifest.mjs";
 
 const fixture = fileURLToPath(new URL("../data/runs/20261201-144911-rules.json", import.meta.url));
 const previous = "data/runs/20261127-090232-rules.json";
@@ -46,6 +47,19 @@ assert.throws(() => benchmarkHistory(fixture, { revision, id: "unknown" }), /Unk
 
 const temp = mkdtempSync(join(tmpdir(), "jev-bench-history-"));
 try {
+  const env = checkoutGitEnvironment();
+  execFileSync("git", ["init", "-q", temp], { env });
+  const foreign = spawnSync(
+    process.execPath,
+    ["--experimental-default-type=module", script, "--inventory", "--revision", revision],
+    {
+      env: { ...env, GIT_DIR: join(temp, ".git"), GIT_WORK_TREE: temp },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(foreign.status, 0, foreign.stderr);
+  assert.equal(JSON.parse(foreign.stdout).archive_commit, archive.archive_commit);
+
   const reference = readJson(fixture);
   const path = join(temp, "reference.json");
   const run = (...args) =>
@@ -68,10 +82,20 @@ try {
   assert.equal(drives[0].reference.failures[0], "timeout");
 
   reference.manifest.suite.route_sha = "aaaaaaaaaaaaaaaa";
+  reference.manifest.maps.edmonton.fingerprint = "bbbbbbbbbbbbbbbb";
+  reference.manifest.maps.edmonton.components.crossings = "cccccccccccccccc";
   save();
   const unmatched = run("--check");
   assert.equal(unmatched.status, 2, unmatched.stderr);
-  assert.equal(JSON.parse(unmatched.stdout).latest_match, null);
+  const unmatchedHistory = JSON.parse(unmatched.stdout);
+  assert.equal(unmatchedHistory.latest_match, null);
+  const mismatch = unmatchedHistory.inventory.find((entry) => entry.path === previous);
+  assert.equal(mismatch.condition_changes.route_fingerprint.reference, "aaaaaaaaaaaaaaaa");
+  assert.equal(mismatch.condition_changes.route_fingerprint.archived, "dc0a9ee9357751d1");
+  assert.deepEqual(mismatch.map_component_changes.crossings, {
+    reference: "cccccccccccccccc",
+    archived: "f23a62151771e398",
+  });
 
   reference.config.seed = 101;
   save();

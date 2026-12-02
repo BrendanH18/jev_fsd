@@ -27,7 +27,9 @@ missing measurement. It counts passes, failures and recurring reasons per drive.
 `changed` field uses the [offline run comparison](../../reference/benchmarks.md#before-and-after-runs)
 rules for differences. `verdict_change` describes the verdict only, against the newest matching
 archive report. The inventory explains which conditions made another report ineligible and marks a
-copy of the reference separately. The reference's `canonical_sha256` covers normalized JSON.
+copy of the reference separately. When the map fingerprint changes on the same map, the inventory
+identifies the pack components or layers whose fingerprints differ, if both reports recorded them.
+The reference's `canonical_sha256` covers normalized JSON.
 
 Use `--revision COMMIT` to pin the archive for a later rerun. `--check` exits 1 on a pass-to-fail
 regression against the newest match and 2 when there is no usable match. The fingerprints come from

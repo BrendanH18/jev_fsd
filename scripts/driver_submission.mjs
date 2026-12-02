@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { driverScores } from "../static/js/bench/scores.js";
 import { comparableResult } from "../static/js/brain/recording.js";
-import { benchPage, loopbackPort } from "./cli_tools.mjs";
+import { benchPage, commaList, loopbackPort } from "./cli_tools.mjs";
+import { explainSuite, submissionSuiteMatches, suiteDefinition } from "./canonical_suite.mjs";
 import {
   isCommit,
+  isId,
   isSha256,
   parseArtifactJson,
   readArtifactBytes,
@@ -17,6 +19,7 @@ import {
   writeNewJson,
 } from "./recording_artifacts.mjs";
 import { tapeCounts } from "./arena_tape.mjs";
+import { replayReadiness, source } from "./run_manifest.mjs";
 import {
   preflightSubmission,
   readSubmission,
@@ -27,16 +30,23 @@ import {
 
 const PUBLISHED_FORMAT = "jev-published-submission/1";
 const DEFAULT_TIMEOUT_MS = 360_000;
+const root = fileURLToPath(new URL("../", import.meta.url));
 const usage = [
   "Usage: node --experimental-default-type=module scripts/driver_submission.mjs",
-  "  pack --recording tape.json.gz --report report.json --out submission.json.gz",
-  "  inspect --bundle submission.json[.gz] [--json] [--tape-info] [--expect-sha256 HASH]",
+  "  pack --recording tape.json.gz --report report.json --out submission.json.gz [--check]",
+  "  inspect --bundle submission.json[.gz] [--json] [--tape-info] [--drive IDS] [--expect-sha256 HASH]",
+  "  preflight --bundle submission.json[.gz] [--checkout path] [--check] [--json] [--expect-sha256 HASH]",
+  "  preflight --recording tape.json.gz --report report.json [--checkout path] [--check] [--json]",
   "  verify --bundle submission.json.gz [--checkout path] [--port 8322] [--timeout ms]",
   "  publish --bundle submission.json.gz --submitter handle --out data/submissions/YYYY-MM-DD/name.json [--checkout path] [--port 8322] [--timeout ms]",
 ].join("\n");
 const commandOptions = {
-  pack: { required: ["recording", "report", "out"], optional: [] },
-  inspect: { required: ["bundle"], optional: ["json", "expect-sha256", "tape-info"] },
+  pack: { required: ["recording", "report", "out"], optional: ["check"] },
+  inspect: { required: ["bundle"], optional: ["json", "expect-sha256", "tape-info", "drive"] },
+  preflight: {
+    required: [],
+    optional: ["bundle", "recording", "report", "checkout", "check", "json", "expect-sha256"],
+  },
   verify: { required: ["bundle"], optional: ["checkout", "port", "timeout"] },
   publish: { required: ["bundle", "submitter", "out"], optional: ["checkout", "port", "timeout"] },
 };
@@ -54,7 +64,7 @@ function parseTimeout(value) {
   return ms;
 }
 
-function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha256": expectedSha }) {
+function inspectBundle(bundlePath, expectedSha) {
   if (expectedSha !== undefined && !isSha256(expectedSha))
     throw new Error("--expect-sha256 needs 64 hexadecimal characters.");
   const rawBytes = readArtifactBytes(bundlePath);
@@ -63,8 +73,6 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha2
     throw new Error(`File SHA-256 mismatch for ${bundlePath}: expected ${expectedSha}, actual ${fileSha256}.`);
   const parsed = parseArtifactJson(bundlePath, rawBytes);
   let format;
-  let report;
-  let manifest;
   let bundle;
   let submitter = null;
   let tapeSha256 = null;
@@ -75,9 +83,8 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha2
     if (!validHandle(submitter)) throw new Error("Invalid published submission: invalid submitter handle.");
     if (!isSha256(parsed.recording_sha256))
       throw new Error("Invalid published submission: expected a recording SHA-256 checksum.");
-    report = parsed.report;
-    manifest = report?.manifest;
-    if (manifest?.format !== "jev-run-manifest/2" || !Array.isArray(report?.results)) {
+    const report = parsed.report;
+    if (report?.manifest?.format !== "jev-run-manifest/2" || !Array.isArray(report?.results)) {
       throw new Error("Invalid published submission: missing report manifest or results.");
     }
     const tapePath = `${bundlePath}.gz`;
@@ -98,12 +105,24 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha2
   } else {
     bundle = readSubmission(parsed);
     format = bundle.format;
-    report = bundle.report;
-    manifest = report.manifest;
     const recordingText = `${JSON.stringify(bundle.recording)}\n`;
     tapeSha256 = sha256(recordingText);
     // A portable bundle has no independent digest to verify.
   }
+  return { bundle, format, submitter, fileSha256, tapeSha256, tapeVerified };
+}
+
+function inspect({ bundle: bundlePath, json, "tape-info": showTape, drive, "expect-sha256": expectedSha }) {
+  const { bundle, format, submitter, fileSha256, tapeSha256, tapeVerified } = inspectBundle(bundlePath, expectedSha);
+  const { report } = bundle;
+  const { manifest } = report;
+  const selected = commaList("drive", drive);
+  const tape = selected ? validateSubmission(bundle).tape : showTape ? preflightSubmission(bundle) : null;
+  const driveDetails = selected?.map((id) => {
+    const result = report.results.find(({ challenge }) => challenge === id);
+    if (!result) throw new Error(`No drive "${id}" in this submission.`);
+    return { ...result, tape: tapeCounts({ format: tape.format, drives: { [id]: tape.drives[id] } }) };
+  });
   const results = report.results;
   const passed = results.filter((r) => r.pass).length;
   const scores = driverScores(results);
@@ -130,7 +149,8 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha2
     pass_rate: passRate,
     scores,
     cost_usd: manifest.cost_usd,
-    ...(showTape ? { tape: tapeCounts(preflightSubmission(bundle)) } : {}),
+    ...(showTape ? { tape: tapeCounts(tape) } : {}),
+    ...(driveDetails ? { drive_details: driveDetails } : {}),
     manifest,
   };
   if (json) {
@@ -153,9 +173,88 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, "expect-sha2
     ...(info.tape
       ? [`Tape answers: ${info.tape.answers} across ${info.tape.requests} request keys and ${info.tape.drives} drives`]
       : []),
+    ...(driveDetails ?? []).map(
+      (drive) =>
+        `Drive ${drive.challenge}: ${drive.pass ? "PASS" : `FAIL (${drive.failures.join(", ")})`} · ${drive.tape.answers} recorded answers`,
+    ),
     `Manifest: ${manifest.format} (prompt=${manifest.prompt_hash ?? "none"}, maps=${Object.keys(manifest.maps ?? {}).join(",") || "none"})`,
   ];
   console.log(lines.join("\n"));
+}
+
+function submissionFromParts(recording, report) {
+  return readSubmission({ format: SUBMISSION_FORMAT, recording: read(recording), report: read(report) });
+}
+
+function validateSubmission(bundle) {
+  const tape = preflightSubmission(bundle);
+  verifyPublishedRows(bundle.report, bundle.recording, comparableResult);
+  const suite = explainSuite(bundle.report);
+  if (!submissionSuiteMatches(suite.declared, suite.eligible)) {
+    if (suite.declared === "legacy") throw new Error("A submission must declare custom or a matching numbered suite.");
+    if (!suiteDefinition(suite.declared)) throw new Error(`Unknown numbered suite ${suite.declared}.`);
+    throw new Error(`The report cannot be classified as ${suite.declared}: ${suite.issues[0].path} differs.`);
+  }
+  return { tape, suite };
+}
+
+function replayEnvironment(report, checkout = root) {
+  const directory = resolve(checkout);
+  const arena = join(directory, "scripts", "arena_node.mjs");
+  const current = { ...source(directory), engine: `node ${process.version}`, engine_version: process.versions.v8 };
+  const { issues } = replayReadiness(report, current);
+  if (!isId(report.manifest.engine_version)) issues.push("The manifest names no V8 build.");
+  if (!statSync(arena, { throwIfNoEntry: false })?.isFile())
+    issues.push(`The replay checkout does not contain an Arena runner: ${arena}`);
+  return { checkout: directory, arena, current, ready: issues.length === 0, issues };
+}
+
+function requireRecordedSource(manifest) {
+  if (!isCommit(manifest.source_commit) || manifest.source_dirty !== false)
+    throw new Error("The recording must name a clean source commit.");
+}
+
+function preflight({ bundle: path, recording, report, checkout, check, json, "expect-sha256": expectedSha }) {
+  if (
+    path !== undefined
+      ? !path.trim() || recording !== undefined || report !== undefined
+      : !recording?.trim() || !report?.trim()
+  )
+    throw new Error("Preflight needs either --bundle FILE or both --recording FILE and --report FILE.");
+  if (path === undefined && expectedSha !== undefined) throw new Error("--expect-sha256 requires --bundle.");
+  const inspected = path === undefined ? null : inspectBundle(path, expectedSha);
+  const bundle = inspected?.bundle ?? submissionFromParts(recording, report);
+  const { tape, suite } = validateSubmission(bundle);
+  const { manifest, summary } = bundle.report;
+  const environment = replayEnvironment(bundle.report, checkout);
+  const outcome = {
+    format: "jev-submission-preflight/1",
+    driver: manifest.driver,
+    track: manifest.track,
+    suite,
+    drives: summary.drives,
+    passed: summary.passed,
+    tape: tapeCounts(tape),
+    ...(inspected ? { file_sha256: inspected.fileSha256, tape_sha256_verified: inspected.tapeVerified } : {}),
+    expected: {
+      source_commit: manifest.source_commit,
+      source_dirty: manifest.source_dirty,
+      engine: manifest.engine,
+      engine_version: manifest.engine_version ?? null,
+    },
+    ...environment,
+  };
+  if (json) console.log(JSON.stringify(outcome, null, 2));
+  else {
+    console.log(
+      `${manifest.driver} · ${manifest.track} · suite ${suite.declared} · ${summary.passed}/${summary.drives} drives passed.`,
+    );
+    console.log(
+      `Artifact checks passed. Replay checkout and runtime ${environment.ready ? "match" : "need attention"}.`,
+    );
+    for (const issue of environment.issues) console.log(`- ${issue}`);
+  }
+  if (check && !environment.ready) process.exitCode = 1;
 }
 
 async function verify(bundle, { checkout, port, timeout }) {
@@ -163,17 +262,12 @@ async function verify(bundle, { checkout, port, timeout }) {
   const timeoutMs = parseTimeout(timeout);
   const serverPort = loopbackPort(port ?? process.env.PORT ?? "8322");
   const { manifest } = report;
-  if (!isCommit(manifest.source_commit) || manifest.source_dirty !== false)
-    throw new Error("The recording must name a clean source commit.");
+  requireRecordedSource(manifest);
   if (manifest.engine !== `node ${process.version}` || manifest.engine_version !== process.versions.v8)
     throw new Error(`Use ${manifest.engine} (V8 ${manifest.engine_version}) to verify this bundle.`);
-  const arena = checkout
-    ? resolve(checkout, "scripts/arena_node.mjs")
-    : fileURLToPath(new URL("./arena_node.mjs", import.meta.url));
-  if (!statSync(arena, { throwIfNoEntry: false })?.isFile())
-    throw new Error(`The replay checkout does not contain an Arena runner: ${arena}`);
-  preflightSubmission(bundle);
-  verifyPublishedRows(report, recording, comparableResult);
+  validateSubmission(bundle);
+  const { arena, ready, issues } = replayEnvironment(report, checkout);
+  if (!ready) throw new Error(issues.join(" "));
   await benchPage(serverPort);
   const dir = mkdtempSync(join(tmpdir(), "jev-submission-"));
   try {
@@ -217,7 +311,7 @@ async function publish({ bundle: bundlePath, submitter, out: requestedPath, chec
     throw new Error("Use a submitter handle with 1–39 lowercase letters, digits, hyphens or underscores.");
   const out = resolve(requestedPath);
   const dayDir = dirname(out);
-  const submissions = join(realpathSync(fileURLToPath(new URL("../", import.meta.url))), "data", "submissions");
+  const submissions = join(realpathSync(root), "data", "submissions");
   const day = basename(dayDir);
   const date = new Date(`${day}T00:00:00Z`);
   if (
@@ -283,6 +377,8 @@ try {
       "expect-sha256": { type: "string" },
       json: { type: "boolean" },
       "tape-info": { type: "boolean" },
+      drive: { type: "string" },
+      check: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -295,14 +391,15 @@ try {
     for (const key of Object.keys(values))
       if (!required.includes(key) && !optional.includes(key)) throw new Error(`${command} does not use --${key}.`);
     if (command === "pack") {
-      const bundle = readSubmission({
-        format: SUBMISSION_FORMAT,
-        recording: read(values.recording),
-        report: read(values.report),
-      });
+      const bundle = submissionFromParts(values.recording, values.report);
+      if (values.check) {
+        requireRecordedSource(bundle.report.manifest);
+        validateSubmission(bundle);
+      }
       write(values.out, bundle);
       console.log(`Packed ${bundle.report.results.length} drives to ${values.out}.`);
     } else if (command === "inspect") inspect(values);
+    else if (command === "preflight") preflight(values);
     else if (command === "verify") await verify(readSubmission(read(values.bundle)), values);
     else await publish(values);
   }

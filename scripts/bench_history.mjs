@@ -6,24 +6,21 @@ import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";
 import { canonicalJson } from "../static/js/brain/recording.js";
 import { isMain, parseOptions, readJson } from "./cli_tools.mjs";
 import { comparableDrive, reportKind, runConditions } from "./compare_runs.mjs";
+import { isFingerprint, isRecord } from "./recording_artifacts.mjs";
+import { checkoutGitEnvironment } from "./run_manifest.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const ARCHIVE = /^data\/runs\/\d{8}-\d{6}-[a-z0-9]+\.json$/;
-const FINGERPRINT = /^[0-9a-f]{16}$/;
 const METRICS = ["time_s", "distance_m", "min_gap_m", "min_ttc_s", "rms_jerk", "safety_brakes", "fallbacks"];
 const MAX_BYTES = 8 * 1024 ** 2;
 const same = (a, b) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-function revisionGit(args) {
-  return execFileSync("git", args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], maxBuffer: MAX_BYTES });
-}
-
-function archiveAt(revision) {
-  const commit = revisionGit(["rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`])
+function archiveAt(git, revision) {
+  const commit = git(["rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`])
     .toString()
     .trim();
-  const files = revisionGit(["ls-tree", "-r", "--name-only", "-z", commit, "--", "data/runs/"])
+  const files = git(["ls-tree", "-r", "--name-only", "-z", commit, "--", "data/runs/"])
     .toString()
     .split("\0")
     .filter((path) => ARCHIVE.test(path))
@@ -69,10 +66,10 @@ function evidence(report) {
     rows.set(row.id, row);
   }
   if (!manifest) return { status: "unverified" };
-  const mapSha = manifest.maps?.[map]?.fingerprint;
+  const mapEvidence = manifest.maps?.[map];
+  const mapSha = mapEvidence?.fingerprint;
   const routeSha = suite?.route_sha;
-  if (![mapSha, routeSha].every((value) => typeof value === "string" && FINGERPRINT.test(value)))
-    return { status: "unverified" };
+  if (![mapSha, routeSha].every(isFingerprint)) return { status: "unverified" };
   const ids = [...rows.keys()].sort();
   const suiteIds = Array.isArray(suite.ids) ? [...suite.ids].sort() : null;
   const generated = Array.isArray(suite.generated_ids) ? [...suite.generated_ids].sort() : null;
@@ -107,6 +104,7 @@ function evidence(report) {
       driver_model: manifest.model ?? null,
       prompt_fingerprint: manifest.prompt_hash ?? null,
     },
+    mapParts: isRecord(mapEvidence.components) ? mapEvidence.components : null,
     source: { commit: manifest.source_commit ?? null, dirty: manifest.source_dirty ?? null },
   };
 }
@@ -115,10 +113,16 @@ function contextDifferences(a, b) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter((key) => !same(a[key], b[key]));
 }
 
-function readArchived(commit, path) {
+function valueChanges(fields, before, after) {
+  return Object.fromEntries(
+    fields.map((key) => [key, { reference: before[key] ?? null, archived: after[key] ?? null }]),
+  );
+}
+
+function readArchived(git, commit, path) {
   let bytes;
   try {
-    bytes = revisionGit(["cat-file", "blob", `${commit}:${path}`]);
+    bytes = git(["cat-file", "blob", `${commit}:${path}`]);
     const report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     const entry = evidence(report);
     if (entry.status === "held-out") return entry;
@@ -134,11 +138,14 @@ function readArchived(commit, path) {
 }
 
 function scanArchive(revision) {
-  const { commit, files } = archiveAt(revision);
+  const env = checkoutGitEnvironment();
+  const git = (args) =>
+    execFileSync("git", args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"], maxBuffer: MAX_BYTES });
+  const { commit, files } = archiveAt(git, revision);
   const entries = [];
   let heldOut = 0;
   for (const path of files) {
-    const entry = readArchived(commit, path);
+    const entry = readArchived(git, commit, path);
     if (entry.status === "held-out") heldOut++;
     else entries.push(entry);
   }
@@ -149,7 +156,7 @@ export function benchmarkArchive(revision = "HEAD") {
   const { commit, entries, heldOut } = scanArchive(revision);
   const groups = new Map();
   const excluded = [];
-  for (const { rows, contentHash: _contentHash, conditions, ...entry } of entries) {
+  for (const { rows, contentHash: _contentHash, conditions, mapParts: _mapParts, ...entry } of entries) {
     if (!rows) {
       excluded.push(entry);
       continue;
@@ -208,17 +215,28 @@ export function benchmarkHistory(referencePath, { revision = "HEAD", id } = {}) 
   if (id !== undefined && !reference.rows.has(id)) throw new Error(`Unknown reference drive ${JSON.stringify(id)}.`);
   const { commit, entries, heldOut } = scanArchive(revision);
   const referenceHash = hash(canonicalJson(referenceReport));
-  const referenceIds = [...reference.rows.keys()].sort();
+  const before = { ...reference.conditions, drive_ids: [...reference.rows.keys()].sort() };
   const matches = [];
   const inventory = [];
-  for (const { rows, contentHash, conditions, ...entry } of entries) {
+  for (const { rows, contentHash, conditions, mapParts, ...entry } of entries) {
     if (!rows) inventory.push(entry);
     else if (contentHash === referenceHash) inventory.push({ ...entry, status: "reference-copy" });
     else {
-      const differences = contextDifferences(reference.conditions, conditions);
-      if (!same(referenceIds, [...rows.keys()].sort())) differences.push("drive_ids");
-      if (differences.length) inventory.push({ ...entry, status: "different-conditions", differences });
-      else {
+      const after = { ...conditions, drive_ids: [...rows.keys()].sort() };
+      const differences = contextDifferences(before, after);
+      if (differences.length) {
+        const mapPartChanges =
+          differences.includes("map_fingerprint") && !differences.includes("map") && reference.mapParts && mapParts
+            ? valueChanges(contextDifferences(reference.mapParts, mapParts), reference.mapParts, mapParts)
+            : null;
+        inventory.push({
+          ...entry,
+          status: "different-conditions",
+          differences,
+          condition_changes: valueChanges(differences, before, after),
+          ...(mapPartChanges && { map_component_changes: mapPartChanges }),
+        });
+      } else {
         inventory.push({ ...entry, status: "matched" });
         matches.push({ path: entry.path, rows });
       }

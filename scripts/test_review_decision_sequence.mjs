@@ -120,6 +120,18 @@ const inGap = reviewDecisionSequence(synthetic, undefined, { at: 0.35 });
 assert.equal(inGap.left.window.anchor_frame.t, 0.2);
 assert.equal(inGap.left.window.anchor_frame.age_s, 0.15);
 
+const shift = (items) => items.map((item) => ({ ...item, t: Number((item.t + 23).toFixed(3)) }));
+const offset = {
+  ...synthetic,
+  frames: shift(synthetic.frames),
+  choices: shift(synthetic.choices),
+  events: shift(synthetic.events),
+};
+assert.deepEqual(reviewDecisionSequence(offset), single);
+assert.deepEqual(reviewDecisionSequence(offset, undefined, { event: 4, radius: 0 }), roundedEnd);
+assert.equal(reviewDecisionSequence(offset, synthetic).comparison.first_disagreement, null);
+assert.equal(offset.frames[0].t, 23);
+
 const noChoices = reviewDecisionSequence(synthetic, { ...synthetic, choices: [], events: [] });
 assert.equal(noChoices.comparison.first_disagreement, null);
 assert.deepEqual(noChoices.comparison.seconds_by_agreement, { same: 0, different: 0, unknown: 0.5 });

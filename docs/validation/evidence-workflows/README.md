@@ -5,11 +5,16 @@ inspect repeat-study verdicts and review practice attempts.
 
 | Workflow | Independent improvements | Verified coverage |
 | --- | ---: | --- |
-| [Benchmark history](benchmark-history.md) | 9 | 101 committed reports, 23 with usable fingerprints in 19 comparable cohorts |
+| [Benchmark history](benchmark-history.md) | 10 | 101 committed reports, 23 with usable fingerprints in 19 comparable cohorts |
 | [Timed replay review](decision-sequence.md) | 10 | 4 captures, 3,312 frames, 115 choice markers and 23 events |
 | [Repeat-study verdicts](repeat-study.md) | 7 | 62 authored drives in repeat fixtures and 62 in single-run publications |
 | [Practice review](practice-review.md) | 18 | 62 authored setups and 248 guarded publication comparisons |
-| Total | 44 | |
+| [Submission review](submission-review.md) | 7 | A real local-agent recording, 210 decisions replayed and the recorded failure reproduced |
+| [Map evidence](map-audit.md) | 9 | 12 maps, 6,960 directed edges and 7,234 feature footprints |
+| [Scenario readiness](scenario-readiness.md) | 16 | 63 recipes across 11 maps and 806 archived setup rows |
+| [Practice portfolio](practice-portfolio.md) | 13 | 63 authored report shapes and a native backup round trip |
+| [Warm Boat checkout sync](../../reference/development.md#boat-checks) | 1 | First synchronization, subsequent delta and rejection of a mismatched index |
+| Total | 91 | |
 
 ## Benchmark history
 
@@ -24,6 +29,7 @@ inspect repeat-study verdicts and review practice attempts.
 8. Identify verdict regressions and recoveries against the most recent matching archive report.
 9. Fail an automated check for a regression and use a distinct exit status when no comparison is
    possible.
+10. Identify which map components changed between otherwise related reports.
 
 `scripts/test_bench_history.mjs` exercises the committed Edmonton city cohort, exact references,
 changed and unchanged routes, unmatched fingerprints, a synthetic failure and held-out exclusion.
@@ -70,7 +76,7 @@ authored set, published observations and inconsistent study files.
 9. Identify audit failures introduced or resolved since that attempt.
 10. Summarize recurring audit failures across attempts.
 11. Retain the timestamp and distance context of each incident.
-12. Count earlier attempts that contain each type of retained incident.
+12. Count attempts that contain each type of retained incident.
 13. Match eligible attempts to guarded driver publications.
 14. Show the availability and provenance of each published comparison.
 15. Compare elapsed time and distinguish differences in arrival status.
@@ -80,3 +86,80 @@ authored set, published observations and inconsistent study files.
 
 `scripts/test_practice_review.mjs` exercises native export shapes and all 62 authored setups
 against the published guarded baselines. It verifies that missing measurements stay unavailable.
+
+## Submission review
+
+1. Check portable and published submission bundles offline before starting the simulator.
+2. Preflight a loose report and tape before packing either into a submission.
+3. Check the selected checkout, Node release and V8 build, with an automation exit status.
+4. Explain claims about frozen suites and reject a declaration that the inputs cannot support.
+5. Inspect saved results and recorded decision outcome counts for a selected drive.
+6. Validate source and artifacts before checked packing writes a file.
+7. Reject an incompatible checkout before actual verification contacts the server.
+
+`scripts/test_submission_preflight.mjs` exercises portable and published files, checkout and runtime
+mismatches, failed drives, and invalid claims. A local driver recorded the Door zone challenge and
+verified it offline on its declared clean checkout.
+
+## Map evidence
+
+1. Inventory the geometry eligibility of local turns across the prepared directed edges.
+2. Check movement eligibility at a local clock and show the applicable restriction IDs.
+3. Measure each mutually reachable group of directed edges.
+4. Check reachability in both directions between outlying edges and the largest group.
+5. Identify approaches with missing entry or exit movements.
+6. Compare two clocks and list movements whose eligibility changes.
+7. Measure feature coverage with overlapping directed span lengths counted once per feature.
+8. Search for places where two mapped features overlap or fall within a chosen station distance.
+9. Inspect an edge with its geometry, controls, feature stations and possible outgoing turns.
+
+`tests/test_audit_map_evidence.py` checks the bundled maps, overnight restrictions, one-way
+reachability, staged input errors and an actual signal and transit stop pair.
+
+## Scenario readiness
+
+1. Capture selected or full authored scenario rosters with bundled map metadata.
+2. Surface recipe errors while continuing to inspect the remaining roster.
+3. Check that a recipe builds reproducibly on the same map data.
+4. Check initial start, goal, route and traffic seed invariants.
+5. Fingerprint the geometry the recipe builds.
+6. Show scripted actor and parking placement inputs.
+7. Trace the map layers accessed during construction.
+8. Report enabled feature options and the associated audit contracts.
+9. Identify recipe modules, setup hooks and module changes.
+10. Inspect related lessons and detect exact text reuse.
+11. Reconcile current map, seed and authored version against each frozen suite.
+12. Reconcile guarded and open archived setups and identify unknown legacy fields.
+13. Compare saved captures field by field.
+14. Distinguish changes to a full roster from omissions in a partial capture.
+15. Detect version regressions and authored changes that still carry the same version.
+16. Identify changes isolated to map identity for separate review.
+
+`scripts/test_scenario_readiness.mjs` checks all authored recipes, then edits a capture to verify
+how setup changes, missing evidence and code-only changes are reported.
+
+## Practice portfolio
+
+1. Turn a native Drive Report or Drive History export into a shareable practice summary.
+2. Select eligible practice for the portfolio using the app's practice rules.
+3. Keep private report fields out of the share artifact using an allowlist.
+4. Preserve day order with day numbers in the default output.
+5. Scope a portfolio to selected authored drives or dates.
+6. Include calendar months when explicitly requested.
+7. Include coaching and examiner grades when explicitly requested.
+8. Track an eligible attempt target.
+9. Track a distinct practice-day target.
+10. Track a clean benchmark drive target.
+11. Track a road-test examiner pass target.
+12. Record the attempt or day reaching a goal as a milestone.
+13. Rebuild a native private progress backup using the app's progress semantics.
+
+`scripts/test_practice_portfolio.mjs` checks private fields, progress targets and the native import
+format. The backup format retains timestamps and is intended for the driver's own import.
+
+## Warm Boat checkout sync
+
+The first check sends a verified delta from the warm checkout when its index tree is known to
+local Git. The observed first synchronization transferred 1,171 changed paths in 14 seconds.
+A second run applied a one-file delta. A deliberately altered sandbox index triggered the existing
+full transfer and restored the tracked `CLAUDE.md` and its contents before running the command.
