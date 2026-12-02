@@ -15,9 +15,11 @@ const { NpcFleet } = await import("../static/js/sim/npc.js");
 const { Vehicle, comfort } = await import("../static/js/sim/vehicle.js");
 const { stepWorld } = await import("../static/js/sim/step.js");
 const { setWeather } = await import("../static/js/sim/weather.js");
+const { Visibility } = await import("../static/js/sim/visibility.js");
 const { ringBusy, ringLookPoint } = await import("../static/js/sim/roundabout.js");
 const { Route } = await import("../static/js/map/route.js");
 const { routeFromLanes } = await import("../static/js/demo/routing.js");
+const { DriveRecorder } = await import("../static/js/lab/recorder.js");
 const { buildSnapshot } = await import("../static/js/brain/sensors.js");
 const { sampleCandidates, simulateAll } = await import("../static/js/brain/candidates.js");
 const { Autopilot } = await import("../static/js/brain/brain.js");
@@ -111,7 +113,9 @@ const FOG_MPS = 6.64; // this street's limit, slowed for fog
   // In clear daylight the car sees the ring from well back.
   for (const toLine of dry) {
     const { world } = approach("dry", toLine, 8.3);
-    assert.equal(buildSnapshot(world).intersection.cross_traffic_moving, false, `dry, ${toLine} m`);
+    const { intersection } = buildSnapshot(world);
+    assert.equal(intersection.cross_traffic_moving, false, `dry, ${toLine} m`);
+    assert.equal(intersection.roundabout.approach_speed_mps, undefined, `clear approach, ${toLine} m`);
   }
   console.log("✓ not before the car must slow, not once the ring is in view, and not in clear weather");
 }
@@ -144,10 +148,16 @@ function southbound(lead) {
 }
 
 // Closed loop with Rules from 45 m back.
-async function drive(lead) {
+async function drive(lead, sight) {
   const ctx = approach("fog", 45, FOG_MPS, "rules");
   const { world, autopilot } = ctx;
   const front = world.ego.spec.length - world.ego.spec.rearOverhang;
+  const line = world.route.controls.find(({ control }) => control.id === yieldLine.id).sRoute;
+  const bumperToLine = () => line - world.route.project(world.ego.x, world.ego.y, world.route.hint).s - front;
+  if (sight !== undefined) {
+    // The driver's view clears in the last three metres before the yield line.
+    world.visibility.glare = (observer) => (observer === world.ego && bumperToLine() > 3 ? sight : Infinity);
+  }
   const other = lead === null ? null : southbound(lead);
   let inView = null,
     atLine = null,
@@ -165,7 +175,7 @@ async function drive(lead) {
     if (inView === null && Math.hypot(x - world.ego.x, y - world.ego.y) <= 28) inView = { toLine, v: world.ego.v };
     if (toLine <= 0) atLine = world.ego.v;
   }
-  return { inView, atLine, t, failed: world.violations.failed_to_yield, collisions: world.collisions?.length ?? 0 };
+  return { inView, atLine, t, failed: world.violations.failed_to_yield, collisions: world.violations.collisions };
 }
 
 let alone = 0;
@@ -187,22 +197,148 @@ let alone = 0;
   );
 }
 
-// The other car timed as in the drive, to be coming into the ring as the driven car reaches its
-// line: before, the driven car was at the line at the street's limit for each of these arrivals
-// and entered in front of it. Now it has slowed, sees the car come out of the fog and waits.
-// (Not closed: with 28 m of sight a car can still come in at the far entry after the driven car
-// has seen the ring empty and gone, about 12 m further back than these; ROADMAP 1.8.)
+// A far-side arrival that overlaps the approach is given way to. A car well away does not hold it up.
 for (const lead of [40, 42, 44, 46]) {
-  const { atLine, failed, t } = await drive(lead);
+  const { atLine, failed, collisions, t } = await drive(lead);
   assert.notEqual(atLine, null, `lead ${lead}: it gets in`);
   assert.equal(failed, 0, `lead ${lead}: entered in front of the car in the ring`);
+  assert.equal(collisions, 0, `lead ${lead}: kept clear`);
   assert.equal(t > alone + 1.5, true, `lead ${lead}: it waited`);
 }
-// and one well ahead of it, or well behind, does not hold it up
 for (const lead of [10, 70]) {
   const { failed, t } = await drive(lead);
   assert.equal(failed, 0);
   assert.equal(t < alone + 1.5, true, `lead ${lead}`);
 }
 console.log("✓ a car coming into the ring out of the fog as the driven car arrives is given way to");
+
+{
+  // Shorten the sight line enough that the far side is still hidden at the stop zone.
+  const ctx = approach("fog", 4, 4, "rules");
+  const { world } = ctx;
+  // Glare can limit just the car's own view, even when a projected observer sees the ring.
+  world.visibility.glare = (observer) => (observer === world.ego ? 20 : Infinity);
+  const { snap, candidates } = decide(world);
+  assert.equal(snap.intersection.roundabout.approach_speed_mps, 1.5);
+  assert.equal(snap.target.v, 1.5);
+  for (const { law } of candidates.filter(({ law }) => law.kind === "lane")) assert.ok(law.vTarget <= 1.5);
+  assert.equal(world.roundaboutCrawl, null, "reading a snapshot does not latch the approach");
+  stepWorld(ctx, 1 / 60, 0);
+  const recorder = new DriveRecorder();
+  recorder.record(ctx, true);
+  world.visibility.glare = null;
+  world.resetContactHistory();
+  assert.equal(buildSnapshot(world).intersection.roundabout.approach_speed_mps, undefined);
+  recorder.restore(0, { ...ctx, clock: {}, setDrive() {} });
+  assert.equal(buildSnapshot(world).intersection.roundabout.approach_speed_mps, 1.5, "replay restores the active cap");
+  const { ego, route } = world;
+  const front = ego.spec.length - ego.spec.rearOverhang;
+  const line = route.controls.find(({ control }) => control.id === yieldLine.id).sRoute;
+  ctx.autopilot.setEnabled(false);
+  world.paused = false;
+  for (const distance of [9, 4]) {
+    [ego.x, ego.y] = route.pointAt(line - front - distance);
+    ego.v = 0;
+    stepWorld(ctx, 1 / 60, world.t * 1000);
+  }
+  assert.equal(
+    buildSnapshot(world).intersection.roundabout.approach_speed_mps,
+    undefined,
+    "a manual retreat leaves the crawl before any snapshot is taken",
+  );
+  recorder.restore(0, { ...ctx, clock: {}, setDrive() {} });
+  world.route = new Route(routeFromLanes(map, lanes, 0, 60), map, world.ego.spec);
+  assert.equal(buildSnapshot(world).intersection.roundabout.approach_speed_mps, undefined, "a new route starts fresh");
+  const { atLine, failed, collisions } = await drive(null, 20);
+  assert.notEqual(atLine, null, "the car creeps into the empty ring even when its view remains limited");
+  assert.ok(atLine < 2, `entering at walking pace after the view clears: ${round(atLine)} m/s`);
+  assert.equal(failed, 0);
+  assert.equal(collisions, 0);
+  console.log("✓ an obscured ring calls for a walking-pace approach through the yield line");
+}
+
+{
+  const ctx = approach("fog", 30, FOG_MPS);
+  const { world, autopilot } = ctx;
+  let calls = 0,
+    release;
+  autopilot.brains.delayed = {
+    decide(_snap, eligible) {
+      if (++calls === 1) {
+        const cruise = eligible.find(({ law }) => law.kind === "lane" && law.vTarget > 6 && law.offset === law.center);
+        assert.ok(cruise, "the first request offers a cruising law before the yield approach");
+        return { motion: "drive", candidateId: cruise.id };
+      }
+      return new Promise((resolve) => {
+        release = () => resolve({ motion: "drive", candidateId: eligible[0].id });
+      });
+    },
+  };
+  autopilot.setBrain("delayed");
+  autopilot.setEnabled(true);
+  stepWorld(ctx, 1 / 60, 0);
+  await autopilot.firing;
+  assert.ok(autopilot.executing.law.vTarget > 6, "the prior law is a cruise choice");
+  world.visibility.glare = () => 20;
+  let entered = false;
+  for (let k = 0; k < 20 * 60; k++) {
+    stepWorld(ctx, 1 / 60, world.t * 1000);
+    if (autopilot.snap.intersection?.entered) {
+      entered = true;
+      break;
+    }
+  }
+  assert.equal(calls, 2);
+  assert.ok(autopilot.inFlight, "the second reply is still pending");
+  release();
+  await autopilot.firing;
+  assert.ok(entered, "it enters the empty ring");
+  assert.ok(world.ego.v < 2, `the active law keeps walking pace at entry: ${round(world.ego.v)} m/s`);
+  console.log("✓ a pending decision cannot carry cruising speed through the yield line");
+}
+
+function blockSight(world, x, y, width) {
+  const cx = (x + world.ego.x) / 2,
+    cy = (y + world.ego.y) / 2,
+    half = width / 2;
+  const pts = [
+    [cx - half, cy - half],
+    [cx + half, cy - half],
+    [cx + half, cy + half],
+    [cx - half, cy + half],
+  ];
+  world.visibility = new Visibility({ pack: { buildings: [{ h: 4, pts }] } });
+}
+
+{
+  const { world } = approach("dry", 10, 8.3);
+  const [x, y] = ringLookPoint(ring, entry, approachEdge.limit);
+  assert.equal(world.visibility.canSee(world.ego, x, y), true);
+  blockSight(world, x, y, 2);
+  assert.equal(world.visibility.canSee(world.ego, x, y), false);
+  const { snap, mustStop } = decide(world);
+  assert.equal(snap.intersection.cross_traffic_moving, true, "a building blocks the view within daylight range");
+  assert.equal(mustStop, true);
+  console.log("✓ a building between the car and the far side of the ring calls for slowing");
+}
+
+{
+  const { world } = approach("dry", 6, 4);
+  const { ego, route } = world;
+  const front = ego.spec.length - ego.spec.rearOverhang;
+  const lineS = route.controls.find(({ control }) => control.id === yieldLine.id).sRoute;
+  const s = lineS - front - 6;
+  const [cx, cy] = route.pointAt(s);
+  const psi = route.headingAt(s);
+  [ego.x, ego.y] = route.offsetPointAt(s, 0.6);
+  ego.psi = psi;
+  world._road = world.roadInfo();
+  const [x, y] = ringLookPoint(ring, entry, approachEdge.limit);
+  blockSight(world, x, y, 0.2);
+  assert.equal(world.visibility.canSee({ x: cx, y: cy, psi }, x, y), true, "the centreline has a clear view");
+  assert.equal(world.visibility.canSee(ego, x, y), false, "the actual driving line is obscured");
+  const speed = buildSnapshot(world).intersection.roundabout.approach_speed_mps;
+  assert.ok(speed <= 1.51, "the driving line calls for a walking-pace approach");
+  console.log("✓ a clear centreline cannot hide a blind approach in the car's lane");
+}
 process.exit(0);

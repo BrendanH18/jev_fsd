@@ -10,6 +10,7 @@
 import { applyLaw, lateralAt, lookahead, purePursuit } from "../sim/controller.js";
 import { endLeg, linedUp } from "../sim/turnaround.js";
 import { ParkPlanner, leftSpace, parkedPose } from "../sim/parallel-park.js";
+import { STOP_ZONE_M } from "../sim/signals.js";
 import { clearingLimits, featureRouteOptions, hooks } from "../sim/features/index.js";
 import { buildSnapshot, hazardFlags } from "./sensors.js";
 import { sampleCandidates, simulateAll, pathHazard } from "./candidates.js";
@@ -245,6 +246,16 @@ export class Autopilot {
       ? buildSnapshot(world, this.executing, { validate: true })
       : buildSnapshot(world, this.executing));
     if (profiler) profiler.lap("decision", "sense", sensing);
+    const intersection = snap.intersection;
+    const crawl = world.roundaboutCrawl;
+    // Latch on a driving step. Rendering may read the same snapshot while the car is in manual mode.
+    if (
+      intersection?.roundabout?.approach_speed_mps !== undefined &&
+      !intersection.entered &&
+      intersection.bumper_to_line_m <= STOP_ZONE_M &&
+      (crawl?.route !== world.route || crawl.lineS !== intersection.s_line_route)
+    )
+      world.roundaboutCrawl = { route: world.route, lineS: intersection.s_line_route };
     // Apply clearing limits to the current law while a new decision is pending.
     const currentLaw = this.executing?.law;
     if (currentLaw?.vTarget != null)
@@ -360,10 +371,14 @@ export class Autopilot {
       this.safetyActive = true;
     } else {
       this.safetyActive = false;
-      if (this.executing && snap.onRoute) {
-        applyLaw(world.ego, this.executing.law, world.route, s, dt, world);
-      } else if (this.executing && this.executing.law.kind !== "lane") {
-        applyLaw(world.ego, this.executing.law, world.route, s, dt, world);
+      if (currentLaw && (snap.onRoute || currentLaw.kind !== "lane")) {
+        // A lane law chosen before the approach can still be active while a model reply is pending.
+        const ringSpeed = snap.intersection?.roundabout?.approach_speed_mps;
+        const law =
+          currentLaw.kind === "lane" && ringSpeed !== undefined && currentLaw.vTarget > ringSpeed
+            ? { ...currentLaw, vTarget: ringSpeed }
+            : currentLaw;
+        applyLaw(world.ego, law, world.route, s, dt, world);
       } else {
         world.ego.step(dt, { steer: 0, accel: world.ego.v > 0 ? -3 : 0 });
       }

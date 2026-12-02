@@ -115,6 +115,16 @@ const data = {
   assert.ok(turnaroundStopS(route, uturn) < END - 6, "the car stops to turn round well short of the dead end");
 }
 {
+  // The router gave the next instruction first, but the relocated U-turn is now nearer.
+  const turns = [{ at_m: END + 8, dir: "left", street: "Side Street" }, data.turns[1]];
+  const route = new Route({ ...data, turns }, map);
+  assert.deepEqual(
+    route.turnsAfter(END - 20).map((turn) => turn.dir),
+    ["uturn", "left"],
+    "navigation announces the relocated U-turn before the later turn",
+  );
+}
+{
   // closed loop: Rules drives up to the dead end, turns round and drives back to its destination
   const world = new World(map, { parked: 0, pedestrians: 0 });
   Object.assign(world.ego, { x: 20, y: -LANE, psi: 0, v: 5, delta: 0 });

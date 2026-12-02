@@ -339,20 +339,39 @@ function onRoute(distance, headingError) {
 // distance at an easy rate, and a second to react), the car takes the unseen ring as occupied, so it
 // slows as for a stop until the ring comes into view, and goes on if it is then clear. Short of the
 // stop zone only: at the line it has seen what it can, and goes by the traffic it sees, as before.
-// Weather and light alone decide (`rangeAt`), as they do for the vehicles it would be looking for.
 const RING_REACTION_S = 1;
-function ringUnseen(world, rb, node, edge, bumperToLine) {
+function ringUnseen(world, look, bumperToLine) {
   const { ego, visibility } = world;
   if (bumperToLine < STOP_ZONE_M) return false;
   const v = Math.max(0, ego.v);
   if (bumperToLine - 0.5 > (v * v) / (2 * comfort().decel) + v * RING_REACTION_S) return false;
-  const [x, y] = ringLookPoint(rb, node, edge.limit || 8.3);
-  return Math.hypot(x - ego.x, y - ego.y) > visibility.rangeAt(ego, x, y);
+  return !visibility.canSee(ego, ...look);
 }
 
-function crossingTraffic(world, control, entry, junction, bumperToLine, visibleNpcs) {
+// If the ring is still hidden where the stop zone starts, be ready to creep when the hold
+// for limited sight releases there. Approaches already clear at that point can proceed normally.
+function ringApproachSpeed(world, look, lineS, bumperToLine, projection) {
+  const { ego, route, visibility } = world;
+  const inZone = bumperToLine >= 0 && bumperToLine <= STOP_ZONE_M;
+  const crawl = world.roundaboutCrawl;
+  if (inZone && crawl?.route === route && crawl.lineS === lineS) return PEEK_MPS;
+  if (bumperToLine < 0 || bumperToLine > 4 * STOP_ZONE_M) return null;
+  const front = ego.spec.length - ego.spec.rearOverhang;
+  const lookFromS = Math.max(0, lineS - front - STOP_ZONE_M);
+  const lateral = projection.lateral - route.frameMove(projection.s, lookFromS);
+  const [x, y] = route.offsetPointAt(lookFromS, lateral);
+  const psi = route.headingAt(lookFromS) + wrap(ego.psi - projection.heading);
+  // The projection can see farther than the driver, for example when glare only affects the ego.
+  const blindNow = inZone && !visibility.canSee(ego, ...look);
+  if (!blindNow && visibility.canSee({ x, y, psi }, ...look)) return null;
+  const room = Math.max(0, bumperToLine - STOP_ZONE_M);
+  return Math.hypot(PEEK_MPS, stopSpeedFor(room, comfort().decel * 0.65));
+}
+
+function crossingTraffic(world, control, entry, junction, bumperToLine, visibleNpcs, projection) {
   const { ego, map } = world;
   let crossTraffic = false;
+  let approachSpeed = null;
   const rb = control.type === "yield" ? map.roundabouts.get(control.roundabout) : null;
   // yielding at a roundabout: look further round the ring the longer the car needs to reach the line
   // (and for a vehicle about to come into the ring at another entry: it will be in it first)
@@ -360,10 +379,12 @@ function crossingTraffic(world, control, entry, junction, bumperToLine, visibleN
     const edge = map.edges.get(entry.edge),
       node = map.nodes.get(edge.to),
       extra = Math.min(4, Math.max(0, bumperToLine) / Math.max(1, ego.v));
+    const look = ringLookPoint(rb, node, edge.limit || 8.3);
+    approachSpeed = ringApproachSpeed(world, look, entry.sRoute, bumperToLine, projection);
     crossTraffic =
       ringBusy(rb, node, visibleNpcs, null, extra) ||
       (bumperToLine > 0 && ringJoining(rb, node, visibleNpcs, extra)) ||
-      ringUnseen(world, rb, node, edge, bumperToLine);
+      ringUnseen(world, look, bumperToLine);
   } else if (junction) {
     // crossing traffic in the junction, or heading for it and due within a few seconds (at a
     // two-way stop the through road does not stop, so its traffic must be waited for)
@@ -381,7 +402,7 @@ function crossingTraffic(world, control, entry, junction, bumperToLine, visibleN
       }
     }
   }
-  return { crossTraffic, rb };
+  return { crossTraffic, rb, approachSpeed };
 }
 
 function senseRouteControls(world, snap, p, frontS, visible, visibleNpcs) {
@@ -433,7 +454,15 @@ function senseRouteControls(world, snap, p, frontS, visible, visibleNpcs) {
           : shows === "red" && advanceHolds(inter, c.edge, world.t)
             ? { light: "held", protected: false }
             : null;
-    const { crossTraffic, rb } = crossingTraffic(world, control, c, junction, bumperToLine, visibleNpcs);
+    const { crossTraffic, rb, approachSpeed } = crossingTraffic(
+      world,
+      control,
+      c,
+      junction,
+      bumperToLine,
+      visibleNpcs,
+      p,
+    );
     const stopMem = world.egoStop;
     const entered = bumperToLine < 0;
     const stopCompleted = control.type === "stop" ? stopMem.controlId === control.id && stopMem.completed : null;
@@ -521,7 +550,12 @@ function senseRouteControls(world, snap, p, frontS, visible, visibleNpcs) {
       rule: control.type === "uncontrolled" ? control.rule : null,
       priority,
       give_way: giveWay,
-      roundabout: rb ? { exit: snap.nav && snap.nav.next_turn === "roundabout" ? snap.nav.exit : null } : null,
+      roundabout: rb
+        ? {
+            exit: snap.nav && snap.nav.next_turn === "roundabout" ? snap.nav.exit : null,
+            ...(approachSpeed !== null ? { approach_speed_mps: approachSpeed } : {}),
+          }
+        : null,
       cross_traffic_moving: crossTraffic,
       seconds_to_green: c.secondsToGreen && !replacement && !policy && !directive ? c.secondsToGreen(world.t) : null,
     };
@@ -1738,6 +1772,11 @@ export function desiredSpeed(snap) {
     if (vy < v) {
       v = vy;
       reasons.push(i.cross_traffic_moving ? "yield to roundabout traffic" : "roundabout");
+    }
+    const approachSpeed = i.roundabout?.approach_speed_mps;
+    if (approachSpeed !== undefined && approachSpeed < v) {
+      v = approachSpeed;
+      reasons.push("limited roundabout visibility");
     }
   }
   if (i?.oncoming) {

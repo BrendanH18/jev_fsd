@@ -135,6 +135,8 @@ export class Route {
         }
         return { ...t, at_m: starts[best] };
       });
+      // Navigation takes the first upcoming instruction, which a relocated U-turn may now precede.
+      this.turns.sort((a, b) => a.at_m - b.at_m);
     }
     this.hint = 0;
     // traffic controls along the route: stop-line position expressed as route arc length. A
