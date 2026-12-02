@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-12-01 (published decision summaries, held-out study preparation and replay drift recovery). Prior audit at
+Last reviewed: 2026-12-02 (offline decision, outcome, practice and flag evidence). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -821,6 +821,8 @@ past an agreed amount.
   as part of the [100 evaluation improvements](docs/validation/next-hundred/README.md).
   The [repeat evidence report](docs/validation/next-thousand/repeats.md) compares outcomes
   and driving measures on matching authored panels and reports the available repeat coverage.
+  The [published outcome catalog](docs/validation/next-five-thousand/published-outcomes.md) shows
+  the archived outcome measurements and score coverage per drive across the existing publications.
   *27 November:* the plan is reissued for suite `v2`, the suite the repeats will be recorded and
   published under ([D9](#open-decisions)); nothing was recorded on `v1`.
   *25 November:* the offline tools validate a repeat plan, report each drive's spread on a fixed
@@ -868,6 +870,8 @@ never set beside a model's result on the same drive.
   Manual and published comparison scores now use the same driven-corridor measurements. Exact
   replays supplied scores for 54 of 62 Jev drives and all 62 Claude Haiku drives. Verdicts, durations and
   incidents remain available when a published drive only has the older planner-based score.
+  The [practice baseline catalog](docs/validation/next-five-thousand/practice-baselines.md) adds
+  per-drive reference views for Rules and Cautious on both tracks, with historical setup coverage.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
@@ -876,6 +880,8 @@ never set beside a model's result on the same drive.
   Ottawa drives can also play together on one clock, with a shareable timestamp.
   The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
+  The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows
+  how the recorded request outcomes and answer frequencies differ by driver or track on each drive.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.
   Both views follow elapsed challenge time using the manual replay controls.
@@ -892,6 +898,8 @@ ordinary manoeuvre that fails) and that most open-track flags never became viola
   separately. All 224 published flagged choices were held for 250–267 ms. The replay measured
   clearance for 217 choices. All 107 red-light and stop-sign flags ended more than 5 m short of
   the line. See the [exposure record](docs/validation/open-track-flag-exposure-2026-11-21.md).
+  The [open-track flag catalog](docs/validation/next-five-thousand/open-track-flags.md) shows
+  their counts and rates by prediction check and drive, alongside the archived verdicts.
 - [x] **9.2 Claude Haiku's two losses.** (S) The open-track `flagger` stall and the guarded
   `on-your-bumper` brake check replay exactly. The
   [review](docs/validation/haiku-two-losses-2026-11-21.md) records what the model saw,
@@ -994,3 +1002,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 30 Nov | 100 offline map, replay, practice, and developer-tool improvements ([inventory](docs/validation/hundred-more/README.md)) |
 | 30 Nov | 1,000 offline views for published replay evidence, model repeats, weekly city soaks and trace drift ([inventory](docs/validation/next-thousand/README.md)) |
 | 1 Dec | 248 published decision summaries, 26 held-out evaluation improvements and 26 replay recovery improvements ([inventory](docs/validation/three-hundred/README.md)) |
+| 2 Dec | 5,000 offline decision, outcome, practice baseline and flag views ([catalogs](docs/validation/next-five-thousand/README.md)) |

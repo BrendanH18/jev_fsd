@@ -407,6 +407,14 @@ suite, track, drivers, repeat counts and declared model settings.
 The [Arena evidence report](../validation/next-thousand/repeats.md) uses that same validation
 and adds matched driving metrics by authored panel, with separate coverage for each measure.
 
+## Inspect published Arena evidence
+
+The [offline driving evidence catalogs](../validation/next-five-thousand/README.md) show the
+published model answers and outcomes, archived Rules and Cautious practice baselines, and
+open-track prediction flags. Each tool lists the available views with `--list` and returns one
+view with `--view ID`. The views carry the source provenance and the measurement coverage needed
+to interpret historical results.
+
 ## Suite versions
 
 Suite [v2](../../data/suites/v2.json) is the active suite and defines the 1.0 test in three parts. [v1](../../data/suites/v1.json) pins the same drives, routes and maps; `v2` exists because the [lane-join parity fix](../validation/lane-join-parity-2026-11-26.md) (27 November 2026) changed the traffic the car meets at traffic circles, and with it results under `v1`'s conditions. Results from the two are never compared with each other.
