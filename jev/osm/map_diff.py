@@ -9,6 +9,7 @@ from itertools import zip_longest
 
 from .. import geometry as g
 from .audit import audited_map_data
+from .pack import PACK_VERSION
 from .project import Projection
 
 FORMAT = "jev-map-diff/1"
@@ -196,10 +197,25 @@ def compare_audits(before_audit, before, after_audit, after, *, kinds, collectio
             yield from augment(changes, kind, collection)
 
 
-def compare_map(area, bbox, reference, current, *, kinds, collections, change_types, edge):
-    layers = set(kinds) - {"pack"}
-    before_audit, before = audited_map_data(area, bbox, reference, include_layers=layers)
-    after_audit, after = audited_map_data(area, bbox, current, include_layers=layers)
+def compare_map(
+    area,
+    bbox,
+    reference,
+    current,
+    *,
+    kinds,
+    collections,
+    change_types,
+    edge,
+    reference_version=PACK_VERSION,
+    current_version=PACK_VERSION,
+    allow_missing_layers=False,
+    additional_layers=(),
+):
+    layers = set(kinds).union(additional_layers) - {"pack"}
+    options = {"include_layers": layers, "allow_missing_layers": allow_missing_layers}
+    before_audit, before = audited_map_data(area, bbox, reference, pack_version=reference_version, **options)
+    after_audit, after = audited_map_data(area, bbox, current, pack_version=current_version, **options)
     changes = [
         change
         for change in compare_audits(
