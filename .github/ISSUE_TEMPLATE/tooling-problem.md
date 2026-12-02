@@ -22,7 +22,7 @@ The smallest command that shows it. These help narrow it down:
 
 - `node scripts/node_checks.mjs --list --since main`: the Node checks your change reaches
 - `node scripts/import_graph.mjs --check`: broken imports and headless-layer breaks
-- `node scripts/check_repo.mjs`: the repository rules ([list](https://github.com/BrendanH18/jev_fsd/blob/main/docs/reference/development.md#repository-rules))
+- `node scripts/check_repo.mjs`: the repository rules ([list](https://github.com/BrendanH18/OpenStreetDrive/blob/main/docs/reference/development.md#repository-rules))
 
 **Expected**
 

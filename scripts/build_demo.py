@@ -36,7 +36,7 @@ from jev.osm.zones import load_zones
 from scripts.demo_doc_links import check_paths, emit_findings
 
 
-DEMO_URL = "https://brendanh18.github.io/jev_fsd/"
+DEMO_URL = "https://brendanh18.github.io/OpenStreetDrive/"
 
 PAGES = {
     "index.html": ("js/start.js", "css/app.css", "css/lab.css"),
@@ -523,13 +523,13 @@ def render_page(source: str, page: str, count: int) -> str:
         lambda match: (
             match[0] + '\n  <meta name="jev-demo" content="rules-only">\n'
             f'  <meta name="jev-version" content="{VERSION}">\n'
-            '  <meta name="description" content="A driving test for AI models, on real Canadian streets, that you can also take yourself. Free, open source, in your browser.">'
+            '  <meta name="description" content="Open-source 3D driving simulator and benchmark built on OpenStreetMap. Drive the streets yourself or compare automated drivers.">'
         ),
         source,
     )
     content = HEAD_END.sub(
-        '<meta property="og:title" content="Jev Drive Lab: a driving test for AI, on real Canadian streets">\n'
-        f'<meta property="og:description" content="{count} real Canadian neighbourhoods, 60 challenges and 2 road tests. Take the wheel, or hand it to an AI and see every decision it makes.">\n'
+        '<meta property="og:title" content="OpenStreetDrive">\n'
+        f'<meta property="og:description" content="Drive {count} Canadian neighbourhoods, take on 60 challenges and 2 road tests, or replay decisions from recorded model drives.">\n'
         f'<meta property="og:image" content="{DEMO_URL}assets/social.jpg">\n'
         '<meta name="twitter:card" content="summary_large_image">\n</head>',
         content,

@@ -54,7 +54,7 @@ CUSTOM_SUITE = "custom"
 LEGACY_RESULTS_THROUGH = "2026-11-20"
 START, END = "<!-- results:start -->", "<!-- results:end -->"
 HOME_MAP = "kitsilano"
-LEADERBOARD = "https://brendanh18.github.io/jev_fsd/results.html"
+LEADERBOARD = "https://brendanh18.github.io/OpenStreetDrive/results.html"
 WEATHERS = ("dry", "fog", "rain", "snow")
 
 

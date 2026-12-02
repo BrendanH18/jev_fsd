@@ -69,7 +69,7 @@ node --experimental-default-type=module scripts/arena_node.mjs --replay data/rec
 The results page plays four open-track drives on demand. In the paired Ottawa replay, pause at
 10 seconds to see where Haiku has stopped. Scrub forward to follow Jev through the work zone as
 Haiku waits. Both panels follow elapsed driving time, and a shared link opens both drives at the
-selected moment. [Compare Jev and Haiku at 10 seconds](https://brendanh18.github.io/jev_fsd/results.html?replay=jev-flagger&compare=claude-haiku-flagger&at=10#replay-heading)
+selected moment. [Compare Jev and Haiku at 10 seconds](https://brendanh18.github.io/OpenStreetDrive/results.html?replay=jev-flagger&compare=claude-haiku-flagger&at=10#replay-heading)
 
 The gallery also shows Jev’s flagged choice on the unprotected left and its right turn on red in
 Calgary. The viewer renders sampled poses and signal states from exact replays of the saved drives.

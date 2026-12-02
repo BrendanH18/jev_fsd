@@ -189,7 +189,7 @@ function comparisonSummary(data, first, second, title, measure) {
             sourceLink(p.recording, "Source recording"),
             h(
               "a",
-              { href: `https://github.com/BrendanH18/jev_fsd/commit/${p.source_commit}` },
+              { href: `https://github.com/BrendanH18/OpenStreetDrive/commit/${p.source_commit}` },
               `Simulation ${p.source_commit.slice(0, 7)}`,
             ),
           ),
@@ -321,7 +321,7 @@ function driveSummary(publication, drive, data, title) {
       sourceLink(publication.recording, "Source recording"),
       h(
         "a",
-        { href: `https://github.com/BrendanH18/jev_fsd/commit/${publication.source_commit}` },
+        { href: `https://github.com/BrendanH18/OpenStreetDrive/commit/${publication.source_commit}` },
         `Simulation ${publication.source_commit.slice(0, 7)}`,
       ),
       h("a", { href: appUrl("", { challenge: drive.id }) }, "Drive it"),
