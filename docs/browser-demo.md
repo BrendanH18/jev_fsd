@@ -28,13 +28,13 @@ so keep unrelated files outside the generated directory.
 To reproduce the project-path deployment locally, generate a child directory and serve its parent.
 
 ```sh
-python3 scripts/build_demo.py --output /tmp/jev-pages/jev_fsd
+python3 scripts/build_demo.py --output /tmp/jev-pages/OpenStreetDrive
 python3 -m http.server 8323 --bind localhost --directory /tmp/jev-pages
 ```
 
-Start at [localhost:8323/jev_fsd/](http://localhost:8323/jev_fsd/), including the trailing slash.
+Start at [localhost:8323/OpenStreetDrive/](http://localhost:8323/OpenStreetDrive/), including the trailing slash.
 Check a direct link and the navigation after changing the page template. For example, open
-[`results.html?suite=v1#replay-heading`](http://localhost:8323/jev_fsd/results.html?suite=v1#replay-heading).
+[`results.html?suite=v1#replay-heading`](http://localhost:8323/OpenStreetDrive/results.html?suite=v1#replay-heading).
 The generated pages are named `bench.html`, `arena.html` and `results.html`. The local Python
 server uses the extensionless paths `/bench`, `/arena` and `/results`.
 
