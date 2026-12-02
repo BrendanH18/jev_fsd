@@ -13,7 +13,8 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 export function captureBrowserReplay() {
   const frames = [];
   const choices = [];
-  let context, route, signals, previousDecision;
+  let context, route, signals, previousDecision, clockOrigin;
+  const elapsed = (time) => round(round(time) - clockOrigin);
 
   function sample({ world, fleet }) {
     const pose = (vehicle) => {
@@ -21,7 +22,7 @@ export function captureBrowserReplay() {
       return { x: round(x), y: round(y), psi: round(vehicle.psi) };
     };
     frames.push({
-      t: round(world.t),
+      t: elapsed(world.t),
       ego: { ...pose(world.ego), speed: round(world.ego.v * 3.6) },
       traffic: Object.fromEntries(fleet.vehicles.map((car) => [car.id, pose(car)])),
       lights: signals.map(({ id, edge, turn }) => world.light(id, edge, turn)),
@@ -33,6 +34,8 @@ export function captureBrowserReplay() {
       context = ctx;
       if (!route) {
         const { world, scenario } = ctx;
+        // Some authored drives advance world time to a signal phase before driving begins.
+        clockOrigin = round(world.t);
         route = world.route.pts.map(point);
         signals = [
           [scenario.start.edge, scenario.route.turns[0]?.dir || "straight"],
@@ -60,13 +63,13 @@ export function captureBrowserReplay() {
           previous.motion !== decision.motion ||
           previous.flag !== flag
         )
-          choices.push({ t: round(ctx.world.t), id: decision.chosenId, motion: decision.motion, flag });
+          choices.push({ t: elapsed(ctx.world.t), id: decision.chosenId, motion: decision.motion, flag });
       }
-      if (ctx.world.tick % 6 === 0) sample(ctx);
+      if (!frames.length || ctx.world.tick % 6 === 0) sample(ctx);
     },
 
     finish(challenge, recordingPath, recording, result) {
-      if (frames.at(-1)?.t !== round(context.world.t)) sample(context);
+      if (frames.at(-1)?.t !== elapsed(context.world.t)) sample(context);
       const { map } = context.world;
       const coordinates = (index) => route.map((p) => p[index]);
       const bounds = [
@@ -104,7 +107,7 @@ export function captureBrowserReplay() {
         signals: signals.map(({ at }) => at),
         choices,
         frames,
-        events: result.events.map(({ at_s, message }) => ({ t: at_s, message })),
+        events: result.events.map(({ at_s, message }) => ({ t: elapsed(at_s), message })),
       };
     },
   };

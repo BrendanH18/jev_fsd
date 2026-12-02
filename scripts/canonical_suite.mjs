@@ -22,6 +22,8 @@ function freeze(value) {
 export const SUITES = freeze({ v1, v2 });
 export const activeSuite = SUITES.v2;
 export const suiteDefinition = (version) => (Object.hasOwn(SUITES, version) ? SUITES[version] : null);
+export const submissionSuiteMatches = (declared, eligible) =>
+  declared === CUSTOM_SUITE || (suiteDefinition(declared) !== null && declared === eligible);
 // The definition an artifact is checked against: the one it declares, or the active one when it
 // declares none (legacy, custom, or a run still being written).
 export const definitionFor = (artifact) => suiteDefinition(artifact?.suite_version) ?? activeSuite;

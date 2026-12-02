@@ -8,9 +8,11 @@ import { readJson, writeArtifact } from "./cli_tools.mjs";
 const dir = mkdtempSync(join(tmpdir(), "jev-check-report-"));
 try {
   const cli = (...args) => spawnSync(process.execPath, ["scripts/check_report.mjs", ...args], { encoding: "utf8" });
-  const run = (name, checks, skipped = [], paths) => {
+  const run = (name, checks, skipped = [], paths, context = {}) => {
     const file = join(dir, name);
-    writeArtifact(file, JSON.stringify({ checks, skipped, skipped_paths: paths }), { gzip: file.endsWith(".gz") });
+    writeArtifact(file, JSON.stringify({ checks, skipped, skipped_paths: paths, ...context }), {
+      gzip: file.endsWith(".gz"),
+    });
     return file;
   };
   const check = (file, seconds, extra = {}) => ({ file, ok: true, seconds, ...extra });
@@ -63,13 +65,18 @@ try {
   assert.equal(row(failed).current.truncated, 1);
   assert.equal(row(failed).current.failed, 2);
   assert.equal(row(recovered).current.skipped, 1);
+  assert.equal(row(added).current.absent_reports, 1);
+  assert.equal(row(recovered).current.selected_reports, 2);
+  assert.equal(row(recovered).current.absent_reports, 0);
   assert.equal(row(slow).current.median_seconds, 5);
   assert.equal(row(slow).current.min_seconds, 4);
   assert.equal(row(slow).current.max_seconds, 6);
   assert.equal(row(slow).comparison.seconds_change, 3);
   assert.equal(row(slow).comparison.percent_change, 150);
+  assert.equal(row(slow).comparison.passing_timing.matched[0].context_complete, false);
   assert.equal(row(failed).comparison.transition, "new_failure");
   assert.equal(row(flaky).comparison.transition, "new_failure");
+  assert.deepEqual(row(flaky).comparison.failure_mode_change.added, [{ kind: "interrupted", detail: null, count: 1 }]);
   assert.equal(row(recovered).comparison.transition, "recovered");
   assert.equal(row(recovered).comparison.percent_change, null);
   assert.equal(row(added).comparison.transition, "added");
@@ -79,6 +86,9 @@ try {
     json("--match", "flaky", "--status", "flaky").rows.map(({ file }) => file),
     [flaky],
   );
+  assert.equal(json("--baseline", c, "--status", "absent").rows[0].file, removed);
+  assert.equal(json("--baseline", c, "--transition", "recovered").rows[0].file, recovered);
+  assert.equal(json("--failure-mode", "timeout").rows[0].file, failed);
   assert.equal(json("--sort", "duration", "--limit", "1").rows[0].file, failed);
   assert.equal(json("--sort", "failures", "--limit", "1").rows[0].file, failed);
   assert.equal(json("--baseline", c, "--sort", "change", "--limit", "1").rows[0].file, failed);
@@ -102,6 +112,8 @@ try {
   assert.match(text.stdout, /Showing 2 of 7 checks/);
   assert.equal(cli(...reports, "--check", "--status", "passed").status, 0);
   assert.equal(cli(...reports, "--sort", "change").status, 2);
+  assert.equal(cli(...reports, "--min-slowdown", "Infinity", "--baseline", c).status, 2);
+  assert.equal(cli(...reports, "--transition", "recovered").status, 2);
 
   const duplicate = run("duplicate.json", [check(flaky, 1)], [flaky]);
   assert.match(cli("--reports", duplicate).stderr, /duplicate outcome/);
@@ -114,7 +126,10 @@ try {
   const genuine = join(dir, "genuine.json.gz");
   const runner = (...args) => spawnSync(process.execPath, ["scripts/node_checks.mjs", ...args], { encoding: "utf8" });
   assert.equal(runner("--json", genuine, "--", pass).status, 0);
-  assert.equal(JSON.parse(cli("--reports", genuine, "--json", "--check").stdout).counts.passed, 1);
+  const actual = JSON.parse(cli("--reports", genuine, "--json", "--check").stdout);
+  assert.equal(actual.counts.passed, 1);
+  assert.equal(readJson(genuine).runtime.node, process.version);
+  assert.equal(actual.rows[0].current.passing_timings[0].context.v8, process.versions.v8);
   const external = run("external-test-path.json", [fail("scripts/test_bench_options.mjs", 1, { path: pass })]);
   const externalReport = cli("--reports", external, "--json");
   assert.equal(externalReport.status, 0, externalReport.stderr);
@@ -126,6 +141,78 @@ try {
   const rerun = runner("--list", "--rerun", retry);
   assert.equal(rerun.status, 0, rerun.stderr);
   assert.match(rerun.stdout, /scripts\/test_bench_options\.mjs/);
+
+  const timingContext = {
+    workers: 1,
+    timeout_s: 360,
+    runtime: { node: process.version, v8: process.versions.v8, platform: process.platform, arch: process.arch },
+  };
+  const target = "scripts/test_bench_options.mjs";
+  const oldWorkspacePath = `/runner/old/jev_fsd/${target}`;
+  const timeBaseline = run(
+    "timing-baseline.json",
+    [check(target, 2, { path: oldWorkspacePath }), check(slow, 5), fail(failed, 10, { code: 2 })],
+    [],
+    undefined,
+    timingContext,
+  );
+  const timeCurrent = run(
+    "timing-current.json",
+    [check(target, 4), fail(slow, 75, { timed_out: true }), fail(failed, 12, { signal: "SIGKILL" })],
+    [],
+    undefined,
+    timingContext,
+  );
+  const differentContext = run("timing-different.json", [check(target, 40), check(slow, 70)], [], undefined, {
+    ...timingContext,
+    workers: 3,
+  });
+  const baselineArgs = ["--reports", `${timeCurrent},${differentContext}`, "--baseline", timeBaseline];
+  const parse = (...args) => {
+    const result = cli(...baselineArgs, ...args, "--json");
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const timingReport = parse("--sort", "clean-change");
+  const [measured] = timingReport.rows;
+  assert.equal(measured.file, target);
+  assert.equal(measured.comparison.seconds_change, 20);
+  const { matched, current_unmatched_samples, baseline_unmatched_samples } = measured.comparison.passing_timing;
+  assert.equal(matched[0].context_complete, true);
+  assert.equal(matched[0].seconds_change, 2);
+  assert.equal(matched[0].current_samples, 1);
+  assert.equal(current_unmatched_samples, 1);
+  assert.equal(baseline_unmatched_samples, 0);
+  const censored = timingReport.rows.find(({ file }) => file === slow);
+  assert.deepEqual(censored.comparison.passing_timing, {
+    matched: [],
+    current_unmatched_samples: 1,
+    baseline_unmatched_samples: 1,
+  });
+  const failedAgain = timingReport.rows.find(({ file }) => file === failed);
+  assert.equal(failedAgain.comparison.transition, "unchanged");
+  assert.deepEqual(failedAgain.comparison.failure_mode_change, {
+    added: [{ kind: "signal", detail: "SIGKILL", count: 1 }],
+    removed: [{ kind: "exit", detail: 2, count: 1 }],
+  });
+  assert.equal(parse("--min-slowdown", "3").rows.length, 0);
+  const focus = join(dir, "focus.json.gz");
+  const focused = parse("--min-slowdown", "1.5", "--focus-report", focus);
+  assert.equal(focused.rows[0].file, target);
+  assert.deepEqual(readJson(focus), { format: "jev-node-check-selection/1", files: [target] });
+  assert.match(runner("--list", "--selection", focus).stdout, /scripts\/test_bench_options\.mjs/);
+  const focusBaseline = run("focus-baseline.json", [check(removed, 1), check(target, 1)]);
+  const retained = cli("--reports", focusBaseline, "--focus-report", focus);
+  assert.equal(retained.status, 0, retained.stderr);
+  assert.match(retained.stderr, /Skipping unavailable check: scripts\/test_removed\.mjs/);
+  assert.deepEqual(readJson(focus).files, [target]);
+  assert.equal(runner("--selection", focus, "--rerun", retry).status, 2);
+  assert.equal(runner("--selection", focus, "--json", focus).status, 2);
+  assert.equal(runner("--selection", focus, "--", target).status, 2);
+  const outside = join(dir, "unsafe-focus.json");
+  writeFileSync(outside, JSON.stringify({ format: "jev-node-check-selection/1", files: ["scripts/../README.md"] }));
+  assert.match(runner("--list", "--selection", outside).stderr, /repository-relative scripts/);
+  assert.match(cli("--reports", external, "--focus-report", outside).stderr, /repository-relative scripts/);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

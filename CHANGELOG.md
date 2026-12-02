@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Compare committed benchmark runs with matching conditions, inspect timed replay differences,
+  review repeat-study verdicts and compare exported practice attempts offline.
+  [Driving evidence workflows](docs/validation/evidence-workflows/README.md)
+- Check outside-driver submissions, inspect authored scenario changes and find prepared-map
+  feature sites. Export a practice portfolio with progress goals and a private backup option.
+- Sync the first Boat check from the warm clone's Git tree when the same tree is available locally.
+- Explain route snaps, joins and alternate plans offline. Compare Node check reports and verify a
+  transferred demo against its detached file manifest.
+- Jump to a recorded event or disagreement in a paired replay and compare speed and distance on
+  the shared clock.
+- Compare published model answers on the results page and combine private practice backups across
+  browser profiles.
+- Reconcile saved parity, city, model and storage evidence for a candidate scenario.
+- Inspect tuned benchmark traces by tick and find recorded braking, standstill and traffic episodes.
+- Preview changes to saved Drive Lab progress before restoring a backup. Use elapsed time on new
+  replay exports whose authored drive begins partway through a signal cycle.
 - Creep up to a traffic circle that remains obscured in the stop zone, even while waiting for a
   model reply. Buildings now count when checking the view around the ring.
 - Announce a relocated U-turn before the next turn when the U-turn comes first on the route.

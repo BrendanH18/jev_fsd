@@ -2,7 +2,8 @@
 import { canonicalJson, RECORDING_FORMAT } from "../static/js/brain/recording.js";
 import { jsonDifferences } from "./cli_tools.mjs";
 import { isArenaSet, isFingerprint, isId, isRecord, isTrack } from "./recording_artifacts.mjs";
-import { parseArenaTape } from "./arena_tape.mjs";
+import { ARENA_SETS, parseArenaTape } from "./arena_tape.mjs";
+import { suiteDefinition } from "./canonical_suite.mjs";
 import { runCost } from "./run_manifest.mjs";
 import { LOCAL_RECORDING_FORMAT } from "./local_recording.mjs";
 
@@ -55,6 +56,19 @@ export function preflightSubmission(bundle) {
   if (report.stopped) throw new Error("The submitted Arena run was stopped.");
   if (!isArenaSet(manifest.suite?.set) || manifest.suite.kind !== "arena" || manifest.suite.set !== header.arena.set)
     throw new Error("The manifest and recording must agree on the Arena set.");
+  const listed = new Set(header.arena.ids);
+  const canonical = suiteDefinition(header.suite_version);
+  const roster = canonical ? Object.keys(canonical.arena.drives) : ARENA_SETS[header.arena.set].map(({ id }) => id);
+  const authoredOrder = roster.filter((id) => listed.has(id));
+  // Historical custom drives may only be present in their declared source checkout.
+  const order = authoredOrder.length === listed.size ? authoredOrder : header.arena.ids;
+  if (
+    !same(
+      report.results.map(({ challenge }) => challenge),
+      order,
+    )
+  )
+    throw new Error("The report's drive order differs from its Arena roster.");
   if (manifest.driver !== header.driver) throw new Error("The manifest and recording drivers disagree.");
   if ((manifest.model ?? null) !== (header.model ?? null))
     throw new Error("The manifest and recording models disagree.");

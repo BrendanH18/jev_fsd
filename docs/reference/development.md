@@ -136,7 +136,7 @@ Each check makes the clone at `/home/user/jev_fsd` match the working tree exactl
 untracked, non-ignored files, as `boat push` takes them, so deleted files go and ignored ones
 such as `.env` never leave the computer. Git's index there lists exactly those files, so
 `git ls-files` (which `tests/test_results.py` relies on) matches the computer the script ran on.
-Only what changed since the last check is sent. The script indexes the working tree in a private
+Only what differs from the sandbox checkout is sent. The script indexes the working tree in a private
 index in the worktree's git directory, a fresh copy of its own index each time (its stat data keeps this to a
 few milliseconds, and the real index is untouched), and its git tree names the exact contents. When this
 sandbox got tree T last time (`pushed-<slot>` beside the sandbox id), the files that differ
@@ -144,8 +144,9 @@ from T go as a gzipped tarball with the list of changed and deleted paths: insid
 arguments up to 72 KB, or pushed when bigger. In the sandbox, the clone's index is the tree last
 synced. Files earlier checks left (`git clean -x`, which keeps the top-level `node_modules` and `.venv`) and
 their edits to tracked files are undone first, then `git write-tree` must give T before the
-change is applied and the new tree after. A new sandbox, a missing record or a mismatch sends
-every file instead, as `git archive` of the tree itself (everything but `.git`, `node_modules`
+change is applied and the new tree after. On the first check, the script reads the warm clone's
+index tree and uses it as the base when the same tree is available locally. A checkout without a
+known base gets every file, as `git archive` of the tree itself (everything but `.git`, `node_modules`
 and `.venv` is replaced and the index rebuilt); a mismatch found in the sandbox exits 75 and leaves a marker, and the script then
 sends every file and runs again. A full send that still does not give the tree (an
 `export-ignore` attribute, or `core.autocrlf` on the sending computer) stops before any check.
@@ -358,6 +359,8 @@ source names a changed data file; the selection comes from `scripts/import_graph
 quick first pass, so CI still runs every check. `--rerun report.json` runs the failures of a
 saved `--json` report again (`--include-skipped` adds the checks it never started), and
 `--order measured|name|input` dispatches longest first (the default), by name or as given.
+Use `--selection FILE` to run exactly the paths exported by the
+[check history tool](../validation/evidence-workflows/check-history.md), including selected passes.
 `--timeout S` and `--kill-grace S` bound each check and the wait between SIGTERM and SIGKILL,
 `--output-kib N` caps the output kept per check, `--node-arg FLAG` passes a Node flag to every
 check, `--quiet` drops the success lines and `--github` annotates failures for GitHub Actions.

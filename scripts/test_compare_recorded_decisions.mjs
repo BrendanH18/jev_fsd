@@ -1,11 +1,42 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { decisionProfile } from "../static/js/lab/decision-answers.js";
+import { comparisonCandidates } from "../static/js/ui/recorded-decisions.js";
 import { decisionComparisons } from "./compare_recorded_decisions.mjs";
 import assert from "./safe_assert.mjs";
 
 const asset = JSON.parse(readFileSync(new URL("../static/data/recorded-decisions.json", import.meta.url), "utf8"));
 const catalog = decisionComparisons(asset);
+const published = JSON.parse(readFileSync(new URL("../data/results.json", import.meta.url), "utf8"));
+const measures = ["candidate", "motion", "headlights", "route", "answer-coverage", "requests"];
+let matchedPairs = 0,
+  comparisonRows = 0;
+for (const publication of asset.publications) {
+  for (const drive of publication.drives) {
+    const others = comparisonCandidates(asset.publications, published, publication, drive);
+    assert.equal(others.length, 3);
+    for (const other of others) {
+      if (publication.id >= other.publication.id) continue;
+      matchedPairs++;
+      for (const measure of measures) comparisonRows += decisionProfile(drive, other.drive, measure).rows.length;
+    }
+  }
+}
+assert.equal(matchedPairs, 372);
+const [base, sameDriver] = asset.publications;
+const flaggerDrive = base.drives.find((entry) => entry.id === "flagger");
+const secondRun = published.rows.find((entry) => entry.recording === sameDriver.recording);
+const secondDrive = secondRun.drives.find((entry) => entry.id === "flagger");
+for (const field of ["map_sha", "pack", "version"]) {
+  const original = secondDrive[field];
+  secondDrive[field] = null;
+  assert.equal(comparisonCandidates([base, sameDriver], published, base, flaggerDrive).length, 0);
+  secondDrive[field] = "different";
+  assert.equal(comparisonCandidates([base, sameDriver], published, base, flaggerDrive).length, 0);
+  secondDrive[field] = original;
+}
+console.log(`Verified ${matchedPairs} same-setup publication pairs and ${comparisonRows} comparison rows.`);
 const list = catalog.list();
 assert.equal(list.format, "jev-recorded-decision-comparisons/1");
 assert.equal(list.total, 1240);

@@ -120,9 +120,13 @@ export function freeDriveSwitchList() {
 
 export class Hud {
   // `layout` is the HUD's layout store (ui/hud-layout.js); a detached HUD (ui-tests.js) gets its own.
-  constructor(root = document, { layout = createStore(HUD_DEFAULTS), storage } = {}) {
+  constructor(
+    root = document,
+    { layout = createStore(HUD_DEFAULTS), storage, navigate = (url) => location.assign(url) } = {},
+  ) {
     const find = (selector) => $(selector, root);
     this.layout = layout;
+    this.navigate = navigate;
     this.el = {
       cluster: find(".cluster"),
       speedDisplay: find(".speed"),
@@ -431,7 +435,7 @@ export class Hud {
           if (box.checked) next.searchParams.delete(flag);
           else next.searchParams.set(flag, "0");
         }
-        location.assign(next);
+        this.navigate(next);
       });
     }
     this.filterFeatureSwitches = filter;

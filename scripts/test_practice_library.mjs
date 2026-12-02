@@ -5,6 +5,7 @@ import {
   PRACTICE_BACKUP_FORMAT,
   exportPracticeBackup,
   importPracticeBackup,
+  previewPracticeBackup,
   resetPractice,
   saveRoadTest,
   readRoadTests,
@@ -328,6 +329,84 @@ test("a failed road-test write preserves both original storage values", () => {
     assert.equal(s.getItem(PRACTICE_KEY), original);
     assert.equal(s.getItem(ROAD_TEST_KEY), oldRoadTests);
   }
+});
+
+test("a concurrent road-test write survives a restore interrupted between collections", () => {
+  const original = JSON.stringify({ original: record() });
+  const s = storage(original);
+  const preview = previewPracticeBackup({ format: PRACTICE_BACKUP_FORMAT, practice: {}, road_tests: {} }, s);
+  const store = s.setItem;
+  s.setItem = (key, value) => {
+    store(key, value);
+    if (key === PRACTICE_KEY) store(ROAD_TEST_KEY, "other tab");
+  };
+  assert.throws(() => preview.apply(() => true), /progress changed/);
+  assert.equal(s.getItem(PRACTICE_KEY), original);
+  assert.equal(s.getItem(ROAD_TEST_KEY), "other tab");
+});
+
+test("preview classifies normalized records without writing or exposing private fields", () => {
+  const local = { same: record({ private_note: "hidden" }), remove: record(), replace: record(), invalid: {} };
+  const s = storage(JSON.stringify(local));
+  s.setItem(ROAD_TEST_KEY, "not valid JSON");
+  const file = {
+    format: PRACTICE_BACKUP_FORMAT,
+    practice: { same: record(), add: record(), replace: record({ attempts: 3 }) },
+    road_tests: {},
+    owner: "secret",
+  };
+  const preview = previewPracticeBackup(file, s);
+  assert.deepEqual(
+    preview.practice.records.map(({ id, action }) => [id, action]),
+    [
+      ["add", "add"],
+      ["remove", "remove"],
+      ["replace", "replace"],
+      ["same", "keep"],
+    ],
+  );
+  assert.equal(preview.practice.unreadable, true);
+  assert.equal(preview.roadTests.unreadable, true);
+  assert.doesNotMatch(JSON.stringify(preview), /hidden|private_note|secret/);
+  assert.equal(s.getItem(PRACTICE_KEY), JSON.stringify(local));
+  assert.equal(s.getItem(ROAD_TEST_KEY), "not valid JSON");
+  assert.equal(
+    preview.apply(() => false),
+    null,
+  );
+  assert.equal(s.getItem(ROAD_TEST_KEY), "not valid JSON");
+});
+
+test("a fresh preview is needed after another writer changes either store, even during consent", () => {
+  const s = storage(JSON.stringify({ keep: record() }));
+  const file = { format: PRACTICE_BACKUP_FORMAT, practice: {}, road_tests: {} };
+  const preview = previewPracticeBackup(file, s);
+  const changed = JSON.stringify({ later: record({ attempts: 4 }) });
+  assert.throws(
+    () =>
+      preview.apply(() => {
+        s.setItem(PRACTICE_KEY, changed);
+        return true;
+      }),
+    /progress changed/,
+  );
+  assert.equal(s.getItem(PRACTICE_KEY), changed);
+  assert.equal(preview.current(), false);
+  assert.throws(
+    () =>
+      preview.apply(() => {
+        throw new Error("Unexpected consent");
+      }),
+    /progress changed/,
+  );
+  const fresh = preview.refresh();
+  assert.deepEqual(
+    fresh.practice.records.map((r) => [r.id, r.before.attempts, r.action]),
+    [["later", 4, "remove"]],
+  );
+  assert.equal(fresh.current(), true);
+  fresh.apply(() => true);
+  assert.deepEqual(readPractice(s).records, {});
 });
 
 // Lab validation additions

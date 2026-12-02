@@ -47,9 +47,21 @@ const DECISION_COUNTS = [
 ];
 const repeatCountValue = (value) => Number.isSafeInteger(value) && value >= 0;
 
+export function validateRepeatVerdict(drive, path) {
+  const id = drive.challenge ?? drive.id;
+  if (
+    typeof drive.pass !== "boolean" ||
+    !Array.isArray(drive.failures) ||
+    drive.failures.some((reason) => !isId(reason))
+  )
+    throw new Error(`${path} has an invalid challenge result: ${id} has an invalid verdict or failure list.`);
+  if (drive.pass !== (drive.failures.length === 0)) throw new Error(`${path}: ${id} has an inconsistent verdict.`);
+}
+
 export function validateRepeatMeasurements(drives, path) {
   for (const drive of drives) {
     const { challenge: id } = drive;
+    validateRepeatVerdict(drive, path);
     for (const field of DECISION_COUNTS) {
       if (drive[field] !== undefined && !repeatCountValue(drive[field]))
         throw new Error(`${path}: ${id} has an invalid ${field} count.`);
@@ -206,15 +218,7 @@ function readRepeat(path, readTape) {
   if (Object.keys(recording.scenarios).length)
     throw new Error(`${path} contains seeded scenarios in an Arena recording.`);
   if (!["guarded", "open"].includes(track)) throw new Error(`${path} declares an unknown arena track.`);
-  if (
-    Object.values(results).some(
-      (drive) =>
-        !isId(drive?.challenge) ||
-        typeof drive.pass !== "boolean" ||
-        !Array.isArray(drive.failures) ||
-        drive.failures.some((reason) => !isId(reason)),
-    )
-  )
+  if (Object.values(results).some((drive) => !isId(drive?.challenge)))
     throw new Error(`${path} has an invalid challenge result.`);
   const drives = Object.values(results).sort((a, b) => a.challenge.localeCompare(b.challenge));
   validateRepeatMeasurements(drives, path);

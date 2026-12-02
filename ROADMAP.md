@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-12-02 (limited-visibility roundabouts and U-turn guidance). Prior audit at
+Last reviewed: 2026-12-02 (offline driving evidence workflows). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -690,6 +690,10 @@ New scenarios resume here, one at a time, each passing the rule below, and not b
   [provincial coverage and gap analysis](docs/reference/provincial-rules.md) is ready for choosing
   the next city or rule. The [map gap evidence](docs/reference/phase-six-map-gaps.md) lists what
   each of 17 map and provincial-rule gaps needs before it is chosen.
+  The [prepared-map audit](docs/validation/evidence-workflows/map-audit.md) finds shared
+  feature sites and checks how local turn connectivity changes over the day.
+  The [route diagnostics command](docs/validation/evidence-workflows/route-diagnostics.md)
+  explains snaps, joins, alternate plans and the effects of closures on a manual route.
 - ~~Driving with a gamepad or on a touch screen.~~ Done 14 November: `ui/gamepad.js`, `ui/touch.js`
   (input only; see [Gamepad and touch](docs/drive-experience.md#gamepad-and-touch)).
 - ~~Longer drives that string several situations together, like the road tests.~~ Moved to 9.3.
@@ -705,6 +709,11 @@ A scenario is ready when all of these hold:
 4. The `city` suite still passes with it on.
 5. It has one saved model case, checked live, and stays under the decision cost ceiling of 2.2.
 6. Arena storage has been measured again.
+
+[Scenario readiness](docs/validation/evidence-workflows/scenario-readiness.md) checks authored
+setup and version changes offline and points to the remaining runtime evidence.
+[Admission evidence](docs/validation/evidence-workflows/admission-evidence.md) reconciles saved
+setup captures, parity and city reports, model evidence and storage measurements.
 
 ---
 
@@ -824,6 +833,8 @@ past an agreed amount.
   and driving measures on matching authored panels and reports the available repeat coverage.
   The [published outcome catalog](docs/validation/next-five-thousand/published-outcomes.md) shows
   the archived outcome measurements and score coverage per drive across the existing publications.
+  The [repeat verdict review](docs/validation/evidence-workflows/repeat-study.md) shows per-drive
+  observations, cross-driver verdict pairings and the recorded source for each repeat.
   *27 November:* the plan is reissued for suite `v2`, the suite the repeats will be recorded and
   published under ([D9](#open-decisions)); nothing was recorded on `v1`.
   *25 November:* the offline tools validate a repeat plan, report each drive's spread on a fixed
@@ -854,6 +865,8 @@ past an agreed amount.
   that account for the distance, time or decisions recorded on each drive. The
   [100 matched rate reports](docs/reference/benchmarks.md#matched-rate-changes) measure changes
   on complete route pairs within fixed baseline cohorts.
+  [Benchmark history](docs/validation/evidence-workflows/benchmark-history.md) finds committed
+  reports with matching conditions and tracks each route's verdicts and measurements over time.
 
 Exit: a clean checkout verifies every published row on its declared tree, failed drives included, and
 a repeated comparison reports its spread.
@@ -873,16 +886,30 @@ never set beside a model's result on the same drive.
   incidents remain available when a published drive only has the older planner-based score.
   The [practice baseline catalog](docs/validation/next-five-thousand/practice-baselines.md) adds
   per-drive reference views for Rules and Cautious on both tracks, with historical setup coverage.
+  The [offline practice review](docs/validation/evidence-workflows/practice-review.md) combines
+  exported attempts and compares each unchanged setup with its earlier attempts and guarded results.
+  The [practice portfolio](docs/validation/evidence-workflows/practice-portfolio.md) shares a
+  selected practice history with progress goals and can restore a private backup from saved reports.
+  [Practice backup merge](docs/validation/evidence-workflows/practice-backups.md) reconciles
+  overlapping exports from separate profiles before browser import.
+  The [restore preview](docs/validation/evidence-workflows/backup-preview-ui.md) shows the changes
+  each backup would make before Drive Lab asks to replace saved progress.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.
 - [x] **8.3 A gallery of model drives.** Browse four verified recordings, including Jev and Claude
   Haiku at the same Ottawa flagger. The player marks chosen and flagged manoeuvres. The two
   Ottawa drives can also play together on one clock, with a shareable timestamp.
+  The [pair comparison](docs/validation/evidence-workflows/replay-comparison-ui.md) shows shared
+  choice agreement and lets a viewer seek disagreements and events from either recording.
   The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
   The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows
   how the recorded request outcomes and answer frequencies differ by driver or track on each drive.
+  [Published answer comparison](docs/validation/evidence-workflows/published-decision-ui.md)
+  brings matching verdicts, answer shares and call outcomes to the results page.
+  [Timed replay review](docs/validation/evidence-workflows/decision-sequence.md) finds the first
+  retained choice difference and locates the recorded decisions and movement around an incident.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.
   Both views follow elapsed challenge time using the manual replay controls.
@@ -945,6 +972,8 @@ Exit: on a set built for it, Rules, Jev and Claude Haiku differ by a stated marg
   generated leaderboard. The report binds the tape by SHA-256 and keeps attribution in both
   versioned rankings and custom runs. A local driver submission replayed exactly across all 62
   suite `v1` drives (the active suite then; it is `v2` since 27 November).
+  [Submission preflight](docs/validation/evidence-workflows/submission-review.md) checks tape,
+  report, suite and checkout compatibility before replay, and checked packing validates before writing.
 - [x] **10.3 Where recordings live.** (M) [New recordings](docs/agents.md#record-a-model-run-and-replay-it-without-a-key)
   stay in Git and rebuild exact prompt and metadata copies at replay time. Re-encoding the two
   published Claude Haiku arena tapes and the dry Kitsilano city tape reduced their gzip sizes

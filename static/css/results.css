@@ -53,6 +53,9 @@
 .results .published-replay-driver { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .published-replay-driver .published-replay-readout { display: block; margin: 8px 0 4px; }
 .published-replay-clock { color: var(--text); font: 11px var(--mono); }
+.published-comparison { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.published-comparison select { min-width: 0; max-width: 100%; }
+.published-comparison .published-comparison-cursor { margin: 8px 0 0; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 650px) { .published-replay-pair { grid-template-columns: 1fr; } }
 .published-replay h3, .published-replay p { margin: 0 0 8px; }
 .published-replay canvas.published-replay-stage { display: block; width: 100%; height: auto; border-radius: 6px; }

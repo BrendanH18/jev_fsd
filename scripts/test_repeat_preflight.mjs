@@ -222,6 +222,9 @@ try {
       pass: index > 0,
       cost_usd: 0.001,
       failures: index === 0 ? ["collision"] : [],
+      time_s: 25.5,
+      safety_brakes: 0,
+      comparison_score_inputs: { distance_m: 25 },
       ...activeSuite.arena.drives[challenge],
     }));
     const settings = plan.drivers[driver];
@@ -340,6 +343,52 @@ try {
     },
     "report",
     /verdict for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].failures = [];
+    },
+    "report",
+    /failures for .* differs/,
+  );
+  fixtureRun(slots[0], 62, false, (recording, summary) => {
+    const first = summary.results[0];
+    first.pass = true;
+    recording.results[first.challenge].pass = true;
+    summary.summary.passed++;
+  });
+  const badVerdicts = status("--check", "--driver", "jev");
+  assert.equal(badVerdicts.code, 1);
+  assert.equal(badVerdicts.data.compare, null);
+  assert.match(badVerdicts.data.repeats[0].tape.detail, /inconsistent verdict/);
+  assert.match(badVerdicts.data.repeats[0].report.detail, /inconsistent verdict/);
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].time_s += 0.5;
+    },
+    "report",
+    /time_s for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      delete summary.results[0].safety_brakes;
+    },
+    "report",
+    /safety_brakes for .* differs/,
+  );
+  diagnostic(
+    (_recording, summary) => {
+      summary.results[0].comparison_score_inputs.distance_m++;
+    },
+    "report",
+    /comparison_score_inputs for .* differs/,
+  );
+  diagnostic(
+    (recording) => {
+      recording.header.manifest.cost_usd = 0;
+    },
+    "tape",
+    /manifest cost differs/,
   );
   diagnostic(
     (_recording, summary) => {

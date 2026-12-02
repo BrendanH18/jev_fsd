@@ -171,7 +171,7 @@ esac
   const missing = fixture({ ...env, MOCK_FRAMES: "", MOCK_EXEC_EXIT: "7" }, "--", "true");
   assert.equal(missing.status, 7, missing.stderr);
   assert.match(missing.stderr, /without a valid command exit/);
-  assert.match(missing.stderr, /sending the 2 paths changed/);
+  assert.match(missing.stderr, /sending the 2 changed paths/);
   const bad = fixture({ ...env, MOCK_FRAMES: '{"type":"exit","exitCode":256}\n' }, "--", "true");
   assert.equal(bad.status, 1, bad.stderr);
   assert.match(bad.stderr, /without a valid command exit/);

@@ -216,7 +216,7 @@ PRACTICE_FINISH = """async kind => {
     if (kind === 'resume') {
       app.world.violations.collisions++;
       app.world.paused = false; app.advance(0.05); // Sample the injected violation before finishing.
-      app.finishDrive('finished');
+      await app.finishDrive('finished');
       app.driveReport.dialog.close();
       await new Promise(resolve => setTimeout(resolve, 0));
       app.world.paused = false;
@@ -227,6 +227,7 @@ PRACTICE_FINISH = """async kind => {
       Object.assign(app.world.ego, { x, y, psi: route.headingAt(route.length), v: 0, a: 0 });
       route.hint = route.pts.length - 2;
       app.advance(0.1);
+      if (app.drive.finished) await app.finishDrive('arrived');
       const reports = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
       const record = readPractice().records['pothole-season'];
       return [{ name: 'Finishing and resuming cannot erase the original failed attempt', ok: reports.length === 2
@@ -259,15 +260,17 @@ PRACTICE_FINISH = """async kind => {
         app.driveReport.lastUpdate = -Infinity; app.driveReport.update(app.drive);
         errorFinishAvailable = !app.driveReport.finishButton.disabled;
         app.driveReport.finishButton.click();
+        if (app.drive.finished) await app.finishDrive('finished');
       } else {
-        app.finishDrive('finished');
+        await app.finishDrive('finished');
       }
     } else if (kind === 'arrived') {
       const route = app.world.route, [x, y] = route.pointAt(route.length);
       Object.assign(app.world.ego, { x, y, psi: route.headingAt(route.length), v: 0 });
       route.hint = route.pts.length - 2;
       app.world.paused = false; app.advance(0.1);
-    } else app.finishDrive(kind === 'early' ? 'finished' : 'arrived');
+      if (app.drive.finished) await app.finishDrive('arrived');
+    } else await app.finishDrive(kind === 'early' ? 'finished' : 'arrived');
     const report = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')[0];
     const record = readPractice().records[parking ? 'parallel-park' : 'pothole-season'];
     const allowed = (['early', 'arrived'].includes(kind) || parking) && kind !== 'simulation-error';
@@ -298,7 +301,7 @@ DEBRIEF_REPLAY = """async () => {
   try {
   app.world.paused = false; app.advance(8);
   app.drive.incident('test', 'Test incident');
-  app.advance(2); app.finishDrive('finished');
+  app.advance(2); await app.finishDrive('finished');
   const { readHistory, saveDrive } = await import('/js/sim/drive-score.js');
   const report = readHistory()[0], incident = report.incidents[0], frames = app.recorder.frames;
   const eventTime = frames[0].t - frames[0].state.drive.elapsed + incident.at_s;
@@ -758,6 +761,23 @@ def check_paired_replay(page, url):
     assert all(abs(float(readout.inner_text().split(" /")[0]) - time) < 0.051 for readout in readouts)
     clock.press("Home")
     assert all("0.0 /" in readout.inner_text() for readout in readouts)
+    comparison = replay.get_by_role("group", name="Replay comparison")
+    moment = comparison.get_by_role("combobox", name="Comparison moment")
+    jump = comparison.get_by_role("button", name="Jump to moment")
+    cursor = comparison.locator(".published-comparison-cursor")
+    assert "Awaiting both choices · Same speed · Same distance driven" == cursor.inner_text()
+    assert "Shared footage: 56.15 s · Choices differ for 30.483 s · Match for 25.65 s" in comparison.inner_text()
+    assert "Awaiting both choices for 0.017 s" in comparison.inner_text()
+    assert moment.locator("optgroup[label='Choice differences'] option").count() == 6
+    assert moment.locator("optgroup[label='Recorded events'] option").count() == 9
+    jump.press("Enter")
+    assert float(clock.input_value()) == 6.917 and "Manoeuvre differs" in cursor.inner_text()
+    assert "Chosen: keep_lane_stop" in jev.inner_text() and "Chosen: stop_for_flagger" in haiku.inner_text()
+    moment.select_option(label="8.7 s · Claude Haiku · Hard braking")
+    jump.press("Enter")
+    assert float(clock.input_value()) == 8.7
+    assert "Hard braking" == haiku.get_by_role("status").inner_text()
+    assert "Choices match · Claude Haiku is 5.4 km/h faster · Claude Haiku drove" in cursor.inner_text()
 
     # The shorter Jev drive has reached the destination by 60 s. Its last frame
     # and verdict stay on screen while Haiku's clock continues towards timeout.
@@ -765,6 +785,7 @@ def check_paired_replay(page, url):
         clock.evaluate("(s, value) => { s.value = value; s.dispatchEvent(new Event('input')); }", seconds)
 
     seek(60)
+    assert cursor.inner_text() == "Shared footage ended at 56.15 s when Jev finished."
     jev_map = jev.get_by_role("img", name="Overhead street map of the recorded drive")
     last_frame = jev_map.evaluate("c => c.toDataURL()")
     finished = readouts[0].inner_text()
@@ -791,7 +812,7 @@ def check_paired_replay(page, url):
     try:
         first, second = jev.bounding_box(), haiku.bounding_box()
         assert first["y"] + first["height"] <= second["y"] + 1
-        for element in [jev, haiku, clock, play]:
+        for element in [jev, haiku, clock, play, moment, jump]:
             box = element.bounding_box()
             assert box["width"] > 0 and box["x"] >= 0 and box["x"] + box["width"] <= 391
         clock.press("End")
@@ -936,7 +957,7 @@ def check_incident_comparison(page):
       window.dispatchEvent(new KeyboardEvent('keydown', {key: 'w'}));
       app.advance(9);
       window.dispatchEvent(new KeyboardEvent('keyup', {key: 'w'}));
-      app.finishDrive('finished');
+      return app.finishDrive('finished');
     }""")
     dialog = page.get_by_role("dialog", name="Drive report")
     print("Recorded events:", dialog.locator(".incident-replay").all_text_contents(), flush=True)

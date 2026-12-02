@@ -21,12 +21,12 @@
 # `boat exec --timeout 0`. One sandbox per worktree; agents sharing a worktree each set
 # JEV_BOAT_SLOT.
 #
-# Only what changed since the last check goes (2026-11-21): the working tree's git tree, from a
-# private index, is compared with the tree last sent to this sandbox, and only the changed files
+# Only what changed goes: the working tree's git tree, from a private index, is compared with the
+# tree last sent to this sandbox or the warm clone's tree, and only the changed files
 # travel, in boat exec's arguments up to 72 KB or as one pushed tarball (a one-line edit: 2 s for
 # the whole run instead of 8 s for the push alone). The sandbox checks that its index gives the
-# old tree before applying the change and the new one after; a new sandbox, a missing record or
-# a mismatch sends every file (an 8 s tarball push; 8 to 22 s before).
+# old tree before applying the change and the new one after. If the local Git object database
+# does not have the candidate tree or the delta fails its check, send every file.
 #
 # Sizes (owner decision, 2026-11-21, measured in docs/reference/development.md#boat-checks):
 # --full runs on xlarge (16 vCPUs) with one Node check per vCPU (JEV_BOAT_JOBS); the plain check
@@ -273,7 +273,7 @@ new_sandbox() {   # new_sandbox NAME [boat new ARGS...]: prints the new sandbox'
     echo "$new_id"
 }
 
-# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd or build), $2 push directory
+# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd, build or probe), $2 push directory
 # (empty: the files come in $8 and $9), $3 command, $4 clone URL, $5 how many Node checks --full
 # runs at once (empty: one per vCPU), $6 base tree (empty: every file is sent), $7 the working
 # tree's git tree, $8 and $9 files.tgz and paths in base64.
@@ -286,6 +286,11 @@ say() { echo "boat-check: $*" >&2; }
 # A check whose CLI was killed may still be running here; wait for it rather than pull its tree away.
 exec 9>"$HOME/.boat-check.lock"
 flock -w 900 9 || { say "an earlier check is still running in this sandbox; try again later"; exit 2; }
+
+if [ "$mode" = probe ]; then
+    git -C "$repo" write-tree 2>/dev/null || true
+    exit 0
+fi
 
 # Toolchain: already in the warm snapshot, installed here on a bare sandbox.
 if ! node --version 2>/dev/null | grep -q "^v22\."; then
@@ -618,7 +623,7 @@ echo "boat-check: $type sandbox $id ($name), ready in $((SECONDS - t0)) s" >&2
 # `boat push` takes them) is indexed in a copy of the worktree's index in the git directory,
 # which leaves the real one alone and keeps its stat data, so only changed and untracked files
 # are read. Its git tree names the exact contents. A sandbox that got tree T last time needs only the files that
-# differ from T, so pushed-$slot keeps the sandbox id and T; any other sandbox gets every file.
+# differ from T, so pushed-$slot keeps the sandbox id and T. With no saved base, try the clone.
 tree_index=$state_dir/index-$slot
 pushed_file=$state_dir/pushed-$slot
 rm -f "$tree_index"
@@ -633,6 +638,19 @@ stage=$(mktemp -d)
 base="" last_id="" last_tree=""
 [ ! -f "$pushed_file" ] || read -r last_id last_tree <"$pushed_file" || true
 if [ -n "$last_id" ] && [ "$last_id" = "$id" ] && git cat-file -e "$last_tree^{tree}" 2>/dev/null; then base=$last_tree; fi
+if [ -z "$base" ]; then
+    if candidate=$(run_remote "$id" probe "" ""); then
+        :
+    else
+        rc=$?
+        [ "$rc" != 2 ] || exit "$rc"   # the remote lock timed out
+        candidate=""
+    fi
+    if [[ "$candidate" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && git cat-file -e "$candidate^{tree}" 2>/dev/null; then
+        base=$candidate
+        echo "boat-check: using the sandbox checkout as the synchronization base" >&2
+    fi
+fi
 # send BASE: package the files that changed since BASE, or all of them when BASE is empty. A
 # package of up to 72 KB goes in boat exec's arguments; a bigger one is pushed.
 send() {
@@ -665,14 +683,14 @@ send() {
     if [ -n "$base" ] && [ "$size" -le 72000 ]; then
         files_b64=$(base64 <"$stage/files.tgz" | tr -d '\n')
         paths_b64=$(base64 <"$stage/paths" | tr -d '\n')
-        if [ "$count" = 0 ]; then echo "boat-check: no file changed since the last check" >&2
-        else echo "boat-check: sending the $count paths changed since the last check with the command" >&2; fi
+        if [ "$count" = 0 ]; then echo "boat-check: no file differs from the sandbox checkout" >&2
+        else echo "boat-check: sending the $count changed paths with the command" >&2; fi
         return
     fi
     push="/home/user/push/$(date +%Y%m%d-%H%M%S)-$$"
     boat push "$id" "$stage" --to "$push" >/dev/null
     if [ -n "$base" ]; then
-        echo "boat-check: pushed the $count paths changed since the last check in $((SECONDS - t0)) s" >&2
+        echo "boat-check: pushed the $count changed paths in $((SECONDS - t0)) s" >&2
     else
         echo "boat-check: pushed the working tree in $((SECONDS - t0)) s" >&2
     fi

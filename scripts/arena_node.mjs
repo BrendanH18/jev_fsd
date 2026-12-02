@@ -286,15 +286,13 @@ async function connect() {
 
 const { api } = await import("../static/js/common.js");
 const { MapData } = await import("../static/js/map/mapdata.js");
-const { CHALLENGES, COMPOUND_DRIVES } = await import("../static/js/lab/challenges.js");
-const { ROAD_TESTS } = await import("../static/js/lab/road-tests.js");
 const { challengeCity, challengeNeighbourhood, challengeProvince } = await import("../static/js/lab/practice.js");
 const { searchMatches } = await import("../static/js/lab/results-filters.js");
 const fieldOf = (drive, name) => (name === "region" ? challengeProvince(drive) : drive[name]);
 const { agentDefinitions, registerAgent } = await import("../static/js/brain/registry.js");
 const rec = await import("../static/js/brain/recording.js");
 const { checkedLocalDefinition, LOCAL_RECORDING_FORMAT, LocalRecording } = await import("./local_recording.mjs");
-const { parseArenaTape } = await import("./arena_tape.mjs");
+const { ARENA_SETS, arenaReportDrive, parseArenaTape } = await import("./arena_tape.mjs");
 let parsedTape;
 if (replayJson) {
   try {
@@ -305,22 +303,16 @@ if (replayJson) {
 }
 const localTape = replayJson?.format === LOCAL_RECORDING_FORMAT || Boolean(args.agent && args.record);
 if (localTape && (browserOutput || comparisonOutput)) fail("Replay exports currently require a model recording.");
-const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor } = await import("./canonical_suite.mjs");
+const { activeSuite, arenaSuiteVersion, authoredDrive, definitionFor, submissionSuiteMatches } = await import(
+  "./canonical_suite.mjs"
+);
 const { driverScores, driveScores } = await import("../static/js/bench/scores.js");
 const capture = args["browser-replay"] ? (await import("./browser_replay.mjs")).captureBrowserReplay() : null;
 
 let brain = String(args.brain || "rules");
-// (`all` is the numbered suites' arena member, the challenges and road tests; compound drives, ROADMAP
-// 9.3, are a set of their own, so a run of them is labelled custom and the suites stay as they were)
-const SETS = {
-  challenges: CHALLENGES,
-  "road-tests": ROAD_TESTS,
-  all: [...CHALLENGES, ...ROAD_TESTS],
-  compound: COMPOUND_DRIVES,
-};
 const set = replayJson ? replayJson.header.arena.set : String(args.set || "challenges");
-if (!Object.hasOwn(SETS, set)) fail(`Unknown set "${set}": use ${Object.keys(SETS).join(", ")}.`);
-let drives = SETS[set];
+if (!Object.hasOwn(ARENA_SETS, set)) fail(`Unknown set "${set}": use ${Object.keys(ARENA_SETS).join(", ")}.`);
+let drives = ARENA_SETS[set];
 if (replayJson) {
   // (a recorded drive whose challenge is gone or renamed fails the replay rather than being skipped;
   // the recorded results, not the planned ids, so a recording stopped part way still replays)
@@ -552,43 +544,6 @@ const trimmed = (result) =>
 // Comparison inputs are display measurements. Their availability does not determine replay fidelity.
 const resultSha = ({ comparison_score_inputs: _comparison, ...result }) =>
   rec.hashText(rec.canonicalJson(rec.comparableResult(result)));
-const SUMMARY = [
-  "challenge",
-  "suite_version",
-  "seed",
-  "version",
-  "map",
-  "pack",
-  "pass",
-  "failures",
-  "arrived",
-  "time_s",
-  "progress",
-  "distance_m",
-  "rms_jerk",
-  "max_lat_accel",
-  "min_ttc_s",
-  "min_headway_s",
-  "comparison_score_inputs",
-  "collisions",
-  "at_fault",
-  "hard_brakes",
-  "safety_brakes",
-  "decisions",
-  "fallbacks",
-  "model_share",
-  "local_share",
-  "fallback_share",
-  "cost_usd",
-  "input_tokens",
-  "output_tokens",
-  "simulation_error",
-  "stopped",
-  "track",
-  "flagged_choices",
-  "flagged_by_check",
-];
-
 const results = [],
   drifted = [],
   comparisons = {};
@@ -688,9 +643,7 @@ for (const [index, challenge] of drives.entries()) {
             next: drives[index + 1]?.id ?? null,
             engine: `node ${process.version}`,
           },
-          results: results.map((result) =>
-            Object.fromEntries(SUMMARY.filter((k) => result[k] !== undefined).map((k) => [k, result[k]])),
-          ),
+          results: results.map(arenaReportDrive),
         },
         null,
         1,
@@ -737,7 +690,7 @@ const exactReplay =
 if (checkSubmission) {
   if (replayManifest.cost_usd !== summary.cost_usd) fail("The manifest cost differs from the replay.");
   const version = arenaSuiteVersion({ ...suite, maps: shas }, results, definitionFor(recording.header));
-  if (![CUSTOM_SUITE, version].includes(recording.header.suite_version))
+  if (!submissionSuiteMatches(recording.header.suite_version, version))
     fail("The recording declares a different suite version.");
 }
 if (checkReplay && replayManifest?.engine === summary.engine && exactReplay) manifest = replayManifest;
@@ -757,9 +710,7 @@ if (args.json)
         ...(manifest ? { manifest } : {}),
         ...(budgetStop ? { stopped: budgetStop } : {}),
         summary,
-        results: results.map((r) =>
-          Object.fromEntries(SUMMARY.filter((k) => r[k] !== undefined).map((k) => [k, r[k]])),
-        ),
+        results: results.map(arenaReportDrive),
       },
       null,
       1,

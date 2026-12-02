@@ -3,6 +3,23 @@ import { challengeConfig } from "./challenge-config.js";
 
 export const PRACTICE_KEY = "jev-fsd-practice-v1";
 export const PRACTICE_BACKUP_FORMAT = "jev-practice-backup/1";
+export const PRACTICE_LOCK = "jev-fsd-manual-progress";
+
+// Explicit stores are synchronous (offline tools and tests). Native writers share one
+// exclusive lock because restores and resets touch both collections.
+function withProgressLock(storage, operation, unavailable) {
+  if (storage) return operation();
+  return nativeOperation();
+  async function nativeOperation() {
+    try {
+      const locks = globalThis.navigator?.locks;
+      return locks ? await locks.request(PRACTICE_LOCK, operation) : operation();
+    } catch (error) {
+      if (unavailable) return unavailable();
+      throw error;
+    }
+  }
+}
 const CITIES = {
   kitsilano: "Vancouver",
   mount_pleasant: "Vancouver",
@@ -158,13 +175,15 @@ function readRecords(storage, key, sanitize) {
   } catch {
     return { records: {}, available: false };
   }
-  let parsed;
+  return { records: sanitize(parseSavedRecords(raw)), available: true };
+}
+
+function parseSavedRecords(raw) {
   try {
-    parsed = JSON.parse(raw || "{}");
+    return JSON.parse(raw?.trim() || "{}");
   } catch {
-    parsed = {};
+    return null;
   }
-  return { records: sanitize(parsed), available: true };
 }
 
 function hasAuditCounters(report) {
@@ -217,27 +236,33 @@ export function practiceReportNote(practice) {
 }
 
 export function savePractice(challenge, report, storage) {
-  const state = readPractice(storage),
-    outcome = practiceOutcome(challenge, report);
-  if (!outcome) return { ...state, outcome };
-  const previous = practiceStatus(challenge, state.records) === "untried" ? null : state.records[challenge.id];
-  if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
-  const score = outcome === "completed" && finite(report.score) && report.score <= 100 ? report.score : null;
-  state.records[challenge.id] = {
-    version: version(challenge),
-    attempts: Math.min(Number.MAX_SAFE_INTEGER, (previous?.attempts || 0) + 1),
-    completed: outcome === "completed" || !!previous?.completed,
-    best_score: score === null ? (previous?.best_score ?? null) : Math.max(score, previous?.best_score ?? 0),
-    last_at:
-      previous && Date.parse(previous.last_at) > Date.parse(report.started_at) ? previous.last_at : report.started_at,
-  };
-  try {
-    (storage || globalThis.localStorage).setItem(PRACTICE_KEY, JSON.stringify(state.records));
-    state.available = true;
-  } catch {
-    state.available = false;
+  const outcome = practiceOutcome(challenge, report);
+  if (!outcome) {
+    const state = { ...readPractice(storage), outcome };
+    return storage ? state : Promise.resolve(state);
   }
-  return { ...state, outcome };
+  return withProgressLock(storage, save, () => ({ records: readPractice(storage).records, outcome, available: false }));
+  function save() {
+    const state = readPractice(storage);
+    const previous = practiceStatus(challenge, state.records) === "untried" ? null : state.records[challenge.id];
+    if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
+    const score = outcome === "completed" && finite(report.score) && report.score <= 100 ? report.score : null;
+    state.records[challenge.id] = {
+      version: version(challenge),
+      attempts: Math.min(Number.MAX_SAFE_INTEGER, (previous?.attempts || 0) + 1),
+      completed: outcome === "completed" || !!previous?.completed,
+      best_score: score === null ? (previous?.best_score ?? null) : Math.max(score, previous?.best_score ?? 0),
+      last_at:
+        previous && Date.parse(previous.last_at) > Date.parse(report.started_at) ? previous.last_at : report.started_at,
+    };
+    try {
+      (storage || globalThis.localStorage).setItem(PRACTICE_KEY, JSON.stringify(state.records));
+      state.available = true;
+    } catch {
+      state.available = false;
+    }
+    return { ...state, outcome };
+  }
 }
 
 // Road tests (lab/road-tests.js, scored by lab/examiner.js): eligible manual attempts only, under the
@@ -307,44 +332,58 @@ const better = (a, b) =>
         : Date.parse(a.at) < Date.parse(b.at);
 // `sheet` is the examiner's sheet for the report (lab/examiner.js `examine`).
 export function saveRoadTest(test, report, sheet, storage) {
-  const state = readRoadTests(storage);
-  if (!practiceEligible(test, report) || !sheet?.available || !Array.isArray(sheet.fails))
-    return { ...state, outcome: null };
-  const attempt = { pass: sheet.pass, demerits: sheet.demerits, fails: sheet.fails.length, at: report.started_at };
-  if (!validBest(attempt)) return { ...state, outcome: null };
-  const outcome = sheet.pass ? "passed" : "failed";
-  const previous = roadTestRecord(test, state.records);
-  if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
-  state.records[test.id] = {
-    version: version(test),
-    attempts: Math.min(Number.MAX_SAFE_INTEGER, (previous?.attempts || 0) + 1),
-    passes: Math.min(Number.MAX_SAFE_INTEGER, (previous?.passes || 0) + (sheet.pass ? 1 : 0)),
-    best: previous && !better(attempt, previous.best) ? previous.best : attempt,
-    last_at:
-      previous && Date.parse(previous.last_at) > Date.parse(report.started_at) ? previous.last_at : report.started_at,
-  };
-  try {
-    (storage || globalThis.localStorage).setItem(ROAD_TEST_KEY, JSON.stringify(state.records));
-    state.available = true;
-  } catch {
-    state.available = false;
+  const attempt =
+    practiceEligible(test, report) && sheet?.available && Array.isArray(sheet.fails)
+      ? { pass: sheet.pass, demerits: sheet.demerits, fails: sheet.fails.length, at: report.started_at }
+      : null;
+  const outcome = validBest(attempt) ? (attempt.pass ? "passed" : "failed") : null;
+  if (!outcome) {
+    const state = { ...readRoadTests(storage), outcome };
+    return storage ? state : Promise.resolve(state);
   }
-  return { ...state, outcome };
+  return withProgressLock(storage, save, () => ({
+    records: readRoadTests(storage).records,
+    outcome,
+    available: false,
+  }));
+  function save() {
+    const state = readRoadTests(storage);
+    const previous = roadTestRecord(test, state.records);
+    if (previous && Date.parse(previous.last_at) === Date.parse(report.started_at)) return { ...state, outcome };
+    state.records[test.id] = {
+      version: version(test),
+      attempts: Math.min(Number.MAX_SAFE_INTEGER, (previous?.attempts || 0) + 1),
+      passes: Math.min(Number.MAX_SAFE_INTEGER, (previous?.passes || 0) + (sheet.pass ? 1 : 0)),
+      best: previous && !better(attempt, previous.best) ? previous.best : attempt,
+      last_at:
+        previous && Date.parse(previous.last_at) > Date.parse(report.started_at) ? previous.last_at : report.started_at,
+    };
+    try {
+      (storage || globalThis.localStorage).setItem(ROAD_TEST_KEY, JSON.stringify(state.records));
+      state.available = true;
+    } catch {
+      state.available = false;
+    }
+    return { ...state, outcome };
+  }
 }
 
 export function exportPracticeBackup(storage) {
-  const practice = readPractice(storage);
-  const roadTests = readRoadTests(storage);
-  if (!practice.available || !roadTests.available) return null;
-  return {
-    format: PRACTICE_BACKUP_FORMAT,
-    exported_at: new Date().toISOString(),
-    practice: practice.records,
-    road_tests: roadTests.records,
-  };
+  return withProgressLock(storage, snapshot, () => null);
+  function snapshot() {
+    const practice = readPractice(storage);
+    const roadTests = readRoadTests(storage);
+    if (!practice.available || !roadTests.available) return null;
+    return {
+      format: PRACTICE_BACKUP_FORMAT,
+      exported_at: new Date().toISOString(),
+      practice: practice.records,
+      road_tests: roadTests.records,
+    };
+  }
 }
 
-export function importPracticeBackup(data, storage, confirmReplace = () => false) {
+function validatePracticeBackup(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup file must be a JSON object.");
   }
@@ -366,52 +405,128 @@ export function importPracticeBackup(data, storage, confirmReplace = () => false
     const invalid = Object.keys(data[field]).find((id) => !Object.hasOwn(records, id));
     if (invalid !== undefined) throw new Error(`Backup field ${field} has an invalid entry for "${invalid}".`);
   }
+  return { practice: practiceRecords, road_tests: roadTestRecords };
+}
+
+export class PracticeProgressChanged extends Error {}
+
+function prepareRestore(backup, storage) {
   const store = storage || globalThis.localStorage;
   const keys = [PRACTICE_KEY, ROAD_TEST_KEY];
   const previous = keys.map((key) => store.getItem(key));
-  const next = [JSON.stringify(practiceRecords), JSON.stringify(roadTestRecords)];
-  // Do not rewrite identical backups or prompt when the only stored data belongs to an empty record set.
-  if (
-    previous.some((raw, i) => raw !== next[i] && raw !== null && !/^(?:\s*|\s*\{\s*\}\s*)$/.test(raw)) &&
-    !confirmReplace()
-  )
-    return null;
-  try {
-    for (const [i, key] of keys.entries()) {
-      if (next[i] !== previous[i]) store.setItem(key, next[i]);
-    }
-  } catch (error) {
-    // A failed Web Storage write leaves its own key intact. Restore any key that changed.
-    for (const [i, key] of keys.entries()) {
-      if (store.getItem(key) === previous[i]) continue;
-      if (previous[i] === null) store.removeItem(key);
-      else store.setItem(key, previous[i]);
-    }
-    throw error;
-  }
-  return {
-    practice: practiceRecords,
-    roadTests: roadTestRecords,
-    practiceCount: Object.keys(practiceRecords).length,
-    roadTestCount: Object.keys(roadTestRecords).length,
-    available: true,
+  const next = [JSON.stringify(backup.practice), JSON.stringify(backup.road_tests)];
+  const current = () => keys.every((key, i) => store.getItem(key) === previous[i]);
+  const checkCurrent = () => {
+    if (!current()) throw new PracticeProgressChanged("Saved progress changed after the preview.");
   };
+  function apply(confirmReplace = () => false, active = () => true) {
+    if (!storage && !globalThis.navigator?.locks)
+      return Promise.reject(new Error("Restoring progress requires browser Web Locks support."));
+    checkCurrent();
+    // Do not rewrite identical backups or prompt when the only stored data belongs to an empty record set.
+    if (previous.some((raw, i) => raw !== next[i] && raw !== null && !/^(?:\s*|\s*\{\s*\}\s*)$/.test(raw))) {
+      if (!confirmReplace()) return null;
+    }
+    return withProgressLock(storage, () => (active() ? commit() : null));
+  }
+  function commit() {
+    checkCurrent();
+    const written = [];
+    try {
+      for (const [i, key] of keys.entries()) {
+        if (store.getItem(key) !== previous[i])
+          throw new PracticeProgressChanged("Saved progress changed after the preview.");
+        if (next[i] !== previous[i]) {
+          store.setItem(key, next[i]);
+          written.push(i);
+        }
+      }
+    } catch (error) {
+      // Roll back our completed writes only while they still hold the value we wrote.
+      for (const i of written) {
+        const key = keys[i];
+        if (store.getItem(key) !== next[i]) continue;
+        if (previous[i] === null) store.removeItem(key);
+        else store.setItem(key, previous[i]);
+      }
+      throw error;
+    }
+    return {
+      practice: backup.practice,
+      roadTests: backup.road_tests,
+      practiceCount: Object.keys(backup.practice).length,
+      roadTestCount: Object.keys(backup.road_tests).length,
+      available: true,
+    };
+  }
+  return { apply, current, previous };
+}
+
+export function importPracticeBackup(data, storage, confirmReplace) {
+  const backup = validatePracticeBackup(data);
+  return prepareRestore(backup, storage).apply(confirmReplace);
+}
+
+export function previewPracticeBackup(data, storage) {
+  const backup = validatePracticeBackup(data);
+  function preview() {
+    const { current, apply, previous } = prepareRestore(backup, storage);
+    function changes(raw, sanitize, incoming) {
+      const parsed = parseSavedRecords(raw);
+      const saved = sanitize(parsed);
+      const unreadable =
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        Object.keys(parsed).length !== Object.keys(saved).length;
+      const ids = [...new Set([...Object.keys(saved), ...Object.keys(incoming)])].sort();
+      const records = ids.map((id) => {
+        const before = Object.hasOwn(saved, id) ? saved[id] : null;
+        const after = Object.hasOwn(incoming, id) ? incoming[id] : null;
+        const action = !before
+          ? "add"
+          : !after
+            ? "remove"
+            : JSON.stringify(before) === JSON.stringify(after)
+              ? "keep"
+              : "replace";
+        return { id, action, before, after };
+      });
+      const rewrites =
+        !unreadable &&
+        raw !== null &&
+        raw !== JSON.stringify(incoming) &&
+        records.every((entry) => entry.action === "keep");
+      return { records, unreadable, rewrites };
+    }
+    return {
+      practice: changes(previous[0], sanitizePracticeRecords, backup.practice),
+      roadTests: changes(previous[1], sanitizeRoadTestRecords, backup.road_tests),
+      current,
+      apply,
+      refresh: preview,
+    };
+  }
+  return preview();
 }
 
 export function resetPractice(storage) {
-  try {
-    const store = storage || globalThis.localStorage;
-    const practice = store.getItem(PRACTICE_KEY);
-    store.removeItem(PRACTICE_KEY);
+  return withProgressLock(storage, reset, () => ({ available: false }));
+  function reset() {
     try {
-      store.removeItem(ROAD_TEST_KEY);
+      const store = storage || globalThis.localStorage;
+      const practice = store.getItem(PRACTICE_KEY);
+      store.removeItem(PRACTICE_KEY);
+      try {
+        store.removeItem(ROAD_TEST_KEY);
+      } catch {
+        if (practice !== null) store.setItem(PRACTICE_KEY, practice);
+        return { available: false };
+      }
+      return { available: true };
     } catch {
-      if (practice !== null) store.setItem(PRACTICE_KEY, practice);
       return { available: false };
     }
-    return { available: true };
-  } catch {
-    return { available: false };
   }
 }
 

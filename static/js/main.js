@@ -130,7 +130,18 @@ export async function boot() {
   const map = new MapData(pack);
   // One layout store for the HUD's docked regions (ui/hud-layout.js); #hud carries its state for app.css.
   const layout = createStore(HUD_DEFAULTS);
-  const hud = new Hud(document, { layout });
+  // A replacement route can start while the previous drive is still saving.
+  // Keep each finish until both its practice result and history entry have been written.
+  const finishing = new Map();
+  async function navigateAfterFinish(url, linkClick) {
+    if (linkClick) {
+      if (!finishing.size) return; // A native link can navigate normally.
+      linkClick.preventDefault();
+    }
+    while (finishing.size) await Promise.allSettled(finishing.values());
+    location.assign(url);
+  }
+  const hud = new Hud(document, { layout, navigate: navigateAfterFinish });
   bindLayout(hud.el.root, layout);
   const insights = new Insights(document, layout);
   $("#current-city").textContent = pack.synthetic ? "Practice grid" : status.map.label;
@@ -521,7 +532,7 @@ export async function boot() {
     next.searchParams.set("weather", world.weather);
     next.searchParams.set("quality", view.quality);
     next.searchParams.set("clock", String(clock.rate));
-    location.assign(next);
+    navigateAfterFinish(next);
   });
   hud.onQualityChange((name) => {
     view.setQuality(name);
@@ -1135,6 +1146,7 @@ export async function boot() {
     return report;
   }
   function finishDrive(reason) {
+    if (finishing.has(drive)) return finishing.get(drive);
     if (lab?.reviewing) return;
     if (!drive || drive.finished) return;
     if (drive.simulationError) reason = "error";
@@ -1177,18 +1189,32 @@ export async function boot() {
         );
     }
     withDecidedBy(report);
+    const finishedDrive = drive;
+    recorder.record({ world, fleet, autopilot, drive, clock }, true);
+    const publish = () => {
+      const saved = saveDrive(report);
+      if (drive !== finishedDrive || !drive.finished) return;
+      driveReport.lastUpdate = -Infinity;
+      driveReport.update(drive);
+      driveReport.show(report, saved);
+    };
     if (challenge) {
-      const practice = challenge.roadTest
+      const saving = challenge.roadTest
         ? saveRoadTest(challenge, report, examine(challenge, report))
         : savePractice(challenge, report);
-      lab.practice = practice;
-      report.practice = { outcome: practice.outcome, saved: practice.available };
+      const done = saving
+        .then((practice) => {
+          lab.practice = practice;
+          report.practice = { outcome: practice.outcome, saved: practice.available };
+          publish();
+        })
+        .finally(() => {
+          finishing.delete(finishedDrive);
+        });
+      finishing.set(finishedDrive, done);
+      return done;
     }
-    recorder.record({ world, fleet, autopilot, drive, clock }, true);
-    const saved = saveDrive(report);
-    driveReport.lastUpdate = -Infinity;
-    driveReport.update(drive);
-    driveReport.show(report, saved);
+    publish();
   }
 
   let pausedBeforeExplorer = false;
@@ -1226,7 +1252,7 @@ export async function boot() {
       next.searchParams.set("time", formatClock(hour));
       next.searchParams.set("clock", String(clock.rate));
       next.searchParams.set("quality", view.quality);
-      location.assign(next);
+      return navigateAfterFinish(next);
     },
   });
 
@@ -1336,6 +1362,7 @@ export async function boot() {
     driveReport.update(drive);
   }
   lab = new DriveLab({
+    navigate: navigateAfterFinish,
     city: { ...status.map, ...cityStyle },
     demo: !!status.demo,
     agentNote: agentNote(),
@@ -1596,7 +1623,9 @@ export async function boot() {
     // never negative: headless runs advance the clock by hand, ahead of requestAnimationFrame
     const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
     last = now;
-    if (!simulationError && !world.paused && !photo.active) {
+    // A held progress lock can delay the report. Keep its final frame still and preserve
+    // world.paused so closing the report restores the original pause state.
+    if (!simulationError && !world.paused && !photo.active && !finishing.has(drive)) {
       acc = Math.min(acc + dt, FIXED_DT * 5);
       let steps = 0;
       while (acc >= FIXED_DT && steps < 5) {
@@ -1688,7 +1717,7 @@ export async function boot() {
         if (drive && !drive.finished) recorder.record({ world, fleet, autopilot, drive, clock });
         acc -= FIXED_DT;
         steps++;
-        if (world.paused) {
+        if (world.paused || finishing.has(drive)) {
           acc = 0;
           break;
         }

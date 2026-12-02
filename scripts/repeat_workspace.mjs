@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalJson } from "../static/js/brain/recording.js";
-import { parseArenaTape } from "./arena_tape.mjs";
+import { arenaReportDrive, parseArenaTape } from "./arena_tape.mjs";
 import { authoredDrive } from "./canonical_suite.mjs";
 import { isMain, parseOptions } from "./cli_tools.mjs";
 import {
@@ -10,6 +10,7 @@ import {
   repeatContentIdentity,
   repeatModel,
   validateRepeatMeasurements,
+  validateRepeatVerdict,
 } from "./compare_repeats.mjs";
 import { readArtifactJson, readRecordingJson } from "./recording_artifacts.mjs";
 import { runCost } from "./run_manifest.mjs";
@@ -98,14 +99,16 @@ function inspectTape(recording, path, plan, driver) {
   const finished = drives.filter((drive) => !drive.stopped);
   const complete = finished.length === conditions.ids.length;
   if (complete && header.suite_version !== plan.suite_version) throw new Error("suite version differs from the plan");
+  const cost = runCost(drives);
+  if (manifest.cost_usd !== cost) throw new Error("manifest cost differs from the recorded drives");
   if (complete) {
     validateRepeatMeasurements(drives, path);
     checkRepeatModel({ ...repeatModel(recording, path), path, driver }, plan.drivers[driver]);
-  }
+  } else for (const drive of finished) validateRepeatVerdict(drive, path);
   return {
     complete,
     finished: finished.length,
-    cost: runCost(drives),
+    cost,
     results,
   };
 }
@@ -128,18 +131,26 @@ function inspectReport(path, plan, driver, tape) {
       throw new Error(`suite version for ${row.challenge} differs from the report`);
     if (!same(authoredDrive(row), expected[row.challenge]) || (row.track ?? "guarded") !== plan.track)
       throw new Error(`conditions for ${row.challenge} differ from the plan`);
-    if (tape && tape.results[row.challenge]?.pass !== row.pass)
-      throw new Error(`verdict for ${row.challenge} differs from the recording`);
+    const recorded = tape?.results[row.challenge];
+    if (tape && recorded?.pass !== row.pass) throw new Error(`verdict for ${row.challenge} differs from the recording`);
     if (plan.track === "open") {
       const count = row.flagged_choices ?? 0;
-      if (
-        !Number.isSafeInteger(count) ||
-        count < 0 ||
-        (tape && count !== (tape.results[row.challenge]?.flagged_choices ?? 0))
-      )
+      if (!Number.isSafeInteger(count) || count < 0 || (recorded && count !== (recorded.flagged_choices ?? 0)))
         throw new Error(`flagged choices for ${row.challenge} are invalid or differ from the recording`);
       flags += count;
     }
+    if (recorded) {
+      const reportFields = arenaReportDrive(row);
+      const tapeFields = arenaReportDrive(recorded);
+      const fields = new Set([...Object.keys(reportFields), ...Object.keys(tapeFields)]);
+      for (const field of fields)
+        if (
+          Object.hasOwn(reportFields, field) !== Object.hasOwn(tapeFields, field) ||
+          !same(reportFields[field], tapeFields[field])
+        )
+          throw new Error(`${field} for ${row.challenge} differs from the recording`);
+    }
+    if (!row.stopped) validateRepeatVerdict(row, path);
   }
   if (
     (plan.track === "open" && summary.flagged_choices !== flags) ||
