@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Connect SubQ's Snap decision model: pick **SubQ** on the Decision models tab. It uses the same
+  `SUBQ_API_KEY` as SubQ's LLMs, and its price fills in. [Decision models](docs/agents.md#decision-models-jev-and-others)
 - Keep API keys in one place: the new **API keys** tab of Connect a model (and **API keys…** in the
   ▾ menus) holds one key per provider for its decision models and LLMs alike. A provider whose key
   is saved no longer asks for it again, and the dialog is shorter: one-line intros and a folded

@@ -9,6 +9,9 @@ choose a model, save. Presets fix the URL and the protocol path on the server:
     any other Jev version becomes its own driver, e.g. decision:jev-preview.
   * OpenRouter: every model OpenRouter lists with the "decisions" output modality, through its
     Decisions API. The key is OPENROUTER_API_KEY, the same one the LLM preset uses.
+  * SubQ: Subquadratic's Snap models at /v1/systemone, which takes TypeSafe's request and answer
+    format. The key is SUBQ_API_KEY, the same one SubQ's LLM preset uses. Its model list also holds
+    SubQ's chat models, so only Snap is offered.
   * llama.cpp: a local server (0.6.0 or later) serving /v1/systemone. No key.
   * Other: any server that speaks System One at {base_url}/v1/systemone.
 
@@ -19,6 +22,7 @@ OpenRouter's Jev is one click away as its own driver instead (decision:jev-lates
 
 from __future__ import annotations
 
+import re
 from typing import List
 
 from .client import PRICE_PER_INPUT_TOKEN_USD, JevClient
@@ -74,6 +78,22 @@ PROVIDERS = (
         "key_url": "https://openrouter.ai/keys",
         "timeout_s": 5,
         "hint": "Jev, Perplexity Decider, Liquid d1, Microsoft Decision 1 and other decision models with one key. Prices fill in automatically.",
+    },
+    {
+        "id": "subq",
+        "label": "SubQ",
+        "base_url": "https://api.subq.ai",
+        "path": "/v1/systemone",
+        "check_path": "/v1/models",
+        "key_env": "SUBQ_API_KEY",
+        "key_url": "https://console.subq.ai/api-keys",
+        "timeout_s": 5,
+        # SubQ's list prices as of December 2026 (https://docs.subq.ai/using-the-api/models/): input
+        # only, output is free. Use the dated id: SubQ's -latest alias shares a smaller rate-limit pool.
+        "prices": {"subq-snap-1.2": (0.04, 0.0)},
+        "hide_models": re.compile(r"^(?!subq-snap-)"),  # (the same list holds SubQ's chat models)
+        "hint": "SubQ Snap from Subquadratic's own API, with the same key as SubQ's LLMs. Input is "
+        "$0.04 per million tokens; output is free.",
     },
     {
         "id": "llamacpp",
@@ -175,7 +195,12 @@ def list_models(settings: Settings, body: dict) -> dict:
             "note": note,
         }
     base_url = probe_url(base_url_for(p, body), keyed=bool(key))
-    models = parse_models(fetch_json(base_url + "/v1/models", key, p["label"], MODELS_TIMEOUT_S), secret=key)
+    models = parse_models(
+        fetch_json(base_url + "/v1/models", key, p["label"], MODELS_TIMEOUT_S),
+        secret=key,
+        price_list=p.get("prices"),
+        hide=p.get("hide_models"),
+    )
     return {"provider": p["id"], "endpoint": public_url(base_url) + "/v1/systemone", "models": models}
 
 

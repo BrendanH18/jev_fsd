@@ -463,6 +463,16 @@ class SetupTests(DecisionTestCase):
         with self.assertRaises(llm_setup.SetupError):
             decision_setup.remove(self.s, self.reg, self.client, {"name": "jev"})  # the built-in driver stays
 
+    def test_subq_snap_saves_at_subqs_system_one_path_with_the_llm_presets_key(self):
+        self.save(provider="subq", model="subq-snap-1.2", api_key=SECRET)
+        entry = self.file()["endpoints"][0]
+        self.assertEqual(
+            (entry["base_url"], entry["path"], entry["check_path"], entry["api_key_env"]),
+            ("https://api.subq.ai", "/v1/systemone", "/v1/models", "SUBQ_API_KEY"),
+        )
+        self.assertEqual(llm_setup.LLM.by_id["subq"]["key_env"], entry["api_key_env"])  # one key, both kinds
+        self.assertEqual(self.reg.get(entry["name"]).config.model, "subq-snap-1.2")
+
     def test_llama_cpp_needs_no_key_and_skips_the_rate_limit(self):
         self.save(provider="llamacpp", model="kev-4b-q4_k_m.gguf")
         entry = self.file()["endpoints"][0]
@@ -541,6 +551,21 @@ class ModelListTests(DecisionTestCase):
             res = decision_setup.list_models(self.s, {"provider": "typesafe", "api_key": SECRET})
             self.assertIn("could not be loaded", res["note"])
             self.assertEqual(res["models"][0]["id"], "jev-latest")
+
+    def test_subqs_list_offers_only_snap_with_its_price(self):
+        listed = {
+            "object": "list",
+            "data": [{"id": "subq-savant-1.4"}, {"id": "subq-snap-1.2", "name": "SubQ Snap 1.2"}],
+        }
+        mock = self.mock(lambda h, body: (200, listed, {}))
+        subq = dict(decision_setup.DECISION.by_id["subq"], base_url=base(mock))
+        with patch.dict(decision_setup.DECISION.by_id, {"subq": subq}):
+            res = decision_setup.list_models(self.s, {"provider": "subq", "api_key": SECRET})
+        self.assertEqual(mock.requests[0]["path"], "/v1/models")
+        self.assertEqual(mock.requests[0]["headers"].get("Authorization"), "Bearer " + SECRET)
+        self.assertEqual([(m["id"], m.get("price_per_mtok_input")) for m in res["models"]], [("subq-snap-1.2", 0.04)])
+        with self.assertRaises(llm_setup.SetupAuthError):
+            decision_setup.list_models(self.s, {"provider": "subq"})
 
     def test_a_local_server_lists_its_models(self):
         mock = self.mock(lambda h, body: (200, {"data": [{"id": "kev-4b.gguf"}]}, {}))
