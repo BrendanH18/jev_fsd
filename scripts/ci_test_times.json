@@ -285,6 +285,7 @@
     "test_restriction_exit.mjs": 0.1,
     "test_results_page.mjs": 0.1,
     "test_review_decision_sequence.mjs": 0.2,
+    "test_review_trace_incident.mjs": 0.5,
     "test_right_hook.mjs": 0.7,
     "test_right_on_red.mjs": 2.4,
     "test_road_closures.mjs": 14.4,

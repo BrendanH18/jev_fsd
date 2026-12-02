@@ -210,6 +210,9 @@ the weekly replay verdicts with the results index, tape bytes and recorded runti
 
 ## Inspect a saved benchmark
 
+Use [trace incident review](../validation/evidence-workflows/trace-incident.md) to inspect one tuned
+capture by simulation tick, decision change, motion episode or captured traffic actor.
+
 Run these commands from the repository root. The inspector reads saved benchmark JSON and prints JSON to standard output. It works offline with Python 3.10 or newer.
 
 ```sh

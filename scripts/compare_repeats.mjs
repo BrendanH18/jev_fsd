@@ -48,16 +48,14 @@ const DECISION_COUNTS = [
 const repeatCountValue = (value) => Number.isSafeInteger(value) && value >= 0;
 
 export function validateRepeatVerdict(drive, path) {
+  const id = drive.challenge ?? drive.id;
   if (
     typeof drive.pass !== "boolean" ||
     !Array.isArray(drive.failures) ||
     drive.failures.some((reason) => !isId(reason))
   )
-    throw new Error(
-      `${path} has an invalid challenge result: ${drive.challenge} has an invalid verdict or failure list.`,
-    );
-  if (drive.pass !== (drive.failures.length === 0))
-    throw new Error(`${path}: ${drive.challenge} has an inconsistent verdict.`);
+    throw new Error(`${path} has an invalid challenge result: ${id} has an invalid verdict or failure list.`);
+  if (drive.pass !== (drive.failures.length === 0)) throw new Error(`${path}: ${id} has an inconsistent verdict.`);
 }
 
 export function validateRepeatMeasurements(drives, path) {

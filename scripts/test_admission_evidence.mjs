@@ -200,6 +200,22 @@ try {
   const mixed = run({ ...evidence, city: [save("excludes.json", excludes), save("fails.json", failed)] }, 1);
   assert.match(mixed.city[0].issues[0], /excludes.*geese/);
   assert.deepEqual(mixed.city[1].failed, [{ id: "s1-1", failures: ["red light"] }]);
+  const contradiction = bench(after, "city");
+  contradiction.results[0].failures = ["collision"];
+  const inconsistent = run({ ...evidence, city: [save("contradiction.json", contradiction)] }, 1);
+  assert.equal(inconsistent.city[0].status, "invalid");
+  assert.match(inconsistent.city[0].error, /s1-1 has an inconsistent verdict/);
+  const withoutRuntime = [structuredClone(beforeBare), structuredClone(afterBare)];
+  for (const report of withoutRuntime) delete report.manifest.engine_version;
+  const incompleteRuntime = run(
+    {
+      ...evidence,
+      bare: [{ before: save("bare-old.json", withoutRuntime[0]), after: save("bare-new.json", withoutRuntime[1]) }],
+    },
+    1,
+  );
+  assert.equal(incompleteRuntime.bare[0].status, "unconfirmed");
+  assert.match(incompleteRuntime.bare[0].pending[0], /exact runtime is missing/);
   const heldout = bench(after, "city");
   heldout.config.seed = 101;
   heldout.results[0].id = "s101-1";

@@ -892,6 +892,8 @@ never set beside a model's result on the same drive.
   selected practice history with progress goals and can restore a private backup from saved reports.
   [Practice backup merge](docs/validation/evidence-workflows/practice-backups.md) reconciles
   overlapping exports from separate profiles before browser import.
+  The [restore preview](docs/validation/evidence-workflows/backup-preview-ui.md) shows the changes
+  each backup would make before Drive Lab asks to replace saved progress.
 - [x] **8.2 From the leaderboard to the wheel.** (S) Each challenge on `/results` links to driving it
   with its authored setup, and the leaderboard shows the scores of `bench/scores.js` beside pass and
   fail when the recording or report has the required measurements.

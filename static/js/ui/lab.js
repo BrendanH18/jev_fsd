@@ -3,7 +3,8 @@ import { describe } from "./hud.js";
 import { $, api, h, appUrl } from "../common.js";
 import { downloadCsv, downloadJson } from "./export.js";
 import { checkResults, modelFailures } from "../lab/results.js";
-import { CHALLENGES, COMPOUND_DRIVES, challengeConfig } from "../lab/challenges.js";
+import { CHALLENGES, COMPOUND_DRIVES, challengeById, challengeConfig } from "../lab/challenges.js";
+import { practiceImport } from "./backup-preview.js";
 import { driveLink } from "../lab/share.js";
 import { agentDefinitions, registerAgent, agentOptionLabel } from "../brain/registry.js";
 import { replayPosition } from "../lab/playback.js";
@@ -13,7 +14,6 @@ import {
   challengeProvince,
   exportPracticeBackup,
   filterChallenges,
-  importPracticeBackup,
   placesText,
   practiceStatus,
   readLibraryFilters,
@@ -735,34 +735,15 @@ export class DriveLab {
       },
       "Reset progress",
     );
-    const importInput = h("input", {
-      type: "file",
-      accept: ".json,application/json",
-      "aria-label": "Import practice progress JSON",
-      onchange: async () => {
-        const file = importInput.files?.[0];
-        if (!file) return;
-        try {
-          const parsed = JSON.parse(await file.text());
-          const imported = importPracticeBackup(parsed, undefined, () =>
-            window.confirm("Replace all saved challenge and road-test progress on this browser with this backup?"),
-          );
-          if (!imported) {
-            backupStatus.textContent = "Import cancelled. Your saved progress was kept.";
-            return;
-          }
-          practice = { records: imported.practice, available: imported.available };
-          roadTests = { records: imported.roadTests, available: imported.available };
-          this.practice = practice;
-          backupStatus.textContent = `Imported ${imported.practiceCount} challenges and ${imported.roadTestCount} road tests.`;
-          render();
-        } catch (err) {
-          backupStatus.textContent = `Import failed: ${err.message}`;
-        } finally {
-          importInput.value = "";
-        }
+    const restore = practiceImport(
+      backupStatus,
+      (imported) => {
+        this.practice = practice = { records: imported.practice, available: imported.available };
+        roadTests = { records: imported.roadTests, available: imported.available };
+        render();
       },
-    });
+      (id) => challengeById(id)?.title ?? id,
+    );
     const exportProgress = () => {
       const payload = exportPracticeBackup();
       if (!payload) {
@@ -914,10 +895,11 @@ export class DriveLab {
             },
             "Export CSV",
           ),
-          h("label", { class: "chip-button practice-import-label" }, "Import JSON", importInput),
+          h("label", { class: "chip-button practice-import-label" }, "Import JSON", restore.input),
           resetProgressBtn,
           backupStatus,
         ),
+        restore.panel,
         h("div", { class: "challenge-library-actions" }, count, clearFilters, next, surprise),
         chips,
         grid,

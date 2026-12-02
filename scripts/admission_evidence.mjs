@@ -9,6 +9,7 @@ import { canonicalJson } from "../static/js/brain/recording.js";
 import { saveEvaluation, validateEvaluation } from "../static/js/lab/history.js";
 import { DEFAULT_INPUT_TOKEN_TARGET } from "./audit_jev_tokens.mjs";
 import { compareReports, reportKind } from "./compare_runs.mjs";
+import { validateRepeatVerdict } from "./compare_repeats.mjs";
 import { isMain, parseOptions } from "./cli_tools.mjs";
 import { isCommit, isId, isRecord, isSha256, readArtifactBytes, readArtifactJson } from "./recording_artifacts.mjs";
 
@@ -98,6 +99,7 @@ function loadReport(path, kind) {
     report.results.some((row) => row.stopped || row.simulation_error || typeof row.pass !== "boolean")
   )
     throw new Error(`${path}: the run is stopped, errored or missing a verdict.`);
+  for (const row of report.results) validateRepeatVerdict(row, path);
   return report;
 }
 
@@ -155,7 +157,8 @@ function comparePair(pair, kind, context) {
   revision(after, afterSetup, "After", issues, pending);
   const beforeEngine = before.config?.engine ?? before.summary?.engine;
   const afterEngine = after.config?.engine ?? after.summary?.engine;
-  if (!beforeEngine || !afterEngine) pending.push("The exact runtime is missing.");
+  if (![beforeEngine, afterEngine, before.manifest?.engine_version, after.manifest?.engine_version].every(isId))
+    pending.push("The exact runtime is missing.");
   else if (beforeEngine !== afterEngine || before.manifest?.engine_version !== after.manifest?.engine_version)
     issues.push("The comparison runtime differs.");
   let required = null;

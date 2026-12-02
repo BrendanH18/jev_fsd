@@ -6,7 +6,7 @@ inspect repeat-study verdicts and review practice attempts.
 | Workflow | Independent improvements | Verified coverage |
 | --- | ---: | --- |
 | [Benchmark history](benchmark-history.md) | 10 | 101 committed reports, 23 with usable fingerprints in 19 comparable cohorts |
-| [Timed replay review](decision-sequence.md) | 10 | 4 captures, 3,312 frames, 115 choice markers and 23 events |
+| [Timed replay review and capture](decision-sequence.md) | 11 | 4 captures, 3,312 frames, 115 choice markers, 23 events and an authored-clock offset case |
 | [Repeat-study verdicts](repeat-study.md) | 7 | 62 authored drives in repeat fixtures and 62 in single-run publications |
 | [Practice review](practice-review.md) | 18 | 62 authored setups and 248 guarded publication comparisons |
 | [Submission review](submission-review.md) | 7 | A real local-agent recording, 210 decisions replayed and the recorded failure reproduced |
@@ -21,7 +21,9 @@ inspect repeat-study verdicts and review practice attempts.
 | [Practice backup merge](practice-backups.md) | 6 | Challenge and road-test backups imported by the browser's validator |
 | [Published answer comparison](published-decision-ui.md) | 5 | 372 publication pairs across 62 setups and 6,875 generated comparison rows |
 | [Scenario admission evidence](admission-evidence.md) | 12 | A saved 2-route Ottawa city report and controlled parity, snapshot and storage checks |
-| Total | 145 | |
+| [Benchmark trace incident review](trace-incident.md) | 11 | A tuned 5,218-tick trace with 55 captured traffic actors |
+| [Drive Lab backup preview](backup-preview-ui.md) | 4 | Both native collections and five drive records across all four change outcomes |
+| Total | 161 | |
 
 ## Benchmark history
 
@@ -53,6 +55,8 @@ changed and unchanged routes, unmatched fingerprints, a synthetic failure and he
 8. Inspect movement at an exact replay time with the age of the nearest preceding sample.
 9. Detect gaps in the captured movement samples.
 10. Summarize sampled distance and peak speed for each capture.
+11. Export playable browser captures when an authored signal phase advances the simulation clock
+    before the first recorded frame.
 
 `scripts/test_review_decision_sequence.mjs` exercises the four archived captures and checks the
 two Ottawa flagger recordings against each other.
@@ -271,3 +275,32 @@ shared URL state and existing single-summary selection on desktop and mobile.
 `scripts/test_admission_evidence.mjs` checks all evidence classes and confirms a passing archived
 city report alone does not demonstrate coverage for a candidate. The tool reads existing model
 evidence and leaves manual admission decisions visible.
+
+## Benchmark trace incident review
+
+1. Inspect a timed capture at an absolute simulation tick with the recording provenance.
+2. Jump to the strongest measured sample in a selected episode.
+3. Identify changes to the latest applied choice, headlights or motion.
+4. Identify jumps and resets in the decision counter.
+5. Identify intervals with and without recorded decision evidence.
+6. Find sustained decreases in sampled vehicle speed.
+7. Find standstill intervals.
+8. Find episodes of nearby captured traffic by sampled positions.
+9. Display the presence and absence intervals for a captured actor.
+10. Track one traffic actor with its ego-relative position and rate of approach.
+11. Sample the displayed window at a chosen stride while keeping its bounds and anchor.
+
+The focused check covers synthetic episodes and invalid inputs. A Rules capture on the tuned
+Kitsilano `s1-1` passed at 86.9 seconds and gave 71 choice changes, seven braking episodes,
+three standstill episodes and one proximity episode. Its first braking peak was at tick 667.
+
+## Drive Lab backup preview
+
+1. Show how many records the imported file will add, replace, remove or leave as they are in each
+   native progress collection.
+2. Inspect the changed fields and before-and-after values for each drive.
+3. Identify unreadable or normalized saved data that the import will replace.
+4. Refresh the preview when another writer changes saved progress before or during consent.
+
+The practice library checks cover the preview and protection against overwriting concurrent state.
+Chromium exercised file parsing, keyboard navigation, the mobile layout, cancellation and consent.

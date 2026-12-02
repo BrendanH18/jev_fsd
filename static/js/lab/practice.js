@@ -158,13 +158,15 @@ function readRecords(storage, key, sanitize) {
   } catch {
     return { records: {}, available: false };
   }
-  let parsed;
+  return { records: sanitize(parseSavedRecords(raw)), available: true };
+}
+
+function parseSavedRecords(raw) {
   try {
-    parsed = JSON.parse(raw || "{}");
+    return JSON.parse(raw?.trim() || "{}");
   } catch {
-    parsed = {};
+    return null;
   }
-  return { records: sanitize(parsed), available: true };
 }
 
 function hasAuditCounters(report) {
@@ -344,7 +346,7 @@ export function exportPracticeBackup(storage) {
   };
 }
 
-export function importPracticeBackup(data, storage, confirmReplace = () => false) {
+function validatePracticeBackup(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup file must be a JSON object.");
   }
@@ -366,36 +368,100 @@ export function importPracticeBackup(data, storage, confirmReplace = () => false
     const invalid = Object.keys(data[field]).find((id) => !Object.hasOwn(records, id));
     if (invalid !== undefined) throw new Error(`Backup field ${field} has an invalid entry for "${invalid}".`);
   }
-  const store = storage || globalThis.localStorage;
+  return { practice: practiceRecords, road_tests: roadTestRecords };
+}
+
+function prepareRestore(backup, store) {
   const keys = [PRACTICE_KEY, ROAD_TEST_KEY];
   const previous = keys.map((key) => store.getItem(key));
-  const next = [JSON.stringify(practiceRecords), JSON.stringify(roadTestRecords)];
-  // Do not rewrite identical backups or prompt when the only stored data belongs to an empty record set.
-  if (
-    previous.some((raw, i) => raw !== next[i] && raw !== null && !/^(?:\s*|\s*\{\s*\}\s*)$/.test(raw)) &&
-    !confirmReplace()
-  )
-    return null;
-  try {
-    for (const [i, key] of keys.entries()) {
-      if (next[i] !== previous[i]) store.setItem(key, next[i]);
-    }
-  } catch (error) {
-    // A failed Web Storage write leaves its own key intact. Restore any key that changed.
-    for (const [i, key] of keys.entries()) {
-      if (store.getItem(key) === previous[i]) continue;
-      if (previous[i] === null) store.removeItem(key);
-      else store.setItem(key, previous[i]);
-    }
-    throw error;
-  }
-  return {
-    practice: practiceRecords,
-    roadTests: roadTestRecords,
-    practiceCount: Object.keys(practiceRecords).length,
-    roadTestCount: Object.keys(roadTestRecords).length,
-    available: true,
+  const next = [JSON.stringify(backup.practice), JSON.stringify(backup.road_tests)];
+  const current = () => keys.every((key, i) => store.getItem(key) === previous[i]);
+  const checkCurrent = () => {
+    if (!current()) throw new Error("Saved progress changed after the preview.");
   };
+  function apply(confirmReplace = () => false) {
+    checkCurrent();
+    // Do not rewrite identical backups or prompt when the only stored data belongs to an empty record set.
+    if (previous.some((raw, i) => raw !== next[i] && raw !== null && !/^(?:\s*|\s*\{\s*\}\s*)$/.test(raw))) {
+      if (!confirmReplace()) return null;
+      checkCurrent();
+    }
+    const written = [];
+    try {
+      for (const [i, key] of keys.entries()) {
+        if (store.getItem(key) !== previous[i]) throw new Error("Saved progress changed after the preview.");
+        if (next[i] !== previous[i]) {
+          store.setItem(key, next[i]);
+          written.push(i);
+        }
+      }
+    } catch (error) {
+      // Roll back our completed writes only while they still hold the value we wrote.
+      for (const i of written) {
+        const key = keys[i];
+        if (store.getItem(key) !== next[i]) continue;
+        if (previous[i] === null) store.removeItem(key);
+        else store.setItem(key, previous[i]);
+      }
+      throw error;
+    }
+    return {
+      practice: backup.practice,
+      roadTests: backup.road_tests,
+      practiceCount: Object.keys(backup.practice).length,
+      roadTestCount: Object.keys(backup.road_tests).length,
+      available: true,
+    };
+  }
+  return { apply, current, previous };
+}
+
+export function importPracticeBackup(data, storage, confirmReplace) {
+  return prepareRestore(validatePracticeBackup(data), storage || globalThis.localStorage).apply(confirmReplace);
+}
+
+export function previewPracticeBackup(data, storage) {
+  const backup = validatePracticeBackup(data);
+  const store = storage || globalThis.localStorage;
+  function preview() {
+    const { current, apply, previous } = prepareRestore(backup, store);
+    function changes(raw, sanitize, incoming) {
+      const parsed = parseSavedRecords(raw);
+      const saved = sanitize(parsed);
+      const unreadable =
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        Object.keys(parsed).length !== Object.keys(saved).length;
+      const ids = [...new Set([...Object.keys(saved), ...Object.keys(incoming)])].sort();
+      const records = ids.map((id) => {
+        const before = Object.hasOwn(saved, id) ? saved[id] : null;
+        const after = Object.hasOwn(incoming, id) ? incoming[id] : null;
+        const action = !before
+          ? "add"
+          : !after
+            ? "remove"
+            : JSON.stringify(before) === JSON.stringify(after)
+              ? "keep"
+              : "replace";
+        return { id, action, before, after };
+      });
+      const rewrites =
+        !unreadable &&
+        raw !== null &&
+        raw !== JSON.stringify(incoming) &&
+        records.every((entry) => entry.action === "keep");
+      return { records, unreadable, rewrites };
+    }
+    return {
+      practice: changes(previous[0], sanitizePracticeRecords, backup.practice),
+      roadTests: changes(previous[1], sanitizeRoadTestRecords, backup.road_tests),
+      current,
+      apply,
+      refresh: preview,
+    };
+  }
+  return preview();
 }
 
 export function resetPractice(storage) {

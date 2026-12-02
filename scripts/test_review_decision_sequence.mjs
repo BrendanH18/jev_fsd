@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { validatePublishedReplay } from "../static/js/ui/published-replay.js";
+import { captureBrowserReplay } from "./browser_replay.mjs";
 import { readArtifactJson } from "./recording_artifacts.mjs";
 import { reviewDecisionSequence } from "./review_decision_sequence.mjs";
 import assert from "./safe_assert.mjs";
@@ -131,6 +133,50 @@ assert.deepEqual(reviewDecisionSequence(offset), single);
 assert.deepEqual(reviewDecisionSequence(offset, undefined, { event: 4, radius: 0 }), roundedEnd);
 assert.equal(reviewDecisionSequence(offset, synthetic).comparison.first_disagreement, null);
 assert.equal(offset.frames[0].t, 23);
+
+const capture = captureBrowserReplay();
+const captureRoute = {
+  pts: [
+    [0, 0],
+    [20, 0],
+  ],
+  turns: [],
+};
+const world = {
+  t: 23.123,
+  tick: 1387,
+  route: captureRoute,
+  ego: { center: [0, 0], psi: 0, v: 0 },
+  map: { edges: new Map(), pack: {} },
+};
+const captureContext = {
+  world,
+  scenario: { start: { edge: "edge" }, route: captureRoute },
+  fleet: { vehicles: [] },
+  autopilot: { lastDecision: null },
+};
+capture.onStep(captureContext);
+world.t += 0.017;
+world.tick = 1388;
+captureContext.autopilot.lastDecision = { candidates: [], motion: "drive", chosenId: "keep_lane" };
+capture.onStep(captureContext);
+world.t = 23.223;
+world.tick = 1392;
+capture.onStep(captureContext);
+const exported = capture.finish(
+  { id: "left-on-red" },
+  fileURLToPath(new URL("../data/recordings/stub-llm-kitsilano-s1.json", import.meta.url)),
+  { header: { model: "fixture" }, results: { "left-on-red": { result_sha: "0123456789abcdef" } } },
+  { pass: true, events: [{ at_s: 23.223, message: "Finished" }] },
+);
+validatePublishedReplay(exported);
+assert.deepEqual(
+  exported.frames.map(({ t }) => t),
+  [0, 0.1],
+);
+assert.equal(exported.choices[0].t, 0.017);
+assert.equal(exported.events[0].t, 0.1);
+assert.equal(world.t, 23.223);
 
 const noChoices = reviewDecisionSequence(synthetic, { ...synthetic, choices: [], events: [] });
 assert.equal(noChoices.comparison.first_disagreement, null);

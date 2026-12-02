@@ -48,6 +48,14 @@
 .practice-import-label input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .practice-backup .confirming { color: var(--rose); border-color: var(--rose-line); background: var(--rose-tint); }
 .practice-backup-status { font-size: 11px; }
+.practice-restore-preview { margin: 12px 0; padding: 14px; border: 1px solid var(--lab-border); border-radius: 10px; overflow-wrap: anywhere; }
+.practice-restore-preview h3, .practice-restore-preview h4 { margin: 0 0 6px; }
+.practice-restore-preview h4 { margin-top: 12px; }
+.practice-restore-preview p, .practice-restore-preview details { font-size: 12px; line-height: 1.6; margin: 4px 0; }
+.practice-restore-preview summary { cursor: pointer; color: var(--lab); }
+.practice-restore-preview ul { padding-inline-start: 18px; }
+.practice-restore-preview li ul { margin: 4px 0 10px; color: var(--lab-text); }
+.practice-import-label:focus-within { outline: 2px solid var(--lab); outline-offset: 2px; }
 .challenge-empty { padding: 28px 0; color: var(--lab-text); }
 .challenge-empty h2 { color: var(--text); font-size: 20px; }
 .challenge-practice-note { padding: 12px; border: 1px solid var(--lab-line); border-radius: 8px; color: var(--lab-text); }

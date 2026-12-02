@@ -15,6 +15,9 @@
 - Compare published model answers on the results page and combine private practice backups across
   browser profiles.
 - Reconcile saved parity, city, model and storage evidence for a candidate scenario.
+- Inspect tuned benchmark traces by tick and find recorded braking, standstill and traffic episodes.
+- Preview changes to saved Drive Lab progress before restoring a backup. Use elapsed time on new
+  replay exports whose authored drive begins partway through a signal cycle.
 - Creep up to a traffic circle that remains obscured in the stop zone, even while waiting for a
   model reply. Buildings now count when checking the view around the ring.
 - Announce a relocated U-turn before the next turn when the U-turn comes first on the route.

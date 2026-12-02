@@ -158,6 +158,7 @@ def check_app(page, url):
     page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
     page.evaluate("() => window.__jev.lab.challenges()")
     expect(page.get_by_role("combobox", name="Filter by weather")).to_have_value("rain")
+    check_backup_preview(page)
     page.evaluate("() => window.__jev.lab.home()")
     # The footer counts the bundled maps from the catalog.
     expect(page.locator(".lab-footer span").first).to_contain_text("Canadian cities", timeout=30_000)
@@ -193,6 +194,87 @@ def check_app(page, url):
     expect(dialog.get_by_role("combobox", name="Filter by drive type")).to_have_value("road-test")
     expect(entries).to_have_count(1)
     print("✓ app: library badges and filters, replay deck, history sort, filter, CSV and back", flush=True)
+
+
+def check_backup_preview(page):
+    record = {"version": 1, "attempts": 2, "completed": True, "best_score": 92, "last_at": "2026-11-15T12:00:00Z"}
+    road = {
+        "version": 1,
+        "attempts": 3,
+        "passes": 1,
+        "last_at": record["last_at"],
+        "best": {"at": record["last_at"], "pass": True, "fails": 0, "demerits": 2},
+    }
+    saved = {"flagger": record, "pothole-season": record, "door-zone": record}
+    backup = {
+        "format": "jev-practice-backup/1",
+        "practice": {
+            "flagger": {**record, "attempts": 1, "note": "PRIVATE-NOTE"},
+            "door-zone": record,
+            "right-on-red": record,
+        },
+        "road_tests": {"road-test-toronto": {**road, "best": {**road["best"], "demerits": 1}}},
+    }
+    page.evaluate(
+        """([saved, road]) => {
+      localStorage.setItem("jev-fsd-practice-v1", JSON.stringify(saved));
+      localStorage.setItem("jev-fsd-road-tests-v1", JSON.stringify({"road-test-toronto":road}));
+      window.__jev.lab.challenges();
+    }""",
+        [saved, road],
+    )
+    input_file = page.get_by_label("Import practice progress JSON")
+    panel = page.get_by_role("region", name="Preview progress restore")
+    status = page.locator(".practice-backup-status")
+    backup_file = {"name": "progress.json", "mimeType": "application/json", "buffer": json.dumps(backup).encode()}
+    input_file.set_input_files(backup_file)
+    expect(panel.get_by_role("heading", name="Preview progress restore")).to_be_focused()
+    expect(panel).to_contain_text("1 to add · 1 to replace · 1 to remove · 1 unchanged")
+    panel.get_by_text("Inspect changes to challenges").press("Enter")
+    expect(panel.get_by_text("Attempts · 2 → 1")).to_be_visible()
+    panel.get_by_text("Inspect changes to road tests").press("Enter")
+    expect(panel.get_by_text("Best attempt demerits · 2 → 1")).to_be_visible()
+    assert "PRIVATE-NOTE" not in panel.text_content()
+    assert page.evaluate("JSON.parse(localStorage.getItem('jev-fsd-practice-v1'))") == saved
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        for element in [
+            panel,
+            panel.get_by_role("button", name="Restore this backup"),
+            panel.get_by_role("button", name="Cancel import"),
+        ]:
+            box = element.bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= 391
+    finally:
+        page.set_viewport_size(viewport)
+    panel.get_by_role("button", name="Cancel import").press("Enter")
+    expect(input_file).to_be_focused()
+    expect(panel).to_be_hidden()
+    input_file.set_input_files(backup_file)
+    expect(panel).to_contain_text("1 to add · 1 to replace · 1 to remove · 1 unchanged")
+    page.evaluate("""() => { const k = "jev-fsd-practice-v1"; const records = JSON.parse(localStorage.getItem(k));
+      records["door-zone"].attempts = 4; localStorage.setItem(k, JSON.stringify(records)); }""")
+    restore = panel.get_by_role("button", name="Restore this backup")
+    restore.press("Enter")
+    expect(status).to_contain_text("Review the updated preview")
+    expect(panel).to_contain_text("1 to add · 2 to replace · 1 to remove · 0 unchanged")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    restore.press("Enter")
+    expect(status).to_contain_text("Import cancelled")
+    assert page.evaluate("JSON.parse(localStorage.getItem('jev-fsd-practice-v1'))['door-zone'].attempts") == 4
+    input_file.set_input_files(backup_file)
+    page.once("dialog", lambda dialog: dialog.accept())
+    restore.press("Enter")
+    expect(status).to_contain_text("Imported 3 challenges and 1 road test.")
+    stored = page.evaluate("JSON.parse(localStorage.getItem('jev-fsd-practice-v1'))")
+    assert (
+        set(stored) == set(backup["practice"])
+        and stored["flagger"]["attempts"] == 1
+        and "note" not in stored["flagger"]
+    )
+    expect(input_file).to_be_focused()
+    print("✓ Drive Lab restore preview, record differences, cancel, changed storage and consent", flush=True)
 
 
 def check_results(page, url):
