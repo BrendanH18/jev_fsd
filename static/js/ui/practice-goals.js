@@ -16,9 +16,9 @@ import { HISTORY_KEY } from "../sim/drive-score.js";
 
 export function practiceGoals(drives) {
   const title = h("summary", {}, "Practice goal");
-  const progress = h("p", { class: "library-progress-text", role: "status" });
+  const progress = h("p", { class: "practice-goal-status", role: "status" });
   const action = h("a", { class: "chip-button practice-goal-drive", hidden: true });
-  const notice = h("p", { class: "library-progress-text", role: "status" });
+  const notice = h("p", { class: "practice-goal-status", role: "status" });
   const objective = h(
     "select",
     {},

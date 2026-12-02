@@ -166,7 +166,7 @@
 /* Second-thousand batch (lab-arena): library progress, last tried, history marks and the examiner sheet. */
 .library-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 22px 0 6px; }
 .library-progress-meter { width: min(100%, 260px); height: 10px; accent-color: var(--lab); }
-.library-progress-text { margin: 0; font-size: 12px; color: var(--lab-text); }
+.library-progress-text, .practice-goal-status { margin: 0; font-size: 12px; color: var(--lab-text); }
 .challenge-card-meta.challenge-last-tried { text-transform: none; margin-top: 4px; }
 .history-day { margin: 18px 0 6px; font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lab-dim); }
 .history-sparkline svg { display: block; overflow: visible; }
