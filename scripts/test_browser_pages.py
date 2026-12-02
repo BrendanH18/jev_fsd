@@ -444,6 +444,7 @@ def check_published_replay(page, url):
     check_result_discovery(page, url)
     check_paired_replay(page, url)
     check_published_debrief(page, url)
+    check_recorded_decisions(page, url)
     return report(
         "published browser replay",
         [
@@ -457,6 +458,58 @@ def check_published_replay(page, url):
             {"name": "Removing a replay stops its animation", "ok": lifecycle["removed"]},
         ],
     )
+
+
+def check_recorded_decisions(page, url):
+    page.goto(url + "?suite=legacy&summary-query=jev#decisions-heading")
+    reader = page.locator("#recorded-decisions")
+    recording = reader.get_by_role("combobox", name="Recording")
+    drive = reader.get_by_role("combobox", name="Drive", exact=True)
+    recording.wait_for()
+    links = page.locator('main a[aria-label^="Decision summary for "]')
+    addresses = links.evaluate_all("links => links.map(a => new URL(a.href).searchParams.get('decisions'))")
+    assert len(addresses) == len(set(addresses)) == 248
+    page.locator('#results-open a[href*="decisions=haiku-open%2Fflagger"]').click()
+    assert page.locator("#decisions-heading").evaluate("heading => document.activeElement === heading")
+    assert recording.input_value() == "haiku-open" and drive.input_value() == "flagger"
+    assert "summary-query=jev" in page.url
+    assert reader.locator(".fail").inner_text() == "Failed"
+    assert reader.get_by_role("row", name="keep lane stop 656").is_visible()
+    assert reader.get_by_text("8 × it goes past a work zone flagger showing STOP").is_visible()
+    recording.select_option("jev-open")
+    assert drive.input_value() == "flagger" and reader.locator(".pass").inner_text() == "Passed"
+    assert reader.get_by_role("row", name="stop for flagger 35").is_visible()
+    page.go_back()
+    assert recording.input_value() == "haiku-open"
+    drive.select_option("road-test-toronto")
+    share = reader.get_by_role("link", name="Link to this summary").get_attribute("href")
+    page.goto(share)
+    assert drive.input_value() == "road-test-toronto" and recording.input_value() == "haiku-open"
+    assert reader.get_by_role("link", name="Drive it").get_attribute("href").endswith("?challenge=road-test-toronto")
+    recording.select_option("jev-guarded")
+    assert reader.get_by_role("link", name="Simulation dcfc663").count() == 1
+    assert reader.get_by_text("Flagged choices", exact=True).count() == 0
+    page.goto(url + "?decisions=jev-open%2Funknown#decisions-heading")
+    reader.get_by_text("This linked decision summary is unavailable.", exact=False).wait_for()
+    assert drive.input_value() == "" and reader.locator(".decision-answers").count() == 0
+    drive.select_option("flagger")
+    assert reader.locator(".pass").is_visible()
+    summary_request = "**/data/recorded-decisions.json"
+    page.route(summary_request, lambda _route: None)
+    page.reload(wait_until="domcontentloaded")
+    retry = reader.get_by_role("button", name="Retry decision summaries")
+    retry.wait_for(timeout=8000)
+    assert page.locator("#results-challenges tbody tr").count() > 0
+    page.unroute(summary_request)
+    page.route(summary_request, lambda route: route.fulfill(status=503))
+    retry.click()
+    reader.get_by_text("Decision summaries are still unavailable.").wait_for()
+    assert page.locator("#results-challenges tbody tr").count() > 0
+    page.unroute(summary_request)
+    retry.click()
+    recording.wait_for()
+    assert drive.input_value() == "flagger" and links.count() == 248
+    assert recording.evaluate("select => document.activeElement === select")
 
 
 def check_result_controls(page, url):

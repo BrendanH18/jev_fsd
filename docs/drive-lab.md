@@ -230,6 +230,10 @@ challenge drives** gives each drive's verdict and how the agents of the evaluati
 
 ### Leaderboard and replay player additions
 
+Open **Decision summary** in a model's challenge or road-test cell to see its answer counts, the
+recorded verdict, and the source files. **Recorded decisions** also lets you switch between Jev
+and Claude Haiku on either track while keeping the drive selected. [Browse all 248 summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
+
 The summary shows pass percentages beside the fractions and marks the highest pass rate in the
 challenge and open-track columns. Each challenge row says how many of the measured drivers passed
 it and gives the challenge's description as its tooltip; a **You** column shows your own practice

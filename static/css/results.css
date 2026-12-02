@@ -27,6 +27,21 @@
 .results code { font: 11px var(--mono); color: var(--text); }
 .results-matrix th, .results-matrix td { padding: 10px 12px; }
 .results-replay { padding: 22px; }
+.recorded-decisions { max-width: 56rem; }
+.decision-pickers label { flex-wrap: wrap; min-width: 0; }
+.decision-details { padding: 16px 20px; }
+.decision-details h3, .decision-details h4 { margin: 0 0 6px; }
+.decision-details h4 { margin-top: 18px; }
+.decision-counts { display: flex; flex-wrap: wrap; gap: 14px 26px; margin: 16px 0; }
+.decision-counts dt { color: var(--lab-text); font-size: 12px; }
+.decision-counts dd { margin: 4px 0 0; color: var(--text); font: 18px var(--mono); }
+.decision-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 18px; align-items: start; }
+.decision-answers caption { text-align: left; color: var(--text); font-weight: 600; padding-block: 8px; }
+.decision-answers th, .decision-answers td { padding: 6px 8px; }
+.decision-answers tbody th { font-weight: 400; text-transform: none; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere; }
+.decision-answers td, .decision-answers thead th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.decision-answers meter { width: 3rem; margin-right: 8px; vertical-align: middle; }
+.decision-sources { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 16px 0 0; font-size: 12px; }
 .results-replay p { color: var(--lab-text); font-size: 12px; line-height: 1.7; margin-top: 0; }
 .results-replay li { color: var(--lab-text); font-size: 12px; line-height: 1.7; margin-bottom: 12px; }
 .results-cmd-wrap { position: relative; margin-top: 6px; }

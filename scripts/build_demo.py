@@ -63,6 +63,7 @@ COPY_SUFFIXES = {"js": ".js", "css": ".css", "vendor": ".js", "replays": ".json"
 VENDOR_TEXT_FILES = {"LICENSE", "README.md"}
 EXTRA_ASSETS = {
     "favicon.svg": "static/favicon.svg",
+    "data/recorded-decisions.json": "static/data/recorded-decisions.json",
     "assets/social.jpg": "docs/readme/social.jpg",
     "LICENSE": "LICENSE",
 }

@@ -41,6 +41,8 @@ class BrowserDemoBuildTests(unittest.TestCase):
             self.assertIn('href="./results.html"', (output / "arena.html").read_text())
             self.assertNotIn('href="/', results)
             self.assertEqual(json.loads((output / "demo-data/results.json").read_text())["format"], "jev-results/1")
+            summaries = "data/recorded-decisions.json"
+            self.assertEqual((output / summaries).read_bytes(), (build_demo.ROOT / "static" / summaries).read_bytes())
             replay_path = output / "replays/jev-right-on-red.json"
             self.assertEqual(
                 replay_path.read_bytes(), (build_demo.ROOT / "static/replays" / replay_path.name).read_bytes()

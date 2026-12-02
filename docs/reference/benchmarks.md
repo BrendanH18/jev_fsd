@@ -22,6 +22,8 @@ and a combined score, computed from the saved fields when shown (`bench/scores.j
 scores use the planned route length when the source has one and the driven distance otherwise.
 The **held-out routes** box (`--heldout 1` in `bench_node.mjs` and `soak.mjs`) runs routes no fix was tuned against,
 reported apart. Formulas and the held-out policy are in the [Rules baseline](../rules-baseline.md).
+The [held-out study workflow](../validation/three-hundred/heldout.md) prepares and checks the two
+planned model runs against the frozen Kitsilano panel.
 
 **Guarded and open tracks.** By default (the **guarded** track) the shared safety filter removes every
 manoeuvre that fails a collision or road-rule check, so a driver only chooses among those left, and a
@@ -342,6 +344,8 @@ them as a table. Historical records through 20 November 2026 still load without 
 Their published rows carry `replay_source_commit` when there is a known revision for replay.
 In an offline Node 22.23.4 replay, all 62 drives in the November 11 DeepSeek arena tape matched
 on `dcfc663`. On `fb3ddff` the same tape matched 54 drives.
+The [replay recovery workflow](../validation/three-hundred/drift.md) uses saved weekly verdicts to
+identify which drives changed and which revision reproduces each recorded outcome.
 
 For a long seeded benchmark, use `--only` to record disjoint groups of
 drives with the same full suite settings. Give each part's JSON report and

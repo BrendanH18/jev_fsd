@@ -172,6 +172,7 @@
     "test_geese.mjs": 2.2,
     "test_give_way.mjs": 0.7,
     "test_hard_brake_line.mjs": 0.1,
+    "test_heldout_study.mjs": 3.3,
     "test_hidden_hazards.mjs": 1.4,
     "test_hidden_traffic.mjs": 2.4,
     "test_hidden_turn_clearance.mjs": 0.8,
