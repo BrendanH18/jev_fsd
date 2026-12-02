@@ -21,6 +21,9 @@ removed and changed files separately. It returns 1 on a difference and 2 on an u
 invalid artifact. It reports changes even when the byte count is identical. Symbolic links,
 non-regular files and case-conflicting asset names are invalid.
 
+`create` and `verify` also read ZIP files without extracting them. When the ZIP wraps the entire
+package in a directory, select that directory with `--archive-root`.
+
 To compare two builds without keeping both directories, keep their manifests.
 
 ```sh

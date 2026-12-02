@@ -17,11 +17,11 @@ inspect repeat-study verdicts and review practice attempts.
 | [Route diagnostics](route-diagnostics.md) | 10 | Three saved plan alternatives for a bundled Toronto trip, plus controlled failure cases |
 | [Node check history](check-history.md) | 11 | Two genuine reports compared and a focused selection rerun |
 | [Paired replay review](replay-comparison-ui.md) | 4 | One pair with 2,364 sampled frames, six disagreement intervals and nine events |
-| [Demo manifest](demo-manifest.md) | 5 | A 435-file build verified from a copied standalone script |
+| [Demo manifest](demo-manifest.md) | 6 | A 435-file build verified with a standalone script and a 437-file ZIP checked without extraction |
 | [Practice backup merge](practice-backups.md) | 6 | Challenge and road-test backups imported by the browser's validator |
 | [Published answer comparison](published-decision-ui.md) | 5 | 372 publication pairs across 62 setups and 6,875 generated comparison rows |
 | [Scenario admission evidence](admission-evidence.md) | 12 | A saved 2-route Ottawa city report and controlled parity, snapshot and storage checks |
-| Total | 144 | |
+| Total | 145 | |
 
 ## Benchmark history
 
@@ -225,6 +225,7 @@ keyboard controls. `scripts/test_5k_arena-ui_replay.mjs` checks the comparison t
 4. Quantify per-file and total changes to the download's size.
 5. Reject symbolic links, non-regular files and conflicting asset names during inventory or
    verification.
+6. Verify ZIP packages and wrapped archive roots without extracting them.
 
 `tests/test_demo_manifest.py` checks a copied package, a changed file with the same byte count,
 missing and extra files, and invalid entries. A standalone copy of the tool verified a built demo.

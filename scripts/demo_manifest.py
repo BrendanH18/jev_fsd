@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 FORMAT = "jev-demo-files/1"
 ROOT_ASSETS = {"index.html", "results.html", "demo-data/catalog.json"}
@@ -51,24 +52,19 @@ def index(manifest):
     return entries
 
 
-def asset_evidence(path):
+def asset_evidence(stream):
     digest = hashlib.sha256()
     size = 0
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            size += len(chunk)
-            digest.update(chunk)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        size += len(chunk)
+        digest.update(chunk)
     return {"bytes": size, "sha256": digest.hexdigest()}
 
 
-def inventory(root):
-    if root.is_symlink() or not root.is_dir():
-        raise ValueError(f"Expected a regular demo directory: {root}")
-
+def directory_assets(root):
     def read_error(error):
         raise error
 
-    files = []
     for directory, dirs, assets in os.walk(root, onerror=read_error):
         parent = Path(directory)
         for name in dirs:
@@ -79,7 +75,46 @@ def inventory(root):
             path = file.relative_to(root).as_posix()
             if not stat.S_ISREG(file.lstat().st_mode):
                 raise ValueError(f"A demo asset is not a regular file: {path}")
-            files.append({"path": path, **asset_evidence(file)})
+            with file.open("rb") as stream:
+                yield {"path": path, **asset_evidence(stream)}
+
+
+def zip_assets(source, archive_root):
+    prefix = f"{archive_root}/" if archive_root else ""
+    paths = set()
+    with ZipFile(source) as archive:
+        for entry in archive.infolist():
+            name = entry.orig_filename
+            path = name.removesuffix("/")
+            mode = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
+            if not asset_path(path) or mode not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
+                raise ValueError(f"Invalid or non-regular ZIP entry {name!r}.")
+            if path.casefold() in paths:
+                raise ValueError(f"Repeated or case-conflicting ZIP entry {name!r}.")
+            paths.add(path.casefold())
+            if entry.is_dir() and archive_root and (path == archive_root or archive_root.startswith(f"{path}/")):
+                continue
+            if not name.startswith(prefix):
+                raise ValueError(f"ZIP entry {name!r} is outside the selected archive root.")
+            if entry.is_dir():
+                continue
+            if entry.flag_bits & 1:
+                raise ValueError(f"ZIP entry {name!r} is encrypted.")
+            with archive.open(entry) as stream:
+                yield {"path": name[len(prefix) :], **asset_evidence(stream)}
+
+
+def inventory(source, archive_root=None):
+    if source.is_symlink():
+        raise ValueError(f"Expected a regular demo directory or ZIP: {source}")
+    if archive_root is not None and not asset_path(archive_root):
+        raise ValueError("--archive-root must name a relative directory inside the ZIP.")
+    if source.is_dir() and archive_root is None:
+        files = directory_assets(source)
+    elif source.is_file():
+        files = zip_assets(source, archive_root)
+    else:
+        raise ValueError(f"Expected a demo directory or ZIP: {source}")
     result = {"format": FORMAT, "files": sorted(files, key=lambda entry: entry["path"])}
     index(result)
     return result
@@ -124,18 +159,20 @@ def require_demo_assets(manifest):
     return manifest
 
 
-def create_manifest(directory):
-    return require_demo_assets(inventory(directory))
+def create_manifest(source, archive_root=None):
+    return require_demo_assets(inventory(source, archive_root))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="mode", required=True)
     create = commands.add_parser("create", help="print a deterministic file manifest")
-    create.add_argument("directory", type=Path)
-    verify = commands.add_parser("verify", help="verify a directory against a detached manifest")
-    verify.add_argument("directory", type=Path)
+    create.add_argument("package", type=Path)
+    create.add_argument("--archive-root", help="directory to treat as the package root in a ZIP")
+    verify = commands.add_parser("verify", help="verify a directory or ZIP against a detached manifest")
+    verify.add_argument("package", type=Path)
     verify.add_argument("manifest", type=Path)
+    verify.add_argument("--archive-root", help="directory to treat as the package root in a ZIP")
     diff = commands.add_parser("compare", help="compare two detached manifests")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
@@ -144,14 +181,14 @@ def main(argv=None):
     code = 0
     try:
         if args.mode == "create":
-            result = create_manifest(args.directory)
+            result = create_manifest(args.package, args.archive_root)
         elif args.mode == "verify":
-            result = compare(load(args.manifest), inventory(args.directory))
+            result = compare(load(args.manifest), inventory(args.package, args.archive_root))
             code = 0 if result["match"] else 1
         else:
             result = compare(load(args.before), load(args.after))
             code = 1 if args.check and not result["match"] else 0
-    except (OSError, ValueError) as error:
+    except (BadZipFile, NotImplementedError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))

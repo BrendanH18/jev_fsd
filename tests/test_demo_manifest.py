@@ -3,9 +3,11 @@ import hashlib
 import io
 import json
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile, ZipInfo
 
 from scripts import demo_manifest
 
@@ -105,3 +107,33 @@ class DemoManifestTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIsNone(output)
         self.assertIn("index.html", error)
+
+    def test_verifies_wrapped_zip_without_extracting(self):
+        path, expected = self.manifest()
+        archive = self.directory / "site.zip"
+        with ZipFile(archive, "w") as stream:
+            stream.mkdir("downloads")
+            stream.mkdir("downloads/site")
+            for entry in expected["files"]:
+                asset = entry["path"]
+                stream.write(self.site / asset, f"downloads/site/{asset}")
+        options = ("--archive-root", "downloads/site")
+        self.assertEqual(self.cli("create", archive, *options), (0, expected, ""))
+        code, checked, error = self.cli("verify", archive, path, *options)
+        self.assertEqual(code, 0, error)
+        self.assertTrue(checked["match"])
+        self.assertFalse((self.directory / "downloads").exists())
+        self.assertIn("lacks", self.cli("create", archive)[2])
+        self.assertIn("outside", self.cli("verify", archive, path, "--archive-root", "wrong")[2])
+
+    def test_rejects_non_regular_zip_entries_and_broken_archives(self):
+        path, _ = self.manifest()
+        archive = self.directory / "site.zip"
+        archive.write_text("not a ZIP", encoding="utf-8")
+        self.assertEqual(self.cli("verify", archive, path)[0], 2)
+        with ZipFile(archive, "w") as stream:
+            info = ZipInfo("nonregular")
+            info.create_system = 3
+            info.external_attr = stat.S_IFLNK << 16
+            stream.writestr(info, "site")
+        self.assertIn("non-regular ZIP entry", self.cli("verify", archive, path)[2])
