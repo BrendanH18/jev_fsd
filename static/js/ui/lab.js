@@ -94,7 +94,9 @@ export class DriveLab {
       if (ev.target === this.dialog) this.dialog.close();
       if (!navigate || ev.defaultPrevented || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)
         return;
-      const link = ev.target.closest("a.challenge-card[href], a.road-test-card[href], a.challenge-next[href]");
+      const link = ev.target.closest(
+        "a.challenge-card[href], a.road-test-card[href], a.challenge-next[href], a.practice-goal-drive[href]",
+      );
       if (link && (!link.target || link.target === "_self")) navigate(link.href, ev);
     });
     this.dialog.addEventListener("close", () => {

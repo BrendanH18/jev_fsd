@@ -17,7 +17,7 @@ import { HISTORY_KEY } from "../sim/drive-score.js";
 export function practiceGoals(drives) {
   const title = h("summary", {}, "Practice goal");
   const progress = h("p", { class: "library-progress-text", role: "status" });
-  const action = h("a", { class: "chip-button", hidden: true });
+  const action = h("a", { class: "chip-button practice-goal-drive", hidden: true });
   const notice = h("p", { class: "library-progress-text", role: "status" });
   const objective = h(
     "select",
@@ -111,9 +111,9 @@ export function practiceGoals(drives) {
       action.hidden = false;
     }
   }
-  function save(goal) {
+  async function save(goal) {
     try {
-      if (!storeGoal(goal, saved.raw)) {
+      if (!(await storeGoal(goal, saved.raw))) {
         refresh();
         notice.textContent = "The saved goal changed. Review it before saving again.";
         objective.focus();

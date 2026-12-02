@@ -168,7 +168,6 @@ export class ExplorerRoutePlan {
       this.clear();
       return;
     }
-    this.places ??= intersections(this.map);
     this.filter();
   }
 
@@ -186,6 +185,7 @@ export class ExplorerRoutePlan {
   }
 
   filter() {
+    this.places ??= intersections(this.map);
     this.clear();
     const words = searchText(this.search.value).trim().split(/\s+/);
     const matches = this.places.filter((p) => words.every((w) => searchText(p.name).includes(w)));

@@ -11,7 +11,7 @@ From the driving screen, open **More → Challenges → Practice goal**. Choose 
 
 Only unchanged manual drives on the current authored version count. Challenge library filters leave the goal scope in effect. Restoring or resetting compact practice progress recalculates attempts, clean finishes and passes. Day goals use the separate Drive History. An unreadable collection shows **Progress unavailable** for goals that depend on it.
 
-**Replace goal** saves a different target, objective or scope. **Remove goal** clears the preference and preserves your drives. A goal pinned to a retired or updated drive stays available to replace or remove. In another tab, a saved goal or counted record changing updates the open goal panel. A stale save asks you to review the current selection.
+**Replace goal** saves a different target, objective or scope. **Remove goal** clears the preference and preserves your drives. A goal pinned to a retired or updated drive stays available to replace or remove. In another tab, a saved goal or counted record changing updates the open goal panel. A stale save asks you to review the current selection. Browsers with Web Locks serialize goal replacement and removal across tabs.
 
 The browser stores one preference containing the objective, scope, target and scoped drive version. The goal uses existing progress and report storage. Practice backups contain the compact progress records. To share selected practice history or count repeated clean finishes from an export, use the [offline practice portfolio](practice-portfolio.md).
 

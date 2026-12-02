@@ -400,6 +400,7 @@ def check_finish_before_navigation(page, url):
         for challenge, collection, target in (
             ("flagger", "jev-fsd-practice-v1", "map=kitsilano"),
             ("road-test-toronto", "jev-fsd-road-tests-v1", "challenge=door-zone"),
+            ("door-zone", "jev-fsd-practice-v1", "challenge=flagger"),
         ):
             page.goto(url + f"/?challenge={challenge}&drive=manual&quality=low", wait_until="domcontentloaded")
             page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
@@ -419,6 +420,15 @@ def check_finish_before_navigation(page, url):
             if challenge == "flagger":
                 page.locator("#explore-world").click()
                 page.locator('.city-card[data-map="kitsilano"]').click()
+            elif challenge == "door-zone":
+                page.evaluate("""async () => {
+                  const { GOAL_KEY, storeGoal } = await import('/js/lab/practice-goals.js');
+                  await storeGoal({objective: 'attempts', scope: 'flagger', target: 2, version: 1}, localStorage.getItem(GOAL_KEY));
+                }""")
+                page.locator("#trip-more-toggle").click()
+                page.get_by_role("button", name="Challenges", exact=True).click()
+                goal_region = page.get_by_role("region", name="Your practice goal")
+                goal_region.get_by_role("link", name="Practise", exact=False).press("Enter")
             else:
                 page.locator("#trip-more-toggle").click()
                 page.get_by_role("button", name="Challenges", exact=True).click()

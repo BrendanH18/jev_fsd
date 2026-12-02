@@ -181,6 +181,24 @@ test("keeps unavailable evidence apart from declared mismatch and checks repeate
   assert.ok(reviewArtifact(tape, SUITES).label_issues.includes("numbered suite needs a manifest"));
 });
 
+test("checks generated and selected membership for custom benchmark manifests", () => {
+  for (const [update, field] of [
+    [{ ids: ["s1-1", "s1-1"], generated_ids: ["s1-1", "s1-1"] }, "ids"],
+    [{ generated_ids: [] }, "generated_ids"],
+    [{ ids: [...v2.bench.ids].reverse() }, "ids"],
+    [{ ids: v2.bench.ids.slice(0, 1) }, "ids"],
+  ]) {
+    const report = benchReport({ label: "custom" });
+    Object.assign(report.manifest.suite, update);
+    const review = reviewArtifact(report, SUITES);
+    assert.deepEqual(review.manifest_issues, [`manifest.suite.${field}`]);
+    assert.deepEqual(statuses(review), ["unavailable", "unavailable"]);
+  }
+  const partial = benchReport({ label: "custom" });
+  Object.assign(partial.manifest.suite, { ids: v2.bench.ids.slice(0, 1), only: true });
+  assert.deepEqual(reviewArtifact(partial, SUITES).manifest_issues, []);
+});
+
 test("matches authored Arena membership and flags a tape result stored under another drive", () => {
   const manifest = {
     format: "jev-run-manifest/2",

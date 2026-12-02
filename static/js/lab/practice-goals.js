@@ -67,11 +67,15 @@ export function readGoal(drives, storage) {
 
 // Check the displayed preference again before overwriting or removing it.
 export function storeGoal(goal, expectedRaw, storage) {
-  const store = storage ?? globalThis.localStorage;
-  if (store.getItem(GOAL_KEY) !== expectedRaw) return false;
-  if (goal) store.setItem(GOAL_KEY, JSON.stringify(goal));
-  else store.removeItem(GOAL_KEY);
-  return true;
+  const write = () => {
+    const store = storage ?? globalThis.localStorage;
+    if (store.getItem(GOAL_KEY) !== expectedRaw) return false;
+    if (goal) store.setItem(GOAL_KEY, JSON.stringify(goal));
+    else store.removeItem(GOAL_KEY);
+    return true;
+  };
+  const locks = storage ? null : globalThis.navigator?.locks;
+  return locks ? locks.request(GOAL_KEY, write) : write();
 }
 
 // null means the required evidence could not be read. Missing records and old authored versions earn zero.

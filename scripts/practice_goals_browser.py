@@ -93,6 +93,28 @@ def check_practice_goals(page, url):
         expect(region).to_contain_text("3 of 3 · Goal reached")
         peer.evaluate("localStorage.setItem('jev-fsd-road-tests-v1', '{')")
         expect(region).to_contain_text("Progress unavailable")
+        # Both tabs submit against the same stored goal while a third lock request blocks their writes.
+        key = peer.evaluate("""async () => {
+          const { GOAL_KEY, storeGoal } = await import('/js/lab/practice-goals.js');
+          const raw = localStorage.getItem(GOAL_KEY);
+          await new Promise(held => navigator.locks.request(GOAL_KEY, () => new Promise(release => {
+            window.releaseGoalLock = release;
+            held();
+          })));
+          window.peerSave = storeGoal({...JSON.parse(raw), target: 5}, raw);
+          return GOAL_KEY;
+        }""")
+        target.fill("4")
+        replace.press("Enter")
+        peer.wait_for_function(
+            "async key => (await navigator.locks.query()).pending.filter(lock => lock.name === key).length === 2",
+            arg=key,
+        )
+        peer.evaluate("window.releaseGoalLock()")
+        assert peer.evaluate("window.peerSave")
+        expect(region).to_contain_text("Review it before saving again")
+        expect(target).to_have_value("5")
+        assert peer.evaluate("key => JSON.parse(localStorage.getItem(key)).target", key) == 5
     finally:
         peer.close()
     # Change the preference between display and submit. The pending edit must not replace it.

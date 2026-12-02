@@ -3,6 +3,7 @@ import { canonicalJson, RECORDING_FORMAT } from "../static/js/brain/recording.js
 import { arenaSuiteIssues, benchSuiteIssues } from "./canonical_suite.mjs";
 import { LOCAL_RECORDING_FORMAT } from "./local_recording.mjs";
 import { isCommit, isFingerprint, isRecord } from "./recording_artifacts.mjs";
+import { benchSelectionIssue } from "./run_manifest.mjs";
 
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
 
@@ -68,6 +69,11 @@ export function reviewArtifact(artifact, definitions) {
       manifest_issues.push("manifest.suite.kind");
     if (suite?.kind === "bench") {
       if (!isRecord(suite.config)) manifest_issues.push("manifest.suite.config");
+      if (!heldout) {
+        const generated = suite.generated_ids ?? (manifest.format === "jev-run-manifest/1" ? suite.ids : undefined);
+        const issue = benchSelectionIssue(suite, generated);
+        if (issue) manifest_issues.push(`manifest.suite.${issue.field}`);
+      }
       if (manifest.format === "jev-run-manifest/2" && !isFingerprint(suite.route_sha))
         manifest_issues.push("manifest.suite.route_sha");
       if (config && !same(config, suite.config)) manifest_issues.push(tape ? "header.bench" : "config");

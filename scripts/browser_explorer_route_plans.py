@@ -11,11 +11,18 @@ def check_explorer_route_plans(page, url, demo=False):
     page.evaluate("window.__jev.view.render = () => {}")
     before = page.evaluate("({ tick: __jev.world.tick, title: __jev.drive?.title, route: __jev.world.route?.id })")
     panel = page.locator(".explorer-route-plan")
-    panel.locator("summary").click()
+    # Input may arrive before the browser delivers the details element's toggle event.
+    assert panel.evaluate(
+        """panel => {
+          panel.querySelector('summary').click();
+          const search = panel.querySelector('input');
+          search.value = 'street-not-in-the-map';
+          search.dispatchEvent(new Event('input', {bubbles: true}));
+          return panel.querySelector('select').disabled;
+        }"""
+    )
     search = panel.get_by_label("Find a street")
     destination = panel.get_by_label("Destination intersection")
-    search.fill("street-not-in-the-map")
-    expect(destination).to_be_disabled()
     search.fill("Bathurst")
     expect(destination).to_be_enabled()
     options = destination.locator('option:not([value=""])')
