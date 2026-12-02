@@ -473,6 +473,19 @@ button:disabled { opacity: 0.4; cursor: default; }
 .explorer-filters label > span { display: block; font-size: 10px; color: var(--muted); margin-bottom: 7px; }
 .explorer-filters input, .explorer-filters select { box-sizing: border-box; width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-sunken); color: var(--text); font: inherit; font-size: 12px; color-scheme: dark; }
 .explorer-filters input::placeholder { color: var(--faint); }
+.explorer-route-plan { margin: 18px 0; padding: 12px 14px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 8px; }
+.explorer-route-plan summary { cursor: pointer; font-weight: 650; }
+.explorer-route-plan .plan-fields { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.plan-choices { display: grid; gap: 8px; margin: 12px 0; border: 1px solid var(--border); }
+.plan-choices label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.plan-results ol { padding-inline-start: 24px; line-height: 1.6; }
+.plan-results h4 { margin: 16px 0 4px; }
+.plan-results p { margin: 4px 0; }
+.plan-results figure { max-width: 680px; margin: 8px 0 12px; }
+.plan-results figure canvas { display: block; width: 100%; border-radius: 6px; }
+.plan-results figcaption { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-results textarea { display: block; width: 100%; min-height: 6em; box-sizing: border-box; }
 .explorer-status:empty { display: none; }
 .explorer-result-count { display: block; margin-top: 12px; font-size: 10px; color: var(--muted); }
 .explorer-loading { color: var(--muted); margin: 16px 0; padding: 12px 16px; background: var(--fill-faint); border-radius: 8px; }

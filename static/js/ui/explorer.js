@@ -5,7 +5,7 @@ const sortPreference = preference("explorer-sort", "catalog", undefined, {
   valid: (value) => ["catalog", "city", "name"].includes(value),
 });
 
-const searchText = (value) =>
+export const searchText = (value) =>
   String(value || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -57,8 +57,8 @@ const GRID_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "H
 const ANNOUNCE_DELAY_MS = 700;
 
 export class Explorer {
-  constructor({ map, getStart, onDrive, onMap, onOpen, onClose, request = api }) {
-    Object.assign(this, { map, getStart, onDrive, onMap, onOpen, onClose, request });
+  constructor({ map, getStart, onDrive, onMap, onOpen, onClose, routePlan, request = api }) {
+    Object.assign(this, { map, getStart, onDrive, onMap, onOpen, onClose, routePlan, request });
     this.maps = [];
     this.previews = new WeakMap();
     this.drives = [];
@@ -184,6 +184,7 @@ export class Explorer {
           h("strong", {}, this.map.label),
         ),
       ),
+      this.routePlan?.view || document.createDocumentFragment(),
       h("div", { class: "explorer-catalog-heading" }, h("h3", {}, "Choose a neighbourhood"), this.summary),
       h(
         "div",
@@ -309,6 +310,7 @@ export class Explorer {
     this.generation++;
     this.driveRequest?.abort();
     this.driveRequest = null;
+    this.routePlan?.reset();
     this.onClose();
   }
 

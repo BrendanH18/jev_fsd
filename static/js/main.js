@@ -68,6 +68,7 @@ import { buildSurroundings, tintSurroundings, inVancouver } from "./render/surro
 import { DriveScore, saveDrive } from "./sim/drive-score.js";
 import { DriveReport } from "./ui/drive-report.js";
 import { Explorer } from "./ui/explorer.js";
+import { ExplorerRoutePlan } from "./ui/explorer-route-plan.js";
 import { buildStreetSigns } from "./render/signs.js";
 import { DriveAudio } from "./ui/drive-audio.js";
 import { Cockpit } from "./ui/cockpit.js";
@@ -1220,6 +1221,21 @@ export async function boot() {
   let pausedBeforeExplorer = false;
   const explorer = new Explorer({
     map: { ...status.map, synthetic: pack.synthetic },
+    routePlan:
+      challenge || replay
+        ? null
+        : new ExplorerRoutePlan({
+            map,
+            label: status.map.label,
+            load: (point, signal) => api("/api/route", routePayload(point, 3), { signal, timeoutMs: ROUTE_TIMEOUT_MS }),
+            build: (data) => new Route(data, map, world.ego.spec),
+            drive: async (route, point, name) => {
+              if (await routeRequests.choose(point, { route, title: `Drive to ${name}`, check: false }))
+                explorer.close();
+              else
+                explorer.routePlan.status.textContent = routeStatus.textContent || "The drive cannot start right now.";
+            },
+          }),
     getStart: () => ({ x: world.ego.x, y: world.ego.y, heading: world.ego.psi }),
     onOpen: () => {
       if (lab?.reviewing) lab.live();
@@ -1258,16 +1274,19 @@ export async function boot() {
 
   const routeStatus = $("#route-status");
   const mapCanvas = $("#minimap");
-  const routeRequests = new RouteRequest({
-    request: api,
-    payload: (point) => ({
+  function routePayload(point, k = 1) {
+    return {
       bbox: map.routingBbox.join(","),
       ...(pack.synthetic ? { synthetic: true } : {}),
       from: { x: world.ego.x, y: world.ego.y, heading: world.ego.psi },
       to: { x: point[0], y: point[1] },
-      k: 1,
+      k,
       ...featureRouteOptions(world),
-    }),
+    };
+  }
+  const routeRequests = new RouteRequest({
+    request: api,
+    payload: routePayload,
     install: installRoute,
     show: (message, busy = false) => {
       routeStatus.hidden = !message;
