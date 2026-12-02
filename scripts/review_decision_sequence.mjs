@@ -55,6 +55,7 @@ function inspectInput(input) {
   const duration = durationOf(replay);
   return {
     replay,
+    recorded: input,
     duration,
     horizon: Math.max(duration, replay.choices.at(-1)?.t ?? 0, replay.events.at(-1)?.t ?? 0),
     distances: pathDistances(replay.frames),
@@ -197,17 +198,20 @@ function frameAt({ replay, distances, duration }, t) {
 }
 
 function windowAt(input, anchor, radius, limit, eventNumber) {
-  const { duration, horizon, replay } = input;
+  const { duration, horizon, replay, recorded } = input;
   const from = Math.max(0, round(anchor - radius));
   const to = Math.min(horizon, round(anchor + radius));
   const choices = replay.choices;
+  // Markers from before the first frame share elapsed zero, but retain their recorded order.
+  const eventChoice = (index) => replayIndex(recorded.choices, recorded.events[index].t);
+  const recordedTime = ({ kind, number }) => (kind === "choice" ? recorded.choices : recorded.events)[number - 1].t;
   const markers = [];
   if (from <= to) {
     for (const [i, choice] of choices.entries())
       if (choice.t >= from && choice.t <= to) markers.push({ kind: "choice", number: i + 1, ...encodeChoice(choice) });
     for (const [i, event] of replay.events.entries()) {
       if (event.t < from || event.t > to) continue;
-      const at = replayIndex(choices, event.t);
+      const at = eventChoice(i);
       const next = choices[at + 1];
       markers.push({
         kind: "event",
@@ -226,8 +230,12 @@ function windowAt(input, anchor, radius, limit, eventNumber) {
   );
   const selected = markers
     .slice(0, limit)
-    .sort((a, b) => a.t - b.t || a.kind.localeCompare(b.kind) || a.number - b.number);
-  const atAnchor = anchor <= duration ? latest(choices, anchor) : null;
+    .sort(
+      (a, b) => a.t - b.t || recordedTime(a) - recordedTime(b) || a.kind.localeCompare(b.kind) || a.number - b.number,
+    );
+  let atAnchor = null;
+  if (anchor <= duration)
+    atAnchor = eventNumber === undefined ? latest(choices, anchor) : choices[eventChoice(eventNumber - 1)];
   return {
     from_s: from <= to ? from : null,
     to_s: from <= to ? to : null,

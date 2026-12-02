@@ -136,12 +136,18 @@ assert.equal(offset.frames[0].t, 23);
 const earlyMarkers = {
   ...offset,
   choices: [{ ...offset.choices[0], t: 22.99 }, ...offset.choices.slice(1)],
-  events: [{ ...offset.events[0], t: 22.98 }, ...offset.events.slice(1)],
+  events: [{ ...offset.events[0], t: 22.98 }, { ...offset.events[1], t: 22.995 }, ...offset.events.slice(2)],
 };
 const earlyOffset = reviewDecisionSequence(earlyMarkers, undefined, { event: 1 }).left;
+assert.equal(earlyOffset.window.markers[0].kind, "event");
 const firstEvent = earlyOffset.window.markers.find(({ kind, number }) => kind === "event" && number === 1);
 assert.equal(firstEvent.t, 0);
-assert.equal(firstEvent.latest_choice.t, 0);
+assert.equal(firstEvent.latest_choice, null);
+assert.equal(firstEvent.next_choice.id, "slow");
+assert.equal(firstEvent.next_choice.t, 0);
+assert.equal(earlyOffset.window.anchor_choice, null);
+const secondEvent = earlyOffset.window.markers.find(({ kind, number }) => kind === "event" && number === 2);
+assert.equal(secondEvent.latest_choice.id, "slow");
 
 const capture = captureBrowserReplay();
 const captureRoute = {
