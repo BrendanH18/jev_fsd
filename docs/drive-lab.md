@@ -198,7 +198,7 @@ as untried.
 Use `--routes` to inspect the initial authored route, including road names, zero-based lane
 indices, offsets along the start and finish lanes, and parking gaps measured along the street
 edge. The initial route is what you see when opening the drive, before any detour.
-The generated launch links use the local app at `http://127.0.0.1:8322/` by default.
+The generated launch links use the local app at `http://localhost:8322/` by default.
 Set `--base` to the app URL for a different local port or the static demo.
 
 ### Arena additions

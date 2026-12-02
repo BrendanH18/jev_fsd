@@ -37,7 +37,7 @@ Start the local server before running `uv run --with playwright python scripts/t
 page, the renderer assertions, a check that the pilot controls fit the HUD panel, and the practice finish, debrief replay and error recovery cases in headless Chromium (`--group pages`, `practice` or `parking` runs one part, as CI does), and `scripts/test_arena_browser.py` runs the
 arena workflow. Install the browser once with
 `uv run --with playwright python -m playwright install chromium`, or pass `--chromium /path/to/chromium`
-to use an existing browser. Use `--url http://127.0.0.1:PORT` for a different application port.
+to use an existing browser. Use `--url http://localhost:PORT` for a different application port.
 The Arena check takes the full page URL including `/arena`. The main browser check's `--group ui`
 runs just driving controls and startup recovery. The opt-in commands below check Low, High and Ultra
 in dry weather, rain, fog and snow on Boat.
@@ -284,7 +284,7 @@ boat delete "$id" --yes
 
 Keys are never read from `.env` or passed on the command line.
 
-Open [/tests](http://127.0.0.1:8322/tests) for simulation and HUD checks. From the simulator's browser
+Open [/tests](http://localhost:8322/tests) for simulation and HUD checks. From the simulator's browser
 console, run the WebGL renderer checks:
 
 ```js

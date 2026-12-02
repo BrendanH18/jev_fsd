@@ -13,7 +13,7 @@ dependency, and the browser loads ES modules with Three.js vendored under `stati
 Biome, pinned in `package.json`, is the only npm package.
 
 ```sh
-uv run server.py      # http://127.0.0.1:8322 (set PORT to change it)
+uv run openstreetdrive   # http://localhost:8322 (set PORT to change it); same as uv run server.py
 npm ci                # the pinned Biome, once
 ```
 

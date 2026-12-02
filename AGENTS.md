@@ -9,7 +9,7 @@ scripts/boat-check.sh [--full] [-- CMD]                     # the checks below i
 npm ci                                                      # install the pinned Biome (once)
 uv run --locked ruff check && uv run --locked ruff format --check && npm run lint   # lint and format checks
 uv run --locked ruff check --fix && uv run --locked ruff format && npm run format   # apply safe fixes and formatting
-uv run server.py                                            # serves http://127.0.0.1:8322 (PORT to change)
+uv run openstreetdrive                                      # serves http://localhost:8322 (PORT to change); same as uv run server.py
 uv run python -m unittest discover -s tests                 # offline Python tests
 node scripts/node_checks.mjs --list --since main            # the Node checks a branch's changes reach
 node scripts/import_graph.mjs --check                       # imports resolve; sim, brain and bench never reach three, render/ or ui/
@@ -78,7 +78,7 @@ The account, shared by all the owner's projects, allows 840 sandbox starts a day
 - Always pass the sandbox id. `current` does not work in a non-interactive shell.
 - Name every sandbox you create by hand (`boat new`, `boat run --keep`) with `--name jev-fsd-<purpose>` (for example `--name jev-fsd-city-replay`); never leave Boat's default "Box <date>" name. The script names its own `jev-fsd-check-…` and `jev-fsd-warm-build`.
 - Stay on this Mac: `scripts/shot.swift` (WKWebView), WebKit/Safari benchmark runs and the WebKit baselines in `docs/rules-baseline.md`. For WebKit runs against a server in Boat, `boat forward` it to the same port on this Mac, because the server checks the port in `Host` and `Origin`.
-- `server.py` binds 127.0.0.1, accepts only loopback Host names (`jev/security.py`) and holds paid API keys. Never expose it with `boat host` or the in-sandbox `host`. To see it, use the sandbox's desktop Chrome or `boat forward` the port to this Mac.
+- `server.py` listens on localhost only, accepts only loopback Host names (`jev/security.py`) and holds paid API keys. Never expose it with `boat host` or the in-sandbox `host`. To see it, use the sandbox's desktop Chrome or `boat forward` the port to this Mac.
 - Use Node 22 in Boat, as CI does. `boat push` leaves out `.git` and gitignored files (`data/runs/`, `data/snapshots/`); `tests/test_results.py` needs git, which is why checks run in the clone.
 - Check sandboxes carry no credentials: the script creates them with `--no-env` (no GitHub token, agent logins or API keys), so an offline run can't spend credits, and with `--fail-fast`, so a start that finds no ready machine isn't counted and is retried briefly.
 - Live, paid runs (recordings, arena or benchmark runs that call a model, `scripts/verify_jev.py` without `--offline`) happen only when the owner asks. Each gets its own sandbox from the Boat environment `jev-fsd-live`, which injects only `TYPESAFE_API_KEY` and `ANTHROPIC_API_KEY`: `id=$(boat new --environment jev-fsd-live --name jev-fsd-live-city-pilot --json | jq -r 'select(.event=="ready") | .id')`, and `boat delete "$id" --yes` afterwards. Never use the check sandbox for one. Don't read key values from `.env` or pass them on the command line, never copy `.env` into a sandbox, and keep to the budget rules below.

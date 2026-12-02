@@ -15,10 +15,18 @@ Homepage = "https://github.com/BrendanH18/OpenStreetDrive"
 Documentation = "https://github.com/BrendanH18/OpenStreetDrive/blob/main/docs/reference/README.md"
 Demo = "https://brendanh18.github.io/OpenStreetDrive/"
 
-# Jev FSD is an application, not a library: `uv run server.py` installs the dependency into a
-# project venv and starts the server. No build backend is needed.
-[tool.uv]
-package = false
+# Jev FSD is an application, not a library. `uv run openstreetdrive` (or `uv run server.py`) installs the
+# dependency and this project, editable, into a project venv and starts the server. The build
+# backend exists only so uv installs the `openstreetdrive` command; the app runs from this checkout.
+[project.scripts]
+openstreetdrive = "server:cli"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["jev", "server.py"]
 
 [dependency-groups]
 dev = ["ruff>=0.14"]

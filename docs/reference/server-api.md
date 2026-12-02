@@ -1,6 +1,6 @@
 # Server API
 
-`server.py` serves the app and a JSON API on `127.0.0.1` only. Every API path is listed below;
+`server.py` serves the app and a JSON API on localhost only. Every API path is listed below;
 `GET /api` returns the same list with each endpoint's methods and a one-line description.
 `tests/test_k2_python_docs.py` fails when a route in `server.ROUTES` is missing from this page.
 

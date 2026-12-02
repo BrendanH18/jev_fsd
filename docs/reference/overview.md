@@ -31,10 +31,10 @@ Python 3.10 or newer; `uv` manages Python and the project dependency.
 ```sh
 git clone https://github.com/BrendanH18/OpenStreetDrive
 cd OpenStreetDrive
-uv run server.py
+uv run openstreetdrive   # the same as uv run server.py
 ```
 
-Open [127.0.0.1:8322](http://127.0.0.1:8322). Without an API key, the app selects the free Rules
+Open [localhost:8322](http://localhost:8322). Without an API key, the app selects the free Rules
 driver. There is no frontend build step; the simulation and renderer use JavaScript and Three.js,
 and the local server uses Python. The pinned Three.js runtime and all twelve map packs are bundled,
 so driving with Rules needs no external network after installing the Python dependencies.
@@ -60,18 +60,18 @@ your search and keyboard focus while loading maps or finding routes, and offers 
 
 | City | Neighbourhood | Direct simulator URL |
 |---|---|---|
-| Vancouver | Kitsilano | [/?map=kitsilano](http://127.0.0.1:8322/?map=kitsilano) |
-| Vancouver | Mount Pleasant | [/?map=mount_pleasant](http://127.0.0.1:8322/?map=mount_pleasant) |
-| Victoria | Old Town | [/?map=victoria](http://127.0.0.1:8322/?map=victoria) |
-| Toronto | The Annex | [/?map=toronto](http://127.0.0.1:8322/?map=toronto) |
-| Montréal | Le Plateau | [/?map=montreal](http://127.0.0.1:8322/?map=montreal) |
-| Calgary | Beltline | [/?map=calgary](http://127.0.0.1:8322/?map=calgary) |
-| Ottawa | Centretown | [/?map=ottawa](http://127.0.0.1:8322/?map=ottawa) |
-| Québec City | Saint-Roch | [/?map=quebec_city](http://127.0.0.1:8322/?map=quebec_city) |
-| Halifax | Downtown | [/?map=halifax](http://127.0.0.1:8322/?map=halifax) |
-| Winnipeg | Exchange District | [/?map=winnipeg](http://127.0.0.1:8322/?map=winnipeg) |
-| Edmonton | Old Strathcona | [/?map=edmonton](http://127.0.0.1:8322/?map=edmonton) |
-| Saskatoon | Downtown & Nutana | [/?map=saskatoon](http://127.0.0.1:8322/?map=saskatoon) |
+| Vancouver | Kitsilano | [/?map=kitsilano](http://localhost:8322/?map=kitsilano) |
+| Vancouver | Mount Pleasant | [/?map=mount_pleasant](http://localhost:8322/?map=mount_pleasant) |
+| Victoria | Old Town | [/?map=victoria](http://localhost:8322/?map=victoria) |
+| Toronto | The Annex | [/?map=toronto](http://localhost:8322/?map=toronto) |
+| Montréal | Le Plateau | [/?map=montreal](http://localhost:8322/?map=montreal) |
+| Calgary | Beltline | [/?map=calgary](http://localhost:8322/?map=calgary) |
+| Ottawa | Centretown | [/?map=ottawa](http://localhost:8322/?map=ottawa) |
+| Québec City | Saint-Roch | [/?map=quebec_city](http://localhost:8322/?map=quebec_city) |
+| Halifax | Downtown | [/?map=halifax](http://localhost:8322/?map=halifax) |
+| Winnipeg | Exchange District | [/?map=winnipeg](http://localhost:8322/?map=winnipeg) |
+| Edmonton | Old Strathcona | [/?map=edmonton](http://localhost:8322/?map=edmonton) |
+| Saskatoon | Downtown & Nutana | [/?map=saskatoon](http://localhost:8322/?map=saskatoon) |
 
 **Explore cities** looks for up to three reachable drives from your current position: **Neighbourhood
 cruise**, **City precision** and **The long way home**. The world pauses while choosing a route

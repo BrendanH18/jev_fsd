@@ -12,10 +12,10 @@ without installing `uv`, Node packages, the TypeSafe SDK or a provider key.
 
 ```sh
 python3 scripts/build_demo.py
-python3 -m http.server 8323 --bind 127.0.0.1 --directory .demo-site
+python3 -m http.server 8323 --bind localhost --directory .demo-site
 ```
 
-Open [127.0.0.1:8323](http://127.0.0.1:8323/). Serve the directory over HTTP so the browser can
+Open [localhost:8323](http://localhost:8323/). Serve the directory over HTTP so the browser can
 load JavaScript modules and fetch JSON. The static preview port is independent of the local
 simulator server's default port, 8322.
 
@@ -29,12 +29,12 @@ To reproduce the project-path deployment locally, generate a child directory and
 
 ```sh
 python3 scripts/build_demo.py --output /tmp/jev-pages/jev_fsd
-python3 -m http.server 8323 --bind 127.0.0.1 --directory /tmp/jev-pages
+python3 -m http.server 8323 --bind localhost --directory /tmp/jev-pages
 ```
 
-Start at [127.0.0.1:8323/jev_fsd/](http://127.0.0.1:8323/jev_fsd/), including the trailing slash.
+Start at [localhost:8323/jev_fsd/](http://localhost:8323/jev_fsd/), including the trailing slash.
 Check a direct link and the navigation after changing the page template. For example, open
-[`results.html?suite=v1#replay-heading`](http://127.0.0.1:8323/jev_fsd/results.html?suite=v1#replay-heading).
+[`results.html?suite=v1#replay-heading`](http://localhost:8323/jev_fsd/results.html?suite=v1#replay-heading).
 The generated pages are named `bench.html`, `arena.html` and `results.html`. The local Python
 server uses the extensionless paths `/bench`, `/arena` and `/results`.
 
@@ -85,7 +85,7 @@ The demo's saved-run list answers the local server's filters: `driver`, `suite_v
 malformed filter with the server's own message; `/api/health` answers without loading a map.
 
 A different hostname, scheme or port has separate storage. For example, a run saved at
-`127.0.0.1:8323` will not appear at `localhost:8323`. Changing only the project path on the same
+`localhost:8323` will not appear at `localhost:8324`. Changing only the project path on the same
 origin leaves origin-scoped history shared. When browser storage is full, saving a benchmark keeps
 the earlier runs: the page asks before removing the oldest ones to make room and names any it
 removed. Cancel to keep them and download the new run instead. A scripted run

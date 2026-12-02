@@ -38,7 +38,7 @@ const FORMATS = ["text", "json", "csv"];
 const STATUSES = ["untried", "attempted", "completed", "passed"];
 const SORTS = ["library", "title", "recent", "least-practised"];
 const MAX_BACKUP_BYTES = 4 * 1024 * 1024;
-const DEFAULT_BASE = "http://127.0.0.1:8322/";
+const DEFAULT_BASE = "http://localhost:8322/";
 const HELP = `Usage: node --experimental-default-type=module scripts/practice_catalog.mjs [options]
 
 Browse authored drives and inspect exported Drive Lab practice progress offline.

@@ -264,7 +264,7 @@ class FlagTests(unittest.TestCase):
                 with self.subTest(argv=argv):
                     code, _, _, err = self.run_main(*argv)
                     self.assertEqual(code, 2)
-                    self.assertIn("usage: server.py", err)
+                    self.assertIn("usage: openstreetdrive", err)
         listen.assert_not_called()
 
     def test_version_flag_prints_the_release(self):

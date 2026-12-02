@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Jev FSD: local server for the driving sim.
 
-    uv run server.py        # or: python3 server.py
-    open http://127.0.0.1:8322
+    uv run openstreetdrive  # or: uv run server.py, python3 server.py
+    open http://localhost:8322
 
 Serves the static app, the map pack, routing, and the three kinds of driver that need a server: Jev
 (jev/client.py), other decision models (jev/decision.py) and LLM endpoints (jev/llm.py). API keys and
@@ -1700,8 +1700,8 @@ def _arguments(argv):
     import argparse
 
     parser = argparse.ArgumentParser(
-        prog="server.py",
-        description="Serve the Jev FSD driving sim on 127.0.0.1. Flags override PORT, JEV_FSD_BBOX and JEV_FSD_QUIET.",
+        prog="openstreetdrive",
+        description="Serve the Jev FSD driving sim on localhost. Flags override PORT, JEV_FSD_BBOX and JEV_FSD_QUIET.",
         allow_abbrev=False,
     )
 
@@ -1855,7 +1855,7 @@ def main(argv=None):
     try:
         httpd = LocalServer(("127.0.0.1", port), Handler)
     except OSError as err:
-        message = f"Could not listen on 127.0.0.1:{port} ({err})."
+        message = f"Could not listen on localhost:{port} ({err})."
         if err.errno == errno.EADDRINUSE:
             message += " Close the other server or set PORT to an unused port."
         elif err.errno == errno.EACCES:
@@ -1878,7 +1878,7 @@ def _serve(httpd):
         if client.configured
         else "no API key: Connect a model in the app, or add TYPESAFE_API_KEY to .env"
     )
-    print("\n  Jev FSD %s  ->  http://127.0.0.1:%d" % (VERSION, port))
+    print("\n  Jev FSD %s  ->  http://localhost:%d" % (VERSION, port))
     print("  model %s via %s . %s" % (client.model, client.backend, key_note))
     print(
         "  spend guard $%.2f per run (JEV_FSD_BUDGET_USD) . map bbox %s"
@@ -1930,5 +1930,10 @@ def _serve(httpd):
     return 0
 
 
-if __name__ == "__main__":
+def cli():
+    """The `openstreetdrive` command (`uv run openstreetdrive`): the same as `uv run server.py`."""
     sys.exit(main(sys.argv[1:]))
+
+
+if __name__ == "__main__":
+    cli()

@@ -1,6 +1,6 @@
 # Privacy and limitations
 
-The server binds to `127.0.0.1`, keeps the API key out of the browser and checks hosts, origins,
+The server listens on localhost only, keeps the API key out of the browser and checks hosts, origins,
 fetch metadata and session tokens. A per-run budget and rate limit guard live API spending; the budget counts an endpoint without prices or a reported cost as $0.
 TypeSafe receives the decision state and questions shown in the inspector: distances, speeds,
 street names and manoeuvre descriptions, without map coordinates. Other decision models receive
