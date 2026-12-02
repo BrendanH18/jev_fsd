@@ -24,6 +24,7 @@ from contextlib import contextmanager
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
+from browser_explorer_route_plans import check_explorer_route_plans
 
 # Software WebGL (SwiftShader) is slow; the first simulator frame can take a while on CI runners.
 TIMEOUT_MS = 240_000
@@ -1719,6 +1720,9 @@ def check(url, chromium=None, groups=GROUPS, record=None, only=None):
             ok &= check_ui_matrix(browser, url, record, only)
 
         if "pages" in groups:
+            page = open_page(None)
+            check_explorer_route_plans(page, url)
+            page.close()
             page = open_page(None)
             ok &= check_published_replay(page, url.rstrip("/") + "/results")
             page.goto(url.rstrip("/") + "/tests")

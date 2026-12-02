@@ -88,17 +88,23 @@ function checkSuite(driver, track, suite, maps) {
   if ((config.track ?? "guarded") !== track) throw new Error("Benchmark config track disagrees with the manifest.");
   if (!text(config.map) || Object.keys(maps).length !== 1 || !Object.hasOwn(maps, config.map))
     throw new Error("Benchmark manifest needs exactly the configured map.");
-  if (!ids(suite.ids)) throw new Error("Benchmark suite needs unique route IDs.");
-  if (!ids(generated)) throw new Error("Benchmark suite needs unique generated route IDs.");
   if (!hash(suite.route_sha)) throw new Error("Benchmark suite needs a route fingerprint.");
+  const issue = benchSelectionIssue(suite, generated);
+  if (issue) throw new Error(issue.message);
+}
+
+export function benchSelectionIssue(suite, generated = suite.generated_ids) {
+  if (!ids(suite.ids)) return { field: "ids", message: "Benchmark suite needs unique route IDs." };
+  if (!ids(generated)) return { field: "generated_ids", message: "Benchmark suite needs unique generated route IDs." };
   if (suite.only !== undefined && typeof suite.only !== "boolean")
-    throw new Error("Benchmark suite only must be a boolean.");
+    return { field: "only", message: "Benchmark suite only must be a boolean." };
   const selected = new Set(suite.ids);
   const ordered = generated.filter((id) => selected.has(id));
   if (ordered.length !== selected.size || ordered.some((id, index) => id !== suite.ids[index]))
-    throw new Error("Selected benchmark routes must follow the generated order.");
+    return { field: "ids", message: "Selected benchmark routes must follow the generated order." };
   if (!suite.only && selected.size !== generated.length)
-    throw new Error("A complete benchmark suite needs every generated route.");
+    return { field: "ids", message: "A complete benchmark suite needs every generated route." };
+  return null;
 }
 
 export function runManifest(options) {

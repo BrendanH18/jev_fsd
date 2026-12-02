@@ -175,8 +175,16 @@ function readRecords(storage, key, sanitize) {
   } catch {
     return { records: {}, available: false };
   }
-  return { records: sanitize(parseSavedRecords(raw)), available: true };
+  const parsed = parseSavedRecords(raw);
+  const records = sanitize(parsed);
+  return { records, available: true, ...(unreadableRecords(parsed, records) ? { unreadable: true } : {}) };
 }
+
+const unreadableRecords = (parsed, records) =>
+  !parsed ||
+  typeof parsed !== "object" ||
+  Array.isArray(parsed) ||
+  Object.keys(parsed).length !== Object.keys(records).length;
 
 function parseSavedRecords(raw) {
   try {
@@ -474,11 +482,7 @@ export function previewPracticeBackup(data, storage) {
     function changes(raw, sanitize, incoming) {
       const parsed = parseSavedRecords(raw);
       const saved = sanitize(parsed);
-      const unreadable =
-        !parsed ||
-        typeof parsed !== "object" ||
-        Array.isArray(parsed) ||
-        Object.keys(parsed).length !== Object.keys(saved).length;
+      const unreadable = unreadableRecords(parsed, saved);
       const ids = [...new Set([...Object.keys(saved), ...Object.keys(incoming)])].sort();
       const records = ids.map((id) => {
         const before = Object.hasOwn(saved, id) ? saved[id] : null;

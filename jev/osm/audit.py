@@ -696,10 +696,21 @@ def audit_map(area, bbox, maps_dir, *, include_layers=None, require_rail=False):
     return audit
 
 
-def audited_map_data(area, bbox, maps_dir, *, include_layers=None, require_rail=False):
+def audited_map_data(
+    area,
+    bbox,
+    maps_dir,
+    *,
+    include_layers=None,
+    require_rail=False,
+    pack_version=PACK_VERSION,
+    allow_missing_layers=False,
+):
     """Return the audit and usable selected artifacts from the same reads."""
     path = pack_path(maps_dir, bbox)
-    pack_artifact, pack = _read(path, "pack", PACK_VERSION)
+    if pack_version != PACK_VERSION:
+        path = maps_dir / f"{cache_key(bbox)}.v{pack_version}.pack.json"
+    pack_artifact, pack = _read(path, "pack", pack_version)
     artifacts = [pack_artifact]
     selected_data = {}
     refs = None
@@ -738,7 +749,8 @@ def audited_map_data(area, bbox, maps_dir, *, include_layers=None, require_rail=
                     selected_data[name] = layer
             artifacts.append(artifact)
         if not present:
-            status = "omitted" if name in OPTIONAL_LAYERS and not require_rail else "missing"
+            can_omit = allow_missing_layers or name in OPTIONAL_LAYERS
+            status = "omitted" if can_omit and not (name == "rail" and require_rail) else "missing"
             filename = f"{cache_key(bbox)}.{name}.v{versions[0]}.json"
             artifacts.append(Artifact(filename, name, status, selected=False))
     return MapAudit(area, bbox, artifacts), selected_data

@@ -14,6 +14,7 @@ import sys
 from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
+from practice_goals_browser import check_practice_goals
 
 TIMEOUT_MS = 180_000
 
@@ -399,6 +400,7 @@ def check_finish_before_navigation(page, url):
         for challenge, collection, target in (
             ("flagger", "jev-fsd-practice-v1", "map=kitsilano"),
             ("road-test-toronto", "jev-fsd-road-tests-v1", "challenge=door-zone"),
+            ("door-zone", "jev-fsd-practice-v1", "challenge=flagger"),
         ):
             page.goto(url + f"/?challenge={challenge}&drive=manual&quality=low", wait_until="domcontentloaded")
             page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
@@ -418,8 +420,21 @@ def check_finish_before_navigation(page, url):
             if challenge == "flagger":
                 page.locator("#explore-world").click()
                 page.locator('.city-card[data-map="kitsilano"]').click()
+            elif challenge == "door-zone":
+                page.evaluate("""async () => {
+                  const { GOAL_KEY, storeGoal } = await import('/js/lab/practice-goals.js');
+                  await storeGoal({objective: 'attempts', scope: 'flagger', target: 2, version: 1}, localStorage.getItem(GOAL_KEY));
+                }""")
+                more = page.locator("#trip-more-toggle")
+                if more.get_attribute("aria-expanded") == "false":
+                    more.click()
+                page.get_by_role("button", name="Challenges", exact=True).click()
+                goal_region = page.get_by_role("region", name="Your practice goal")
+                goal_region.get_by_role("link", name="Practise", exact=False).press("Enter")
             else:
-                page.locator("#trip-more-toggle").click()
+                more = page.locator("#trip-more-toggle")
+                if more.get_attribute("aria-expanded") == "false":
+                    more.click()
                 page.get_by_role("button", name="Challenges", exact=True).click()
                 link = page.locator('a[data-challenge="door-zone"]')
                 page.evaluate(
@@ -865,6 +880,7 @@ def check(url, chromium=None):
             ("app", check_app),
             ("app", check_progress_locks),
             ("app", check_finish_before_navigation),
+            ("app", check_practice_goals),
             ("results", check_results),
             ("arena", check_k2_arena),
             ("arena", check_arena_recovery),

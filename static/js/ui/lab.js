@@ -5,6 +5,7 @@ import { downloadCsv, downloadJson } from "./export.js";
 import { checkResults, modelFailures } from "../lab/results.js";
 import { CHALLENGES, COMPOUND_DRIVES, challengeById, challengeConfig } from "../lab/challenges.js";
 import { practiceImport } from "./backup-preview.js";
+import { practiceGoals } from "./practice-goals.js";
 import { driveLink } from "../lab/share.js";
 import { agentDefinitions, registerAgent, agentOptionLabel } from "../brain/registry.js";
 import { replayPosition } from "../lab/playback.js";
@@ -93,10 +94,15 @@ export class DriveLab {
       if (ev.target === this.dialog) this.dialog.close();
       if (!navigate || ev.defaultPrevented || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)
         return;
-      const link = ev.target.closest("a.challenge-card[href], a.road-test-card[href], a.challenge-next[href]");
+      const link = ev.target.closest(
+        "a.challenge-card[href], a.road-test-card[href], a.challenge-next[href], a.practice-goal-drive[href]",
+      );
       if (link && (!link.target || link.target === "_self")) navigate(link.href, ev);
     });
-    this.dialog.addEventListener("close", () => onPause(false));
+    this.dialog.addEventListener("close", () => {
+      if (!this.dialog.open) this.libraryEvents?.abort();
+      onPause(false);
+    });
     document.body.append(this.dialog);
     this.city = city;
     this.demo = demo;
@@ -296,6 +302,7 @@ export class DriveLab {
     if (branch && agents.some((a) => a.id === branch && a.available !== false)) this.branchAgent.value = branch;
   }
   open(content) {
+    this.libraryEvents?.abort();
     this.dialog.replaceChildren(
       h(
         "div",
@@ -416,6 +423,7 @@ export class DriveLab {
     }
   }
   challenges() {
+    const goals = practiceGoals([...CHALLENGES, ...COMPOUND_DRIVES, ...ROAD_TESTS]);
     let practice = this.practice?.available === false ? this.practice : readPractice();
     let roadTests = readRoadTests();
     const filters = (this.challengeFilters ||= readLibraryFilters());
@@ -738,6 +746,7 @@ export class DriveLab {
           backupStatus.textContent = result.available
             ? "Practice and road-test progress cleared."
             : "Browser storage is unavailable.";
+          goals.refresh();
           render();
         },
       },
@@ -748,6 +757,7 @@ export class DriveLab {
       (imported) => {
         this.practice = practice = { records: imported.practice, available: imported.available };
         roadTests = { records: imported.roadTests, available: imported.available };
+        goals.refresh();
         render();
       },
       (id) => challengeById(id)?.title ?? id,
@@ -787,6 +797,7 @@ export class DriveLab {
               .map((a) => h("option", { value: a.id }, agentOptionLabel(a))),
           )),
         ),
+        goals.section,
         h(
           "section",
           { class: "road-test-library", "aria-labelledby": "road-tests-heading" },
@@ -929,6 +940,10 @@ export class DriveLab {
         ),
       ),
     );
+    this.libraryEvents = new AbortController();
+    window.addEventListener("storage", (event) => goals.storageChanged(event.key), {
+      signal: this.libraryEvents.signal,
+    });
     // (a remembered filter whose option no longer exists falls back to showing everything)
     for (const [key, control] of Object.entries(controls))
       if (control.tagName === "SELECT" && control.value !== filters[key]) filters[key] = control.value;
