@@ -30,9 +30,9 @@
 .challenge-card h2, .challenge-card h3 { margin-top: 16px; }
 .challenge-card-meta { color: var(--lab-dim); font: 11px var(--mono); text-transform: capitalize; }
 .challenge-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.challenge-filters label { display: grid; gap: 7px; color: var(--lab-text); font-size: 12px; min-width: 0; }
+.challenge-filters label, .practice-goal-fields label { display: grid; gap: 7px; color: var(--lab-text); font-size: 12px; min-width: 0; }
 .challenge-search { grid-column: 1 / -1; }
-.challenge-filters input, .challenge-filters select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; padding: 10px 12px; border: 1px solid var(--lab-border); border-radius: 8px; background-color: var(--lab-field); color: var(--text); font: inherit; color-scheme: dark; }
+.challenge-filters input, .challenge-filters select, .practice-goal-fields :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; padding: 10px 12px; border: 1px solid var(--lab-border); border-radius: 8px; background-color: var(--lab-field); color: var(--text); font: inherit; color-scheme: dark; }
 .challenge-filters select { padding-right: 26px; }
 .challenge-filters input::placeholder { color: var(--lab-dim); }
 .challenge-library-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
@@ -48,6 +48,16 @@
 .practice-import-label input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .practice-backup .confirming { color: var(--rose); border-color: var(--rose-line); background: var(--rose-tint); }
 .practice-backup-status { font-size: 11px; }
+.practice-goals { margin: 0 0 20px; padding: 8px 14px; border: 1px solid var(--lab-border); border-radius: 10px; }
+.practice-goal summary { color: var(--lab); cursor: pointer; padding: 9px 0; font-weight: 600; }
+.practice-goal-fields { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(6em, .4fr); }
+.practice-goals :is(form, p:not(:empty)) { margin: 8px 0; }
+.practice-goals a:not([hidden]) { display: inline-block; margin: 0 0 6px; text-decoration: none; }
+@media (max-width: 760px) {
+  .practice-goal-fields { grid-template-columns: minmax(0, 1fr); }
+  .practice-goal-fields :is(input, select) { font-size: 16px; }
+  .practice-goals .chip-button, .practice-goal summary { box-sizing: border-box; min-height: 44px; align-content: center; }
+}
 .practice-restore-preview { margin: 12px 0; padding: 14px; border: 1px solid var(--lab-border); border-radius: 10px; overflow-wrap: anywhere; }
 .practice-restore-preview h3, .practice-restore-preview h4 { margin: 0 0 6px; }
 .practice-restore-preview h4 { margin-top: 12px; }

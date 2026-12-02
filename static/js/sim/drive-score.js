@@ -514,32 +514,34 @@ export class DriveScore {
 }
 
 export const HISTORY_KEY = "jev-fsd-drives-v1";
-export function readHistory(storage) {
+export const HISTORY_LIMIT = 20;
+export function readHistoryState(storage) {
   try {
     storage ||= globalThis.localStorage;
-    const data = JSON.parse(storage.getItem(HISTORY_KEY));
-    return Array.isArray(data)
-      ? data
-          .filter(
-            (d) =>
-              d?.model_version === SCORE_VERSION &&
-              Number.isFinite(d.score) &&
-              typeof d.title === "string" &&
-              typeof d.map === "string" &&
-              Array.isArray(d.tips) &&
-              Array.isArray(d.incidents) &&
-              Object.keys(SCORE_WEIGHTS).every((key) => Number.isFinite(d.categories?.[key])),
-          )
-          .slice(0, 20)
-      : [];
+    const data = JSON.parse(storage.getItem(HISTORY_KEY) ?? "[]");
+    if (!Array.isArray(data)) return { reports: [], available: false };
+    const reports = data.filter(
+      (d) =>
+        d?.model_version === SCORE_VERSION &&
+        Number.isFinite(d.score) &&
+        typeof d.title === "string" &&
+        typeof d.map === "string" &&
+        Array.isArray(d.tips) &&
+        Array.isArray(d.incidents) &&
+        Object.keys(SCORE_WEIGHTS).every((key) => Number.isFinite(d.categories?.[key])),
+    );
+    return { reports: reports.slice(0, HISTORY_LIMIT), available: reports.length === data.length };
   } catch {
-    return [];
+    return { reports: [], available: false };
   }
+}
+export function readHistory(storage) {
+  return readHistoryState(storage).reports;
 }
 export function saveDrive(report, storage) {
   try {
     storage ||= globalThis.localStorage;
-    const history = [report, ...readHistory(storage)].slice(0, 20);
+    const history = [report, ...readHistory(storage)].slice(0, HISTORY_LIMIT);
     storage.setItem(HISTORY_KEY, JSON.stringify(history));
     return true;
   } catch {

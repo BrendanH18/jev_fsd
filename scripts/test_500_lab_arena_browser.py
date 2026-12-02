@@ -14,6 +14,7 @@ import sys
 from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
+from practice_goals_browser import check_practice_goals
 
 TIMEOUT_MS = 180_000
 
@@ -865,6 +866,7 @@ def check(url, chromium=None):
             ("app", check_app),
             ("app", check_progress_locks),
             ("app", check_finish_before_navigation),
+            ("app", check_practice_goals),
             ("results", check_results),
             ("arena", check_k2_arena),
             ("arena", check_arena_recovery),
