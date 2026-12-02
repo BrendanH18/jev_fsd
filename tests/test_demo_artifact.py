@@ -141,7 +141,7 @@ class DemoURLTests(unittest.TestCase):
             "<HEAD lang='en'><link href='/css/app.css'></HEAD><a href='/bench#run'>Bench</a>", "index.html", 7
         )
         self.assertIn("<HEAD lang='en'>\n  <meta", page)
-        self.assertIn("7 real Canadian neighbourhoods", page)
+        self.assertIn('property="og:description" content="Drive 7 Canadian neighbourhoods,', page)
         self.assertIn("href='./css/app.css'", page)
         self.assertIn("href='./bench.html#run'", page)
         with self.assertRaisesRegex(ValueError, "expected one HTML head"):
