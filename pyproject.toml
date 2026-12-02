@@ -1,7 +1,7 @@
 [project]
 name = "jev-fsd"
 version = "0.4.0"
-description = "Jev Drive Lab: a driving test for AI models, on real Canadian streets, that you can also take yourself"
+description = "OpenStreetDrive: an open-source 3D driving simulator and benchmark on OpenStreetMap streets"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -11,9 +11,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/BrendanH18/jev_fsd"
-Documentation = "https://github.com/BrendanH18/jev_fsd/blob/main/docs/reference/README.md"
-Demo = "https://brendanh18.github.io/jev_fsd/"
+Homepage = "https://github.com/BrendanH18/OpenStreetDrive"
+Documentation = "https://github.com/BrendanH18/OpenStreetDrive/blob/main/docs/reference/README.md"
+Demo = "https://brendanh18.github.io/OpenStreetDrive/"
 
 # Jev FSD is an application, not a library: `uv run server.py` installs the dependency into a
 # project venv and starts the server. No build backend is needed.

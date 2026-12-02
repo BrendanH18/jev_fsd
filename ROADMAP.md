@@ -902,7 +902,7 @@ never set beside a model's result on the same drive.
   Ottawa drives can also play together on one clock, with a shareable timestamp.
   The [pair comparison](docs/validation/evidence-workflows/replay-comparison-ui.md) shows shared
   choice agreement and lets a viewer seek disagreements and events from either recording.
-  The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
+  The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/OpenStreetDrive/results.html#decisions-heading)
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
   The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows
   how the recorded request outcomes and answer frequencies differ by driver or track on each drive.

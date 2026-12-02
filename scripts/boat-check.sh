@@ -53,7 +53,7 @@ slot=${JEV_BOAT_SLOT:-main}
 jobs=${JEV_BOAT_JOBS:-}   # --full's parallel Node checks; empty means one per vCPU
 budget=1800   # auto-stop is kept this far ahead while a check runs,
 renew=600     # renewed this often, so a killed run's sandbox stops within $budget seconds
-clone_url=${JEV_BOAT_CLONE_URL:-https://github.com/BrendanH18/jev_fsd.git}
+clone_url=${JEV_BOAT_CLONE_URL:-https://github.com/BrendanH18/OpenStreetDrive.git}
 mode=checks action=run cmd=""
 while [ $# -gt 0 ]; do
     case "$1" in

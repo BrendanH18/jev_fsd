@@ -104,7 +104,7 @@ export async function exportDriveCard(report, config = {}) {
   ctx.fillText("Can you beat this drive?", 74, 596);
   ctx.fillStyle = "#8da3b1";
   ctx.font = "17px system-ui";
-  ctx.fillText("github.com/BrendanH18/jev_fsd · Simulation coaching model v1", 74, 630);
+  ctx.fillText("github.com/BrendanH18/OpenStreetDrive · Simulation coaching model v1", 74, 630);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("Could not create the image.");
   downloadBlob(exportFilename(report, "png", "jev-card"), blob);

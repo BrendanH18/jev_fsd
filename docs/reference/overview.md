@@ -2,7 +2,7 @@
 
 **Drive real Canadian streets, watch an AI choose its next move, and improve your driving score.**
 
-Jev FSD is a local driving simulator built from [OpenStreetMap](https://www.openstreetmap.org/)
+OpenStreetDrive is a driving simulator built from [OpenStreetMap](https://www.openstreetmap.org/)
 roads and buildings. Explore twelve neighbourhoods across eleven Canadian cities by hand, with the free
 Rules driver, or with [TypeSafe AI's Jev](https://typesafe.ai/). The decision panel shows the
 situation, available manoeuvres, model probabilities, latency and API cost.
@@ -20,7 +20,7 @@ away in the insights drawer.
 
 ## Quick start
 
-To try the simulator immediately, open the [public demo](https://brendanh18.github.io/jev_fsd/).
+To try the simulator immediately, open the [public demo](https://brendanh18.github.io/OpenStreetDrive/).
 It can run free drivers and show recorded model drives. To use live models or custom map
 downloads, start the local server below.
 
@@ -29,8 +29,8 @@ touch controls and gamepads are supported). The app needs
 Python 3.10 or newer; `uv` manages Python and the project dependency.
 
 ```sh
-git clone https://github.com/BrendanH18/jev_fsd
-cd jev_fsd
+git clone https://github.com/BrendanH18/OpenStreetDrive
+cd OpenStreetDrive
 uv run server.py
 ```
 

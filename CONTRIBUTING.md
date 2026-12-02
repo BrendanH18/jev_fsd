@@ -1,6 +1,6 @@
 # Contributing
 
-Jev Drive Lab is a driving test for AI models on real Canadian streets. This page is the way in for
+OpenStreetDrive is a 3D driving simulator and benchmark built on OpenStreetMap. This page is the way in for
 a change to the code or the docs: what to install, which checks cover what, and where each kind of
 contribution is described in full. The project's rules for every contributor, people and agents
 alike, are in [AGENTS.md](AGENTS.md); read it before a change that touches the simulation, the

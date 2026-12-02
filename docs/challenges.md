@@ -81,6 +81,6 @@ one of the sixty and is not in the results table.
 
 Two **road tests** sit beside the challenges: a Class 5-style test in Kitsilano and a G2-style test
 in Toronto's Annex, each a longer drive on a fixed route with an examiner's directions and sheet
-(see the [README](../README.md#take-the-test-yourself)).
+(see the [README](../README.md#what-you-can-drive)).
 
 How challenges are built and checked: [docs/project-reference.md](project-reference.md).

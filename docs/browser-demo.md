@@ -1,7 +1,7 @@
 # Browser demo on GitHub Pages
 
 Open the public demo to drive, run the free drivers or watch published model drives. The local app
-adds live model connections and custom OpenStreetMap extracts. [Public demo](https://brendanh18.github.io/jev_fsd/)
+adds live model connections and custom OpenStreetMap extracts. [Public demo](https://brendanh18.github.io/OpenStreetDrive/)
 · [Local quick start](reference/overview.md#quick-start)
 
 ## Build and serve a local copy

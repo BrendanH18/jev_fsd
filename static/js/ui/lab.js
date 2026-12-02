@@ -373,7 +373,7 @@ export class DriveLab {
             this.resultsLink(),
             h(
               "a",
-              { href: "https://github.com/BrendanH18/jev_fsd", target: "_blank", rel: "noopener" },
+              { href: "https://github.com/BrendanH18/OpenStreetDrive", target: "_blank", rel: "noopener" },
               "Star on GitHub ↗",
             ),
           ),

@@ -21,7 +21,7 @@ export function repositoryArtifact(path) {
 }
 
 export const repositoryArtifactUrl = (path) =>
-  `https://github.com/BrendanH18/jev_fsd/blob/main/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `https://github.com/BrendanH18/OpenStreetDrive/blob/main/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 function checkRun(row, index) {
   const require = (valid, field) => {
