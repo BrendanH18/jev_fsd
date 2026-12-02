@@ -2,7 +2,7 @@
 
 ![The benchmark page](../bench.png)
 
-Open [/bench](http://127.0.0.1:8322/bench), or use **Benchmark this map** in the explorer.
+Open [/bench](http://localhost:8322/bench), or use **Benchmark this map** in the explorer.
 The benchmark runs seeded drives through the same simulation and autopilot without graphics.
 **Lockstep** pauses while decisions are pending; **realtime** keeps the world moving so model
 latency affects the drive. Runs save under `data/runs/`, support side-by-side comparison and

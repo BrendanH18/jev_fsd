@@ -3,8 +3,7 @@
 ## Unreleased
 
 - Start the app with `uv run openstreetdrive` from the checkout (`uv run server.py` still works), and open
-  it at `http://localhost:8322`, the address the server now prints. Saved arena runs, practice progress and settings stay with the
-  address they were made on, so `http://127.0.0.1:8322` still shows them.
+  it at `http://localhost:8322`, the address the server now prints.
 - Connect decision models from six more providers' own APIs on the Decision models tab: SubQ (Snap,
   with the same `SUBQ_API_KEY` as SubQ's LLMs), Liquid AI, Baseten, DeepInfra, Fireworks and Morph.
   Their lists show only decision models, and prices fill in. [Decision models](docs/agents.md#decision-models-jev-and-others)

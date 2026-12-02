@@ -223,7 +223,7 @@ reduce DOM work while physics and pilot decisions keep their existing cadence.
 | Ultra | Up to 2× pixel ratio, 4× MSAA, three 2048² shadow cascades, more rain and snow, ambient occlusion from a half-size depth prepass and half-size wet reflections |
 
 High is the default. URL options also work, for example
-[Victoria in rain at night](http://127.0.0.1:8322/?map=victoria&weather=rain&time=night&quality=high).
+[Victoria in rain at night](http://localhost:8322/?map=victoria&weather=rain&time=night&quality=high).
 Time accepts presets or a clock value such as `?time=17:45`.
 
 Measured GPU work fell in the recorded rendering comparisons, but the high preset also uses

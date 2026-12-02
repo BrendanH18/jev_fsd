@@ -1748,7 +1748,7 @@ await window.__bench.run({ brain: "rules", count: 2, npcs: 40, seed: 1, mode: "l
 Headless runs pass the same call as the `pre_js` argument with a long timeout:
 
 ```sh
-swift scripts/shot.swift "http://127.0.0.1:8331/bench?map=kitsilano" out.png 1 "" \
+swift scripts/shot.swift "http://localhost:8331/bench?map=kitsilano" out.png 1 "" \
   "return (await window.__bench.run({ count: 12, weather: 'dry' })).summary" 3 3000
 ```
 

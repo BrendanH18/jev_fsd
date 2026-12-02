@@ -61,8 +61,7 @@ cd OpenStreetDrive
 uv run openstreetdrive
 ```
 
-Open **<http://localhost:8322>**. Without an API key, `Rules` works offline immediately. Your browser keeps saved arena runs, practice progress and settings per address, so if you
-used `http://127.0.0.1:8322` before, keep using it to see them.
+Open **<http://localhost:8322>**. Without an API key, `Rules` works offline immediately.
 
 ### Connecting a model
 
@@ -91,7 +90,7 @@ export default {
 };
 ```
 
-Load `/js/agents/my-driver.js` from **Settings → Local agent module** or in the [local arena](http://127.0.0.1:8322/arena). Full interface and CLI validation (`scripts/check_driver.mjs`): [docs/agents.md](docs/agents.md).
+Load `/js/agents/my-driver.js` from **Settings → Local agent module** or in the [local arena](http://localhost:8322/arena). Full interface and CLI validation (`scripts/check_driver.mjs`): [docs/agents.md](docs/agents.md).
 
 ### Controls
 

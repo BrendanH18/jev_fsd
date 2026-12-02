@@ -1701,8 +1701,7 @@ def _arguments(argv):
 
     parser = argparse.ArgumentParser(
         prog="openstreetdrive",
-        description="Serve the Jev FSD driving sim on localhost (127.0.0.1). Flags override PORT, JEV_FSD_BBOX and "
-        "JEV_FSD_QUIET.",
+        description="Serve the Jev FSD driving sim on localhost. Flags override PORT, JEV_FSD_BBOX and JEV_FSD_QUIET.",
         allow_abbrev=False,
     )
 
@@ -1856,7 +1855,7 @@ def main(argv=None):
     try:
         httpd = LocalServer(("127.0.0.1", port), Handler)
     except OSError as err:
-        message = f"Could not listen on 127.0.0.1:{port} ({err})."
+        message = f"Could not listen on localhost:{port} ({err})."
         if err.errno == errno.EADDRINUSE:
             message += " Close the other server or set PORT to an unused port."
         elif err.errno == errno.EACCES:

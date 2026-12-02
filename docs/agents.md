@@ -291,7 +291,7 @@ Ollama (`granite4.2:3b`); other providers may still need `response_format`, `max
 tokens to every decision (on OpenRouter, `"extra_body": {"reasoning": {"effort": "minimal"}}` for
 OpenAI models or `{"reasoning": {"enabled": false}}`). Each configured endpoint becomes its own driver,
 `llm:<name>`, in **Settings → Active agent**, the challenge picker, replay branches, the
-[arena](http://127.0.0.1:8322/arena) and the [`/bench`](http://127.0.0.1:8322/bench) brain list,
+[arena](http://localhost:8322/arena) and the [`/bench`](http://localhost:8322/bench) brain list,
 so several models can be compared side by side under identical conditions.
 
 ### Connect a model in the app
