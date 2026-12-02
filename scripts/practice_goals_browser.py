@@ -3,8 +3,6 @@
 import argparse
 import json
 
-from playwright.sync_api import expect, sync_playwright
-
 
 def open_challenges(page):
     page.wait_for_function("!!window.__jev?.lab", timeout=180_000)
@@ -17,6 +15,8 @@ def open_challenges(page):
 
 
 def check_practice_goals(page, url):
+    from playwright.sync_api import expect
+
     page.goto(url + "/?challenge=door-zone&drive=manual&quality=low", wait_until="domcontentloaded")
     region = open_challenges(page)
     summary = region.locator("summary")
@@ -149,6 +149,9 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--chromium")
     args = parser.parse_args()
+
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium, args=["--no-sandbox"])
         context = browser.new_context(viewport={"width": 1440, "height": 900}, bypass_csp=True)

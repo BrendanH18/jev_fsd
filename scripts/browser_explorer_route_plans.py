@@ -2,10 +2,10 @@
 
 import argparse
 
-from playwright.sync_api import expect, sync_playwright
-
 
 def check_explorer_route_plans(page, url, demo=False):
+    from playwright.sync_api import expect
+
     page.goto(url.rstrip("/") + "/?map=toronto&explore=1&drive=manual&quality=low", wait_until="domcontentloaded")
     page.wait_for_function("window.__jev?.explorer.dialog.open", timeout=120_000)
     page.evaluate("window.__jev.view.render = () => {}")
@@ -117,6 +117,9 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="http://127.0.0.1:8322")
     parser.add_argument("--demo-url")
     args = parser.parse_args()
+
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         for url, demo in [(args.url, False), (args.demo_url, True)]:
