@@ -425,12 +425,16 @@ def check_finish_before_navigation(page, url):
                   const { GOAL_KEY, storeGoal } = await import('/js/lab/practice-goals.js');
                   await storeGoal({objective: 'attempts', scope: 'flagger', target: 2, version: 1}, localStorage.getItem(GOAL_KEY));
                 }""")
-                page.locator("#trip-more-toggle").click()
+                more = page.locator("#trip-more-toggle")
+                if more.get_attribute("aria-expanded") == "false":
+                    more.click()
                 page.get_by_role("button", name="Challenges", exact=True).click()
                 goal_region = page.get_by_role("region", name="Your practice goal")
                 goal_region.get_by_role("link", name="Practise", exact=False).press("Enter")
             else:
-                page.locator("#trip-more-toggle").click()
+                more = page.locator("#trip-more-toggle")
+                if more.get_attribute("aria-expanded") == "false":
+                    more.click()
                 page.get_by_role("button", name="Challenges", exact=True).click()
                 link = page.locator('a[data-challenge="door-zone"]')
                 page.evaluate(
