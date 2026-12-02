@@ -173,7 +173,8 @@ A decision model takes a state and typed questions and returns each answer with 
 Jev introduced the protocol (TypeSafe's System One API, `POST /v1/systemone` with
 `{model, state, questions}`), and other services now speak it with the same request and answer
 shapes. The model picker lists the models available through OpenRouter's Decisions API
-(`POST /api/alpha/decisions`). A local llama.cpp server (0.6.0 or later) serves open models such
+(`POST /api/alpha/decisions`), and SubQ's Snap models from Subquadratic's own System One endpoint
+(`https://api.subq.ai/v1/systemone`). A local llama.cpp server (0.6.0 or later) serves open models such
 as Kev 4B at `/v1/systemone`. Jev is the built-in decision
 driver, `jev`; every other decision model you connect becomes its own driver, `decision:<name>`,
 in the HUD's **Decision ▾** menu, **Settings → Active agent**, the challenge picker, replay
@@ -201,6 +202,27 @@ Connect a decision model…**. The **Connect a model** dialog opens on its **Dec
   `OPENROUTER_API_KEY`, the same variable the LLM tab uses, so one key serves both pillars; saving
   it in either tab makes it available to both at once. OpenRouter reports each call's cost
   (`usage.cost`), which is counted instead of the listed price.
+- **SubQ** connects Snap (`subq-snap-1.2`) at `https://api.subq.ai/v1/systemone`, with
+  `SUBQ_API_KEY`, the same key as SubQ's LLM preset. Its model list leaves out SubQ's chat models
+  and fills in the price (input $0.04 per million tokens; output is free). Prefer the dated id:
+  SubQ's `-latest` alias draws on a smaller shared rate limit. Not yet checked against the live API.
+- **Liquid AI**, **Baseten**, **DeepInfra**, **Fireworks** and **Morph** connect each provider's own
+  System One endpoint with its own key (`LIQUID_API_KEY`, `BASETEN_API_KEY`, `DEEPINFRA_API_KEY`,
+  `FIREWORKS_API_KEY`, `MORPH_API_KEY`), from the providers' docs as of December 2026:
+
+  | Provider | Endpoint | Models (USD per million input tokens; output free) |
+  |---|---|---|
+  | Liquid AI | `https://api.liquid.ai/decisions/v1/systemone` | `d1.2` $0.02, `d1.2-ultra` $0.042 |
+  | Baseten | `https://inference.baseten.co/v1/systemone` | `decision-models/baseten-*-latest`, $0.01 to $0.10 |
+  | DeepInfra | `https://api.deepinfra.com/typesafe/v1/systemone` | `Cloudflare/clef-flash` $0.038, `Cloudflare/clef` $0.24, `nace-ai/drex-*` $0.04 to $0.12 |
+  | Fireworks | `https://api.fireworks.ai/inference/v1/systemone` | `accounts/fireworks/models/rune` $0.042 |
+  | Morph | `https://api.morphllm.com/v1/systemone` | `reflex` $0.042 |
+
+  The model lists leave out each provider's chat models (and Liquid's deprecated `d1`, `d1.1` and
+  `d1-ultra`) and fill in these prices. Fireworks
+  documents no model list at that endpoint, so the dialog offers Rune directly. DeepInfra accepts
+  at most 52 options per question and 64 questions, more than a driving decision uses (at most 15
+  manoeuvres). None of the five has been checked against its live API yet.
 - **llama.cpp** points at `http://localhost:8080` and needs no key.
 - **Other** takes the URL of any server that answers `POST {URL}/v1/systemone`. A key typed here
   is private to that endpoint (`JEV_FSD_DECISION_KEY_<NAME>_<hash>`) and is never sent to a new URL.

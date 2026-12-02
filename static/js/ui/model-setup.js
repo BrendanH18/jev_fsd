@@ -21,7 +21,7 @@ export const KINDS = {
     tab: "Decision models",
     api: "/api/decision",
     heading: "Add a decision model",
-    listsWithoutKey: ["openrouter", "typesafe"],
+    listsWithoutKey: ["openrouter", "typesafe", "fireworks"],
     intro: "Decision models answer the driving questions with probabilities, from exactly the state Jev sees.",
     prices: "Price, USD per million input tokens (optional; output is free)",
     priceNote:
