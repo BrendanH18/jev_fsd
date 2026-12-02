@@ -218,7 +218,8 @@ Connect a decision model…**. The **Connect a model** dialog opens on its **Dec
   | Fireworks | `https://api.fireworks.ai/inference/v1/systemone` | `accounts/fireworks/models/rune` $0.042 |
   | Morph | `https://api.morphllm.com/v1/systemone` | `reflex` $0.042 |
 
-  The model lists leave out each provider's chat models and fill in these prices. Fireworks
+  The model lists leave out each provider's chat models (and Liquid's deprecated `d1`, `d1.1` and
+  `d1-ultra`) and fill in these prices. Fireworks
   documents no model list at that endpoint, so the dialog offers Rune directly. DeepInfra accepts
   at most 52 options per question and 64 questions, more than a driving decision uses (at most 15
   manoeuvres). None of the five has been checked against its live API yet.

@@ -594,8 +594,8 @@ class ModelListTests(DecisionTestCase):
         return [(m["id"], m.get("price_per_mtok_input")) for m in res["models"]]
 
     def test_each_providers_list_keeps_its_decision_models_with_their_prices(self):
-        typesafe_shape = {"models": [{"name": "d1.2", "description": "d1.2"}, {"name": "d1"}]}
-        self.assertEqual(self.list_from("liquid", typesafe_shape), [("d1", None), ("d1.2", 0.02)])
+        typesafe_shape = {"models": [{"name": "d1.2", "description": "d1.2"}, {"name": "d1"}, {"name": "d1.2-ultra"}]}
+        self.assertEqual(self.list_from("liquid", typesafe_shape), [("d1.2", 0.02), ("d1.2-ultra", 0.042)])
         baseten = {"data": [{"id": "decision-models/baseten-bison-latest"}, {"id": "deepseek-ai/DeepSeek-V4"}]}
         self.assertEqual(self.list_from("baseten", baseten), [("decision-models/baseten-bison-latest", 0.1)])
         deepinfra = {"models": [{"name": "Cloudflare/clef-flash"}, {"name": "nace-ai/drex-max"}]}
@@ -617,6 +617,10 @@ class ModelListTests(DecisionTestCase):
         res = decision_setup.list_models(self.s, {"provider": "custom", "base_url": base(mock)})
         self.assertEqual(mock.requests[0]["path"], "/v1/models")
         self.assertEqual([m["id"] for m in res["models"]], ["kev-4b.gguf"])
+        named = {"models": [{"id": "kev-4b", "name": "Kev 4B", "description": "an open model"}]}
+        mock = self.mock(lambda h, body: (200, named, {}))
+        res = decision_setup.list_models(self.s, {"provider": "custom", "base_url": base(mock)})
+        self.assertEqual([(m["id"], m.get("name")) for m in res["models"]], [("kev-4b", "Kev 4B")])
 
 
 class ServerTests(DecisionTestCase):

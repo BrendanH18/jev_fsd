@@ -111,7 +111,8 @@ PROVIDERS = (
         "key_env": "LIQUID_API_KEY",
         "key_url": "https://console.liquid.ai/dashboard/api-keys",
         "timeout_s": 5,
-        "prices": {"d1.2": (0.02, 0.0), "d1.2-ultra": (0.042, 0.0)},  # https://www.liquid.ai/pricing
+        "prices": {"d1.2": (0.02, 0.0), "d1.2-ultra": (0.042, 0.0)},  # https://docs.liquid.ai/lfm/models/d1
+        "hide_models": re.compile(r"^(?:d1|d1\.1|d1-ultra)$"),  # (deprecated, and unpriced in Liquid's docs)
         "hint": "Liquid's d1 decision models from its own API. d1.2 is $0.02 and d1.2-ultra $0.042 per million "
         "input tokens; output is free.",
     },
@@ -234,7 +235,7 @@ def _typesafe_models(data, secret=None, **options) -> List[dict]:
         return parse_models(data, secret=secret, **options)
     return parse_models(
         [
-            {**m, "id": m.get("id") or m.get("name"), "name": m.get("display_name") or m.get("description")}
+            m if m.get("id") else {**m, "id": m.get("name"), "name": m.get("display_name") or m.get("description")}
             for m in models
             if isinstance(m, dict)
         ],
