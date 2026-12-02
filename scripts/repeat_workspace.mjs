@@ -10,6 +10,7 @@ import {
   repeatContentIdentity,
   repeatModel,
   validateRepeatMeasurements,
+  validateRepeatVerdict,
 } from "./compare_repeats.mjs";
 import { readArtifactJson, readRecordingJson } from "./recording_artifacts.mjs";
 import { runCost } from "./run_manifest.mjs";
@@ -103,7 +104,7 @@ function inspectTape(recording, path, plan, driver) {
   if (complete) {
     validateRepeatMeasurements(drives, path);
     checkRepeatModel({ ...repeatModel(recording, path), path, driver }, plan.drivers[driver]);
-  }
+  } else for (const drive of finished) validateRepeatVerdict(drive, path);
   return {
     complete,
     finished: finished.length,
@@ -149,6 +150,7 @@ function inspectReport(path, plan, driver, tape) {
         )
           throw new Error(`${field} for ${row.challenge} differs from the recording`);
     }
+    if (!row.stopped) validateRepeatVerdict(row, path);
   }
   if (
     (plan.track === "open" && summary.flagged_choices !== flags) ||

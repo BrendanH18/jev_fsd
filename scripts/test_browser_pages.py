@@ -758,6 +758,23 @@ def check_paired_replay(page, url):
     assert all(abs(float(readout.inner_text().split(" /")[0]) - time) < 0.051 for readout in readouts)
     clock.press("Home")
     assert all("0.0 /" in readout.inner_text() for readout in readouts)
+    comparison = replay.get_by_role("group", name="Replay comparison")
+    moment = comparison.get_by_role("combobox", name="Comparison moment")
+    jump = comparison.get_by_role("button", name="Jump to moment")
+    cursor = comparison.locator(".published-comparison-cursor")
+    assert "Awaiting both choices · Same speed · Same distance driven" == cursor.inner_text()
+    assert "Shared footage: 56.15 s · Choices differ for 30.483 s · Match for 25.65 s" in comparison.inner_text()
+    assert "Awaiting both choices for 0.017 s" in comparison.inner_text()
+    assert moment.locator("optgroup[label='Choice differences'] option").count() == 6
+    assert moment.locator("optgroup[label='Recorded events'] option").count() == 9
+    jump.press("Enter")
+    assert float(clock.input_value()) == 6.917 and "Manoeuvre differs" in cursor.inner_text()
+    assert "Chosen: keep_lane_stop" in jev.inner_text() and "Chosen: stop_for_flagger" in haiku.inner_text()
+    moment.select_option(label="8.7 s · Claude Haiku · Hard braking")
+    jump.press("Enter")
+    assert float(clock.input_value()) == 8.7
+    assert "Hard braking" == haiku.get_by_role("status").inner_text()
+    assert "Choices match · Claude Haiku is 5.4 km/h faster · Claude Haiku drove" in cursor.inner_text()
 
     # The shorter Jev drive has reached the destination by 60 s. Its last frame
     # and verdict stay on screen while Haiku's clock continues towards timeout.
@@ -765,6 +782,7 @@ def check_paired_replay(page, url):
         clock.evaluate("(s, value) => { s.value = value; s.dispatchEvent(new Event('input')); }", seconds)
 
     seek(60)
+    assert cursor.inner_text() == "Shared footage ended at 56.15 s when Jev finished."
     jev_map = jev.get_by_role("img", name="Overhead street map of the recorded drive")
     last_frame = jev_map.evaluate("c => c.toDataURL()")
     finished = readouts[0].inner_text()
@@ -791,7 +809,7 @@ def check_paired_replay(page, url):
     try:
         first, second = jev.bounding_box(), haiku.bounding_box()
         assert first["y"] + first["height"] <= second["y"] + 1
-        for element in [jev, haiku, clock, play]:
+        for element in [jev, haiku, clock, play, moment, jump]:
             box = element.bounding_box()
             assert box["width"] > 0 and box["x"] >= 0 and box["x"] + box["width"] <= 391
         clock.press("End")

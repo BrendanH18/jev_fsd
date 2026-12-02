@@ -142,13 +142,14 @@ function suiteRoster(drive, current) {
 
 function publicationsFor(drive, current, index) {
   return index.rows.flatMap((run) => {
-    if (!["challenges", "open"].includes(run.suite)) return [];
+    if (!["challenges", "open", "pilot"].includes(run.suite)) return [];
     const entry = run.drives.find((item) => item.id === drive.id);
     if (!entry) return [];
     const reference = run.manifest?.suite?.drives?.[drive.id];
     return [
       {
         driver: run.driver,
+        suite: run.suite,
         track: run.track ?? (run.suite === "open" ? "open" : "guarded"),
         date: run.date ?? null,
         suite_version: suiteVersion(run),

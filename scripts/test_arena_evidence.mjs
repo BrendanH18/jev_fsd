@@ -138,16 +138,10 @@ try {
   const paths = [save("c", c), save("b", b), save("d", d), save("a", a)];
   const invalid = structuredClone(a);
   invalid.results["fog-junction"].failures = ["timeout"];
-  assert.throws(
-    () => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan),
-    /invalid challenge result/,
-  );
+  assert.throws(() => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan), /inconsistent verdict/);
   invalid.results["fog-junction"].pass = false;
   invalid.results["fog-junction"].failures = [];
-  assert.throws(
-    () => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan),
-    /invalid challenge result/,
-  );
+  assert.throws(() => loadRepeatRuns([...paths.slice(0, 3), save("invalid", invalid)], plan), /inconsistent verdict/);
   const groups = loadRepeatRuns(paths, plan);
   const catalog = evidenceCatalog();
   assert.equal(catalog.length, 250);

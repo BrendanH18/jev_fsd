@@ -191,6 +191,31 @@ try {
     change(copy);
     return save("variant.json", copy);
   };
+  fails(
+    run(
+      "preflight",
+      "--bundle",
+      withChanges(({ report }) => report.results.reverse()),
+      ...checkHere,
+    ),
+    /drive order differs/,
+  );
+  const reversedOrder = readArtifactJson(
+    withChanges(({ report, recording }) => {
+      report.results.reverse();
+      recording.header.arena.ids.reverse();
+    }),
+  );
+  const reversedParts = [
+    "--report",
+    save("reversed-report.json", reversedOrder.report),
+    "--recording",
+    save("reversed-tape.json", reversedOrder.recording),
+  ];
+  fails(run("pack", "--check", "--out", invalidOutput, ...reversedParts), /drive order differs/);
+  assert.equal(existsSync(invalidOutput), false);
+  const merged = withChanges(({ recording }) => recording.header.arena.ids.reverse());
+  assert.equal(parsed(run("preflight", "--bundle", merged, ...checkHere)).ready, true);
   const mislabeled = (version) =>
     withChanges(({ report, recording }) => {
       for (const target of [

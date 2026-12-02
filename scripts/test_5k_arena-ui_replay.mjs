@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   incidentDrive,
   loadPublishedDrive,
+  pairedChoiceIntervals,
   replayIndex,
   replayMoment,
   replaySelection,
@@ -131,6 +132,34 @@ assert.equal(replayMoment(trace, 5, 1), null);
 assert.equal(replayMoment(trace, 0, -1, true), 5);
 assert.equal(replayMoment(trace, 5, 1, true), 0);
 assert.equal(replayMoment([], 0, 1, true), null);
+
+const jev = fixture("jev-flagger");
+const haiku = fixture("claude-haiku-flagger");
+const pair = pairedChoiceIntervals(jev, haiku);
+assert.equal(pair.end, 56.15);
+assert.equal(pair.different.toFixed(3), "30.483");
+assert.equal(pair.unknown, 0.017);
+assert.equal(pair.differences.length, 6);
+assert.deepEqual(pair.differences[0], { t: 6.917, to: 7.717 });
+assert.deepEqual(pairedChoiceIntervals(haiku, jev), pair);
+for (const change of [{ challenge: "other" }, { suite_version: "v2" }, { route: [...jev.route].reverse() }])
+  assert.throws(() => pairedChoiceIntervals(jev, { ...haiku, ...change }), /same challenge, suite and initial route/);
+
+const decision = (t, motion, id, flag) => ({ t, motion, id, flag });
+const mini = (choices, end) => ({ ...jev, frames: [{ t: 0 }, { t: end }], choices });
+// A same-time replacement has no duration. A flag by itself leaves choices in agreement.
+// Motion-only and manoeuvre-only disagreements can have one continuous duration.
+const a = mini([decision(0, "drive"), decision(1, "stop"), decision(2, "drive"), decision(3, "drive", "lane")], 4);
+const b = mini([decision(1, "stop"), decision(1, "drive"), decision(2, "stop"), decision(3, "drive")], 6);
+assert.deepEqual(pairedChoiceIntervals(a, b), { end: 4, different: 3, unknown: 1, differences: [{ t: 1, to: 4 }] });
+const flagged = mini([decision(0, "drive", null, "warning"), decision(4, "reverse")], 5);
+assert.deepEqual(pairedChoiceIntervals(mini([decision(0, "drive")], 4), flagged), {
+  end: 4,
+  different: 0,
+  unknown: 0,
+  differences: [],
+});
+assert.deepEqual(pairedChoiceIntervals(mini([], 4), flagged), { end: 4, different: 0, unknown: 4, differences: [] });
 const url = (query) => new URL(`https://example.test/jev_fsd/results.html?${query}`);
 assert.equal(replaySelection(url("replay=unknown&at=8")).id, right);
 assert.equal(replaySelection(url("replay=unknown&at=8")).time, 0);

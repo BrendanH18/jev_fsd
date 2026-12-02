@@ -11,10 +11,14 @@ inspect repeat-study verdicts and review practice attempts.
 | [Practice review](practice-review.md) | 18 | 62 authored setups and 248 guarded publication comparisons |
 | [Submission review](submission-review.md) | 7 | A real local-agent recording, 210 decisions replayed and the recorded failure reproduced |
 | [Map evidence](map-audit.md) | 9 | 12 maps, 6,960 directed edges and 7,234 feature footprints |
-| [Scenario readiness](scenario-readiness.md) | 16 | 63 recipes across 11 maps and 806 archived setup rows |
+| [Scenario readiness](scenario-readiness.md) | 16 | 63 recipes across 11 maps, including archived single-scenario pilots |
 | [Practice portfolio](practice-portfolio.md) | 13 | 63 authored report shapes and a native backup round trip |
 | [Warm Boat checkout sync](../../reference/development.md#boat-checks) | 1 | First synchronization, subsequent delta and rejection of a mismatched index |
-| Total | 91 | |
+| [Route diagnostics](route-diagnostics.md) | 10 | Three saved plan alternatives for a bundled Toronto trip, plus controlled failure cases |
+| [Node check history](check-history.md) | 11 | Two genuine reports compared and a focused selection rerun |
+| [Paired replay review](replay-comparison-ui.md) | 4 | One pair with 2,364 sampled frames, six disagreement intervals and nine events |
+| [Demo manifest](demo-manifest.md) | 5 | A 435-file build verified from a copied standalone script |
+| Total | 121 | |
 
 ## Benchmark history
 
@@ -163,3 +167,61 @@ The first check sends a verified delta from the warm checkout when its index tre
 local Git. The observed first synchronization transferred 1,171 changed paths in 14 seconds.
 A second run applied a one-file delta. A deliberately altered sandbox index triggered the existing
 full transfer and restored the tracked `CLAUDE.md` and its contents before running the command.
+
+## Route diagnostics
+
+1. Inspect a manually specified route offline using projected or geographic coordinates and record
+   the projected request and map sources.
+2. Explain the heading-aware start snap, closest snap and nearby directed edges.
+3. Explain the available destination candidates, including when the start could not be snapped.
+4. Measure the displacement from each chosen snap to the routed lane and point.
+5. Inspect turn and raw lane-end geometry at each join.
+6. Measure the sampled route geometry and export the polyline.
+7. Run the four combinations of closures and ordinary turn restrictions.
+8. Attribute blocked route transitions to specific edge and rule IDs.
+9. Measure route length changes and list the ordered parts of the route that differ.
+10. Compare the same request and closures across two local clocks.
+
+`tests/test_diagnose_route.py` checks direct router parity on a Toronto trip, including a closure
+and a separately controlled timed restriction.
+
+## Node check history
+
+1. Record Node, V8, platform and architecture in new check reports.
+2. Distinguish absent checks from skipped checks in selection coverage.
+3. Match portable check paths to compatible older reports that stored an absolute path.
+4. Classify the cause of a failed or interrupted check.
+5. Report changed causes when a check still has the same overall verdict.
+6. Filter the report to selected failure causes.
+7. Filter baseline verdict transitions, including checks absent from the current report.
+8. Compare passing durations across matched runtime, timeout and worker contexts and report missing
+   timing coverage.
+9. Rank and filter passing checks by slowdown in matched contexts.
+10. Export a versioned focused selection that the Node runner executes, including selected passes.
+11. Prevent focused and rerun output from replacing a selected test file.
+
+`scripts/test_check_report.mjs` and `scripts/test_node_checks.mjs` check the timing context, failure
+classification and selection artifacts. A focused Boat rerun executed only the exported test.
+
+## Paired replay review
+
+1. Show how much shared capture time has matching, different or missing decision evidence.
+2. Seek recorded disagreement intervals and show which choice fields differ at the cursor.
+3. Seek either driver's recorded events from one ordered picker.
+4. Compare speed and cumulative sampled distance at the cursor, including a finished replay.
+
+The paired replay Chromium check exercises the Ottawa comparison on desktop and mobile, including
+keyboard controls. `scripts/test_5k_arena-ui_replay.mjs` checks the comparison timeline and markers.
+
+## Demo manifest
+
+1. Export a deterministic file inventory with SHA-256 digests and sizes.
+2. Check a transferred package against its detached inventory without a source checkout.
+3. Compare two saved manifests with added, removed and changed file diagnostics and an optional
+   check exit status.
+4. Quantify per-file and total changes to the download's size.
+5. Reject symbolic links, non-regular files and conflicting asset names during inventory or
+   verification.
+
+`tests/test_demo_manifest.py` checks a copied package, a changed file with the same byte count,
+missing and extra files, and invalid entries. A standalone copy of the tool verified a built demo.

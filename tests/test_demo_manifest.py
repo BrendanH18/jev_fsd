@@ -1,0 +1,97 @@
+import contextlib
+import hashlib
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts import demo_manifest
+
+
+class DemoManifestTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.site = self.directory / "site"
+        (self.site / "demo-data").mkdir(parents=True)
+        for path in demo_manifest.ROOT_ASSETS:
+            (self.site / path).write_bytes(path.encode())
+        (self.site / ".nojekyll").touch()
+
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = demo_manifest.main([str(arg) for arg in argv])
+        return code, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue()
+
+    def manifest(self):
+        code, result, err = self.cli("create", self.site)
+        self.assertEqual(code, 0, err)
+        path = self.directory / "site.json"
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return path, result
+
+    def test_reproducible_manifest_verifies_a_transferred_copy(self):
+        path, result = self.manifest()
+        asset_paths = [entry["path"] for entry in result["files"]]
+        self.assertEqual(asset_paths, sorted(demo_manifest.ROOT_ASSETS | {".nojekyll"}))
+        self.assertEqual(result["files"][0]["sha256"], hashlib.sha256(b"").hexdigest())
+        copy = self.directory / "download"
+        shutil.copytree(self.site, copy)
+        self.assertEqual(self.cli("create", copy), (0, result, ""))
+        code, verified, err = self.cli("verify", copy, path)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(verified["match"])
+        self.assertEqual(verified["matching_files"], 4)
+
+    def test_missing_new_and_changed_assets_are_distinct(self):
+        path, _ = self.manifest()
+        (self.site / "results.html").write_bytes(b"RESULTS.HTML")  # Same byte length, different digest.
+        (self.site / "index.html").unlink()
+        (self.site / "extra.js").write_bytes(b"example")
+        code, failed, _ = self.cli("verify", self.site, path)
+        self.assertEqual(code, 1)
+        self.assertFalse(failed["match"])
+        self.assertEqual(failed["matching_files"], 2)
+        self.assertEqual(failed["removed"][0]["path"], "index.html")
+        self.assertEqual(failed["added"][0]["path"], "extra.js")
+        self.assertEqual(failed["changed"][0]["path"], "results.html")
+        self.assertEqual(failed["changed"][0]["bytes_delta"], 0)
+        self.assertIn("lacks index.html", self.cli("create", self.site)[2])
+
+    def test_compare_two_manifests_with_budget_independent_drift_gate(self):
+        path, first = self.manifest()
+        with (self.site / "results.html").open("ab") as stream:
+            stream.write(b"new bytes")
+        second = self.directory / "after.json"
+        second.write_text(json.dumps(demo_manifest.create_manifest(self.site)), encoding="utf-8")
+        code, compared, _ = self.cli("compare", path, second)
+        self.assertEqual(code, 0)
+        self.assertEqual(compared["matching_files"], len(first["files"]) - 1)
+        self.assertEqual(compared["after_bytes"] - compared["before_bytes"], 9)
+        self.assertEqual(self.cli("compare", path, second, "--check")[0], 1)
+        self.assertEqual(self.cli("compare", second, second, "--check")[0], 0)
+
+    def test_rejects_invalid_names_and_duplicates_in_detached_input(self):
+        path, result = self.manifest()
+        invalid = ["../index.html", "assets\\index.html", "/index.html", "a//b", "INDEX.HTML"]
+        for value in invalid:
+            with self.subTest(value=value):
+                changed = {**result, "files": [*result["files"], {**result["files"][0], "path": value}]}
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                code, output, error = self.cli("verify", self.site, path)
+                self.assertEqual(code, 2)
+                self.assertIsNone(output)
+                self.assertIn(repr(value), error)
+
+    def test_does_not_follow_symbolic_links(self):
+        path, _ = self.manifest()
+        link = self.site / "outside"
+        link.symlink_to(self.directory, target_is_directory=True)
+        self.assertIn("directory is a symbolic link", self.cli("verify", self.site, path)[2])
+        link.unlink()
+        link.symlink_to(path)
+        self.assertIn("asset is not a regular file", self.cli("verify", self.site, path)[2])

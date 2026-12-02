@@ -286,6 +286,10 @@ const triggerLabels = {
   "unprotected-left": "Oncoming traffic released",
 };
 
+function eventLabel(replay, message) {
+  return message === "Authored hazard triggered" ? triggerLabels[replay.challenge] || "Hazard begins" : message;
+}
+
 // Jev open-track exports. The map, versions and end time describe the recorded
 // run, independent of the version of the currently installed challenge.
 const recordedMaps = { ottawa: "c18b8436019517f5", calgary: "d8c3b4c3921cb359" };
@@ -384,6 +388,55 @@ export function replayIndex(items, time) {
 export function replayMoment(items, time, direction, wrap = false) {
   if (direction < 0) return items.findLast((item) => item.t < time)?.t ?? (wrap ? items.at(-1)?.t : null) ?? null;
   return items[replayIndex(items, time) + 1]?.t ?? (wrap ? items[0]?.t : null) ?? null;
+}
+
+const agreementLabels = {
+  pending: "Awaiting both choices",
+  same: "Choices match",
+  manoeuvre: "Manoeuvre differs",
+  motion: "Motion differs",
+  both: "Manoeuvre and motion differ",
+};
+
+function choiceAgreement(left, right) {
+  if (!left || !right) return "pending";
+  const differentId = (left.id ?? null) !== (right.id ?? null);
+  if (left.motion !== right.motion) return differentId ? "both" : "motion";
+  return differentId ? "manoeuvre" : "same";
+}
+
+// Compare the latest retained choice on each clock. Repeated flags do not split an interval.
+export function pairedChoiceIntervals(left, right) {
+  if (
+    left.challenge !== right.challenge ||
+    suiteVersion(left) !== suiteVersion(right) ||
+    JSON.stringify(left.route) !== JSON.stringify(right.route)
+  )
+    throw new Error("The recordings need the same challenge, suite and initial route for comparison");
+  const end = Math.min(left.frames.at(-1).t, right.frames.at(-1).t);
+  const times = new Set([0, end]);
+  for (const choices of [left.choices, right.choices]) {
+    for (const { t } of choices) if (t < end) times.add(t);
+  }
+  const ordered = [...times].sort((a, b) => a - b);
+  const differences = [];
+  let different = 0;
+  let unknown = 0;
+  for (let i = 0; i + 1 < ordered.length; i++) {
+    const t = ordered[i];
+    const to = ordered[i + 1];
+    const a = left.choices[replayIndex(left.choices, t)];
+    const b = right.choices[replayIndex(right.choices, t)];
+    const agreement = choiceAgreement(a, b);
+    if (agreement === "pending") unknown += to - t;
+    else if (agreement !== "same") {
+      different += to - t;
+      const previous = differences.at(-1);
+      if (previous?.to === t) previous.to = to;
+      else differences.push({ t, to });
+    }
+  }
+  return { end, different, unknown, differences };
 }
 
 export function replaySelection(url) {
@@ -656,13 +709,12 @@ function replayView(replay, paired) {
     return { braking, signal, blink: time % 0.8 < 0.45 };
   }
 
-  let renderedTime;
+  let sample;
   function render(at) {
     const time = clampReplayTime(at, duration);
-    const selectedIndex = replayIndex(replay.choices, time);
     // A shorter recording holds its last frame until the shared clock returns to it.
-    if (time === renderedTime) return selectedIndex;
-    renderedTime = time;
+    if (time === sample?.time) return sample;
+    const selectedIndex = replayIndex(replay.choices, time);
     const ended = time >= duration;
     const index = replayIndex(frames, time);
     const frame = frames[index],
@@ -670,20 +722,19 @@ function replayView(replay, paired) {
     const alpha = next ? (time - frame.t) / (next.t - frame.t) : 0;
     const selected = selectedIndex >= 0 ? replay.choices[selectedIndex] : null;
     draw(frame, next, alpha, egoCues(index, selected, time));
-    const speed = Math.round(frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha);
-    const metres = Math.round(driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha);
-    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(speed)} km/h${speed < 0 ? " reversing" : ""} · ${metres} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
+    const speed = frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha;
+    const metres = driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha;
+    const roundedSpeed = Math.round(speed);
+    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(roundedSpeed)} km/h${roundedSpeed < 0 ? " reversing" : ""} · ${Math.round(metres)} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
     choice.textContent = selected
       ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
       : "Awaiting first decision";
     const latest =
       replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
-    const message =
-      latest === "Authored hazard triggered"
-        ? triggerLabels[replay.challenge] || "Hazard begins"
-        : latest || "Drive started";
+    const message = eventLabel(replay, latest) || "Drive started";
     if (message !== event.textContent) event.textContent = message;
-    return selectedIndex;
+    sample = { time, selectedIndex, selected, speed, metres };
+    return sample;
   }
 
   const verdict = h(
@@ -692,6 +743,84 @@ function replayView(replay, paired) {
     `${replay.model} · Open track · ${replay.pass ? "Pass" : "Fail"}${replay.suite_version ? ` · ${suiteLabel(replay.suite_version)}` : ""}`,
   );
   return { canvas, choice, event, readout, verdict, render };
+}
+
+const seconds = (value) => `${Number(value.toFixed(3))} s`;
+
+function pairedReview(left, right, seek) {
+  const { end, different, unknown, differences } = pairedChoiceIntervals(left, right);
+  const names = [left, right].map((r) => MODEL_NAMES[r.model] || r.model);
+  const events = [left, right]
+    .flatMap((r, i) =>
+      r.events.map(({ t, message }) => ({
+        t,
+        seekTo: Math.min(t, r.frames.at(-1).t),
+        label: `${names[i]} · ${eventLabel(r, message)}`,
+      })),
+    )
+    .sort((a, b) => a.t - b.t);
+  const picker = h(
+    "select",
+    {
+      "aria-label": "Comparison moment",
+      disabled: !events.length && !differences.length,
+    },
+    differences.length
+      ? h(
+          "optgroup",
+          { label: "Choice differences" },
+          differences.map(({ t, to }) => h("option", { value: t }, `Choices differ · ${seconds(t)} to ${seconds(to)}`)),
+        )
+      : null,
+    events.length
+      ? h(
+          "optgroup",
+          { label: "Recorded events" },
+          events.map(({ t, seekTo, label }) => h("option", { value: seekTo }, `${seconds(t)} · ${label}`)),
+        )
+      : null,
+  );
+  const current = h("p", { class: "published-comparison-cursor results-note" });
+  const root = h(
+    "div",
+    { class: "published-comparison", role: "group", "aria-label": "Replay comparison" },
+    h("h3", {}, "Compare recorded drives"),
+    h(
+      "p",
+      { class: "results-note" },
+      `Shared footage: ${seconds(end)} · Choices differ for ${seconds(different)} · Match for ${seconds(end - different - unknown)} · Awaiting both choices for ${seconds(unknown)}`,
+    ),
+    events.length || differences.length
+      ? h(
+          "div",
+          { class: "published-replay-bar" },
+          picker,
+          h(
+            "button",
+            { class: "chip-button", type: "button", onclick: () => seek(Number(picker.value)) },
+            "Jump to moment",
+          ),
+        )
+      : null,
+    current,
+  );
+  function gap(delta, verb, unit, action, equal) {
+    const value = Number(Math.abs(delta).toFixed(1));
+    return value ? `${names[delta > 0 ? 0 : 1]} ${verb} ${value} ${unit} ${action}` : equal;
+  }
+  return {
+    root,
+    render(time, a, b) {
+      if (time > end) {
+        const shorter = left.frames.at(-1).t === end ? names[0] : names[1];
+        current.textContent = `Shared footage ended at ${seconds(end)} when ${shorter} finished.`;
+        return;
+      }
+      const speed = gap(Math.abs(a.speed) - Math.abs(b.speed), "is", "km/h", "faster", "Same speed");
+      const distance = gap(a.metres - b.metres, "drove", "m", "farther", "Same distance driven");
+      current.textContent = `${agreementLabels[choiceAgreement(a.selected, b.selected)]} · ${speed} · ${distance}`;
+    },
+  };
 }
 
 export function showDrive(
@@ -712,6 +841,7 @@ export function showDrive(
   const flaggedChoices = replay.choices.filter((c) => c.flag);
   const flaggedTimes = flaggedChoices.map((c) => c.t);
   const sharedReadout = other ? h("span", { class: "published-replay-clock" }) : null;
+  const comparison = other ? pairedReview(replay, other, seek) : null;
   const play = h("button", { class: "chip-button", type: "button", disabled: duration <= 0 }, "Play replay");
   const scrub = h("input", {
     type: "range",
@@ -791,8 +921,9 @@ export function showDrive(
 
   function render(at) {
     time = clampReplayTime(at, duration);
-    const selectedIndex = primary.render(time);
-    secondary?.render(time);
+    const sample = primary.render(time);
+    const { selectedIndex } = sample;
+    if (secondary) comparison.render(time, sample, secondary.render(time));
     if (sharedReadout) sharedReadout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s`;
     scrub.value = time;
     scrub.setAttribute("aria-valuetext", `${time.toFixed(1)} of ${duration.toFixed(1)} seconds`);
@@ -891,7 +1022,7 @@ export function showDrive(
     ? [
         ...replay.events.map((e) => {
           const isHazard = e.message === "Authored hazard triggered";
-          const label = isHazard ? triggerLabels[replay.challenge] || "Hazard begins" : e.message;
+          const label = eventLabel(replay, e.message);
           return h("button", {
             type: "button",
             class: `published-replay-marker${isHazard ? " marker-hazard" : ""}`,
@@ -1021,6 +1152,7 @@ export function showDrive(
         : null,
     },
     other ? controls : primary.verdict,
+    comparison?.root,
     detailed
       ? h(
           "p",

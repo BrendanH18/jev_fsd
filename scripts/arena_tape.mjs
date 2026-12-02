@@ -1,9 +1,19 @@
 // Arena replay can use historical partial recordings. Publication requires a complete bundle.
 import { driverKind, ModelRecording } from "../static/js/brain/recording.js";
+import { CHALLENGES, COMPOUND_DRIVES } from "../static/js/lab/challenges.js";
+import { ROAD_TESTS } from "../static/js/lab/road-tests.js";
 import { LOCAL_RECORDING_FORMAT, LocalRecording } from "./local_recording.mjs";
 import { isArenaSet, isId, isRecord, isTrack } from "./recording_artifacts.mjs";
 
 export const sameArenaTrack = (result, arena) => (result.track ?? "guarded") === (arena.track ?? "guarded");
+
+// The numbered arena includes challenges and road tests. Compound drives are a separate set.
+export const ARENA_SETS = {
+  challenges: CHALLENGES,
+  "road-tests": ROAD_TESTS,
+  all: [...CHALLENGES, ...ROAD_TESTS],
+  compound: COMPOUND_DRIVES,
+};
 
 const ARENA_REPORT_FIELDS = [
   "challenge",

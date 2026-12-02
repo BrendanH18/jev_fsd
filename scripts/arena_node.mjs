@@ -286,15 +286,13 @@ async function connect() {
 
 const { api } = await import("../static/js/common.js");
 const { MapData } = await import("../static/js/map/mapdata.js");
-const { CHALLENGES, COMPOUND_DRIVES } = await import("../static/js/lab/challenges.js");
-const { ROAD_TESTS } = await import("../static/js/lab/road-tests.js");
 const { challengeCity, challengeNeighbourhood, challengeProvince } = await import("../static/js/lab/practice.js");
 const { searchMatches } = await import("../static/js/lab/results-filters.js");
 const fieldOf = (drive, name) => (name === "region" ? challengeProvince(drive) : drive[name]);
 const { agentDefinitions, registerAgent } = await import("../static/js/brain/registry.js");
 const rec = await import("../static/js/brain/recording.js");
 const { checkedLocalDefinition, LOCAL_RECORDING_FORMAT, LocalRecording } = await import("./local_recording.mjs");
-const { arenaReportDrive, parseArenaTape } = await import("./arena_tape.mjs");
+const { ARENA_SETS, arenaReportDrive, parseArenaTape } = await import("./arena_tape.mjs");
 let parsedTape;
 if (replayJson) {
   try {
@@ -312,17 +310,9 @@ const { driverScores, driveScores } = await import("../static/js/bench/scores.js
 const capture = args["browser-replay"] ? (await import("./browser_replay.mjs")).captureBrowserReplay() : null;
 
 let brain = String(args.brain || "rules");
-// (`all` is the numbered suites' arena member, the challenges and road tests; compound drives, ROADMAP
-// 9.3, are a set of their own, so a run of them is labelled custom and the suites stay as they were)
-const SETS = {
-  challenges: CHALLENGES,
-  "road-tests": ROAD_TESTS,
-  all: [...CHALLENGES, ...ROAD_TESTS],
-  compound: COMPOUND_DRIVES,
-};
 const set = replayJson ? replayJson.header.arena.set : String(args.set || "challenges");
-if (!Object.hasOwn(SETS, set)) fail(`Unknown set "${set}": use ${Object.keys(SETS).join(", ")}.`);
-let drives = SETS[set];
+if (!Object.hasOwn(ARENA_SETS, set)) fail(`Unknown set "${set}": use ${Object.keys(ARENA_SETS).join(", ")}.`);
+let drives = ARENA_SETS[set];
 if (replayJson) {
   // (a recorded drive whose challenge is gone or renamed fails the replay rather than being skipped;
   // the recorded results, not the planned ids, so a recording stopped part way still replays)

@@ -692,6 +692,8 @@ New scenarios resume here, one at a time, each passing the rule below, and not b
   each of 17 map and provincial-rule gaps needs before it is chosen.
   The [prepared-map audit](docs/validation/evidence-workflows/map-audit.md) finds shared
   feature sites and checks how local turn connectivity changes over the day.
+  The [route diagnostics command](docs/validation/evidence-workflows/route-diagnostics.md)
+  explains snaps, joins, alternate plans and the effects of closures on a manual route.
 - ~~Driving with a gamepad or on a touch screen.~~ Done 14 November: `ui/gamepad.js`, `ui/touch.js`
   (input only; see [Gamepad and touch](docs/drive-experience.md#gamepad-and-touch)).
 - ~~Longer drives that string several situations together, like the road tests.~~ Moved to 9.3.
@@ -892,6 +894,8 @@ never set beside a model's result on the same drive.
 - [x] **8.3 A gallery of model drives.** Browse four verified recordings, including Jev and Claude
   Haiku at the same Ottawa flagger. The player marks chosen and flagged manoeuvres. The two
   Ottawa drives can also play together on one clock, with a shareable timestamp.
+  The [pair comparison](docs/validation/evidence-workflows/replay-comparison-ui.md) shows shared
+  choice agreement and lets a viewer seek disagreements and events from either recording.
   The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
   The [offline answer comparison](docs/validation/next-five-thousand/decision-comparisons.md) shows

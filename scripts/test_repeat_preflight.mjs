@@ -351,6 +351,17 @@ try {
     "report",
     /failures for .* differs/,
   );
+  fixtureRun(slots[0], 62, false, (recording, summary) => {
+    const first = summary.results[0];
+    first.pass = true;
+    recording.results[first.challenge].pass = true;
+    summary.summary.passed++;
+  });
+  const badVerdicts = status("--check", "--driver", "jev");
+  assert.equal(badVerdicts.code, 1);
+  assert.equal(badVerdicts.data.compare, null);
+  assert.match(badVerdicts.data.repeats[0].tape.detail, /inconsistent verdict/);
+  assert.match(badVerdicts.data.repeats[0].report.detail, /inconsistent verdict/);
   diagnostic(
     (_recording, summary) => {
       summary.results[0].time_s += 0.5;

@@ -1,6 +1,6 @@
 // Run Node checks locally, in Boat and in the CI shards.
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
   --show-output    include output from passing checks
   --fail-fast      stop starting files after the first failed check
   --rerun PATH     run failures from a saved report
+  --selection PATH run a focused selection exported by check_report.mjs
   --affected LIST  run the checks a comma-separated list of changed files can affect (scripts/import_graph.mjs);
                    - reads the list from standard input, one file a line (git diff --name-only main)
   --since REF      run the checks the files changed since the merge base with REF can affect
@@ -50,6 +51,7 @@ const values = new Set([
   "times",
   "order",
   "rerun",
+  "selection",
   "affected",
   "since",
   "repeat",
@@ -107,11 +109,9 @@ function parseArgs(argv) {
   opts.order ??= "measured";
   if (!["measured", "name", "input"].includes(opts.order)) throw new Error("--order must be measured, name or input.");
   if (opts["include-skipped"] && !opts.rerun) throw new Error("--include-skipped requires --rerun.");
-  if (opts.rerun && opts.files.length) throw new Error("--rerun cannot be combined with explicit check files.");
-  const picks = ["rerun", "affected", "since"].filter((name) => opts[name]);
+  const picks = ["rerun", "selection", "affected", "since"].filter((name) => opts[name]);
   if (picks.length > 1) throw new Error(`--${picks[0]} and --${picks[1]} each choose the checks; use one.`);
-  if ((opts.affected || opts.since) && opts.files.length)
-    throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);
+  if (picks.length && opts.files.length) throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);
   if (opts.list && (opts.json || opts.summary)) throw new Error("--list cannot be combined with --json or --summary.");
   if (opts.json === "-" && opts.github) throw new Error("--github cannot be used with JSON on stdout.");
   return opts;
@@ -122,6 +122,30 @@ function reportPath(file) {
   return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
     ? file
     : relative.split(path.sep).join("/");
+}
+
+const SELECTION_FORMAT = "jev-node-check-selection/1";
+export const isRepositoryCheck = (file) =>
+  typeof file === "string" &&
+  /^scripts\/test_[^/\\]+\.mjs$/.test(file) &&
+  [...file].every((char) => char >= " " && char !== "\x7f");
+
+export function checkSelection(files) {
+  if (!Array.isArray(files) || !files.length || new Set(files).size !== files.length || !files.every(isRepositoryCheck))
+    throw new Error("A focused selection needs distinct repository-relative scripts/test_*.mjs paths.");
+  return { format: SELECTION_FORMAT, files };
+}
+
+function selectionFiles(file) {
+  const saved = readJson(file, { maxBytes: MAX_REPORT_BYTES });
+  if (saved?.format !== SELECTION_FORMAT) throw new Error(`${file}: expected a focused Node check selection.`);
+  return checkSelection(saved.files).files.map((label) => {
+    const candidate = path.resolve(REPO, label);
+    if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) throw new Error(`No such check file: ${label}`);
+    if (!isRepositoryCheck(reportPath(realpathSync(candidate))))
+      throw new Error(`The selected check ${label} resolves outside scripts/test_*.mjs.`);
+    return { file: candidate, label };
+  });
 }
 
 function rerunPath(saved, label) {
@@ -257,11 +281,13 @@ function byLabel(a, b) {
   return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
 }
 
-function queueChecks({ files = [], match, exclude, rerun, order = "measured", times, ...opts }) {
+function queueChecks({ files = [], match, exclude, rerun, selection, order = "measured", times, ...opts }) {
   const requested = rerun ? rerunFiles(rerun, opts["include-skipped"]) : files;
-  const checks = requested.length
-    ? [...new Map(requested.map((f) => [path.resolve(f), f])).entries()].map(([file, label]) => ({ file, label }))
-    : testFiles().map((f) => ({ file: path.join(SCRIPTS, f), label: `scripts/${f}` }));
+  const checks = selection
+    ? selectionFiles(selection)
+    : requested.length
+      ? [...new Map(requested.map((f) => [path.resolve(f), f])).entries()].map(([file, label]) => ({ file, label }))
+      : testFiles().map((f) => ({ file: path.join(SCRIPTS, f), label: `scripts/${f}` }));
   const selected = checks.filter(({ file }) => {
     const name = path.basename(file);
     return (!match || name.includes(match)) && (!exclude || !name.includes(exclude));
@@ -407,6 +433,7 @@ function report({ results, skipped, skippedPaths, wall, busy, parallel, lowestFr
     workers: parallel,
     lowest_free_bytes: lowestFree,
     timeout_s: opts.timeout,
+    runtime: { node: process.version, v8: process.versions.v8, platform: process.platform, arch: process.arch },
     checks,
     skipped: skipped.map((label) => (path.isAbsolute(label) ? reportPath(label) : label)),
     skipped_paths: skippedPaths.map(reportPath),
@@ -485,13 +512,15 @@ async function main() {
   const outputs = { json: opts.json === "-" ? undefined : opts.json, summary: opts.summary };
   if (outputs.json || outputs.summary) {
     checkFiles({}, outputs);
-    const inputs = opts.rerun
-      ? selected.map(({ file }) => file)
-      : opts.files.length
-        ? opts.files
-        : testFiles().map((file) => path.join(SCRIPTS, file));
+    const inputs =
+      opts.rerun || opts.selection
+        ? selected.map(({ file }) => file)
+        : opts.files.length
+          ? opts.files
+          : testFiles().map((file) => path.join(SCRIPTS, file));
     for (const file of inputs) checkFiles({ check: file }, outputs);
     checkFiles({ rerun: opts.rerun }, outputs);
+    checkFiles({ selection: opts.selection }, outputs);
     checkFiles({ times: opts.times ?? path.join(SCRIPTS, "ci_test_times.json") }, outputs);
   }
   const cancellation = new AbortController();

@@ -78,6 +78,9 @@ test("separates known archive drift from missing legacy measurements and tracks"
   const door = byId.get("door-zone");
   assert.ok(door.publications.some(({ status, track }) => status === "matching-setup" && track === "guarded"));
   assert.ok(door.publications.some(({ track }) => track === "open"));
+  const pilot = door.publications.find(({ driver, suite }) => driver === "llm:deepseek" && suite === "pilot");
+  assert.equal(pilot?.track, "guarded");
+  assert.equal(pilot?.status, "incomplete");
   assert.ok(
     door.publications.some(
       ({ fields, status }) =>
