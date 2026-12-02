@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add 5,000 offline views across recorded-answer comparisons, published drive outcomes, built-in
+  practice baselines and open-track flag evidence. [Evidence catalogs](docs/validation/next-five-thousand/README.md)
 - Read Jev's and Claude Haiku's recorded answers on 248 drives from the leaderboard. Prepare the
   held-out model comparison offline and trace individual replay mismatches to their published
   revisions. [Inventory of all 300 improvements](docs/validation/three-hundred/README.md)
