@@ -12,6 +12,8 @@ On browsers with Web Locks, challenge saves, road-test saves, imports, resets an
 
 On browsers without Web Locks, Drive Lab keeps its existing local-storage operations, snapshot checks and rollback. Simultaneous operations in different tabs can still overlap there. If a browser offers Web Locks but refuses the request, Drive Lab reports the operation as unavailable.
 
+If a finish is waiting on another tab, switching cities, applying world settings or starting another authored drive in the same tab waits for progress and drive history to be saved. Explorer shows the destination city while it waits. Closing the tab or using the browser's reload control can interrupt a pending save.
+
 The Node checks cover validation, unchanged values, excluded private fields, changed local progress and rollback. The Chromium check opens a file through the challenge library, expands both collections with the keyboard, cancels, refreshes a stale preview and restores with consent. [Practice library checks](../../../scripts/test_practice_library.mjs) · [Drive Lab browser check](../../../scripts/test_500_lab_arena_browser.py)
 
 The two-tab Chromium check holds the origin lock in a second page and observes pending lock requests. It checks that a finish publishes once, that intervening challenge and road-test saves invalidate a previously approved restore, that an export sees both saves, and that cancel and reset work while queued. The fallback check exercises a missing Web Locks API and a refused lock request. [Two-tab check](../../../scripts/test_500_lab_arena_browser.py) · [Fallback check](../../../scripts/test_5k_lab_practice.mjs)

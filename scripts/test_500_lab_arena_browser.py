@@ -392,6 +392,74 @@ def check_progress_locks(page, url):
     print("✓ two-tab progress lock, finish ordering, stale consent, cancelled restore, export and reset", flush=True)
 
 
+def check_finish_before_navigation(page, url):
+    other = page.context.new_page()
+    other.goto(url + "/favicon.svg")
+    try:
+        for challenge, collection, target in (
+            ("flagger", "jev-fsd-practice-v1", "map=kitsilano"),
+            ("road-test-toronto", "jev-fsd-road-tests-v1", "challenge=door-zone"),
+        ):
+            page.goto(url + f"/?challenge={challenge}&drive=manual&quality=low", wait_until="domcontentloaded")
+            page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
+            page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
+            original = page.url
+            lock = other.evaluate("import('/js/lab/practice.js').then(m => m.PRACTICE_LOCK)")
+            other.evaluate(
+                """name => new Promise((held, reject) => {
+                  navigator.locks.request(name, () => new Promise(release => { window.release = release; held(); })).catch(reject);
+                })""",
+                lock,
+            )
+            page.evaluate("() => { window.__jev.finishDrive('finished'); }")
+            other.wait_for_function(
+                "async name => (await navigator.locks.query()).pending.some(x => x.name === name)", arg=lock
+            )
+            if challenge == "flagger":
+                page.locator("#explore-world").click()
+                page.locator('.city-card[data-map="kitsilano"]').click()
+            else:
+                page.locator("#trip-more-toggle").click()
+                page.get_by_role("button", name="Challenges", exact=True).click()
+                link = page.locator('a[data-challenge="door-zone"]')
+                page.evaluate(
+                    """() => {
+                      window.linkClicks = [];
+                      window.addEventListener('click', e => {
+                        if (e.target.closest('a[data-challenge="door-zone"]'))
+                          window.linkClicks.push([e.ctrlKey, e.defaultPrevented]);
+                      });
+                    }"""
+                )
+                link.click(modifiers=["Control"])
+                link.focus()
+                link.press("Enter")
+                assert page.evaluate("window.linkClicks") == [[True, False], [False, True]]
+            assert page.url == original, (
+                f"Navigation left the finished {challenge} while its save was queued: {page.url}"
+            )
+            if challenge == "flagger":
+                expect(page.locator("#explorer-maps")).to_have_attribute("aria-busy", "true")
+                expect(page.get_by_text("Opening Kitsilano…", exact=True)).to_be_visible()
+            assert other.evaluate(
+                "([key, id]) => !JSON.parse(localStorage.getItem(key))?.[id]", [collection, challenge]
+            )
+            assert other.evaluate(
+                "id => !(JSON.parse(localStorage.getItem('jev-fsd-drives-v1')) || []).some(r => r.config.challenge === id)",
+                challenge,
+            )
+            other.evaluate("window.release()")
+            page.wait_for_url(re.compile(re.escape(target)), wait_until="commit", timeout=TIMEOUT_MS)
+            assert page.evaluate(
+                """([key, id]) => JSON.parse(localStorage.getItem(key))[id].attempts === 1 &&
+                  JSON.parse(localStorage.getItem('jev-fsd-drives-v1')).filter(r => r.config.challenge === id && r.practice.saved).length === 1""",
+                [collection, challenge],
+            )
+    finally:
+        other.close()
+    print("✓ city switch and Drive Lab links preserve a queued finish and native modified clicks", flush=True)
+
+
 def check_results(page, url):
     page.goto(url + "/results")
     expect(page.locator("#results-status")).to_contain_text("committed", timeout=TIMEOUT_MS)
@@ -796,6 +864,7 @@ def check(url, chromium=None):
             ("arena", check_arena),
             ("app", check_app),
             ("app", check_progress_locks),
+            ("app", check_finish_before_navigation),
             ("results", check_results),
             ("arena", check_k2_arena),
             ("arena", check_arena_recovery),

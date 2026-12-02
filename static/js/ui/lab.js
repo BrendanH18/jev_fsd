@@ -84,11 +84,17 @@ export class DriveLab {
     onAgent,
     onPerception,
     onConnectModel,
+    navigate,
   }) {
     Object.assign(this, { onSeek, onBranch, onLive, onAgent });
+    this.navigate = navigate || ((url) => location.assign(url));
     this.dialog = h("dialog", { class: "lab-dialog", "aria-label": "Drive lab" });
     this.dialog.addEventListener("click", (ev) => {
       if (ev.target === this.dialog) this.dialog.close();
+      if (!navigate || ev.defaultPrevented || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)
+        return;
+      const link = ev.target.closest("a.challenge-card[href], a.road-test-card[href], a.challenge-next[href]");
+      if (link && (!link.target || link.target === "_self")) navigate(link.href, ev);
     });
     this.dialog.addEventListener("close", () => onPause(false));
     document.body.append(this.dialog);
@@ -687,7 +693,7 @@ export class DriveLab {
             sortMatches(filterChallenges(CHALLENGES, filters, practice.records, failedByAi)),
             practice.records,
           );
-          if (pick) location.assign(challengeUrl(pick));
+          if (pick) this.navigate(challengeUrl(pick));
         },
       },
       "Surprise me",

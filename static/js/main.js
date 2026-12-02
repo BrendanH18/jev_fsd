@@ -130,7 +130,18 @@ export async function boot() {
   const map = new MapData(pack);
   // One layout store for the HUD's docked regions (ui/hud-layout.js); #hud carries its state for app.css.
   const layout = createStore(HUD_DEFAULTS);
-  const hud = new Hud(document, { layout });
+  // A replacement route can start while the previous drive is still saving.
+  // Keep each finish until both its practice result and history entry have been written.
+  const finishing = new Map();
+  async function navigateAfterFinish(url, linkClick) {
+    if (linkClick) {
+      if (!finishing.size) return; // A native link can navigate normally.
+      linkClick.preventDefault();
+    }
+    while (finishing.size) await Promise.allSettled(finishing.values());
+    location.assign(url);
+  }
+  const hud = new Hud(document, { layout, navigate: navigateAfterFinish });
   bindLayout(hud.el.root, layout);
   const insights = new Insights(document, layout);
   $("#current-city").textContent = pack.synthetic ? "Practice grid" : status.map.label;
@@ -201,7 +212,6 @@ export async function boot() {
   let drive = null,
     arrivalPending = false,
     driveReport;
-  let finishing = null;
   let decidedAtStart = null; // the autopilot's decision counts when the drive started (bench/metrics.js)
   const callbacks = {
     onDecision: (d) => {
@@ -522,7 +532,7 @@ export async function boot() {
     next.searchParams.set("weather", world.weather);
     next.searchParams.set("quality", view.quality);
     next.searchParams.set("clock", String(clock.rate));
-    location.assign(next);
+    navigateAfterFinish(next);
   });
   hud.onQualityChange((name) => {
     view.setQuality(name);
@@ -1136,7 +1146,7 @@ export async function boot() {
     return report;
   }
   function finishDrive(reason) {
-    if (finishing && finishing.drive === drive) return finishing.done;
+    if (finishing.has(drive)) return finishing.get(drive);
     if (lab?.reviewing) return;
     if (!drive || drive.finished) return;
     if (drive.simulationError) reason = "error";
@@ -1199,9 +1209,9 @@ export async function boot() {
           publish();
         })
         .finally(() => {
-          if (finishing?.drive === finishedDrive) finishing = null;
+          finishing.delete(finishedDrive);
         });
-      finishing = { drive: finishedDrive, done };
+      finishing.set(finishedDrive, done);
       return done;
     }
     publish();
@@ -1242,7 +1252,7 @@ export async function boot() {
       next.searchParams.set("time", formatClock(hour));
       next.searchParams.set("clock", String(clock.rate));
       next.searchParams.set("quality", view.quality);
-      location.assign(next);
+      return navigateAfterFinish(next);
     },
   });
 
@@ -1352,6 +1362,7 @@ export async function boot() {
     driveReport.update(drive);
   }
   lab = new DriveLab({
+    navigate: navigateAfterFinish,
     city: { ...status.map, ...cityStyle },
     demo: !!status.demo,
     agentNote: agentNote(),
@@ -1614,7 +1625,7 @@ export async function boot() {
     last = now;
     // A held progress lock can delay the report. Keep its final frame still and preserve
     // world.paused so closing the report restores the original pause state.
-    if (!simulationError && !world.paused && !photo.active && finishing?.drive !== drive) {
+    if (!simulationError && !world.paused && !photo.active && !finishing.has(drive)) {
       acc = Math.min(acc + dt, FIXED_DT * 5);
       let steps = 0;
       while (acc >= FIXED_DT && steps < 5) {
@@ -1706,7 +1717,7 @@ export async function boot() {
         if (drive && !drive.finished) recorder.record({ world, fleet, autopilot, drive, clock });
         acc -= FIXED_DT;
         steps++;
-        if (world.paused || finishing?.drive === drive) {
+        if (world.paused || finishing.has(drive)) {
           acc = 0;
           break;
         }
