@@ -494,13 +494,18 @@ def check_recorded_decisions(page, url):
     assert drive.input_value() == "" and reader.locator(".decision-answers").count() == 0
     drive.select_option("flagger")
     assert reader.locator(".pass").is_visible()
-    page.route("**/data/recorded-decisions.json", lambda route: route.fulfill(status=503))
-    page.reload()
+    summary_request = "**/data/recorded-decisions.json"
+    page.route(summary_request, lambda _route: None)
+    page.reload(wait_until="domcontentloaded")
     retry = reader.get_by_role("button", name="Retry decision summaries")
+    retry.wait_for(timeout=8000)
+    assert page.locator("#results-challenges tbody tr").count() > 0
+    page.unroute(summary_request)
+    page.route(summary_request, lambda route: route.fulfill(status=503))
     retry.click()
     reader.get_by_text("Decision summaries are still unavailable.").wait_for()
     assert page.locator("#results-challenges tbody tr").count() > 0
-    page.unroute("**/data/recorded-decisions.json")
+    page.unroute(summary_request)
     retry.click()
     recording.wait_for()
     assert drive.input_value() == "flagger" and links.count() == 248

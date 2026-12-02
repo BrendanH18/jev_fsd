@@ -2,7 +2,7 @@
 
 The [recovery report](../../../scripts/replay_recovery.py) identifies which published drive to revisit and which revision to use. It reads saved weekly verdicts, the published results index, and the compressed recordings in that publication checkout. It works offline. The [weekly workflow](../../../.github/workflows/replay-drift.yml) includes the Markdown summary and keeps `replay-recovery.json` beside `replay-evidence.json` in the 90-day `replay-evidence` artifact.
 
-Unpack the `replay-verdict-*` artifacts from one workflow attempt into `verdicts/`. Set `current_commit` to that workflow's full Git SHA. The default tape directory and index are the current checkout and its `data/results.json`. To read another publication checkout, pass its root to `--tape-root` and its index to `--results`. Use `--summary PATH` to save the Markdown report to a new file.
+Unpack each `replay-verdict-*` artifact from one workflow attempt into its own subdirectory under `verdicts/`, keeping its artifact name. The reader searches those folders for `verdict-main.json` and `verdict-published.json`. Set `current_commit` to that workflow's full Git SHA. The default tape directory and index are the current checkout and its `data/results.json`. To read another publication checkout, pass its root to `--tape-root` and its index to `--results`. Use `--summary PATH` to save the Markdown report to a new file.
 
 ```sh
 python3 scripts/replay_recovery.py verdicts --main-commit "$current_commit"

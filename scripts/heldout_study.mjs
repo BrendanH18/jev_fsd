@@ -21,7 +21,7 @@ import {
 import { benchRouteFingerprint, source } from "./run_manifest.mjs";
 
 const usage = [
-  "node --experimental-default-type=module scripts/heldout_study.mjs prepare --dir DIRECTORY --jev-model ID --reserve USD [--port PORT] [--dry-run]",
+  "Usage: node --experimental-default-type=module scripts/heldout_study.mjs prepare --dir DIRECTORY --jev-model ID --reserve USD [--port PORT] [--dry-run]",
   "node --experimental-default-type=module scripts/heldout_study.mjs report --dir DIRECTORY [--markdown] [--check]",
   "prepare prints recording argument arrays. report reads the pinned plan and files beside it.",
 ].join("\n");
@@ -102,6 +102,7 @@ function prepare(directory, args) {
     /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(args.reserve ?? "") && Number.isFinite(reserve) && reserve > 0,
     "--reserve needs a positive per-drive reserve in USD.",
   );
+  const reserveArg = args.reserve.replace(/^\./, "0.").replace(/\.$/, "");
   const port = loopbackPort(args.port ?? 8331);
   const revision = source();
   need(revision.source_dirty === false, "Prepare the held-out study from a clean Git checkout.");
@@ -139,7 +140,7 @@ function prepare(directory, args) {
         "--port",
         port,
         "--reserve",
-        String(reserve),
+        reserveArg,
         "--require-count",
         "--quiet",
         "--record",
@@ -312,8 +313,12 @@ function observedModel(tape, expected) {
         const invalid = reply?.invalid;
         // The recorder preserves a rejected tick or epoch as null in a raw response.
         const wrongEcho = outcome.raw_response && (reply?.tick === null || reply?.epoch === null);
+        const answer = reply?.[answerField];
         const hasAnswer =
-          isRecord(reply?.[answerField]) && !wrongEcho && (invalid == null || invalid === false || invalid === "");
+          isRecord(answer) &&
+          (answerField !== "answers" || Object.keys(answer).length > 0) &&
+          !wrongEcho &&
+          (invalid == null || invalid === false || invalid === "");
         if (model == null || model === "") {
           need(applied === 0 || !hasAnswer, unidentified);
           continue;

@@ -874,7 +874,7 @@ never set beside a model's result on the same drive.
 - [x] **8.3 A gallery of model drives.** Browse four verified recordings, including Jev and Claude
   Haiku at the same Ottawa flagger. The player marks chosen and flagged manoeuvres. The two
   Ottawa drives can also play together on one clock, with a shareable timestamp.
-  The leaderboard also has [248 recorded decision summaries](docs/validation/three-hundred/README.md)
+  The leaderboard also has [248 recorded decision summaries](https://brendanh18.github.io/jev_fsd/results.html#decisions-heading)
   for Jev and Claude Haiku on both tracks. Each drive links to its source recording and result.
 - [x] **8.4 Compare an incident.** On a failed original manual attempt at Right on red, Follow the
   flagger or The unprotected left, replay a retained incident beside Jev's published open-track drive.

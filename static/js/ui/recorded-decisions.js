@@ -6,12 +6,20 @@ import { driverDisplayName, mapDisplayName, repositoryArtifactUrl } from "../lab
 const headingId = "decisions-heading";
 
 export async function loadRecordedDecisions() {
-  const response = await fetch(new URL("../../data/recorded-decisions.json", import.meta.url));
-  if (!response.ok) throw new Error(`Request failed (${response.status}).`);
-  const data = await response.json();
-  if (data?.format !== "jev-recorded-decisions/1" || !Array.isArray(data.publications) || !data.publications.length)
-    throw new Error("Unrecognized decision summary format.");
-  return data.publications;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(new URL("../../data/recorded-decisions.json", import.meta.url), {
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Request failed (${response.status}).`);
+    const data = await response.json();
+    if (data?.format !== "jev-recorded-decisions/1" || !Array.isArray(data.publications) || !data.publications.length)
+      throw new Error("Unrecognized decision summary format.");
+    return data.publications;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function summaryUrl(publication, drive) {

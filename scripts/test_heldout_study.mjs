@@ -205,6 +205,10 @@ try {
     assert.ok(run.argv.includes("--require-count") && run.argv.includes("--quiet"));
     assert.ok(!run.argv.includes("--only") && !run.argv.includes("--replay") && !run.argv.includes("--check"));
   }
+  const smallReserve = run("prepare", "--reserve", "0.0000001", "--jev-model", "jev-fixture-version", "--dry-run");
+  assert.equal(smallReserve.status, 0, smallReserve.stderr);
+  for (const { argv } of JSON.parse(smallReserve.stdout).runs)
+    assert.equal(argv[argv.indexOf("--reserve") + 1], "0.0000001");
   assert.equal(prepare().status, 0);
   assert.equal(prepare().status, 2);
   const plan = JSON.parse(readFileSync(prep.plan_path));
@@ -334,6 +338,16 @@ try {
   assert.equal(report(0, "--check").drivers[0].observed_model, null);
   assert.equal(report(0).drivers[0].measures.model_share, 0);
   assert.equal(report(0).drivers[0].measures.score, null);
+  const rejectedJev = artifacts(plan, "jev", ids.length);
+  const jevRow = rejectedJev.report.results[0];
+  const jevReplies = rejectedJev.tape.drives[jevRow.id].query;
+  jevReplies.push({ response: { answers: {}, meta: jevReplies[0].response.meta } });
+  jevRow.model_recording.calls = jevReplies.length;
+  save(j.report, rejectedJev.report);
+  save(j.tape, rejectedJev.tape);
+  assert.equal(report(0, "--check").drivers[0].observed_model, "jev-fixture-version");
+  save(j.report, failedCalls.report);
+  save(j.tape, failedCalls.tape);
   const wrongEffort = artifacts(plan, haiku, ids.length);
   wrongEffort.tape.drives[ids[0]].query[0].response.trace.request.output_config.effort = "high";
   save(h.tape, wrongEffort.tape);
