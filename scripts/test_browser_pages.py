@@ -216,7 +216,7 @@ PRACTICE_FINISH = """async kind => {
     if (kind === 'resume') {
       app.world.violations.collisions++;
       app.world.paused = false; app.advance(0.05); // Sample the injected violation before finishing.
-      app.finishDrive('finished');
+      await app.finishDrive('finished');
       app.driveReport.dialog.close();
       await new Promise(resolve => setTimeout(resolve, 0));
       app.world.paused = false;
@@ -227,6 +227,7 @@ PRACTICE_FINISH = """async kind => {
       Object.assign(app.world.ego, { x, y, psi: route.headingAt(route.length), v: 0, a: 0 });
       route.hint = route.pts.length - 2;
       app.advance(0.1);
+      if (app.drive.finished) await app.finishDrive('arrived');
       const reports = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
       const record = readPractice().records['pothole-season'];
       return [{ name: 'Finishing and resuming cannot erase the original failed attempt', ok: reports.length === 2
@@ -259,15 +260,17 @@ PRACTICE_FINISH = """async kind => {
         app.driveReport.lastUpdate = -Infinity; app.driveReport.update(app.drive);
         errorFinishAvailable = !app.driveReport.finishButton.disabled;
         app.driveReport.finishButton.click();
+        if (app.drive.finished) await app.finishDrive('finished');
       } else {
-        app.finishDrive('finished');
+        await app.finishDrive('finished');
       }
     } else if (kind === 'arrived') {
       const route = app.world.route, [x, y] = route.pointAt(route.length);
       Object.assign(app.world.ego, { x, y, psi: route.headingAt(route.length), v: 0 });
       route.hint = route.pts.length - 2;
       app.world.paused = false; app.advance(0.1);
-    } else app.finishDrive(kind === 'early' ? 'finished' : 'arrived');
+      if (app.drive.finished) await app.finishDrive('arrived');
+    } else await app.finishDrive(kind === 'early' ? 'finished' : 'arrived');
     const report = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')[0];
     const record = readPractice().records[parking ? 'parallel-park' : 'pothole-season'];
     const allowed = (['early', 'arrived'].includes(kind) || parking) && kind !== 'simulation-error';
@@ -298,7 +301,7 @@ DEBRIEF_REPLAY = """async () => {
   try {
   app.world.paused = false; app.advance(8);
   app.drive.incident('test', 'Test incident');
-  app.advance(2); app.finishDrive('finished');
+  app.advance(2); await app.finishDrive('finished');
   const { readHistory, saveDrive } = await import('/js/sim/drive-score.js');
   const report = readHistory()[0], incident = report.incidents[0], frames = app.recorder.frames;
   const eventTime = frames[0].t - frames[0].state.drive.elapsed + incident.at_s;
@@ -954,7 +957,7 @@ def check_incident_comparison(page):
       window.dispatchEvent(new KeyboardEvent('keydown', {key: 'w'}));
       app.advance(9);
       window.dispatchEvent(new KeyboardEvent('keyup', {key: 'w'}));
-      app.finishDrive('finished');
+      return app.finishDrive('finished');
     }""")
     dialog = page.get_by_role("dialog", name="Drive report")
     print("Recorded events:", dialog.locator(".incident-replay").all_text_contents(), flush=True)

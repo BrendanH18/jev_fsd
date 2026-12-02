@@ -705,7 +705,7 @@ export class DriveLab {
       {
         type: "button",
         class: "chip-button",
-        onclick: () => {
+        onclick: async () => {
           if (!resetArmed) {
             resetArmed = true;
             resetProgressBtn.textContent = "Confirm reset?";
@@ -722,7 +722,9 @@ export class DriveLab {
           resetArmed = false;
           resetProgressBtn.textContent = "Reset progress";
           resetProgressBtn.classList.remove("confirming");
-          const result = resetPractice();
+          resetProgressBtn.disabled = true;
+          const result = await resetPractice();
+          resetProgressBtn.disabled = false;
           if (result.available) {
             this.practice = practice = { records: {}, available: true };
             roadTests = { records: {}, available: true };
@@ -744,8 +746,8 @@ export class DriveLab {
       },
       (id) => challengeById(id)?.title ?? id,
     );
-    const exportProgress = () => {
-      const payload = exportPracticeBackup();
+    const exportProgress = async () => {
+      const payload = await exportPracticeBackup();
       if (!payload) {
         backupStatus.textContent = "Could not read saved practice progress.";
         return;

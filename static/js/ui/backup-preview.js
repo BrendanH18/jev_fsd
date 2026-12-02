@@ -1,5 +1,5 @@
 import { h } from "../common.js";
-import { previewPracticeBackup } from "../lab/practice.js";
+import { PracticeProgressChanged, previewPracticeBackup } from "../lab/practice.js";
 
 const actionLabels = { add: "Add", remove: "Remove", replace: "Replace" };
 
@@ -83,6 +83,7 @@ export function practiceImport(status, onImported, nameOf) {
     "aria-labelledby": "restore-preview-title",
   });
   function dismiss(message) {
+    generation++;
     panel.replaceChildren();
     panel.hidden = true;
     status.textContent = message;
@@ -90,16 +91,17 @@ export function practiceImport(status, onImported, nameOf) {
   }
   function present(preview) {
     const title = h("h3", { id: "restore-preview-title", tabindex: -1 }, "Preview progress restore");
-    const apply = () => {
+    const request = ++generation;
+    const active = () => request === generation && panel.isConnected && panel.closest("dialog")?.open;
+    const apply = async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
       try {
-        if (!preview.current()) {
-          present(preview.refresh());
-          status.textContent = "Saved progress changed. Review the updated preview before restoring.";
-          return;
-        }
-        const result = preview.apply(() =>
-          window.confirm("Replace all saved challenge and road-test progress on this browser with this backup?"),
+        const result = await preview.apply(
+          () => window.confirm("Replace all saved challenge and road-test progress on this browser with this backup?"),
+          active,
         );
+        if (!active()) return;
         if (result) {
           onImported(result);
           const count = (n, name) => `${n} ${name}${n === 1 ? "" : "s"}`;
@@ -108,7 +110,17 @@ export function practiceImport(status, onImported, nameOf) {
           );
         } else dismiss("Import cancelled. Your saved progress was kept.");
       } catch (error) {
-        status.textContent = `Import failed: ${error.message}`;
+        if (!active()) return;
+        if (error instanceof PracticeProgressChanged) {
+          try {
+            present(preview.refresh());
+            status.textContent = "Saved progress changed. Review the updated preview before restoring.";
+          } catch (refreshError) {
+            status.textContent = `Import failed: ${refreshError.message}`;
+          }
+        } else status.textContent = `Import failed: ${error.message}`;
+      } finally {
+        button.disabled = false;
       }
     };
     panel.replaceChildren(

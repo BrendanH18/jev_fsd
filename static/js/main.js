@@ -201,6 +201,7 @@ export async function boot() {
   let drive = null,
     arrivalPending = false,
     driveReport;
+  let finishing = null;
   let decidedAtStart = null; // the autopilot's decision counts when the drive started (bench/metrics.js)
   const callbacks = {
     onDecision: (d) => {
@@ -1135,6 +1136,7 @@ export async function boot() {
     return report;
   }
   function finishDrive(reason) {
+    if (finishing && finishing.drive === drive) return finishing.done;
     if (lab?.reviewing) return;
     if (!drive || drive.finished) return;
     if (drive.simulationError) reason = "error";
@@ -1177,18 +1179,32 @@ export async function boot() {
         );
     }
     withDecidedBy(report);
+    const finishedDrive = drive;
+    recorder.record({ world, fleet, autopilot, drive, clock }, true);
+    const publish = () => {
+      const saved = saveDrive(report);
+      if (drive !== finishedDrive || !drive.finished) return;
+      driveReport.lastUpdate = -Infinity;
+      driveReport.update(drive);
+      driveReport.show(report, saved);
+    };
     if (challenge) {
-      const practice = challenge.roadTest
+      const saving = challenge.roadTest
         ? saveRoadTest(challenge, report, examine(challenge, report))
         : savePractice(challenge, report);
-      lab.practice = practice;
-      report.practice = { outcome: practice.outcome, saved: practice.available };
+      const done = saving
+        .then((practice) => {
+          lab.practice = practice;
+          report.practice = { outcome: practice.outcome, saved: practice.available };
+          publish();
+        })
+        .finally(() => {
+          if (finishing?.drive === finishedDrive) finishing = null;
+        });
+      finishing = { drive: finishedDrive, done };
+      return done;
     }
-    recorder.record({ world, fleet, autopilot, drive, clock }, true);
-    const saved = saveDrive(report);
-    driveReport.lastUpdate = -Infinity;
-    driveReport.update(drive);
-    driveReport.show(report, saved);
+    publish();
   }
 
   let pausedBeforeExplorer = false;
@@ -1596,7 +1612,9 @@ export async function boot() {
     // never negative: headless runs advance the clock by hand, ahead of requestAnimationFrame
     const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
     last = now;
-    if (!simulationError && !world.paused && !photo.active) {
+    // A held progress lock can delay the report. Keep its final frame still and preserve
+    // world.paused so closing the report restores the original pause state.
+    if (!simulationError && !world.paused && !photo.active && finishing?.drive !== drive) {
       acc = Math.min(acc + dt, FIXED_DT * 5);
       let steps = 0;
       while (acc >= FIXED_DT && steps < 5) {
@@ -1688,7 +1706,7 @@ export async function boot() {
         if (drive && !drive.finished) recorder.record({ world, fleet, autopilot, drive, clock });
         acc -= FIXED_DT;
         steps++;
-        if (world.paused) {
+        if (world.paused || finishing?.drive === drive) {
           acc = 0;
           break;
         }

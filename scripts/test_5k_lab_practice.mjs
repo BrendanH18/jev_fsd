@@ -11,6 +11,8 @@ import {
   challengeProvince,
   filterChallenges,
   importPracticeBackup,
+  exportPracticeBackup,
+  resetPractice,
   practiceEligible,
   practiceOutcome,
   practiceReportNote,
@@ -220,4 +222,37 @@ test("replacing a backup leaves an unchanged companion collection untouched", ()
   };
   importPracticeBackup(backup({ [challenge.id]: practice }, { [challenge.id]: road }), s);
   assert.equal(wrote.join(","), PRACTICE_KEY);
+});
+
+test("native progress works without Web Locks and a refused lock cannot trigger an unlocked write", async () => {
+  const s = storage();
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const priorLocks = Object.getOwnPropertyDescriptor(globalThis.navigator, "locks");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: s });
+  try {
+    Object.defineProperty(globalThis.navigator, "locks", { configurable: true, value: undefined });
+    assert.equal((await savePractice(challenge, goodReport)).available, true);
+    assert.equal((await saveRoadTest(challenge, goodReport, sheet)).available, true);
+    const snapshot = await exportPracticeBackup();
+    assert.equal(snapshot.practice[challenge.id].attempts, 1);
+    assert.equal(snapshot.road_tests[challenge.id].passes, 1);
+    Object.defineProperty(globalThis.navigator, "locks", {
+      configurable: true,
+      value: { request: () => Promise.reject(new Error("Lock denied")) },
+    });
+    assert.equal((await savePractice(challenge, { ...goodReport, started_at: nextStart })).available, false);
+    assert.equal((await resetPractice()).available, false);
+    await assert.rejects(
+      importPracticeBackup(backup(), undefined, () => true),
+      /Lock denied/,
+    );
+    assert.equal(await exportPracticeBackup(), null);
+    assert.deepEqual(readPractice(s).records, snapshot.practice);
+    assert.deepEqual(readRoadTests(s).records, snapshot.road_tests);
+  } finally {
+    if (priorStorage) Object.defineProperty(globalThis, "localStorage", priorStorage);
+    else delete globalThis.localStorage;
+    if (priorLocks) Object.defineProperty(globalThis.navigator, "locks", priorLocks);
+    else delete globalThis.navigator.locks;
+  }
 });

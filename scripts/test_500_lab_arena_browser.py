@@ -277,6 +277,121 @@ def check_backup_preview(page):
     print("✓ Drive Lab restore preview, record differences, cancel, changed storage and consent", flush=True)
 
 
+def check_progress_locks(page, url):
+    page.goto(url + "/?challenge=flagger&drive=manual&quality=low", wait_until="domcontentloaded")
+    page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
+    page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
+    other = page.context.new_page()
+    other.goto(url + "/favicon.svg")
+    lock_name = page.evaluate("import('/js/lab/practice.js').then(m => m.PRACTICE_LOCK)")
+
+    def hold():
+        other.evaluate(
+            """name => new Promise((entered, reject) => {
+          navigator.locks.request(name, () => new Promise(release => { window.release = release; entered(); })).catch(reject);
+        })""",
+            lock_name,
+        )
+
+    def pending(count):
+        page.wait_for_function(
+            "async ([name, n]) => (await navigator.locks.query()).pending.filter(x => x.name === name).length === n",
+            arg=[lock_name, count],
+        )
+
+    try:
+        hold()
+        assert page.evaluate("""() => {
+          const app = window.__jev;
+          app.world.paused = false;
+          window.done = app.finishDrive('finished');
+          return window.done === app.finishDrive('finished');
+        }""")
+        pending(1)
+        assert page.evaluate("""() => {
+          const app = window.__jev, t = app.world.t;
+          app.advance(.25);
+          return app.world.t === t && !app.driveReport.dialog.open &&
+            !localStorage.getItem('jev-fsd-practice-v1') && !localStorage.getItem('jev-fsd-drives-v1');
+        }""")
+        other.evaluate("window.release()")
+        page.evaluate("window.done")
+        assert page.evaluate("""() => window.__jev.driveReport.dialog.open &&
+          JSON.parse(localStorage.getItem('jev-fsd-drives-v1'))[0].practice.saved &&
+          JSON.parse(localStorage.getItem('jev-fsd-practice-v1')).flagger.attempts === 1""")
+        page.evaluate("""() => { window.__jev.driveReport.dialog.close(); window.__jev.lab.challenges(); }""")
+        file = {"format": "jev-practice-backup/1", "practice": {}, "road_tests": {}}
+        page.get_by_label("Import practice progress JSON").set_input_files(
+            {"name": "empty.json", "mimeType": "application/json", "buffer": json.dumps(file).encode()}
+        )
+        preview = page.get_by_role("region", name="Preview progress restore")
+        expect(preview).to_contain_text("1 to remove")
+        hold()
+        other.evaluate("""async () => {
+          const { savePractice, saveRoadTest } = await import('/js/lab/practice.js');
+          const { challengeById, challengeConfig } = await import('/js/lab/challenges.js');
+          const report = JSON.parse(localStorage.getItem('jev-fsd-drives-v1'))[0];
+          const next = { ...report, started_at: new Date(Date.parse(report.started_at) + 1000).toISOString() };
+          const test = challengeById('road-test-toronto');
+          window.saves = Promise.all([
+            savePractice(challengeById('flagger'), next),
+            saveRoadTest(test, { ...next, config: challengeConfig(test) }, { available: true, pass: true, demerits: 1, fails: [] }),
+          ]);
+        }""")
+        pending(2)
+        # The action obtained consent while the other tab still holds the lock.
+        confirmations = []
+
+        def accept(dialog):
+            confirmations.append(dialog.message)
+            dialog.accept()
+
+        page.once("dialog", accept)
+        preview.get_by_role("button", name="Restore this backup").press("Enter")
+        assert len(confirmations) == 1 and "Replace all saved" in confirmations[0]
+        pending(3)
+        page.evaluate(
+            "async () => { const m = await import('/js/lab/practice.js'); window.snapshot = m.exportPracticeBackup(); }"
+        )
+        pending(4)
+        other.evaluate("window.release()")
+        assert other.evaluate("window.saves.then(values => values.every(v => v.available))")
+        snapshot = page.evaluate("window.snapshot")
+        assert (
+            snapshot["practice"]["flagger"]["attempts"] == 2
+            and snapshot["road_tests"]["road-test-toronto"]["passes"] == 1
+        )
+        expect(page.locator(".practice-backup-status")).to_contain_text("Review the updated preview")
+        assert preview.get_by_text("0 to add · 0 to replace · 1 to remove · 0 unchanged").count() == 2
+        # Cancelling a restore already queued behind another tab invalidates that request.
+        hold()
+        page.once("dialog", accept)
+        preview.get_by_role("button", name="Restore this backup").press("Enter")
+        pending(1)
+        preview.get_by_role("button", name="Cancel import").press("Enter")
+        other.evaluate("window.release()")
+        assert page.evaluate(
+            """async name => {
+          await navigator.locks.request(name, () => {});
+          return JSON.parse(localStorage.getItem('jev-fsd-practice-v1')).flagger.attempts === 2;
+        }""",
+            lock_name,
+        )
+        hold()
+        page.get_by_role("button", name="Reset progress").click()
+        page.get_by_role("button", name="Confirm reset?").click()
+        pending(1)
+        assert other.evaluate("!!localStorage.getItem('jev-fsd-road-tests-v1')")
+        other.evaluate("window.release()")
+        expect(page.locator(".practice-backup-status")).to_contain_text("progress cleared")
+        assert other.evaluate(
+            "!localStorage.getItem('jev-fsd-practice-v1') && !localStorage.getItem('jev-fsd-road-tests-v1')"
+        )
+    finally:
+        other.close()
+    print("✓ two-tab progress lock, finish ordering, stale consent, cancelled restore, export and reset", flush=True)
+
+
 def check_results(page, url):
     page.goto(url + "/results")
     expect(page.locator("#results-status")).to_contain_text("committed", timeout=TIMEOUT_MS)
@@ -680,6 +795,7 @@ def check(url, chromium=None):
         for name, run in (
             ("arena", check_arena),
             ("app", check_app),
+            ("app", check_progress_locks),
             ("results", check_results),
             ("arena", check_k2_arena),
             ("arena", check_arena_recovery),
