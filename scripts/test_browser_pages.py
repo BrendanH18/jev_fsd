@@ -1731,7 +1731,9 @@ def check(url, chromium=None, groups=GROUPS, record=None, only=None):
 
             page.goto(url.rstrip("/") + "/")
             page.wait_for_function("!!window.__jev?.view", timeout=TIMEOUT_MS)
-            page.evaluate("window.__jev.advance(1)")
+            # One frame, as the render matrix gives each case: advance(1) drew 30 software-WebGL frames
+            # that the renderer assertions then waited out (about 7 of the group's 15 minutes in CI).
+            page.evaluate("window.__jev.advance(0.02)")
             results = page.evaluate("import('/tests/render-tests.js').then(m => m.runRenderTests())")
             ok &= report("renderer tests", results)
             ok &= check_live_hud(page)
