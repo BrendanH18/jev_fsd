@@ -125,7 +125,7 @@ const laneLabel = (d) =>
 const distLabel = (m) => (m < STOP_ZONE_M ? "at" : m < 25 ? "close" : m < 60 ? "approaching" : "far");
 // Past a stop sign's line, where the stop is no longer owed (candidates.js) and may be forgotten: a left
 // turn keeps the sign in view through the junction, after the car's stop memory has moved on.
-const pastStopLine = (i) => i.control === "stop" && !i.stop_completed && i.bumper_to_line_m < -CLEARING_M;
+const pastStopLine = (i) => i.control === "stop" && !i.stop_completed && i.bumper_to_line_m <= -CLEARING_M;
 const speedVsLimit = (v, limit) => (v > limit + 0.5 ? "over" : v > limit - 1 ? "at" : "under");
 const laneName = (index, count) =>
   count === 2
@@ -510,10 +510,7 @@ export function situationClauses(snap, { track = "guarded" } = {}) {
       const line = clause(snap, m);
       if (line) out.push(line);
     }
-    if (pastStopLine(i))
-      out.push(
-        `The car is already past the stop line: clear the junction${i.oncoming ? " once oncoming traffic has passed" : ""}.`,
-      );
+    if (pastStopLine(i)) out.push("The car is already past the stop line: clear the junction.");
     else if (!i.stop_completed) {
       if (!p)
         out.push(
