@@ -605,7 +605,7 @@ for (const allWay of [true, false]) {
     },
   });
   assert.ok(forgotten > 5, `${forgotten} decisions past the line with the stop forgotten`);
-  assert.deepEqual([world.route, world.violations.stop_signs_run], [null, 0]);
+  assert.deepEqual([world.route === null, world.violations.stop_signs_run], [true, 0]);
 }
 console.log("✓ past a stop line, models are told to clear the junction, not to hold for the stop");
 
