@@ -585,6 +585,30 @@ function junctionLog(_world) {
   });
 }
 
+// turning left after its stop, a model is never told to hold at the line behind the car, though the
+// sign stays in view and the stop is forgotten part way through the junction
+for (const allWay of [true, false]) {
+  const { map: on, routeData: routes } = junction({ allWay });
+  const world = setup({ x: egoX(12), v: 5, on, route: routes("n_out") });
+  let forgotten = 0;
+  drive(world, withFleet(world), {
+    watch: (w) => {
+      if (!w.route) return;
+      const { snap, candidates, eligible } = decide(w);
+      const i = snap.intersection;
+      if (i?.control !== "stop" || i.stop_completed || i.bumper_to_line_m > -3) return;
+      forgotten++;
+      const state = toJevState(snap, candidates, {}, "test").intersection;
+      assert.deepEqual([state.distance, state.stop_completed], ["past", undefined]);
+      const told = buildQuestions(snap, eligible).questions.motion.instructions;
+      assert.ok(told.includes("already past the stop line") && !told.includes("not completed yet"), told);
+    },
+  });
+  assert.ok(forgotten > 5, `${forgotten} decisions past the line with the stop forgotten`);
+  assert.deepEqual([world.route, world.violations.stop_signs_run], [null, 0]);
+}
+console.log("✓ past a stop line, models are told to clear the junction, not to hold for the stop");
+
 {
   // a car from the right stops just before the car and is slow to move off: it goes first all the same
   const world = setup({ x: egoX(30), v: 6 });
