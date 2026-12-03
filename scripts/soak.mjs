@@ -476,9 +476,10 @@ async function main() {
         say: (line) => args.quiet || parts.stdout.push(`${line}\n`),
         stdout: (chunk) => parts.stdout.push(chunk),
         stderr: (chunk) => parts.stderr.push(chunk),
+        // (as bytes, so a character split between two chunks comes out whole)
         flush: () => {
-          process.stdout.write(parts.stdout.join(""));
-          process.stderr.write(parts.stderr.join(""));
+          for (const name of ["stdout", "stderr"])
+            process[name].write(Buffer.concat(parts[name].map((part) => Buffer.from(part))));
         },
       };
     };

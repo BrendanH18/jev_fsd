@@ -634,6 +634,9 @@ async function driveInProcesses(routes) {
     const report = JSON.parse(await readFile(path, "utf8"));
     if (report.results?.length !== 1 || report.results[0].id !== sc.id)
       throw new Error(`${sc.id}: its process reported ${report.results?.length ?? 0} drives. ${stderr.trim()}`);
+    // (a process that loaded another map, such as the real pack after this run fell back to the synthetic grid)
+    if (report.manifest?.maps?.[preset]?.fingerprint !== mapSha)
+      throw new Error(`${sc.id}: its process drove a different map from this run's. ${stderr.trim()}`);
     driven[index] = report.results[0];
     finished++;
     if (args["progress-finish"])
