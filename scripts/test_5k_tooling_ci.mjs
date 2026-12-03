@@ -64,7 +64,12 @@ try {
   assert.match(replay, /report_replay_drift\.py matrix --markdown >> "\$GITHUB_STEP_SUMMARY"/);
   assert.match(replay, /steps\.main-replay\.outcome == 'failure'/);
   assert.match(replay, /steps\.published\.outcome == 'success'/);
-  assert.match(demo, /build:[\s\S]*?needs: \[python, node, browser\]/);
+  // (the demo build runs beside the checks: the gate waits for both, and only main uploads the site)
+  assert.match(demo, /\n {2}build:\n {4}name: Build the browser demo\n {4}runs-on: /);
+  assert.match(
+    demo,
+    /upload-pages-artifact@\S+ # v[\d.]+\n\s+if: github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/,
+  );
   assert.match(demo, /github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/);
   assert.match(demo, /pages: write\n\s+id-token: write/);
   assert.match(demo, /group: pages\n\s+cancel-in-progress: false/);

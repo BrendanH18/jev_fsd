@@ -47,6 +47,7 @@ const VALUE_OPTIONS = [
   "only",
   "skip",
   "retry-from",
+  "jobs",
 ];
 const FLAG_OPTIONS = [
   "dry-run",
@@ -70,6 +71,7 @@ const USAGE = [
   "  --heldout <0|1>               run held-out routes instead of tuned seeds",
   "  --port <port>                 local server port (default: PORT or 8331)",
   "  --timeout <ms>                per-configuration timeout in ms (default: 1200000)",
+  "  --jobs <N>                    run up to N configurations at once (default: 1)",
   "  --json <path[.gz]>            write soak JSON, compressed with a .gz suffix",
   "  --only <id,id>                keep the named configurations in this shard",
   "  --skip <id,id>                omit the named configurations from this shard",
@@ -285,6 +287,9 @@ async function main() {
   if (hard && ["maps", "seeds", "count", "weather"].some((key) => args[key] !== undefined))
     throw new Error("--mode hard sets the conditions: drop --maps, --seeds, --count and --weather.");
   const shard = wholeNumber("shard", args.shard, 0);
+  const jobs = wholeNumber("jobs", args.jobs, 1, { min: 1 });
+  // (--fail-fast stops at the first failing configuration and lists the rest as skipped, in order)
+  if (jobs > 1 && args["fail-fast"]) throw new Error("--fail-fast runs one configuration at a time: drop --jobs.");
   const shards = wholeNumber("shards", args.shards, 1, { min: 1 });
   const seeds = commaList("seeds", args.seeds)?.map((s) => wholeNumber("seeds", s));
   if (seeds && new Set(seeds).size !== seeds.length) throw new Error("--seeds contains duplicate seeds.");
@@ -336,7 +341,9 @@ async function main() {
   const killGraceMs = Math.min(5000, Math.max(200, timeoutMs));
   let failed = false;
   try {
-    for (const [index, task] of tasks.entries()) {
+    // One configuration's bench_node process. With --jobs 1 its output streams as it comes; with more,
+    // each configuration's output is held and printed whole when it ends, so lines never interleave.
+    const runTask = async (index, task, out) => {
       const path = join(directory, `${index}.json`),
         options = task.options,
         weather = task.weather || args.weather || "dry";
@@ -372,7 +379,7 @@ async function main() {
           : []),
       ];
       if (args.progress) console.error(`[${index + 1}/${tasks.length}] Starting ${task.id}`);
-      say(
+      out.say(
         JSON.stringify({
           configuration: task.id,
           ...task,
@@ -384,10 +391,10 @@ async function main() {
         const outcome = await new Promise((resolve, reject) => {
           const child = spawn(process.execPath, command, { stdio: ["ignore", "pipe", "pipe"] });
           if (args.quiet) child.stdout.resume();
-          else child.stdout.pipe(process.stdout, { end: false });
+          else child.stdout.on("data", out.stdout);
           let stderrTail = "";
           child.stderr.on("data", (chunk) => {
-            process.stderr.write(chunk);
+            out.stderr(chunk);
             stderrTail += chunk.toString("utf8");
             if (stderrTail.length > STDERR_TAIL_CHARS) stderrTail = stderrTail.slice(-STDERR_TAIL_CHARS);
           });
@@ -446,19 +453,49 @@ async function main() {
           results: run.results,
         };
         runs.push(record);
-        say(JSON.stringify({ configuration: task.id, ...categories }));
+        out.say(JSON.stringify({ configuration: task.id, ...categories }));
         for (const r of run.results.filter((r) => !r.pass || r.deadlocks))
-          say(
+          out.say(
             JSON.stringify({ configuration: task.id, route: r.id, failures: r.failures, diagnostics: r.diagnostics }),
           );
       } catch (error) {
         failed = true;
         outcomes.push({ id: task.id, status: "error" });
         runs.push({ ...task, harness_error: error.message });
-        console.error(JSON.stringify({ configuration: task.id, harness_error: error.message }));
+        out.stderr(`${JSON.stringify({ configuration: task.id, harness_error: error.message })}\n`);
       }
-      if (failed && args["fail-fast"]) break;
-    }
+    };
+    const streamed = {
+      say,
+      stdout: (chunk) => process.stdout.write(chunk),
+      stderr: (chunk) => process.stderr.write(chunk),
+    };
+    const held = () => {
+      const parts = { stdout: [], stderr: [] };
+      return {
+        say: (line) => args.quiet || parts.stdout.push(`${line}\n`),
+        stdout: (chunk) => parts.stdout.push(chunk),
+        stderr: (chunk) => parts.stderr.push(chunk),
+        flush: () => {
+          process.stdout.write(parts.stdout.join(""));
+          process.stderr.write(parts.stderr.join(""));
+        },
+      };
+    };
+    // (configurations go out in plan order; the report lists runs in plan order however they finish)
+    const queue = [...tasks.entries()];
+    const worker = async () => {
+      while (queue.length && !(failed && args["fail-fast"])) {
+        const [index, task] = queue.shift();
+        if (jobs === 1) await runTask(index, task, streamed);
+        else {
+          const out = held();
+          await runTask(index, task, out);
+          out.flush();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(jobs, tasks.length) }, worker));
     const coverage = args.coverage || args["retry-from"] ? soakCoverage(plan, outcomes) : null;
     const byId = new Map([...passed, ...runs].map((run) => [run.id, run]));
     const report = {

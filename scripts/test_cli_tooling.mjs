@@ -92,6 +92,20 @@ try {
   assert.equal(listed.status, 0, listed.stderr);
   assert.equal(JSON.parse(listed.stdout).configurations, 2);
   assert.equal(run("soak.mjs", "--dry-run", "--timeout=2147483648").status, 1);
+  // --jobs: parallel drives, never with options that follow one drive after another
+  for (const script of ["bench_node.mjs", "soak.mjs"]) {
+    assert.match(run(script, "--help").stdout, /--jobs <N>/);
+    assert.match(run(script, "--jobs=0", "--port=1").stderr, /--jobs must be a decimal whole number at least 1/);
+  }
+  for (const serial of [["--fail-fast"], ["--checkpoint", join(directory, "checkpoint.json")], ["--reserve", "1"]]) {
+    const refused = run("bench_node.mjs", "--jobs=2", "--port=1", ...serial);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, new RegExp(`--jobs drives routes in separate processes: drop it or ${serial[0]}\\.`));
+  }
+  assert.match(run("soak.mjs", "--jobs=2", "--fail-fast", "--port=1").stderr, /--fail-fast runs one configuration/);
+  const parallelPlan = run("soak.mjs", "--dry-run", "--mode=hard", "--jobs=4");
+  assert.equal(parallelPlan.status, 0, parallelPlan.stderr);
+  assert.equal(JSON.parse(parallelPlan.stdout).configurations, 5);
 
   const checkDriverHelp = run("check_driver.mjs", "--help");
   assert.equal(checkDriverHelp.status, 0, checkDriverHelp.stderr);

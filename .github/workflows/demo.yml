@@ -51,8 +51,8 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     env:
-      # Seconds each scripts/test_*.mjs may run. The slowest (test_scenery_collision.mjs) takes about
-      # a minute or two; a failing assert on a sim object can grow without bound (see AGENTS.md).
+      # Seconds each scripts/test_*.mjs may run. The slowest (test_drive_lab.mjs) takes about a minute
+      # and a half; a failing assert on a sim object can grow without bound (see AGENTS.md).
       NODE_TEST_TIMEOUT: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,9 +138,10 @@ jobs:
           path: server.log
           retention-days: 7
 
+  # (it needs nothing from the check jobs, so it runs beside them; the gate below still waits for it,
+  # and it uploads the site only when the deploy job below runs, on main)
   build:
     name: Build the browser demo
-    needs: [python, node, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -153,6 +154,7 @@ jobs:
       - name: Build the browser demo
         run: python scripts/build_demo.py
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: .demo-site
   # The check the main ruleset requires. A job that a failed job `needs` is skipped, and a skipped

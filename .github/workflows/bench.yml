@@ -5,6 +5,10 @@ name: Seeded benchmark
 # Any route that fails, throws or gets stuck fails the job (scripts/bench_node.mjs --check 1). Each leg
 # also lists, report-only, the routes that differ from the newest committed run under the same
 # conditions in data/runs/ (--baseline newest), so a change that moves results shows where.
+# The runner has 4 vCPUs and each drive uses one, so a leg drives 4 routes at a time (--jobs 4, each
+# route in its own process) and the hard slice runs 4 of its configurations at a time. Every drive
+# starts from a fresh world, so the results are the ones a one-at-a-time run gives; the --baseline
+# comparison in each leg's summary would show any route that moved.
 on:
   push:
     branches: [main]
@@ -24,9 +28,9 @@ jobs:
   suite:
     name: ${{ matrix.hard && 'Hard city slice' || format('{0} world, {1}', matrix.features, matrix.weather) }}
     runs-on: ubuntu-24.04
-    # On Namespace's runners, weekly and manual city legs took about 20 min and city snow over 30;
-    # pushes and pull requests run dry only, the city leg in about 10 min. GitHub's standard runner
-    # is about twice as slow, so they get 120 and 45 min.
+    # One route at a time on GitHub's standard runner, the city dry leg took 14-20 min; weekly and
+    # manual legs (fog, rain and snow too) took up to twice that. Four at a time cuts them to about a
+    # third; the limits keep their old headroom.
     timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 120 || 45 }}
     strategy:
       fail-fast: false
@@ -72,7 +76,7 @@ jobs:
           WEATHER: ${{ matrix.weather }}
         run: >
           node --experimental-default-type=module scripts/bench_node.mjs --port 8331 --map kitsilano
-          --features "$FEATURES" --weather "$WEATHER" --require-count --check 1 --json benchmark.json
+          --features "$FEATURES" --weather "$WEATHER" --jobs 4 --require-count --check 1 --json benchmark.json
           --summary "$GITHUB_STEP_SUMMARY" --baseline newest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && !matrix.hard && hashFiles('benchmark.json') != '' }}
@@ -83,7 +87,7 @@ jobs:
       - name: Rules, fixed hard city slice
         if: ${{ matrix.hard }}
         run: >
-          node --experimental-default-type=module scripts/soak.mjs --port 8331
+          node --experimental-default-type=module scripts/soak.mjs --port 8331 --jobs 4
           --mode hard --json hard-city.json
       # (the slice's legs, conditions and route verdicts in the run summary: scripts/hard_city_report.mjs)
       - name: Hard city slice summary

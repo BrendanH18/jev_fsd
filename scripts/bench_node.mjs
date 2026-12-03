@@ -21,6 +21,11 @@
 // result; --replay rec.json drives again from those answers with no model call and no key, taking the
 // driver, map and suite from the recording, and reports whether each drive played out as recorded
 // (--check 1 also checks verdicts; --check replay checks replay fidelity alone).
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { routeCoverage, routeRanges, selectBenchRoutes, SELECTION_OPTIONS } from "./bench_selection.mjs";
 import { WEATHER } from "../static/js/sim/weather.js";
 import { progressText } from "../static/js/bench/progress.js";
@@ -71,6 +76,7 @@ const OPTIONS = [
   "baseline",
   "only-failed",
   "list-format",
+  "jobs",
   ...SELECTION_OPTIONS,
 ];
 
@@ -104,6 +110,7 @@ const USAGE = [
   "  --skip <id,id>            exclude selected scenario IDs",
   "  --only-failed <path>      rerun only the routes a saved run under the same conditions failed",
   "  --fail-fast               stop after the first failed route (the report is marked stopped)",
+  "  --jobs <N>                drive up to N routes at once, each in its own process (default: 1)",
   "  --start-at <id>           start from this scenario, inclusive",
   "  --limit <N>              drive at most N selected scenarios",
   "  --min-length / --max-length <m>  select routes by length in metres",
@@ -172,7 +179,7 @@ const outputFiles = () => ({
   checkpoint: args.checkpoint,
   summary: args.summary,
 });
-let only, skip, limit, ranges;
+let only, skip, limit, ranges, jobs;
 try {
   checkMode(args.check, ["0", "1", "replay", "baseline"]);
   only = commaList("only", args.only);
@@ -192,6 +199,7 @@ try {
   if (args.reserve !== undefined && !/^\d+(?:\.\d+)?$/.test(args.reserve))
     fail("--reserve needs a positive decimal dollar amount.");
   limit = integer("limit", Number.MAX_SAFE_INTEGER, 1);
+  jobs = integer("jobs", 1, 1);
   for (const name of ["count", "seed", "npcs", "cover"])
     if (args[name] !== undefined) integer(name, 0, name === "count" ? 1 : 0);
   for (const name of ["park", "diagnostics", "heldout"])
@@ -240,6 +248,12 @@ if (args["only-failed"] && args.heldout === "1") fail("--only-failed cannot reru
 if (args["fail-fast"] && (args.trace || args.list))
   fail("--fail-fast needs a suite to drive: drop --trace and --list.");
 if (args["trace-from"] && !args.trace) fail("--trace-from needs --trace.");
+// (--jobs drives each route in a fresh bench_node process with --only; a recording, trace, checkpoint,
+// budget reserve or --fail-fast follows one drive after another, so those keep to one process)
+const serialOnly = ["record", "replay", "trace", "checkpoint", "reserve", "prompt-audit", "fail-fast"];
+const serialGiven = serialOnly.filter((name) => args[name] !== undefined).map((name) => `--${name}`);
+if (jobs > 1 && !args.list && serialGiven.length)
+  fail(`--jobs drives routes in separate processes: drop it or ${serialGiven.join(", ")}.`);
 if (args["trace-from"] && args["require-count"]) fail("--require-count requires suite generation.");
 if (args.trace && args.checkpoint) fail("--checkpoint is unavailable with --trace.");
 if (
@@ -311,7 +325,8 @@ if (args.replay) {
     ...(b.track ? { track: b.track } : {}),
   });
 }
-const { base, token } = await benchPage(args.port ?? process.env.PORT ?? "8331").catch((error) => fail(error.message));
+const port = String(args.port ?? process.env.PORT ?? "8331");
+const { base, token } = await benchPage(port).catch((error) => fail(error.message));
 globalThis.document = { querySelector: (sel) => (sel.includes("jev-csrf") ? { content: token } : null) };
 const nativeFetch = globalThis.fetch;
 globalThis.fetch = (path, opts) =>
@@ -451,6 +466,9 @@ if (args.baseline) {
 }
 const features = config.features || "bare";
 const driver = config.brain;
+// (a model driver's calls share one rate limit and budget, so its drives stay one at a time)
+if (jobs > 1 && recordingModule.driverKind(driver))
+  fail(`--jobs drives offline drivers only, not the model driver "${driver}".`);
 if (args.record && !recordingModule.driverKind(driver))
   fail(`--record needs a model driver (jev, decision:<name> or llm:<name>), not "${driver}".`);
 let recording = replaying;
@@ -565,8 +583,94 @@ const completedVersion = () =>
   !partial && !budgetStop && !trace ? benchSuiteVersion({ ...suiteMetadata, map_sha: mapSha }, results) : CUSTOM_SUITE;
 // (wall time, for the --progress estimate only)
 const drivingSince = Date.now();
+const routeLine = (r) => {
+  const hits = r.events
+    .filter((e) => e.type === "collision")
+    .map((e) => `${e.with}:${e.kind}@${e.t}`)
+    .join(" ");
+  return `${r.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} coll=${r.collisions}/${r.at_fault} off=${r.off_road_s} dl=${r.deadlocks} safety=${r.safety_brakes} lc=${r.lane_changes ?? "-"} ${hits}${r.pass ? "" : ` failures=${r.failures.join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}${r.model_recording ? ` model=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`;
+};
+// --jobs: each route in a fresh bench_node process under the same conditions with --only, up to `jobs`
+// at a time, longest route first so the processes finish together. Each drive starts from a fresh
+// world either way, so a route's result is the one a single run gives; they come back in suite order.
+async function driveInProcesses(routes) {
+  const directory = await mkdtemp(join(tmpdir(), "jev-bench-jobs-"));
+  const shared = [...SUITE_OPTIONS, "diagnostics"]
+    .filter((name) => args[name] !== undefined)
+    .map((name) => `--${name}=${args[name]}`);
+  const queue = routes
+    .map((sc, index) => ({ sc, index }))
+    .sort((a, b) => (b.sc.tags?.length_m ?? 0) - (a.sc.tags?.length_m ?? 0) || a.index - b.index);
+  const driven = new Array(routes.length);
+  let started = 0,
+    finished = 0,
+    error = null;
+  const drive = async ({ sc, index }) => {
+    const path = join(directory, `${index}.json`);
+    const command = [
+      ...process.execArgv,
+      fileURLToPath(import.meta.url),
+      ...shared,
+      `--port=${port}`,
+      `--only=${sc.id}`,
+      `--json=${path}`,
+      "--quiet",
+    ];
+    if (args.progress)
+      console.error(
+        `[${++started}/${routes.length}] Starting ${sc.id} · ${progressText(finished, routes.length, Date.now() - drivingSince)}`,
+      );
+    const stderr = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, command, { stdio: ["ignore", "ignore", "pipe"] });
+      let tail = "";
+      child.stderr.on("data", (chunk) => {
+        tail = (tail + chunk).slice(-4000);
+      });
+      child.on("error", reject);
+      child.on("close", (code, signal) =>
+        code === 0 ? resolve(tail) : reject(new Error(`${sc.id}: bench_node exited ${signal ?? code}. ${tail.trim()}`)),
+      );
+    });
+    const report = JSON.parse(await readFile(path, "utf8"));
+    if (report.results?.length !== 1 || report.results[0].id !== sc.id)
+      throw new Error(`${sc.id}: its process reported ${report.results?.length ?? 0} drives. ${stderr.trim()}`);
+    driven[index] = report.results[0];
+    finished++;
+    if (args["progress-finish"])
+      console.error(
+        `[${finished}/${routes.length}] Finished ${sc.id} (${driven[index].pass ? "pass" : "fail"} in ${driven[index].time_s}s)`,
+      );
+  };
+  // (after a failure no new drive starts; the ones under way finish before the error is reported)
+  const worker = async () => {
+    while (!error && queue.length)
+      await drive(queue.shift()).catch((e) => {
+        error ??= e;
+      });
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(jobs, routes.length) }, worker));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  if (error) throw error;
+  return driven;
+}
+const parallel = jobs > 1 && selected.length > 1;
+if (parallel) {
+  let driven;
+  try {
+    driven = await driveInProcesses(selected);
+  } catch (error) {
+    fail(`--jobs: ${error.message}`);
+  }
+  for (const r of driven) {
+    results.push(r);
+    say(routeLine(r));
+  }
+}
 // (written beside the destination and renamed over it, so a run killed while saving keeps the last save)
-for (const [index, sc] of selected.entries()) {
+for (const [index, sc] of (parallel ? [] : selected).entries()) {
   if (reserve !== null) {
     const { budget_usd: budget, spent_usd: spent } = (await api("/api/status")).spend || {};
     // A zero budget disables the spend limit. Refuse to start a reserved run without a limit.
@@ -646,13 +750,7 @@ for (const [index, sc] of selected.entries()) {
   }
   if (args["progress-finish"])
     console.error(`[${index + 1}/${selected.length}] Finished ${r.id} (${r.pass ? "pass" : "fail"} in ${r.time_s}s)`);
-  const hits = r.events
-    .filter((e) => e.type === "collision")
-    .map((e) => `${e.with}:${e.kind}@${e.t}`)
-    .join(" ");
-  say(
-    `${r.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} coll=${r.collisions}/${r.at_fault} off=${r.off_road_s} dl=${r.deadlocks} safety=${r.safety_brakes} lc=${r.lane_changes ?? "-"} ${hits}${r.pass ? "" : ` failures=${r.failures.join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}${r.model_recording ? ` model=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`,
-  );
+  say(routeLine(r));
   // (--fail-fast: the report keeps the drives so far and says why it stopped, as a budget stop does)
   if (args["fail-fast"] && !r.pass && index < selected.length - 1) {
     budgetStop = `stopped after ${r.id} failed (--fail-fast)`;

@@ -32,7 +32,9 @@ def check_arena(page, url, errors):
     expect(page.locator("#arena-custom-count")).to_have_text(f"{total} of {total} drives selected")
     page.locator("#arena-custom-none").click()
     expect(page.locator("#arena-custom-count")).to_have_text(f"0 of {total} drives selected")
-    page.locator("#arena-custom").select_option(["four-way-stop", "right-on-red"])
+    # (realtime waits out every simulated second: Rules drives these two in about 35 s, where Four-way
+    # stop and Right on red took 150)
+    page.locator("#arena-custom").select_option(["amber-clear", "bus-lanes"])
     expect(page.locator("#arena-custom-count")).to_have_text(f"2 of {total} drives selected")
     # Only Rules, in realtime, so the remembered choice differs from the defaults.
     page.locator('#agents input[value="cautious"]').uncheck()
@@ -49,17 +51,17 @@ def check_arena(page, url, errors):
     page.locator('[data-arena-sort="0"]').click()
     page.locator('[data-arena-sort="0"]').click()
     page.locator("#arena-filter-agent").select_option("rules")
-    page.locator("#arena-search").fill("right")
+    page.locator("#arena-search").fill("bus")
     # (the address changes in place; read it from the page rather than Playwright's navigation record)
     query = parse_qs(page.evaluate("location.search").lstrip("?"))
-    assert query == {"q": ["right"], "agent": ["rules"], "sort": ["0"], "dir": ["desc"]}, query
+    assert query == {"q": ["bus"], "agent": ["rules"], "sort": ["0"], "dir": ["desc"]}, query
     expect(page.locator("#arena-results tr")).to_have_count(1)
     # The CSV keeps the table's columns and adds the attempt's identifiers and conditions.
     with page.expect_download() as download:
         page.locator("#arena-csv").click()
     csv = download.value.path().read_text(encoding="utf-8-sig").splitlines()
     assert csv[0].endswith("Cost,Agent ID,Challenge ID,Map,Seed,Weather,Time of day,Decision clock,Failures"), csv[0]
-    assert len(csv) == 2 and ",rules,right-on-red,calgary," in csv[1] and ",realtime," in csv[1], csv
+    assert len(csv) == 2 and ",rules,bus-lanes,mount_pleasant," in csv[1] and ",realtime," in csv[1], csv
     page.locator("#arena-search").fill("")
     # Details step through the table, link to the drive and close with Escape.
     page.locator(".result-button").first.click()
@@ -757,15 +759,17 @@ def check_k2_app(page, url):
     # Drive history: verdicts, personal bests, day headings, trend, undo, filters and the report.
     page.evaluate(
         """() => {
-      const now = Date.now(), at = (h) => new Date(now - h * 3600_000).toISOString();
+      // (both drives fall between local midnight and now, so a run just after midnight still reads "Today")
+      const now = Date.now(), span = Math.min(12 * 60_000, now - new Date().setHours(0, 0, 0, 0));
+      const at = (f) => new Date(now - f * span).toISOString();
       const base = { model_version: 1, map: 'Toronto', driver: 'manual', status: 'arrived', qualified: true, grade: 'B',
         tips: ['x'], categories: { safety: 90, legality: 85, comfort: 80, control: 88 }, max_kmh: 40, distance_m: 400,
         off_road_s: 0, collisions: 0, red_lights: 0, stop_signs: 0, failed_to_yield: 0, resets: 0,
         title: 'Four-way stop', config: { challenge: 'four-way-stop' } };
       localStorage.setItem('jev-fsd-drives-v1', JSON.stringify([
-        { ...base, score: 88, elapsed_s: 40, incidents: [], started_at: at(0.1) },
+        { ...base, score: 88, elapsed_s: 40, incidents: [], started_at: at(0.5) },
         { ...base, score: 61, elapsed_s: 44, collisions: 1, incidents: [{ at_s: 3, at_m: 20, message: 'Collision' }],
-          started_at: at(0.2) },
+          started_at: at(1) },
       ]));
       window.__jev.driveReport.showHistory();
     }"""

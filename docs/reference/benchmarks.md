@@ -483,6 +483,14 @@ and pass it on the tree after.
 report failed, after checking that the report was made under the same conditions so its IDs name
 the same routes. It never reruns held-out routes. `--fail-fast` stops a run after its first failed
 route or drive; the report keeps what was driven and is marked stopped, as a budget stop is.
+`bench_node.mjs --jobs N` drives up to N routes at once, each in its own `bench_node.mjs` process
+with `--only`, longest route first, and puts the results back in suite order before the summary,
+`--baseline`, `--json` and `--check`. Every drive starts from a fresh world, so the report is the one
+a run of one route at a time gives, timings aside. It drives offline drivers only, and refuses
+`--record`, `--replay`, `--trace`, `--checkpoint`, `--reserve`, `--prompt-audit` and `--fail-fast`,
+which follow one drive after another. `soak.mjs --jobs N` runs up to N configurations at once and
+prints each one's output whole when it ends; it refuses `--fail-fast`. CI's benchmark legs and the
+hard city slice use `--jobs 4`, one per vCPU of the runner.
 `--list-format markdown` with `--list` prints the planned routes and their tags, or the selected drives
 and their conditions, as a Markdown table instead of JSON.
 
