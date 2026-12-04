@@ -3,7 +3,7 @@
 // it, steps it or draws a random number, so a logged drive plays out exactly as an unlogged one
 // (scripts/test_k3_sim-brain_drivelog.mjs drives the two side by side).
 //
-//   const { DriveLog } = await import(location.origin + "/static/js/sim/drive-log.js");
+//   const { DriveLog } = await import(new URL("js/sim/drive-log.js", document.baseURI));
 //   const log = new DriveLog(); // then, after every stepWorld: log.sample(world)
 //   log.counterTimeline()       // which audit counted what, and when
 //   log.hardBrakes(), log.stops(), log.kinematics()

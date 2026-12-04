@@ -1,7 +1,7 @@
 // Read-only reports on a loaded map (MapData): what it holds, how its streets connect and where a point
 // is on it. Nothing here changes the map, draws a random number or is called during a drive.
 //
-//   const m = await import(location.origin + "/static/js/map/map-report.js"); m.mapSummary(window.__jev.world.map)
+//   const m = await import(new URL("js/map/map-report.js", document.baseURI)); m.mapSummary(window.__jev.world.map)
 //
 // The sharp-turn limit is the routers' (jev/routing.py SHARP_TURN, sim/npc.js, demo/routing.js): a turn
 // of more than 130 degrees is refused and exactly 130 degrees is allowed.

@@ -3,7 +3,7 @@
 // met the car, what their counters read and whether their metric is being reported, and option names a
 // World or fleet would silently ignore. Read-only: no World is stepped and no random number drawn.
 //
-//   const a = await import(location.origin + "/static/js/sim/feature-activity.js");
+//   const a = await import(new URL("js/sim/feature-activity.js", document.baseURI));
 //   console.table(a.featureActivity(window.__jev.world, window.__jev.fleet))
 
 import { FEATURES, featureMetricEnabled } from "./features/index.js";

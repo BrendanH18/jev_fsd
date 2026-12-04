@@ -387,6 +387,23 @@ await test("doc-http-links: an http link to another machine", async () => {
   });
 });
 
+await test("console-imports: a path no page serves, or a module that is not there", async () => {
+  await fires(
+    "console-imports",
+    { "docs/a.md": '# A\n\n`await import("/static/js/sim/a.js")`\n', "static/js/sim/a.js": "" },
+    /docs\/a\.md:3: no page serves \/static\/js\/sim\/a\.js; import\(new URL\("js\/sim\/a\.js", document\.baseURI\)\)/,
+  );
+  await fires(
+    "console-imports",
+    { "static/js/sim/a.js": '//   await import(new URL("js/sim/b.js", document.baseURI));\n' },
+    /static\/js\/sim\/a\.js:1: there is no static\/js\/sim\/b\.js to import/,
+  );
+  await quiet("console-imports", {
+    "docs/a.md": '# A\n\n`await import(new URL("js/sim/a.js", document.baseURI))` in [it](../static/js/sim/a.js)\n',
+    "static/js/sim/a.js": "",
+  });
+});
+
 await test("empty-checks: a test file with no test, a Node check with no assertion", async () => {
   await fires(
     "empty-checks",

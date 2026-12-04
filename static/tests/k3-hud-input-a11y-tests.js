@@ -310,6 +310,18 @@ async function runChecks(check) {
     /^Clean for /.test($("clean-streak").textContent) && !$("clean-streak").hidden,
     $("clean-streak").textContent,
   );
+  // (an incident while another tab shows: the streak starts where it happened, not when the tab opens)
+  layout.set({ insights: true, insightsTab: "trip" });
+  frame({ violations: { red_lights_run: 2 } });
+  for (let i = 0; i < 600; i++) frame({ violations: { red_lights_run: 2 } });
+  layout.set({ insights: true, insightsTab: "incidents" });
+  frame({ violations: { red_lights_run: 2 } });
+  check(
+    "the clean streak starts at the incident, whichever tab was showing",
+    /^Clean for 100 m since/.test($("clean-streak").textContent),
+    $("clean-streak").textContent,
+  );
+  const rateBefore = $("incident-rate").textContent;
   layout.set({ insights: true, insightsTab: "trip" });
   $("trip-reset").click();
   check(
@@ -317,6 +329,14 @@ async function runChecks(check) {
     tripValue("distance") === "0.00 km" || tripValue("distance") === "0 m",
     tripValue("distance"),
   );
+  layout.set({ insights: true, insightsTab: "incidents" });
+  frame({ violations: { red_lights_run: 2 } });
+  check(
+    "a trip Reset leaves the incident rate and the clean streak alone",
+    $("incident-rate").textContent === rateBefore && /^Clean for 100 m since/.test($("clean-streak").textContent),
+    `${rateBefore} ${$("incident-rate").textContent} ${$("clean-streak").textContent}`,
+  );
+  layout.set({ insights: true, insightsTab: "trip" });
 
   // Directions
   const route = {
@@ -349,6 +369,16 @@ async function runChecks(check) {
     "a new route is announced once",
     said.filter(([text]) => /^Route set: 1\.2 km, 2 turns/.test(text)).length === 1,
     JSON.stringify(said),
+  );
+  change($("speed-units"), "mph");
+  frame({ route, nav: { next_turn: "right", turn_in_m: 400, remaining_m: 700 } });
+  const inMiles = $("directions-summary").textContent;
+  change($("speed-units"), "kmh");
+  frame({ route, nav: { next_turn: "right", turn_in_m: 400, remaining_m: 700 } });
+  check(
+    "changing units lists the route again without announcing it again",
+    /mi|ft/.test(inMiles) && said.filter(([text]) => /^Route set/.test(text)).length === 1,
+    `${inMiles} ${JSON.stringify(said)}`,
   );
   $("directions-copy").click();
   await tick();
@@ -453,6 +483,12 @@ async function runChecks(check) {
     "Reset all settings asks twice, then forgets every choice",
     armed === "Select again to reset" && kept > 0 && storage.map.size === 0,
     `${armed} ${kept} ${storage.map.size}`,
+  );
+  extras.leave();
+  check(
+    "leaving the page after a reset does not write the old odometer back",
+    storage.map.size === 0 && extras.odometer.total === 0,
+    [...storage.map.keys()].join(" "),
   );
   hud.toggleSettings(false);
   const help = $("keys-help");

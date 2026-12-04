@@ -185,6 +185,19 @@ test("a settings backup holds every readable choice of the app and nothing else"
   assert.deepEqual(collectPreferences(null), {});
 });
 
+test("the graphics preset, kept as bare text under an older key, is backed up, restored and reset", () => {
+  const storage = memory({ "jev-fsd-quality": "ultra", "jev-fsd-decision": "jev" });
+  assert.deepEqual(collectPreferences(storage), { quality: "ultra" });
+  const { preferences } = parseBackup(backupText({ quality: "ultra" }));
+  const fresh = memory({});
+  assert.equal(restorePreferences(preferences, fresh), 1);
+  assert.equal(fresh.getItem("jev-fsd-quality"), "ultra");
+  assert.equal(restorePreferences({ quality: 3 }, fresh), 0);
+  assert.equal(clearPreferences(storage), 1);
+  assert.equal(storage.getItem("jev-fsd-quality"), null);
+  assert.equal(storage.getItem("jev-fsd-decision"), "jev");
+});
+
 test("a backup file restores on another browser, and a wrong file is refused with a reason", () => {
   const values = collectPreferences(memory(STORED));
   const read = parseBackup(backupText(values));

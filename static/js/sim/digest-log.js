@@ -3,7 +3,7 @@
 // compact log of a drive's state that can be saved, carried to the other side and compared there, and
 // name the first value that differs. All of them only read.
 //
-//   const { DigestLog } = await import(location.origin + "/static/js/sim/digest-log.js");
+//   const { DigestLog } = await import(new URL("js/sim/digest-log.js", document.baseURI));
 //   const log = new DigestLog({ every: 30 }); // then, after every stepWorld: log.note(world)
 //   JSON.stringify(log.export())               // and on the other engine: compareDigestLogs(a, b)
 

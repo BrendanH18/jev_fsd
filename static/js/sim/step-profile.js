@@ -3,7 +3,7 @@
 // It reads a clock and nothing else: a profiled drive plays out exactly as one that is not
 // (scripts/test_k2_sim-brain_profile.mjs checks this).
 //
-//   const url = "/static/js/sim/step-profile.js";
+//   const url = new URL("js/sim/step-profile.js", document.baseURI);
 //   const { StepProfiler } = await import(url);
 //   const p = new StepProfiler(); window.__jev.profiler = p;  // the app passes it to every step while set
 //   ... drive a while ...;  console.table(p.report().stages)

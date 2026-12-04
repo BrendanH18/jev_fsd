@@ -28,7 +28,7 @@ import {
   restorePreferences,
 } from "./prefs-backup.js";
 import { filterHelp, revealSetting, searchSettings, settingsIndex } from "./settings-search.js";
-import { Odometer, TripComputer, gLine, sprintLine, tripRows, tripText } from "./trip-computer.js";
+import { IncidentTally, Odometer, TripComputer, gLine, sprintLine, tripRows, tripText } from "./trip-computer.js";
 import {
   CLOCK_STYLES,
   SPEED_UNITS,
@@ -116,6 +116,13 @@ export function pilotTotals(latencies, totals = {}, fallbacks = 0) {
     .filter(Boolean)
     .join(" · ");
 }
+
+// The incidents the Incidents tab counts, from the World's counters.
+export const incidentCount = (violations) =>
+  (violations?.collisions || 0) +
+  (violations?.red_lights_run || 0) +
+  (violations?.stop_signs_run || 0) +
+  (violations?.failed_to_yield || 0);
 
 // "1.5 incidents per km" once the car has gone 200 m, else "".
 export function incidentRate(incidents, distanceM, units = "kmh") {
@@ -276,6 +283,7 @@ export class HudExtras {
     this.body = root.body ?? globalThis.document?.body ?? null;
     this.trip = new TripComputer();
     this.odometer = new Odometer({ storage });
+    this.incidents = new IncidentTally();
     this.places = new Places(mapKey, { storage });
     this.frameRate = new FrameRate();
     this.voice = voice;
@@ -302,7 +310,12 @@ export class HudExtras {
     this.initTools();
     this.initGarage();
     this.bindKeys();
-    globalThis.addEventListener?.("pagehide", () => this.odometer.flush());
+    globalThis.addEventListener?.("pagehide", () => this.leave());
+  }
+
+  // The page is going: keep the odometer, unless its saved total was just reset or imported.
+  leave() {
+    return this.settingsReplaced ? false : this.odometer.flush();
   }
 
   // A remembered checkbox: applies now and on every change.
@@ -537,8 +550,11 @@ export class HudExtras {
         ),
       );
       this.stepShown = -2;
-      // (a new route is summed up once, for the voice and for screen readers)
-      if (route && this.summary) {
+      // (a new route is summed up once, for the voice and for screen readers; the same route listed
+      // again in another unit is not news)
+      const news = route !== this.announcedRoute;
+      this.announcedRoute = route;
+      if (route && news && this.summary) {
         const line = `Route set: ${this.summary.replaceAll(" · ", ", ")}.`;
         this.announce(line);
         this.speak(line);
@@ -813,6 +829,8 @@ export class HudExtras {
   }
 
   reload() {
+    this.settingsReplaced = true;
+    this.odometer = new Odometer({ storage: this.storage });
     if (this.storage) return; // (a detached HUD under test keeps its page)
     setTimeout(() => globalThis.location?.reload(), 900);
   }
@@ -1116,7 +1134,9 @@ export class HudExtras {
       const before = this.trip.distance;
       this.trip.sample(ego, dt, { limit, grace: SPEED_GRACE_MPS, autopilot, paused });
       const total = this.odometer.total;
-      this.odometer.add(this.trip.distance - before);
+      const driven = this.trip.distance - before;
+      this.odometer.add(driven);
+      this.incidents.note(incidentCount(violations), driven);
       const mark = odometerMark(total, this.odometer.total, this.units);
       if (mark) this.hud?.badge(`Odometer: ${mark} driven on this device`, "", 2500);
     }
@@ -1215,19 +1235,11 @@ export class HudExtras {
       const ago = alert ? Math.max(0, this.hud.noticeTime() - alert.t) : null;
       setHidden(this.el.lastIncident, !alert);
       if (alert) setText(this.el.lastIncident, `Last: ${sentenceCase(alert.text)} · ${formatStamp(ago)} ago`);
-      const count =
-        (violations?.collisions || 0) +
-        (violations?.red_lights_run || 0) +
-        (violations?.stop_signs_run || 0) +
-        (violations?.failed_to_yield || 0);
-      if (count !== this.incidentsSeen) {
-        this.incidentsSeen = count;
-        this.streakFrom = this.trip.distance;
-      }
-      const streak = count ? cleanStreak(this.trip.distance, this.streakFrom, this.units) : "";
+      const { count, distance, lastAt } = this.incidents;
+      const streak = count ? cleanStreak(distance, lastAt, this.units) : "";
       setHidden(this.el.cleanStreak, !streak);
       setText(this.el.cleanStreak, streak);
-      const rate = incidentRate(count, this.trip.distance, this.units);
+      const rate = incidentRate(count, distance, this.units);
       setHidden(this.el.incidentRate, !rate);
       setText(this.el.incidentRate, rate);
     }

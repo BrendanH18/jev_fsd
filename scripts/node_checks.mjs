@@ -28,6 +28,7 @@ const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
   --shard I        run the checks CI's shard I runs (with --shards N; scripts/ci_shard.mjs plans them)
   --shards N       the number of CI shards --shard counts in (demo.yml uses 6)
   --max-seconds S  fail when a passing check takes longer than S seconds (new checks: 30)
+  --budget S       keep the shortest checks whose measured times add up to S seconds at most
   --repeat N       run the selection N times and name the checks whose verdict changed (flaky)
   --include-skipped  also rerun queued checks skipped in that report
   --slowest N      show this many slowest checks (default: 8; 0 hides the section)
@@ -60,6 +61,7 @@ const values = new Set([
   "shard",
   "shards",
   "max-seconds",
+  "budget",
   "repeat",
   "slowest",
   "summary",
@@ -124,6 +126,7 @@ function parseArgs(argv) {
     opts.maxSeconds = wholeNumber("max-seconds", opts["max-seconds"], undefined, { min: 1 });
   if (opts.maxSeconds !== undefined && opts.repeat > 1)
     throw new Error("--max-seconds cannot be combined with --repeat.");
+  if (opts.budget !== undefined) opts.budget = wholeNumber("budget", opts.budget, undefined, { min: 1 });
   const picks = ["rerun", "selection", "affected", "since", "shard"].filter((name) => opts[name] !== undefined);
   if (picks.length > 1) throw new Error(`--${picks[0]} and --${picks[1]} each choose the checks; use one.`);
   if (picks.length && opts.files.length) throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);
@@ -296,26 +299,47 @@ function byLabel(a, b) {
   return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
 }
 
-function queueChecks({ files = [], match, exclude, rerun, selection, order = "measured", times, ...opts }) {
+// The shortest checks whose estimated times add up to `budget` seconds at most, for a quick pass over a
+// large selection; `checks` keeps its order.
+export function withinBudget(checks, cost, budget) {
+  const kept = new Set();
+  let spent = 0;
+  for (const check of [...checks].sort((a, b) => cost(a) - cost(b) || byLabel(a, b))) {
+    if (spent + cost(check) > budget) break;
+    spent += cost(check);
+    kept.add(check);
+  }
+  return checks.filter((check) => kept.has(check));
+}
+
+function queueChecks({ files = [], match, exclude, rerun, selection, order = "measured", times, budget, ...opts }) {
   const requested = rerun ? rerunFiles(rerun, opts["include-skipped"]) : files;
   const checks = selection
     ? selectionFiles(selection)
     : requested.length
       ? [...new Map(requested.map((f) => [path.resolve(f), f])).entries()].map(([file, label]) => ({ file, label }))
       : testFiles().map((f) => ({ file: path.join(SCRIPTS, f), label: `scripts/${f}` }));
-  const selected = checks.filter(({ file }) => {
+  let selected = checks.filter(({ file }) => {
     const name = path.basename(file);
     return (!match || name.includes(match)) && (!exclude || !name.includes(exclude));
   });
   if (!selected.length) throw new Error("No Node checks match the selection.");
   for (const { file, label } of selected)
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`No such check file: ${label}`);
-  if (order === "input") return selected;
-  if (order === "name") return selected.sort(byLabel);
+  if (budget === undefined && order === "input") return selected;
+  if (budget === undefined && order === "name") return selected.sort(byLabel);
   const cost = costs(
     selected.map((c) => path.basename(c.file)),
     measuredTimes(times),
   );
+  if (budget !== undefined) {
+    const all = selected.length;
+    selected = withinBudget(selected, (c) => cost(path.basename(c.file)), budget);
+    if (!selected.length) throw new Error(`No selected check is estimated at ${budget} s or less.`);
+    console.error(`node-checks: ${selected.length} of ${all} checks fit in ${budget} s; the rest are left out`);
+    if (order === "input") return selected;
+    if (order === "name") return selected.sort(byLabel);
+  }
   return selected.sort((a, b) => cost(path.basename(b.file)) - cost(path.basename(a.file)) || byLabel(a, b));
 }
 

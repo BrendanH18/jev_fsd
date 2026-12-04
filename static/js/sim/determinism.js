@@ -3,7 +3,7 @@
 // a piece of code reaches for an unseeded random number or the wall clock. All of them only read: no World
 // is stepped (but by `twinDivergence`, which steps the twins it builds), and no random stream is drawn from.
 //
-//   const url = "/static/js/sim/determinism.js";
+//   const url = new URL("js/sim/determinism.js", document.baseURI);
 //   const d = await import(url); d.worldDigest(window.__jev.world)
 
 import { FEATURES } from "./features/index.js";

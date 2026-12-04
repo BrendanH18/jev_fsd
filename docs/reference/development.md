@@ -378,7 +378,9 @@ twice their time in that table, since a stale time skews the shards.
 `--shard I --shards N` runs the files CI's shard I of N runs, in CI's plan
 (`node scripts/node_checks.mjs --shard 2 --shards 6`), which is how to reproduce a failed shard on
 Boat. `--max-seconds S` fails a passing check that takes longer than S seconds; use it on a branch's
-new checks to hold them to a budget (`--max-seconds 30`).
+new checks to hold them to a budget (`--max-seconds 30`). `--budget S` keeps the shortest checks whose
+measured times add up to S seconds at most, for a quick pass over a wide selection
+(`--since main --budget 60`), and says how many it left out.
 
 Use `node scripts/ci_shard.mjs --shards 6 --file test_bench_options.mjs` to
 find a check's shard. Add `--json` to a lookup, shard listing or full plan to
@@ -470,6 +472,7 @@ that found something; the Lint job passes `$GITHUB_STEP_SUMMARY`.
 | `ci-doc`, `script-index` | the generated tables in [continuous integration](ci.md) and the [script index](scripts.md) are up to date |
 | `changelog` | `CHANGELOG.md` keeps the structure `scripts/changelog.mjs --check` checks |
 | `doc-tables`, `doc-fences`, `doc-http-links` | every table row has its header's cell count, every code fence closes, and links use https except to this machine |
+| `console-imports` | an import the docs or a module give for the browser console names a served module and works on the demo's address too (`import(new URL("js/…", document.baseURI))`) |
 | `portable-paths` | no symbolic link, no two paths that differ only by case, no name Windows refuses |
 | `editorconfig`, `generated-attributes` | `.editorconfig` agrees with Biome and Ruff, and `.gitattributes` marks the generated and vendored trees |
 | `empty-checks`, `tool-usage` | every Python test file defines a test and every Node check asserts something; a script's usage text lists every option it parses |
@@ -580,11 +583,15 @@ node scripts/doc_tools.mjs --links-to docs/agents.md#decision-models   # who lin
 node scripts/doc_tools.mjs --orphans                                   # pages under docs/ no page links to
 node scripts/doc_tools.mjs --outline docs/reference/ci.md              # a page's headings and their anchors
 node scripts/doc_tools.mjs --stats                                     # pages, words, links and the longest pages
+node scripts/doc_tools.mjs --retarget docs/a.md#old --to docs/a.md#new # what each link to a renamed heading becomes
+node scripts/script_index.mjs --find "flaky checks"                    # which tool does that, with the options to use
 node scripts/script_index.mjs --write                                  # refresh the script index
 node scripts/workflow_tools.mjs --doc --write                          # refresh the workflow table
 node scripts/inventory_check.mjs --batch docs/validation/third-thousand --count 100 --areas 10
 ```
 
+`doc_tools.mjs --retarget` also follows a page that moved (`--retarget docs/old.md --to docs/new.md`),
+refuses a new place that does not exist, and rewrites the links with `--write`.
 `doc_tools.mjs --links-to` refuses an anchor the page does not have and names the nearest ones;
 `--orphans --check` exits 1 when a page is unlinked. `script_index.mjs` builds the
 [script index](scripts.md) from the comment at the top of each tool (`--missing` lists the tools

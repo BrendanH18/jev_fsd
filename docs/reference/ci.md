@@ -40,6 +40,7 @@ node scripts/workflow_tools.mjs --schedule         # the scheduled runs in week 
 node scripts/workflow_tools.mjs --required         # the gate jobs and what each waits for
 node scripts/workflow_tools.mjs --actions          # every pinned action with its version and users
 node scripts/workflow_tools.mjs --legs soak.yml    # one workflow's legs with the command each runs
+node scripts/workflow_tools.mjs --job demo.yml:node --leg 2  # one job's steps as a script, with that leg's values
 ```
 
 ## Required checks

@@ -20,9 +20,12 @@ Modes (one):
   --orphans                 list the pages under docs/ that no other page links to
   --outline PAGE            print a page's headings with the anchor each gets
   --stats                   print the number of pages, words and links, and the longest pages
+  --retarget OLD --to NEW   list every link to a moved page or renamed heading (PAGE or PAGE#ANCHOR)
+                            with what it becomes; --write rewrites them
 Options:
   --root DIR                read the docs of another checkout
   --check                   with --orphans, exit 1 when there is one
+  --write                   with --retarget, change the pages
   --json PATH               also write the result as JSON (- for standard output)
   -h, --help                show this help`;
 
@@ -150,6 +153,32 @@ export function linksTo(root, page, anchor = null) {
   return out;
 }
 
+// Every link to `from` ({ file, anchor }) as it should read to reach `to` instead:
+// { from, line, target, next }. With no anchor in `from`, links to the page keep their own anchors.
+export function retarget(root, from, to) {
+  return linksTo(root, from.file, from.anchor).map((link) => {
+    const anchor = to.anchor ?? (from.anchor === null ? (link.target.split("#")[1] ?? null) : null);
+    const relative = path.posix.relative(path.posix.dirname(link.from), to.file);
+    const page = link.from === to.file && anchor !== null ? "" : relative;
+    return { ...link, next: `${page}${anchor === null ? "" : `#${anchor}`}` };
+  });
+}
+
+// Writes the links `retarget` lists into their pages.
+export function applyRetarget(root, changes) {
+  for (const file of new Set(changes.map((c) => c.from))) {
+    const lines = read(root, file).split("\n");
+    for (const c of changes)
+      if (c.from === file)
+        lines[c.line - 1] = lines[c.line - 1]
+          .split(`](${c.target})`)
+          .join(`](${c.next})`)
+          .split(`"${c.target}"`)
+          .join(`"${c.next}"`);
+    writeArtifact(path.join(root, file), lines.join("\n"));
+  }
+}
+
 // The pages under docs/ that no other page links to. Batch inventories and dated records are
 // reached from their directory's README, so a README counts as linking its own directory.
 export function orphans(root = REPO) {
@@ -175,14 +204,20 @@ export function stats(root = REPO) {
 }
 
 function main(argv) {
-  const { help, args } = parseOptions(argv, ["links-to", "outline", "root", "json"], ["orphans", "stats", "check"]);
+  const { help, args } = parseOptions(
+    argv,
+    ["links-to", "outline", "retarget", "to", "root", "json"],
+    ["orphans", "stats", "check", "write"],
+  );
   if (help) {
     console.log(USAGE);
     return 0;
   }
-  const chosen = ["links-to", "orphans", "outline", "stats"].filter((name) => args[name] !== undefined);
-  if (chosen.length !== 1) throw new Error("Choose one mode: --links-to, --orphans, --outline or --stats.");
+  const chosen = ["links-to", "orphans", "outline", "stats", "retarget"].filter((name) => args[name] !== undefined);
+  if (chosen.length !== 1) throw new Error("Choose one mode: --links-to, --orphans, --outline, --stats or --retarget.");
   if (args.check && !args.orphans) throw new Error("--check goes with --orphans.");
+  if (Boolean(args.retarget) !== Boolean(args.to)) throw new Error("--retarget and --to go together.");
+  if (args.write && !args.retarget) throw new Error("--write goes with --retarget.");
   const root = args.root ? path.resolve(args.root) : REPO;
   const page = (value) => {
     const file = value.split("#")[0].replace(/^\.\//, "");
@@ -206,6 +241,21 @@ function main(argv) {
     result = linksTo(root, file, anchor);
     for (const l of result) console.log(`${l.from}:${l.line}: ${l.target}`);
     console.error(`doc_tools: ${result.length} link${result.length === 1 ? "" : "s"} to ${args["links-to"]}`);
+  } else if (args.retarget) {
+    const end = (value) => {
+      const [file, anchor = null] = value.replace(/^\.\//, "").split("#");
+      return { file, anchor: anchor?.toLowerCase() ?? null };
+    };
+    const to = end(args.to);
+    page(args.to); // (the new place has to exist, or every link would be rewritten to a dead end)
+    if (to.anchor !== null && !outline(read(root, to.file)).some((h) => h.anchor === to.anchor))
+      throw new Error(`${to.file} has no heading with the anchor #${to.anchor}.`);
+    result = retarget(root, end(args.retarget), to);
+    for (const c of result) console.log(`${c.from}:${c.line}: ${c.target} -> ${c.next}`);
+    if (args.write) applyRetarget(root, result);
+    console.error(
+      `doc_tools: ${args.write ? "rewrote" : "would rewrite"} ${result.length} link${result.length === 1 ? "" : "s"}`,
+    );
   } else if (args.orphans) {
     result = orphans(root);
     for (const f of result) console.log(f);

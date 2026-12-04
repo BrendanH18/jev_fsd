@@ -3,7 +3,8 @@
 // or reads the polyline directly, so none of them moves the route's tracking hint (`route.hint`), and none
 // is called during a drive.
 //
-//   const r = await import(location.origin + "/static/js/map/route-report.js"); r.routeDirections(window.__jev.world.route)
+//   const r = await import(new URL("js/map/route-report.js", document.baseURI));
+//   r.routeDirections(window.__jev.world.route)
 
 import { dist } from "./mapdata.js";
 

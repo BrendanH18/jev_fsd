@@ -677,6 +677,21 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     return out;
   });
 
+  rule("console-imports", "a documented console import reaches a served module, in the demo too", (r) => {
+    const out = [];
+    const files = r.tracked().filter((f) => /^static\/js\/.*\.js$/.test(f));
+    for (const file of [...docFiles(r), ...files]) {
+      const text = r.read(file);
+      const report = (index, message) => out.push({ file, line: text.slice(0, index).split("\n").length, message });
+      // (the server and the demo serve static/ itself, so no page has a /static/ path)
+      for (const m of text.matchAll(/["'`]\/static\/(js\/[\w./-]+\.js)["'`]/g))
+        report(m.index, `no page serves /static/${m[1]}; import(new URL("${m[1]}", document.baseURI))`);
+      for (const m of text.matchAll(/new URL\("(js\/[\w./-]+\.js)", document\.baseURI\)/g))
+        if (!r.has(`static/${m[1]}`)) report(m.index, `there is no static/${m[1]} to import`);
+    }
+    return out;
+  });
+
   rule("empty-checks", "every Python test file defines a test and every Node check asserts something", (r) => {
     const out = [];
     for (const file of r.tracked()) {
@@ -758,6 +773,7 @@ export const GROUPS = {
     "doc-tables",
     "doc-fences",
     "doc-http-links",
+    "console-imports",
   ],
   tests: [
     "python-test-names",

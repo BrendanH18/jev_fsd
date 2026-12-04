@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cli, finish, REPO, tempTree, test } from "./check_support.mjs";
+import { execFileSync } from "node:child_process";
 import assert from "./safe_assert.mjs";
 import {
   benchItems,
@@ -265,6 +266,50 @@ await test("the workflow map and its Markdown table list every job with legs, li
   assert.equal(refreshDoc(page, real), `# CI\n\n<!-- workflows:start -->\n${table}\n<!-- workflows:end -->\ntail\n`);
   assert.equal(refreshDoc("# CI\n", real), null);
   assert.equal(jobsOf(byName("lint.yml")).length, 1);
+});
+
+await test("workflow_tools --job prints a job's steps as a script with one leg's values", () => {
+  const root = tempTree({
+    ".github/workflows/a.yml": `name: A
+on:
+  push:
+env:
+  SEED: 1
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@abc
+      - name: Check
+        env:
+          SHARD: \${{ matrix.shard }}
+          TOKEN: \${{ secrets.TOKEN }}
+          WORDS: it's two
+        run: |
+          echo "$SHARD of $SEED $WORDS"
+  other:
+    name: Other
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo other
+`,
+  });
+  const job = (...args) => cli("workflow_tools.mjs", ["--root", root, "--job", ...args]);
+  const script = job("a.yml:test", "--leg", "1");
+  assert.equal(script.status, 0, script.stderr);
+  assert.match(script.stdout, /GitHub runs this action/);
+  assert.match(script.stdout, /^export SHARD=1$/m);
+  assert.match(script.stdout, /^# TOKEN comes from GitHub: /m);
+  // (the printed script runs as it is)
+  assert.equal(execFileSync("bash", ["-c", script.stdout], { encoding: "utf8" }), "1 of 1 it's two\n");
+  assert.match(job("a.yml").stderr, /Name one of the jobs of a\.yml: a\.yml:test, a\.yml:other/);
+  assert.match(job("a.yml:test", "--leg", "2").stderr, /--leg is a whole number from 0 to 1/);
+  // a job of the real workflows, with CI's own shard value
+  assert.match(cli("workflow_tools.mjs", ["--job", "demo.yml:node", "--leg", "2"]).stdout, /^export SHARD=2$/m);
 });
 
 await test("the workflow CLI prints the map, schedule, actions, legs and gates", () => {

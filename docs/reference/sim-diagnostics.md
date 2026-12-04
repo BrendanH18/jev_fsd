@@ -164,7 +164,8 @@ the destination, ahead along the route), `leaderLink(snap)`, `observedMarks(snap
 
 On a paused drive, from the console:
 
-1. `(await import("/static/js/sim/drive-inspection.js")).inspectDrive(window.__jev)`: is any state broken?
+1. `const d = await import(new URL("js/sim/drive-inspection.js", document.baseURI))`, then
+   `d.inspectDrive(window.__jev)`: is any state broken?
 2. With a trace running, `trace.explain()` for the decision now, `trace.timeline({ sinceMs })` for the
    seconds before, and `trace.whyNot("lane_keep")` for a manoeuvre it did not take.
 3. `i.speedTargetBreakdown(window.__jev.autopilot.snap)` for why it is slow, and
