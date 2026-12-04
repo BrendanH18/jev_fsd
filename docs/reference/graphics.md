@@ -287,3 +287,33 @@ them, and rain soaks the trunks dark.
 `scripts/render_looks.py` takes `--map`, `--at X,Y,HEADING` (to frame a park, a bridge or a river)
 and `--jpeg QUALITY` for compact documentation shots, and counts a shader that fails to compile as
 an error.
+
+## Camera options
+
+The camera control steps through six views (chase, 360°, hood, top, far, cinematic); `view.toggleCamera(-1)` steps back. Two more views are reached by name: `view.setCamera("rear")` looks back from the top of the rear window, and `view.setCamera("wheel")` sits low beside the front wheel on the driver's side. `scripts/render_looks.py --camera rear` shoots them.
+
+Rules every view follows (`static/js/render/camera-lens.js`):
+
+- **Portrait windows.** A window narrower than it is tall gets a wider vertical lens, until the view across reaches 50 degrees or the lens reaches 85 degrees. Landscape windows keep their lens exactly, and photo mode's chosen lens is taken as chosen, within 5 to 120 degrees.
+- **Clip planes.** The overhead view's near plane is 20 m and the far view's 1 m; the others keep 0.3 m. From 130 m up this makes the depth buffer over 60 times finer at the road.
+- **A car with no finite pose** keeps the last good view, and a car placed somewhere else (a replay seek, a restart) is cut to instead of flown to.
+
+Options, set on the view (`window.__jev.view` in the console):
+
+| Option | What it does |
+|---|---|
+| `view.chaseDistance = 1.4` | The chase camera sits further back and higher (0.6 to 1.8; 1 is usual). |
+| `view.topHeadingUp = true` | The overhead view turns with the car instead of keeping north up. |
+| `view.orbit.lookFrom("front-quarter")` | The 360° view looks from a named place: `rear`, `front`, `left`, `right`, `front-quarter`, `rear-quarter`, `above`. |
+| `view.orbit.nudge(0.1, 0)` | Turns the 360° view by angles in radians, for keys or a stick. |
+| `view.orbit.state()`, `view.orbit.restore(state)` | Save a 360° framing and put it back. |
+| `view.orbit.setTurntable(false)` | Stops the slow turn round a standing car. |
+| `view.cinematic.setShots(["aerial", "hero"])` | Keeps the cinematic director to chosen shots; `setShots()` restores all of them. |
+| `view.cinematic.setPace(2)` | Holds each cinematic shot twice as long (0.25 to 4). |
+| `view.nextShot()` | Cuts the cinematic view to its next shot now. |
+| `view.setDetailScale(2)` | Keeps scenery detailed out to twice its usual distance (0.25 to 4). |
+| `view.setViewport(1280, 720)` | Draws at a fixed size; `setViewport()` follows the window again. |
+
+With camera motion reduced, the cinematic shots still cut but none moves on its own: the helicopter holds its place, the profile shot holds the middle of its dolly, and the camera steps with the car.
+
+`view.cameraState()` returns the camera as plain data in sim coordinates (position, look point, heading, pitch, lens, view across and clip planes). `view.worldToScreen(x, y, z)`, `view.screenToGround(px, py)` and `view.groundFootprint(reach)` convert between the screen and the ground (`static/js/render/screen-space.js`). `view.report()` gathers the camera, the preset, the light, the shadows, the scenery detail, the scene's census and memory and the [scene inspection](../render-performance.md#scene-inspection) in one record.

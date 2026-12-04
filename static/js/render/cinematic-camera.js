@@ -22,6 +22,7 @@ export class CinematicCamera {
   }
 
   reset() {
+    this.sequence ??= SHOTS;
     this.index = -1;
     this.elapsed = 0;
     this.anchor = null;
@@ -32,17 +33,34 @@ export class CinematicCamera {
   }
 
   get shot() {
-    return SHOTS[Math.max(0, this.index)];
+    return this.sequence[Math.max(0, this.index)];
+  }
+
+  // Keep the director to some of its shots, by name and in the order given (a name may repeat):
+  // `setShots(["aerial"])` holds the helicopter view, `setShots()` brings the whole sequence back.
+  // Unknown names are left out; a list with no known name changes nothing. Returns the names in use.
+  setShots(names = null) {
+    if (names === null || names === undefined) this.sequence = SHOTS;
+    else {
+      const picked = [...names].map((name) => SHOTS.find((shot) => shot.name === name)).filter(Boolean);
+      if (picked.length) this.sequence = picked;
+    }
+    this.index = -1;
+    this.elapsed = 0;
+    return this.sequence.map((shot) => shot.name);
   }
 
   // Start the next shot. Each trackside shot alternates kerb sides so consecutive passes differ.
   // A car standing still never sweeps past a trackside camera: then that shot is passed over.
   cut(ego) {
-    this.index = (this.index + 1) % SHOTS.length;
+    const shots = this.sequence;
+    this.index = (this.index + 1) % shots.length;
     const still = !(Math.abs(Number(ego.v)) >= STILL_MPS);
-    if (still && SHOTS[this.index].name === "trackside") this.index = (this.index + 1) % SHOTS.length;
+    // (a sequence of nothing but trackside shots keeps them, car moving or not)
+    if (still && shots[this.index].name === "trackside" && shots.some((shot) => shot.name !== "trackside"))
+      while (shots[this.index].name === "trackside") this.index = (this.index + 1) % shots.length;
     this.elapsed = 0;
-    const shot = SHOTS[this.index];
+    const shot = shots[this.index];
     if (shot.name === "trackside") {
       this.side = -this.side;
       const fx = Math.cos(ego.psi),
@@ -60,15 +78,47 @@ export class CinematicCamera {
 
   // A trackside shot ends once the car is well past the camera (or never arrives, if it has stopped).
   finished(ego) {
-    const shot = this.shot;
-    if (this.elapsed >= shot.max) return true;
-    if (this.elapsed < shot.min || shot.name !== "trackside") return false;
+    const shot = this.shot,
+      pace = this.pace ?? 1;
+    if (this.elapsed >= shot.max * pace) return true;
+    if (this.elapsed < shot.min * pace || shot.name !== "trackside") return false;
     const [fx, fy] = this.trackDirection;
     const ahead = (this.anchor[0] - ego.x) * fx + (this.anchor[1] - ego.y) * fy;
     return ahead < -22;
   }
 
-  pose(ego, dt = 0, height = 1.45) {
+  // How long the shots run, as a share of their usual lengths (0.25 to 4): 2 holds each shot twice as
+  // long, 0.5 cuts twice as often. Anything that is not a number is 1. Returns the pace in use.
+  setPace(pace = 1) {
+    this.pace = Number.isFinite(pace) ? Math.max(0.25, Math.min(4, pace)) : 1;
+    return this.pace;
+  }
+
+  // End the shot now: the next pose cuts to the following one.
+  skip() {
+    if (this.index >= 0) this.elapsed = Infinity;
+  }
+
+  // The shot on screen as plain data: its name, place in the sequence, seconds shown and the
+  // seconds it has left at most. Null before the first pose.
+  info() {
+    if (this.index < 0) return null;
+    const length = this.shot.max * (this.pace ?? 1);
+    const shot = { name: this.shot.name, max: length },
+      elapsed = Number.isFinite(this.elapsed) ? this.elapsed : length;
+    return {
+      shot: shot.name,
+      index: this.index,
+      of: this.sequence.length,
+      elapsed,
+      remaining: Math.max(0, shot.max - elapsed),
+    };
+  }
+
+  // `motion` false (reduced motion): the shots still cut, but none of them moves on its own. The
+  // helicopter holds its place instead of circling, the profile holds the middle of its dolly, and
+  // the camera steps with the car instead of easing after it.
+  pose(ego, dt = 0, height = 1.45, motion = true) {
     if (this.index >= 0 && Number.isFinite(dt) && dt > 0) this.elapsed += dt;
     let cut = false;
     if (this.index < 0 || this.finished(ego)) {
@@ -106,7 +156,7 @@ export class CinematicCamera {
       };
     else if (name === "aerial") {
       // (a vehicle longer than a van gets a wider, higher orbit)
-      const angle = this.orbitStart + this.elapsed * 0.14,
+      const angle = this.orbitStart + (motion ? this.elapsed * 0.14 : 0),
         reach = Math.max(1, len / 7) ** 0.7;
       pose = {
         position: [center[0] + Math.cos(angle) * 30 * reach, center[1] + Math.sin(angle) * 30 * reach, 20 * reach],
@@ -126,12 +176,13 @@ export class CinematicCamera {
       };
     else {
       // the profile: a slow dolly from the front wheel back along the car over the shot
-      const k = Math.min(1, this.elapsed / this.shot.max),
+      const k = motion ? Math.min(1, this.elapsed / (this.shot.max * (this.pace ?? 1))) : 0.5,
         slide = (len / 2) * 0.45 * (1 - 2 * k);
       pose = { position: at(slide, -3.6, 0.45 * low), look: at(slide + 0.8, 0, 0.6 * low), fov: 46, lag: 2e-3 };
     }
     // (never under the road, whatever the vehicle's height)
     pose.position[2] = Math.max(MIN_Z, pose.position[2]);
+    if (!motion) pose.lag = 0;
     return { ...pose, cut, shot: name };
   }
 }

@@ -18,6 +18,12 @@ import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
 import { ChaseCamera } from "./chase-camera.js";
 import { ViewRigs } from "./view-rigs.js";
+import { clipPlanes, describeCamera, finitePose, fovForAspect, photoLens } from "./camera-lens.js";
+import { groundFootprint, screenToGround, worldToScreen } from "./screen-space.js";
+import { inspectScene } from "./scene-inspection.js";
+import { sceneCensus } from "./scene-census.js";
+import { describeAtmosphere } from "./atmosphere-report.js";
+import { estimateGPUMemory, viewTargets } from "./gpu-memory.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
@@ -185,7 +191,12 @@ export const LAYER = {
   marking: -20,
   pool: -10,
 };
-const CAMERA_MODES = ["chase", "orbit", "hood", "top", "far", "cinematic"];
+// The views the camera control steps through, in order, and the views only `setCamera` reaches
+// (scripts/render_looks.py --camera, the console): the rear window and the front wheel.
+export const CAMERA_MODES = Object.freeze(["chase", "orbit", "hood", "top", "far", "cinematic"]);
+export const EXTRA_CAMERA_MODES = Object.freeze(["rear", "wheel"]);
+// Three.js coordinates back to sim coordinates (the inverse of toThree), as [x, y, z].
+export const fromThree = (v) => [v.x, -v.z, v.y];
 
 // Only the base plane writes depth. Color layers use a small raster depth bias to pass the test
 // against that plane, retaining depth tests against other geometry without stacking depth errors.
@@ -463,6 +474,13 @@ export function setSkyUniforms(u, a) {
   }
 }
 
+// The graphics preset a name asks for: "Ultra" and " high " name their presets too, and anything
+// else (a mistyped ?quality=) is High.
+export function qualityName(name) {
+  const key = typeof name === "string" ? name.trim().toLowerCase() : "";
+  return Object.hasOwn(QUALITY, key) ? key : "high";
+}
+
 export class SceneView {
   constructor(canvas, extent, { quality = "high" } = {}) {
     this.canvas = canvas;
@@ -560,11 +578,36 @@ export class SceneView {
     this.reflection = new GroundReflection(renderer, this.scene, this.camera);
     this.setQuality(quality);
     this.setAtmosphere(atmosphereFor(15.5, "dry"));
-    window.addEventListener("resize", () => this.resize());
+    this.onResize = () => this.resize();
+    window.addEventListener("resize", this.onResize);
+  }
+
+  // Let go of everything the view holds: the window's resize listener, the post-processing and
+  // mirror targets, the prefiltered sky, the shadow maps and the renderer. A page that builds a
+  // second view (a test, an embedded preview) calls this on the first; before it, every view ever
+  // built kept resizing with the window and kept its render targets. False if already disposed.
+  dispose() {
+    if (this.disposed) return false;
+    this.disposed = true;
+    if (this.onResize) globalThis.removeEventListener?.("resize", this.onResize);
+    this.onResize = null;
+    this.post?.dispose();
+    this.post = null;
+    this.reflection?.dispose?.();
+    this.environmentTarget?.dispose();
+    this.environmentTarget = null;
+    this.environmentGenerator?.dispose?.();
+    for (const light of this.shadowLights()) {
+      light.shadow?.dispose?.();
+      if (light.shadow) light.shadow.map = null;
+    }
+    this.sceneryLODs?.clear();
+    this.renderer?.dispose?.();
+    return true;
   }
 
   setQuality(name) {
-    this.quality = Object.hasOwn(QUALITY, name) ? name : "high";
+    this.quality = qualityName(name);
     const q = QUALITY[this.quality];
     const dpr = window.devicePixelRatio;
     const pixelRatio = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, q.pixelRatio) : 1;
@@ -759,9 +802,19 @@ export class SceneView {
     });
   }
 
+  // Draw at a fixed size in CSS pixels instead of the window's (an embedded preview, a still at a
+  // set size); `setViewport()` follows the window again. Sizes are whole pixels of at least 1.
+  setViewport(width = null, height = null) {
+    const ok = (v) => Number.isFinite(v) && v >= 1;
+    this.viewport = ok(width) && ok(height) ? { width: Math.floor(width), height: Math.floor(height) } : null;
+    this.resize();
+    return this.viewport ? { ...this.viewport } : null;
+  }
+
   resize() {
-    const w = Math.max(1, window.innerWidth),
-      h = Math.max(1, window.innerHeight);
+    if (this.disposed) return;
+    const w = Math.max(1, this.viewport?.width ?? window.innerWidth),
+      h = Math.max(1, this.viewport?.height ?? window.innerHeight);
     const current = this.renderer.getSize(this.rendererSize);
     if (current.x !== w || current.y !== h) this.renderer.setSize(w, h, false);
     if (this.camera.aspect !== w / h) {
@@ -773,12 +826,34 @@ export class SceneView {
     if (this.reflection) this.reflection.setSize(size.x, size.y);
   }
 
-  toggleCamera() {
-    return this.setCamera(CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length]);
+  // The next view in CAMERA_MODES (`step` 1) or the one before (`step` -1). From a view outside
+  // that list (EXTRA_CAMERA_MODES) it goes to the first, or backwards to the last.
+  toggleCamera(step = 1) {
+    const n = CAMERA_MODES.length,
+      at = CAMERA_MODES.indexOf(this.mode),
+      back = step < 0;
+    const next = at < 0 ? (back ? n - 1 : 0) : (at + (back ? n - 1 : 1)) % n;
+    return this.setCamera(CAMERA_MODES[next]);
+  }
+
+  // Cut the cinematic view to its next shot now. False in any other view.
+  nextShot() {
+    if (this.mode !== "cinematic") return false;
+    this.cinematic.skip();
+    return true;
+  }
+
+  // The camera as plain data in sim coordinates (camera-lens.js describeCamera), with the cinematic
+  // shot on screen when that view is up.
+  cameraState() {
+    this.camera.updateMatrixWorld();
+    const state = describeCamera(this.camera, { mode: this.mode, look: this.camLook });
+    if (this.mode === "cinematic") state.shot = this.cinematic.info();
+    return state;
   }
 
   setCamera(mode) {
-    this.mode = CAMERA_MODES.includes(mode) ? mode : "chase";
+    this.mode = CAMERA_MODES.includes(mode) || EXTRA_CAMERA_MODES.includes(mode) ? mode : "chase";
     this.snapCamera = true; // snap rather than swoop between very different views
     this.cameraPitch = 0;
     this.cameraRoll = 0;
@@ -789,6 +864,14 @@ export class SceneView {
   }
 
   updateCamera(ego, dt) {
+    // A car whose position or heading is not a finite number (a failed step) has nowhere to put a
+    // camera: keep the last good view. One such frame used to turn the eased camera position into
+    // NaN for good, leaving a blank scene until the view was changed.
+    if (!finitePose(ego)) return false;
+    if (
+      !Number.isFinite(this.camPos.x + this.camPos.y + this.camPos.z + this.camLook.x + this.camLook.y + this.camLook.z)
+    )
+      this.snapCamera = true;
     dt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const target = (this.cameraTarget ??= new THREE.Vector3());
     const look = (this.cameraAim ??= new THREE.Vector3());
@@ -797,13 +880,15 @@ export class SceneView {
     let fov = this.mode === "hood" ? 64 : 58;
     const rigs = (this.rigs ??= new ViewRigs()),
       motion = this.cameraMotion !== false;
-    rigs.jumped(ego);
+    // A car that was placed somewhere else (a replay seek, a restart) is cut to, not flown to: the
+    // eased camera used to cross the map for a second to catch up.
+    if (rigs.jumped(ego)) this.snapCamera = true;
     const place = (pose) => {
       target.set(pose.position[0], pose.position[2], -pose.position[1]);
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
     };
     if (this.mode === "cinematic") {
-      const shot = this.cinematic.pose(ego, dt, this.vehicleHeight);
+      const shot = this.cinematic.pose(ego, dt, this.vehicleHeight, motion);
       target.set(shot.position[0], shot.position[2], -shot.position[1]);
       look.set(shot.look[0], shot.look[2], -shot.look[1]);
       fov = shot.fov;
@@ -820,10 +905,20 @@ export class SceneView {
       lerp = 1; // Direct manipulation: no spring lag while dragging, still follows the car.
     } else if (this.mode === "top") {
       place(rigs.top(ego, dt, motion));
-      up.set(0, 0, -1);
+      // north up, or with `topHeadingUp` set the way the car is going (view-rigs.js topUp)
+      const [ux, uy] = rigs.topUp(ego, dt, this.topHeadingUp === true, motion);
+      up.set(ux, 0, -uy);
       lerp = 1 - 0.02 ** dt;
     } else if (this.mode === "far") {
       place(rigs.far(ego, dt, motion));
+    } else if (this.mode === "rear") {
+      place(rigs.rear(ego, this.vehicleHeight || 1.45));
+      fov = 64;
+      lerp = 1;
+    } else if (this.mode === "wheel") {
+      place(rigs.wheel(ego));
+      fov = 64;
+      lerp = 1;
     } else if (this.mode === "hood") {
       // at the base of the windshield, looking down the road over the hood (render/view-rigs.js)
       place(rigs.hood(ego, dt, this.vehicleCamera || { x: 2.05, y: 1.32 }, motion));
@@ -848,7 +943,14 @@ export class SceneView {
       lerp = 1;
     } else {
       this.chase ??= new ChaseCamera();
-      const pose = this.chase.pose(ego, dt, this.vehicleHeight || 1.45, this.cameraMotion !== false);
+      // (`chaseDistance`: a closer or further chase camera, 1 when unset: chase-camera.js chaseScale)
+      const pose = this.chase.pose(
+        ego,
+        dt,
+        this.vehicleHeight || 1.45,
+        this.cameraMotion !== false,
+        this.chaseDistance ?? 1,
+      );
       target.set(pose.position[0], pose.position[2], -pose.position[1]);
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
       fov = pose.fov;
@@ -863,16 +965,142 @@ export class SceneView {
     this.camera.position.copy(this.camPos);
     this.camera.up.copy(up);
     this.camera.lookAt(this.camLook);
-    if (this.photoFov > 0) fov = this.photoFov; // photo mode's field of view (ui/photo-mode.js)
-    if (this.camera.fov !== fov) {
+    // photo mode's field of view (ui/photo-mode.js) is taken as chosen; any other lens widens in a
+    // portrait window so the view across stays wide enough to drive by (camera-lens.js)
+    if (this.photoFov > 0) fov = photoLens(this.photoFov);
+    else fov = fovForAspect(fov, this.camera.aspect);
+    const clip = clipPlanes(this.mode);
+    if (this.camera.fov !== fov || this.camera.near !== clip.near || this.camera.far !== clip.far) {
       this.camera.fov = fov;
+      this.camera.near = clip.near;
+      this.camera.far = clip.far;
       this.camera.updateProjectionMatrix();
     }
     this.sky.position.copy(this.camera.position);
     this.followShadow(ego.x, ego.y);
+    return true;
+  }
+
+  // A point in sim coordinates as a place on screen: { x, y } in CSS pixels from the top left of the
+  // view, `visible` when it is in front of the camera and inside the frame, and its distance in
+  // metres (screen-space.js). For labels and markers drawn over the 3D view.
+  worldToScreen(x, y, z = 0) {
+    const size = this.renderer.getSize(this.rendererSize);
+    return worldToScreen(this.camera, x, y, z, size.x, size.y);
+  }
+
+  // The point on the ground (sim coordinates, z = 0) under a place on screen, or null where the
+  // view shows sky. For tools that pick a place on the road.
+  screenToGround(px, py) {
+    const size = this.renderer.getSize(this.rendererSize);
+    return screenToGround(this.camera, px, py, size.x, size.y);
+  }
+
+  // The patch of ground in view: its corners in sim coordinates, with the far side cut off at
+  // `reach` metres where the view runs to the horizon.
+  groundFootprint(reach = 300) {
+    return groundFootprint(this.camera, reach);
+  }
+
+  // Each sun shadow cascade as plain data: how far it reaches, its map, the size of one shadow
+  // texel on the ground, how often it is redrawn and how soft and strong its shadows are now.
+  shadowReport() {
+    return this.shadowLights().map((light, i) => {
+      const cascade = SUN_CASCADES[i] ?? SUN_CASCADES[0];
+      const map = light.shadow.mapSize.x;
+      return {
+        name: light.name || `cascade-${i}`,
+        half_m: cascade.half,
+        ahead_m: cascade.ahead,
+        every_frames: cascade.every,
+        map,
+        texel_m: (2 * cascade.half) / map,
+        radius: light.shadow.radius,
+        normal_bias: light.shadow.normalBias,
+        intensity: light.shadow.intensity,
+        drawn: !!light.shadow.map,
+        stale: !!light.userData.stale,
+        faint: !!this.shadowsFaint,
+      };
+    });
+  }
+
+  // What the graphics preset in use comes to on this display, as plain data.
+  qualityReport() {
+    const q = QUALITY[this.quality];
+    return {
+      quality: this.quality,
+      pixel_ratio: this.renderer.getPixelRatio(),
+      resolution_scale: this.resolutionScale ?? 1,
+      post: !!this.post,
+      ambient_occlusion: !!(this.post && q.ao),
+      samples: this.post ? this.post.sceneRT.samples : null,
+      reflection: !!this.reflection?.enabled,
+      reflection_scale: q.reflectionScale,
+      shadow_map: CASCADE_MAP[this.quality],
+      cascades: this.shadowLights().length,
+      multi_draw: !!this.multiDraw,
+      detail_scale: this.detailScale ?? 1,
+    };
+  }
+
+  // Keep scenery detailed out to `scale` times its usual distance (0.25 to 4; 1 is as built): more
+  // for a still or a film, less on a slow machine. Scenery added later takes the same scale.
+  setDetailScale(scale = 1) {
+    this.detailScale = Number.isFinite(scale) ? THREE.MathUtils.clamp(scale, 0.25, 4) : 1;
+    for (const lod of this.sceneryLODs) this.applyDetailScale(lod);
+    return this.detailScale;
+  }
+
+  applyDetailScale(lod) {
+    const far = lod.levels?.[1];
+    if (!far) return;
+    lod.userData.farDistance ??= far.distance;
+    far.distance = lod.userData.farDistance * (this.detailScale ?? 1);
+  }
+
+  // How many scenery chunks show their detailed mesh and how many their distant one this frame.
+  lodReport() {
+    let near = 0,
+      far = 0;
+    for (const lod of this.sceneryLODs) {
+      if (lod.levels?.[0]?.object.visible) near++;
+      else far++;
+    }
+    return { chunks: this.sceneryLODs.size, near, far, detail_scale: this.detailScale ?? 1 };
+  }
+
+  // Everything the view can say about itself in one record of plain data: the camera, the preset,
+  // the light, the shadows, the scenery detail, what the scene holds, the memory it uses and the
+  // inspection's verdict. For a bug report, a screenshot's caption or a tool's manifest.
+  report() {
+    const inspection = this.inspect();
+    return {
+      camera: this.cameraState(),
+      quality: this.qualityReport(),
+      atmosphere: describeAtmosphere(this.atmosphere),
+      shadows: this.shadowReport(),
+      scenery: this.lodReport(),
+      census: sceneCensus(this.scene),
+      memory: estimateGPUMemory(this.scene, { targets: viewTargets(this) }),
+      inspection: {
+        clean: inspection.clean,
+        errors: inspection.errors,
+        warnings: inspection.warnings,
+        notes: inspection.notes,
+        counts: inspection.counts,
+      },
+    };
+  }
+
+  // Look the scene over for what breaks rendering quietly (scene-inspection.js): non-finite
+  // transforms and vertices, broken ground layers, a lost shadow cascade path and the rest.
+  inspect(options = {}) {
+    return inspectScene(this.scene, { view: this, ...options });
   }
 
   render(dt = 0, photoMode = false) {
+    if (this.disposed) return;
     if (Number.isFinite(dt) && dt > 0) {
       lighting.time.value += dt;
       this.adaptExposure(dt);
@@ -940,6 +1168,7 @@ export class SceneView {
       if (child.isLOD) {
         child.autoUpdate = false;
         this.sceneryLODs.add(child);
+        if ((this.detailScale ?? 1) !== 1) this.applyDetailScale(child);
       }
     });
     this.scene.add(object);
