@@ -506,6 +506,37 @@ models, and **Connect or manage models…** adds or removes them. Removing an en
 provider key in `.env` (other endpoints may use it) but deletes an **Other** endpoint's own key.
 Options the dialog does not show, such as `extra_body`, survive saving the same model again.
 
+Also in the dialog:
+
+- **Browse models** searches and sorts the provider's list, by price too, and can show free models only.
+- **Name and driver ID** gives a model its own menu name, or a second driver ID to save it twice with
+  different settings. **Copy ID** copies the ID that `--brain` takes.
+- The price line estimates the cost of 1,000 decisions. It assumes 3,500 input tokens for a decision
+  model, and 6,500 input and 150 output tokens for an LLM.
+- **Check models** asks each saved model's server whether it answers, at no cost, and shows the calls,
+  errors, time and spend since the server started.
+- **Edit** changes a saved model. **Remove** takes a second press.
+
+### Set up models from a terminal
+
+`scripts/models.py` does the same setup without the app. None of its commands asks a model for a
+decision, so none costs anything.
+
+```sh
+uv run scripts/models.py list                    # models that can drive, and what 1,000 decisions cost
+uv run scripts/models.py check                   # missing keys and prices, short timeouts, unused keys
+uv run scripts/models.py cost --decisions 5000   # cheapest first, and whether the budget covers the run
+uv run scripts/models.py providers               # where a model can come from, and where to get a key
+uv run scripts/models.py catalog openrouter mini --sort price --max-price 0.5
+uv run scripts/models.py ping                    # does each server answer and take its key?
+uv run scripts/models.py add openrouter liquid/d1 --kind decision
+uv run scripts/models.py remove decision:d1
+```
+
+`add` asks for a key at a hidden prompt when the provider has none saved; a key is never taken from
+the command line. Costs use the typical size of a decision in the committed recordings and the
+endpoint's prices, without prompt caching.
+
 ### Configure by hand
 
 Copy the template and keep the entries you want:

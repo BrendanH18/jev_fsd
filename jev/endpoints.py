@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Tuple
@@ -712,6 +713,7 @@ class Endpoint:
         self.latency_max_ms = 0.0
         self.latency_last_ms: Optional[float] = None
         self.latency_count = 0
+        self._latency_samples: deque = deque(maxlen=256)
         self._last_call_at: Optional[float] = None
         self._last_error_at: Optional[float] = None
         self._check: Optional[Tuple[float, dict]] = None
@@ -881,6 +883,28 @@ class Endpoint:
                 self.latency_count += 1
                 self.latency_total_ms += latency
                 self.latency_max_ms = max(self.latency_max_ms, latency)
+                self._latency_samples.append(float(latency))
+
+    def latency_summary(self) -> dict:
+        """Rolling-window latency percentiles beside last, mean and max in milliseconds."""
+        with self._lock:
+            samples = sorted(self._latency_samples)
+            last = None if self.latency_last_ms is None else round(self.latency_last_ms, 1)
+            mean = round(self.latency_total_ms / self.latency_count, 1) if self.latency_count else None
+            maximum = round(self.latency_max_ms, 1) if self.latency_count else None
+            count = self.latency_count
+        if not samples:
+            return {"count": count, "last": last, "mean": mean, "p50": None, "p95": None, "max": maximum}
+        p50 = samples[(len(samples) - 1) // 2]
+        p95 = samples[int((len(samples) - 1) * 0.95)]
+        return {
+            "count": count,
+            "last": last,
+            "mean": mean,
+            "p50": round(p50, 1),
+            "p95": round(p95, 1),
+            "max": maximum,
+        }
 
     def check_url(self) -> str:
         raise NotImplementedError

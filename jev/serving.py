@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import threading
+from collections import deque
 from typing import Iterable, Optional
 
 # Smaller replies are sent as they are: gzip would add more latency than it saves bytes.
@@ -121,12 +122,15 @@ class RequestStats:
     method, the path of a known route (others are grouped) and the status are kept, never a query or
     a body."""
 
+    SAMPLE_WINDOW = 256
+
     def __init__(self):
         self._lock = threading.Lock()
         self.total = 0
         self.by_status: dict = {}
         self.routes: dict = {}
         self.slow = 0
+        self._samples: deque = deque(maxlen=self.SAMPLE_WINDOW)
 
     def record(self, method: str, path: str, status: int, ms: float, *, known: bool, slow: bool = False) -> None:
         if known:
@@ -145,6 +149,39 @@ class RequestStats:
             item["total_ms"] += ms
             item["max_ms"] = max(item["max_ms"], ms)
             self.slow += slow
+            self._samples.append(ms)
+
+    def percentiles(self) -> dict:
+        """p50, p95 and p99 latency in milliseconds over the recent window."""
+        with self._lock:
+            values = sorted(self._samples)
+        if not values:
+            return {"count": 0, "p50_ms": None, "p95_ms": None, "p99_ms": None}
+        return {
+            "count": len(values),
+            "p50_ms": round(_percentile(values, 0.50), 1),
+            "p95_ms": round(_percentile(values, 0.95), 1),
+            "p99_ms": round(_percentile(values, 0.99), 1),
+        }
+
+    def error_rate(self) -> float:
+        """Fraction of 4xx/5xx responses (0.0 when no requests have been recorded)."""
+        with self._lock:
+            if not self.total:
+                return 0.0
+            errors = sum(count for code, count in self.by_status.items() if int(code) >= 400)
+            return round(errors / self.total, 4)
+
+    def top_slowest(self, limit: int = 5) -> list[dict]:
+        """Routes ranked by slowest max_ms, breaking ties by mean_ms then label."""
+        if limit <= 0:
+            return []
+        snap = self.snapshot()["routes"]
+        ranked = sorted(
+            ({"route": label, **stats} for label, stats in snap.items()),
+            key=lambda item: (-item["max_ms"], -item["mean_ms"], item["route"]),
+        )
+        return ranked[:limit]
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -163,6 +200,16 @@ class RequestStats:
                 "slow": self.slow,
                 "routes": routes,
             }
+
+
+def _percentile(sorted_values: list, q: float) -> float:
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    pos = (len(sorted_values) - 1) * q
+    low = int(pos)
+    high = min(len(sorted_values) - 1, low + 1)
+    frac = pos - low
+    return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * frac
 
 
 def describe(handler) -> str:

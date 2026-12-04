@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from dataclasses import asdict
 from itertools import pairwise
@@ -19,12 +20,17 @@ from jev.osm.audit import audited_map_data
 from jev.osm.project import Projection
 from jev.osm.restrictions import banned
 from jev.routing import Router
+from jev.osm.inspect import MapView
 from scripts.audit_map_evidence import format_clock, read_clock
+from scripts.inspect_map import locate
 
 FORMAT = "jev-route-diagnostics/1"
 
 
 def coordinates(value):
+    """Numbers, or the text of a place on the map: an edge ID, or two street names joined by "&"."""
+    if "&" in value or re.fullmatch(r"[A-Za-z]\w{0,62}", value.strip()):
+        return value
     try:
         values = tuple(float(part) for part in value.split(","))
     except ValueError as error:
@@ -37,8 +43,8 @@ def coordinates(value):
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--map", required=True, choices=PRESET_BBOXES)
-    parser.add_argument("--from", dest="start", required=True, type=coordinates, metavar="X,Y[,HEADING_DEG]")
-    parser.add_argument("--to", dest="goal", required=True, type=coordinates, metavar="X,Y")
+    parser.add_argument("--from", dest="start", required=True, type=coordinates, metavar="X,Y[,HEADING_DEG]|PLACE")
+    parser.add_argument("--to", dest="goal", required=True, type=coordinates, metavar="X,Y|PLACE")
     parser.add_argument(
         "--space", choices=("xy", "lonlat"), default="xy", help="projected metres or longitude,latitude"
     )
@@ -52,16 +58,22 @@ def arguments(argv):
     parser.add_argument(
         "--geometry", action="store_true", help="include the stored route polyline in the selected plan"
     )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--text", action="store_true", help="print the routes, or why there is none, in words")
+    output.add_argument("--geojson", action="store_true", help="print the routes as GeoJSON lines for a map viewer")
     raw = sys.argv[1:] if argv is None else argv
     argv = [
         " " + token if previous in {"--from", "--to"} and token.startswith("-") and "," in token else token
         for previous, token in zip(("", *raw), raw)
     ]
     config = parser.parse_args(argv)
-    if len(config.start) not in (2, 3) or len(config.goal) != 2:
+    places = [isinstance(value, str) for value in (config.start, config.goal)]
+    if (not places[0] and len(config.start) not in (2, 3)) or (not places[1] and len(config.goal) != 2):
         parser.error("--from takes two coordinates and optional heading, --to takes two coordinates")
     if config.space == "lonlat" and any(
-        not (-180 <= x <= 180 and -90 <= y <= 90) for x, y in (config.start[:2], config.goal)
+        not (-180 <= value[0] <= 180 and -90 <= value[1] <= 90)
+        for value in (config.start, config.goal)
+        if not isinstance(value, str)
     ):
         parser.error("--space lonlat requires longitude and latitude within geographic bounds")
     if config.against_clock and config.ignore_restrictions:
@@ -74,7 +86,10 @@ def arguments(argv):
     return config
 
 
-def to_pose(values, projection):
+def to_pose(values, projection, view=None):
+    if isinstance(values, str):
+        x, y, *heading = locate(view, values)
+        return {"x": x, "y": y, **({"heading": heading[0]} if heading else {})}
     x, y, *heading = values
     if projection is not None:
         x, y = projection.to_xy(y, x)
@@ -291,6 +306,50 @@ def diagnose(router, start, goal, config):
     return report
 
 
+def text_report(report):
+    """The routes found, or the reason there is none, for a person at a terminal."""
+    if not report["valid"]:
+        unknown = report.get("unknown_closed_edges")
+        return f"{report['map']}: " + (
+            f"no such edges to avoid: {', '.join(unknown)}" if unknown else "the map files failed their audit"
+        )
+    selected, start = report["selected"], report["start_snap"]["selected"]
+    lines = [f"{report['map']}, {report['clock']}"]
+    if start:
+        lines.append(f"from {start['edge']} ({start['street'] or 'unnamed'}), {start['distance_m']:g} m from the point")
+    for number, route in enumerate(selected["routes"], 1):
+        turns = sum(join["turn"] != "straight" for join in route["geometry"]["joins"])
+        lines.append(f"route {number}: {route['length_m']:g} m, {turns} turns, {len(route['edges'])} edges")
+        lines.append(f"  {route['summary']}")
+        lines.append(f"  {' '.join(route['edges'])}")
+    if not selected["routes"]:
+        lines.append(f"no route: {selected['reason']}")
+        lines += [
+            f"  {end['edge']} ({end['street'] or 'unnamed'}): {end['status']}"
+            for end in selected["destination_candidates"]
+        ]
+    return "\n".join(lines)
+
+
+def route_lines(report, pack):
+    features = []
+    if report["valid"]:
+        projection = Projection(pack["origin"]["lat"], pack["origin"]["lon"])
+        for number, route in enumerate(report["selected"]["routes"], 1):
+            points = (projection.to_latlon(x, y) for x, y in route["polyline"])
+            features.append(
+                {
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[round(lon, 7), round(lat, 7)] for lat, lon in points],
+                    },
+                    "properties": {"route": number, "length_m": route["length_m"], "summary": route["summary"]},
+                }
+            )
+    return {"type": "FeatureCollection", "features": features}
+
+
 def main(argv=None):
     config = arguments(argv)
     bbox = PRESET_BBOXES[config.map]
@@ -311,8 +370,21 @@ def main(argv=None):
         else:
             origin = pack["origin"]
             projection = Projection(origin["lat"], origin["lon"]) if config.space == "lonlat" else None
-            report.update(diagnose(router, to_pose(config.start, projection), to_pose(config.goal, projection), config))
-    print(json.dumps(report, indent=2, allow_nan=False))
+            view = MapView(pack, {})
+            try:
+                start, goal = (to_pose(values, projection, view) for values in (config.start, config.goal))
+            except ValueError as error:
+                print(f"{config.map}: {error}", file=sys.stderr)
+                return 2
+            config.geometry = config.geometry or config.geojson
+            # (an edge ID carries its heading; a destination has none)
+            report.update(diagnose(router, start, {"x": goal["x"], "y": goal["y"]}, config))
+    if config.text:
+        print(text_report(report))
+    elif config.geojson:
+        print(json.dumps(route_lines(report, pack if audit.ok else None), indent=1))
+    else:
+        print(json.dumps(report, indent=2, allow_nan=False))
     return int(not report["valid"] or not report["selected"]["routes"])
 
 

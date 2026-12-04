@@ -41,6 +41,7 @@ These read prepared files only: they never download or write.
 
 ```sh
 uv run scripts/fetch_map.py --list [--json]           # presets, prepared packs (with sizes) and layers on disk
+uv run scripts/fetch_map.py victoria --force --dry-run   # what a build would download and write
 uv run scripts/fetch_map.py victoria --stats [--json] # street totals and each layer's record counts
 uv run scripts/fetch_map.py --all --stats             # the same for every bundled preset
 uv run scripts/fetch_map.py victoria --stats --maps-dir staging --against data/maps   # what a rebuild changes
@@ -61,6 +62,39 @@ committed one.
 `uv run scripts/compare_maps.py --area victoria --maps-dir staging --against data/maps` shows the
 individual records and fields that changed. The report can be limited to one layer, collection or
 directed edge, and can export changed geometry for a GIS viewer. [Prepared map comparison examples](../validation/hundred-more/maps.md).
+
+`--list` ends with any custom maps and the size of the saved OpenStreetMap downloads.
+
+### Ask about a map
+
+`scripts/inspect_map.py` answers one question about a prepared map. `--map` takes a preset or a box
+(default: the server's map).
+
+```sh
+uv run scripts/inspect_map.py streets --map victoria                      # one report
+uv run scripts/inspect_map.py uncontrolled --all                          # the same on every bundled map
+uv run scripts/inspect_map.py corner "West Broadway" "Macdonald Street"   # where two streets meet
+uv run scripts/inspect_map.py reach "West Broadway & Macdonald Street" --within 60
+uv run scripts/inspect_map.py crosswalks --near e120 --radius 300         # nearest first
+uv run scripts/inspect_map.py bends --geojson > bends.geojson             # for a map viewer
+```
+
+| Report | What it lists |
+|---|---|
+| `streets`, `blocks STREET`, `corner STREET STREET` | Every street; one street's edges and cross streets; where two streets meet |
+| `limits`, `limit-changes`, `lane-drops` | Road at each speed limit; where the limit or the lane count changes along a street |
+| `junctions`, `uncontrolled`, `roundabouts` | Each junction's streets and control; main-street junctions with none; each roundabout's entries and yield lines |
+| `sharp-turns`, `bends`, `short-edges`, `dead-ends` | Turns over the router's limit; the tightest bends; edges under 10 m; streets with no way on |
+| `banned-turns`, `skipped-restrictions` | Turns signs forbid, and when; turn restrictions the importer left out, and why |
+| `crosswalks`, `transit` | Mid-block crosswalks; routes and their stops |
+| `coverage`, `sizes` | Mapped features per kilometre; the bytes each part of the map takes |
+| `near POINT`, `reach POINT`, `drives POINT` | The lanes at a point; the streets within some seconds' drive; the drives the app suggests there |
+
+A POINT is `X,Y` in map metres, `LON,LAT`, an edge ID, or two street names joined by `&`. Every row
+has its longitude and latitude. `--json` prints every row and `--limit` sets how many the table shows.
+
+`scripts/diagnose_route.py` takes an edge ID or a corner for `--from` and `--to`, prints the routes in
+words with `--text`, and as lines for a map viewer with `--geojson`.
 
 Besides each file's shape, `--audit` checks that the records the importer derives from one another
 agree: an edge starts and ends at its nodes, repeats no point and has a speed limit from 0 to

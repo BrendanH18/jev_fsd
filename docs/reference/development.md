@@ -24,6 +24,8 @@ node scripts/import_graph.mjs --check                         # imports resolve;
 node scripts/check_repo.mjs                                   # the repository rules below
 node --experimental-default-type=module scripts/build_jev_fixtures.mjs --check
 uv run scripts/verify_jev.py --offline
+uv run scripts/verify_jev.py --budget-check   # saved requests over the instruction, token or state limits
+uv run scripts/verify_jev.py --summary        # how many requests, of what kinds and sizes
 ```
 
 `tests/test_*.py` files must be named with lowercase letters, digits and underscores only: `unittest
