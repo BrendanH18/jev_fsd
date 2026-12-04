@@ -1,6 +1,7 @@
 // Street furniture: fire hydrants near the corners, wooden utility poles carrying overhead wires
 // along the side streets, and on the busier streets mailboxes, litter bins, bike racks, planters,
-// newspaper boxes and parking pay stations at the curb.
+// newspaper boxes and parking pay stations at the curb. Each signalled junction has its controller
+// cabinet, some residential blocks a little free library, and crows sit on some of the wires.
 //
 // It is render-only: none of it is in the driving geometry (map/scenery.js), so it is placed by its
 // own hashes in the boulevard or at the curb edge of the sidewalk, off the walking line, and keeps
@@ -22,6 +23,8 @@ export const POLE_SPACING_M = 40;
 export const POLE_H = 10.5;
 const WIRE_SAG_M = 0.45;
 const WIRE_MAX_SPAN_M = 60;
+export const LIBRARY_SHARE = 0.1; // of the residential blocks
+export const BIRD_SHARE = 0.1; // of the spans of wire
 
 // A vertical n-sided prism (a post, a pole, a can) from z0 to z1, capped on top.
 function prism(b, x, y, r, z0, z1, color, sides = 6, r1 = r) {
@@ -133,6 +136,78 @@ Object.assign(PIECES, {
       b.box(x + c * k, y + s * k, c, s, 0.22, 0.2, 0, 0.95, col);
       b.box(x + c * k - s * 0.2, y + s * k + c * 0.2, c, s, 0.16, 0.01, 0.55, 0.85, SCREEN);
     }
+  },
+});
+
+const CABINET = new THREE.Color(0x9aa39c),
+  SEAM = new THREE.Color(0x59605b),
+  LIBRARY = [0x3f6f8c, 0xa8443a, 0x4c7a4f, 0xd0a23a].map((c) => new THREE.Color(c)),
+  BOOKS = [0xb5432f, 0x2f5d8a, 0xd8b04a, 0x4d7d55, 0x6a4a7c].map((c) => new THREE.Color(c)),
+  SHINGLE = new THREE.Color(0x4a4742),
+  CROW = new THREE.Color(0x16171b);
+Object.assign(PIECES, {
+  // the traffic signal's controller: a ventilated steel cabinet on a concrete pad
+  cabinet(b, { x, y, h }) {
+    const c = Math.cos(h),
+      s = Math.sin(h);
+    b.box(x, y, c, s, 0.46, 0.32, 0, 0.16, PLANTER);
+    b.box(x, y, c, s, 0.38, 0.25, 0.16, 1.5, CABINET);
+    b.box(x, y, c, s, 0.42, 0.29, 1.5, 1.56, CABINET);
+    // its door toward the sidewalk: a seam, a handle and the vents
+    const door = (a, half, z0, z1) =>
+      b.box(x + s * 0.255 + c * a, y - c * 0.255 + s * a, c, s, half, 0.008, z0, z1, SEAM);
+    door(0, 0.012, 0.22, 1.44);
+    door(0.06, 0.02, 0.78, 0.94);
+    for (const z of [0.34, 0.42, 0.5]) door(-0.2, 0.11, z, z + 0.03);
+  },
+  // a little free library: a painted box of books with a pitched roof, on a post
+  library(b, { x, y, h, key }) {
+    const c = Math.cos(h),
+      s = Math.sin(h);
+    const paint = LIBRARY[Math.floor(hash01(key, 1) * LIBRARY.length)];
+    b.box(x, y, c, s, 0.05, 0.05, 0, 1.05, WOOD);
+    b.box(x, y, c, s, 0.27, 0.19, 1.05, 1.55, paint, { bottom: true });
+    for (let i = 0; i < 7; i++) {
+      // the books behind the glass, on the side people walk past
+      const a = -0.18 + i * 0.06;
+      const spine = BOOKS[Math.floor(hash01(key, 2 + i) * BOOKS.length)];
+      b.box(
+        x + s * 0.195 + c * a,
+        y - c * 0.195 + s * a,
+        c,
+        s,
+        0.026,
+        0.006,
+        1.13,
+        1.36 + 0.07 * hash01(key, 12 + i),
+        spine,
+      );
+    }
+    const at = (a, w, z) => [x + c * a + s * w, y + s * a - c * w, z];
+    for (const side of [-1, 1])
+      b.quad(
+        at(-0.33, side * 0.27, 1.53),
+        at(0.33, side * 0.27, 1.53),
+        at(0.33, 0, 1.78),
+        at(-0.33, 0, 1.78),
+        null,
+        SHINGLE,
+        [s * side, -c * side, 1],
+      );
+    for (const end of [-1, 1])
+      b.tri(at(end * 0.27, -0.19, 1.55), at(end * 0.27, 0.19, 1.55), at(end * 0.27, 0, 1.73), null, paint, [
+        c * end,
+        s * end,
+        0,
+      ]);
+  },
+  // a crow perched on a wire at height z, facing `h`
+  crow(b, { x, y, z, h }) {
+    const c = Math.cos(h),
+      s = Math.sin(h);
+    b.box(x, y, c, s, 0.13, 0.07, z + 0.04, z + 0.2, CROW, { bottom: true });
+    b.box(x + c * 0.12, y + s * 0.12, c, s, 0.06, 0.045, z + 0.17, z + 0.28, CROW, { bottom: true });
+    b.box(x - c * 0.19, y - s * 0.19, c, s, 0.1, 0.035, z + 0.03, z + 0.08, CROW, { bottom: true });
   },
 });
 
@@ -251,6 +326,44 @@ export function streetFurniture(map) {
         }
     }
   }
+  // (after everything else, so nothing above moves for them)
+  for (const junction of map.intersections?.values?.() ?? []) {
+    // one controller cabinet at a corner of each signalled junction
+    for (const { edge } of junction.approaches ?? []) {
+      const e = map.edges.get(edge);
+      if (!e) continue;
+      const s = e.cum.at(-1) - trimAt(nodeR, legs, e.to) - 3.5;
+      if (s > 2 && place("cabinet", e, s, 1, 0.6, { key: `${junction.id}:cabinet` })) break;
+    }
+  }
+  for (const { edge: e } of streets) {
+    if (!POLED.has(e.cls) || hash01(e.id, 91) >= LIBRARY_SHARE) continue;
+    const L = e.cum.at(-1);
+    if (L < 40) continue;
+    const side = hash01(e.id, 92) < 0.5 ? 1 : -1;
+    place("library", e, L * (0.3 + 0.4 * hash01(e.id, 93)), side, 0.5, { key: `${e.id}:library` });
+  }
+  return out;
+}
+
+// The crows on the wires: small parties side by side on one conductor of some spans, as
+// { kind: "crow", x, y, z, h }, out on the wire where it sags.
+export function wireBirds(spans) {
+  const out = [];
+  for (const span of spans) {
+    const key = `${span.a.key}:birds`;
+    if (hash01(key, 1) >= BIRD_SHARE) continue;
+    const k = [-0.9, 0, 0.9][Math.floor(hash01(key, 2) * 3)];
+    const n = 2 + Math.floor(hash01(key, 3) * 5);
+    const along = Math.atan2(span.b.y - span.a.y, span.b.x - span.a.x);
+    let t = 0.2 + 0.4 * hash01(key, 4);
+    for (let i = 0; i < n; i++) {
+      const [x, y, z] = wirePoint(span, k, POLE_H - 0.3, WIRE_SAG_M, t);
+      // they face across the wire, most of them the same way
+      out.push({ kind: "crow", x, y, z, h: along + (hash01(key, 20 + i) < 0.8 ? 1 : -1) * (Math.PI / 2) });
+      t += (0.35 + 0.5 * hash01(key, 40 + i)) / span.len;
+    }
+  }
   return out;
 }
 
@@ -274,19 +387,22 @@ export function wireSpans(items) {
     }
   return spans;
 }
-function wireSegments(pos, { a, b, len }) {
+// The point a share `t` along the wire `k` metres to the side of a span's poles, strung at height z.
+function wirePoint({ a, b, len }, k, z, sag, t) {
+  const pa = [a.x + Math.sin(a.h) * k, a.y - Math.cos(a.h) * k],
+    pb = [b.x + Math.sin(b.h) * k, b.y - Math.cos(b.h) * k];
+  return [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, z - sag * (len / POLE_SPACING_M) * 4 * t * (1 - t)];
+}
+function wireSegments(pos, span) {
   const SEG = 8;
   const wires = [];
   for (const k of [-0.9, 0, 0.9]) wires.push([k, POLE_H - 0.3, WIRE_SAG_M]);
   wires.push([0.18, POLE_H - 1.98, WIRE_SAG_M * 1.4]);
   for (const [k, z, sag] of wires) {
-    const pa = [a.x + Math.sin(a.h) * k, a.y - Math.cos(a.h) * k],
-      pb = [b.x + Math.sin(b.h) * k, b.y - Math.cos(b.h) * k];
-    const point = (t) => [
-      pa[0] + (pb[0] - pa[0]) * t,
-      z - sag * (len / POLE_SPACING_M) * 4 * t * (1 - t),
-      -(pa[1] + (pb[1] - pa[1]) * t),
-    ];
+    const point = (t) => {
+      const [x, y, height] = wirePoint(span, k, z, sag, t);
+      return [x, height, -y];
+    };
     for (let i = 0; i < SEG; i++) pos.push(...point(i / SEG), ...point((i + 1) / SEG));
   }
 }
@@ -326,11 +442,13 @@ export function buildStreetFurniture(map) {
     if (!chunks.has(k)) chunks.set(k, new GeoBuilder({ colors: true }));
     return chunks.get(k);
   };
-  for (const it of items) PIECES[it.kind](chunk(it.x, it.y), it);
-  const spans = wireSpans(items);
+  const spans = wireSpans(items),
+    birds = wireBirds(spans);
+  for (const it of [...items, ...birds]) PIECES[it.kind](chunk(it.x, it.y), it);
   const wires = [];
   for (const span of spans) wireSegments(wires, span);
   group.userData.counts.wires = spans.length;
+  group.userData.counts.crow = birds.length;
   // painted metal and weathered wood
   const solid = snowable(
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.1 }),

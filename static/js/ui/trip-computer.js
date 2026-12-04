@@ -119,6 +119,26 @@ export class TripComputer {
   }
 }
 
+// Incidents against the road driven, apart from the trip: resetting the trip figures changes neither.
+// `note` takes every frame's running count of incidents and the metres driven in that frame, so the
+// clean streak starts where the incident happened, whether or not anything is showing it.
+export class IncidentTally {
+  constructor() {
+    this.count = 0;
+    this.distance = 0;
+    this.lastAt = 0;
+  }
+
+  note(count, metres = 0) {
+    if (metres > 0 && Number.isFinite(metres)) this.distance += metres;
+    if (count === this.count) return false;
+    const more = count > this.count;
+    this.count = count;
+    if (more) this.lastAt = this.distance;
+    return more;
+  }
+}
+
 const speedText = (mps, units) => `${Math.round(mps * speedFactor(units))} ${unitLabel(units)}`;
 const gText = (mps2) => `${(mps2 / G).toFixed(2)} g`;
 const percent = (share) => `${Math.round(share * 100)}%`;

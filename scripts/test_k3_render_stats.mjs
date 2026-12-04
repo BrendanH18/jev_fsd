@@ -1,7 +1,7 @@
 // node --experimental-default-type=module scripts/test_k3_render_stats.mjs
 // Third-thousand render checks: the frame readout's history, summary, CSV, 1% low, jitter, hitch
-// log and pause handling; the GPU memory estimate's packed and compressed textures, per-root table
-// and difference; and the scene census. No renderer and no World.
+// log and pause handling; the GPU memory estimate's per-root table and
+// difference; and the scene census. No renderer and no World.
 import assert from "./safe_assert.mjs";
 import { test } from "node:test";
 import "./render_actor_test_support.mjs";
@@ -201,27 +201,7 @@ test("8: the readout can collect without showing", () => {
   assert.equal(shown.el.removed, true);
 });
 
-test("9: packed and compressed textures are sized as they are stored", () => {
-  const packed = (type) => memory.texelBytes({ type, format: THREE.RGBAFormat });
-  assert.equal(packed(THREE.UnsignedShort4444Type), 2);
-  assert.equal(packed(THREE.UnsignedShort5551Type), 2);
-  assert.equal(memory.texelBytes({ type: THREE.UnsignedInt5999Type, format: THREE.RGBFormat }), 4);
-  // the ordinary ones are as they were
-  assert.equal(packed(THREE.UnsignedByteType), 4);
-  assert.equal(packed(THREE.HalfFloatType), 8);
-  assert.equal(memory.texelBytes({ type: THREE.FloatType, format: THREE.RedFormat }), 4);
-  assert.equal(memory.texelBytes({ isDepthTexture: true, type: THREE.UnsignedInt248Type }), 4);
-  const compressed = {
-    isCompressedTexture: true,
-    image: { width: 1024, height: 1024 },
-    mipmaps: [{ data: new Uint8Array(524288) }, { data: new Uint8Array(131072) }],
-  };
-  assert.equal(memory.textureBytes(compressed), 655360, "the data of its levels, not width x height x 4");
-  const plain = new THREE.DataTexture(new Uint8Array(4 * 64 * 64), 64, 64);
-  assert.equal(memory.textureBytes(plain), 64 * 64 * 4);
-});
-
-test("10: sizes read as people write them", () => {
+test("9: sizes read as people write them", () => {
   assert.equal(memory.formatBytes(0), "0 B");
   assert.equal(memory.formatBytes(512), "512 B");
   assert.equal(memory.formatBytes(3482), "3.4 KB");
@@ -265,7 +245,7 @@ function sampleScene() {
   return { scene, roads, trees, crowns, shared };
 }
 
-test("11: memoryByRoot says which part of the scene holds the memory", () => {
+test("10: memoryByRoot says which part of the scene holds the memory", () => {
   const { scene, crowns } = sampleScene();
   const rows = memory.memoryByRoot(scene);
   assert.deepEqual(
@@ -287,7 +267,7 @@ test("11: memoryByRoot says which part of the scene holds the memory", () => {
   assert.equal(memory.memoryByRoot(scene, { top: 2 }).length, 2);
 });
 
-test("12: memoryDiff shows what grew between two estimates", () => {
+test("11: memoryDiff shows what grew between two estimates", () => {
   const { scene, trees, shared } = sampleScene();
   const before = memory.estimateGPUMemory(scene);
   assert.deepEqual(
@@ -315,7 +295,7 @@ test("12: memoryDiff shows what grew between two estimates", () => {
   assert.equal(shared.isTexture, true);
 });
 
-test("13: sceneCensus counts what a scene holds and would draw", () => {
+test("12: sceneCensus counts what a scene holds and would draw", () => {
   const { scene } = sampleScene();
   const c = census.sceneCensus(scene);
   assert.equal(c.meshes, 4);
@@ -349,7 +329,7 @@ test("13: sceneCensus counts what a scene holds and would draw", () => {
   assert.equal(census.sceneCensus(scene).meshes, 6);
 });
 
-test("14: censusDiff shows what a change added to the scene", () => {
+test("13: censusDiff shows what a change added to the scene", () => {
   const { scene, roads } = sampleScene();
   const before = census.sceneCensus(scene);
   assert.deepEqual(census.censusDiff(before, census.sceneCensus(scene)), {});
@@ -370,7 +350,7 @@ test("14: censusDiff shows what a change added to the scene", () => {
   assert.deepEqual(census.censusDiff(null, { meshes: 2 }), { meshes: 2 });
 });
 
-test("15: censusByRoot ranks the parts of the scene by their triangles", () => {
+test("14: censusByRoot ranks the parts of the scene by their triangles", () => {
   const { scene } = sampleScene();
   const rows = census.censusByRoot(scene);
   assert.deepEqual(
@@ -388,7 +368,7 @@ test("15: censusByRoot ranks the parts of the scene by their triangles", () => {
   );
 });
 
-test("16: the readout shows how much scenery is near and far", () => {
+test("15: the readout shows how much scenery is near and far", () => {
   const scene = new THREE.Scene();
   const detail = { chunks: 40, near: 12, far: 28, detail_scale: 2 };
   const { frame } = readout({ view: { scene, lodReport: () => detail } });
@@ -406,7 +386,7 @@ test("16: the readout shows how much scenery is near and far", () => {
   assert.equal(older.frame.snapshot().lod_near, null);
 });
 
-test("17: the readout flags GPU memory over a budget", () => {
+test("16: the readout flags GPU memory over a budget", () => {
   const scene = new THREE.Scene();
   const big = new THREE.DataTexture(new Uint8Array(4), 20000, 20000);
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: big })));

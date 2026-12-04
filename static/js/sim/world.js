@@ -302,7 +302,9 @@ export class World {
   }
 
   resetToLane() {
-    const near = this.map.nearestLane(this.ego.x, this.ego.y, this.ego.psi, 80);
+    const { x, y, psi } = this.ego;
+    // (a car driven right off the streets goes back to the nearest one, however far that is)
+    const near = this.map.nearestLane(x, y, psi, 80) ?? this.map.nearestLane(x, y, null, 1e6);
     if (near) {
       this.ego.x = near.point[0];
       this.ego.y = near.point[1];
@@ -314,8 +316,6 @@ export class World {
       this.resetContactHistory();
     }
     this.events.push({ type: "reset" });
-    // (whether the car was moved: false when no lane is within 80 m of it, and it stays where it was)
-    return !!near;
   }
 
   phase(intersectionId) {

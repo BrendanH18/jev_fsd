@@ -3,7 +3,8 @@
 // or reads the polyline directly, so none of them moves the route's tracking hint (`route.hint`), and none
 // is called during a drive.
 //
-//   const r = await import(location.origin + "/static/js/map/route-report.js"); r.routeDirections(window.__jev.world.route)
+//   const r = await import(new URL("js/map/route-report.js", document.baseURI));
+//   r.routeDirections(window.__jev.world.route)
 
 import { dist } from "./mapdata.js";
 
@@ -221,6 +222,51 @@ export function freeFlowTime(route, { step = 5 } = {}) {
     covered_m: round(covered, 1),
     mean_kmh: seconds > 0 ? round((covered / seconds) * 3.6, 1) : null,
   };
+}
+
+// Where a drive lost its time: its samples (a drive log's `rows()`, or anything with t, x and y in order)
+// laid along the route in stretches of `stretch` metres, each with the time taken, the time the speed plan
+// allows, the difference and how long the car stood still, the most lost first. Samples more than `offM`
+// from the route (a car parked, or on a detour) count nowhere.
+export function timeLost(route, rows, { stretch = 100, offM = 12, top = Infinity } = {}) {
+  requireRoute(route, "timeLost");
+  if (!Array.isArray(rows)) throw new TypeError("timeLost takes a drive's samples: [{ t, x, y }]");
+  if (!Number.isFinite(stretch) || stretch <= 0) throw new RangeError("timeLost stretch must be metres above 0");
+  const plan = routeSpeedPlan(route, { step: 5 });
+  const spent = new Map();
+  let before = null,
+    hint = 0;
+  for (const { t, x, y } of rows) {
+    const p = route.project(x, y, hint);
+    const on = !!p && p.distance <= offM;
+    if (on) hint = p.index;
+    const dt = on && before ? t - before.t : 0;
+    if (dt > 0 && dt <= 1) {
+      const at = Math.floor(Math.min(before.s, route.length - 1e-6) / stretch);
+      const cell = spent.get(at) ?? { taken: 0, free: 0, stood: 0 };
+      const speed = plan[Math.min(plan.length - 1, Math.floor(before.s / 5))].speed_mps;
+      cell.taken += dt;
+      if (speed > 0) cell.free += Math.max(0, p.s - before.s) / speed;
+      if (Math.hypot(x - before.x, y - before.y) / dt < 0.3) cell.stood += dt;
+      spent.set(at, cell);
+    }
+    before = on ? { t, x, y, s: p.s } : null;
+  }
+  const out = [];
+  for (const [at, { taken, free, stood }] of spent) {
+    const from = at * stretch,
+      to = Math.min(route.length, from + stretch);
+    out.push({
+      from_m: round(from, 0),
+      to_m: round(to, 0),
+      name: edgeOf(route, route.laneEdgeAt((from + to) / 2))?.name || "",
+      taken_s: round(taken, 1),
+      free_s: round(free, 1),
+      lost_s: round(taken - free, 1),
+      stood_s: round(stood, 1),
+    });
+  }
+  return out.sort((a, b) => b.lost_s - a.lost_s || a.from_m - b.from_m).slice(0, top);
 }
 
 // The route as directions: a first line for the street it starts on, one line per turn with the distance

@@ -12,10 +12,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain, parseOptions, writeArtifact } from "./cli_tools.mjs";
 
-const USAGE = `Usage: node scripts/script_index.mjs [--write | --check | --missing] [--root DIR] [--json PATH]
+const USAGE = `Usage: node scripts/script_index.mjs [--write | --check | --missing | --find TEXT] [--root DIR] [--json PATH]
   --write      rewrite the table in docs/reference/scripts.md between its markers
   --check      exit 1 when that table is out of date
   --missing    list the scripts whose first lines say nothing about what they do
+  --find TEXT  list the tools whose name, description or usage text holds every word of TEXT
   --root DIR   index another checkout
   --json PATH  also write the index as JSON (- for standard output)
   -h, --help   show this help`;
@@ -116,18 +117,51 @@ export function refreshIndex(page, index) {
   return `${page.slice(0, from + START.length)}\n${indexTable(index)}\n${page.slice(to)}`;
 }
 
+// The tools that hold every word of `text` in their name, opening comment or usage text, each with the
+// usage lines that hold one of the words (the options to use), the best described first.
+export function findScripts(root, text, index = scriptIndex(root)) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const row of index) {
+    const source = readFileSync(path.join(root, row.file), "utf8");
+    const usage = /(?:USAGE|HELP|usage)\s*=\s*`([^`]*)`/.exec(source)?.[1] ?? "";
+    const about = `${row.file} ${opening(source, row.file)}`.toLowerCase();
+    if (!words.length || !words.every((w) => about.includes(w) || usage.toLowerCase().includes(w))) continue;
+    const options = usage.split("\n").filter((line) => {
+      const low = line.toLowerCase();
+      return /^\s*-/.test(line) && words.some((w) => low.includes(w));
+    });
+    out.push({
+      ...row,
+      options: options.map((line) => line.trim()),
+      hits: words.filter((w) => about.includes(w)).length,
+    });
+  }
+  return out.sort((a, b) => b.hits - a.hits || a.file.localeCompare(b.file)).map(({ hits: _hits, ...row }) => row);
+}
+
 function main(argv) {
-  const { help, args } = parseOptions(argv, ["root", "json"], ["write", "check", "missing"]);
+  const { help, args } = parseOptions(argv, ["find", "root", "json"], ["write", "check", "missing"]);
   if (help) {
     console.log(USAGE);
     return 0;
   }
-  if (["write", "check", "missing"].filter((name) => args[name]).length > 1)
-    throw new Error("Choose one of --write, --check and --missing.");
+  if (["write", "check", "missing", "find"].filter((name) => args[name] !== undefined).length > 1)
+    throw new Error("Choose one of --write, --check, --missing and --find.");
   const root = args.root ? path.resolve(args.root) : REPO;
-  const index = scriptIndex(root);
+  let index = scriptIndex(root);
   let code = 0;
-  if (args.missing) {
+  if (args.find !== undefined) {
+    index = findScripts(root, args.find, index);
+    for (const row of index) {
+      console.log(`${row.file}: ${row.about}`);
+      for (const line of row.options) console.log(`    ${line}`);
+    }
+    if (!index.length) {
+      console.error(`script_index: no tool mentions "${args.find}"`);
+      code = 1;
+    }
+  } else if (args.missing) {
     const missing = index.filter((row) => !row.about);
     for (const row of missing) console.log(row.file);
     console.error(`script_index: ${missing.length} of ${index.length} scripts open with no description`);

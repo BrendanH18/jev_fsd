@@ -1,6 +1,6 @@
 # Simulation and driving brain: a drive on record, flag exposure and decision review
 
-The simulation and the driving brain gain tools for the questions the roadmap's Phase 9 asks after a drive ("what did a flagged choice cost?", "which decision lost it?") and Phase 3 asks before a feature ("what does it touch, and is it really off?"), all without changing a result. A drive recorder keeps the car's motion, every counter change and every event with its time; digest logs and a first-difference finder compare a drive with itself on another engine; a flag exposure report and a decision review read a decision trace for flagged spells, stalls, unprompted braking and the decision in effect at each incident; map and route reports say what a map holds, how its streets connect and what a route asks of a driver; a feature activity report says which features are on, met and counting in one drive, and a scaffold writes a record that passes the registry's rules; and eight inputs that failed far from their cause, or silently, now say what is wrong. The changes that reach code a drive runs are guards for inputs no drive gives and one added return value. The seeded Rules benchmark (Kitsilano, seed 1, dry, `bare` and `city`) was run before and after and compared with `scripts/compare_runs.mjs --check`, and matched ([sim diagnostics reference](../../reference/sim-diagnostics.md), [stage table](../../feature-interface.md#who-takes-part-where-the-stage-table)).
+The simulation and the driving brain gain tools for the questions the roadmap's Phase 9 asks after a drive ("what did a flagged choice cost?", "which decision lost it?") and Phase 3 asks before a feature ("what does it touch, and is it really off?"), all without changing a result. A drive recorder keeps the car's motion, every counter change and every event with its time; digest logs and a first-difference finder compare a drive with itself on another engine; a flag exposure report and a decision review read a decision trace for flagged spells, stalls, unprompted braking and the decision in effect at each incident; map and route reports say what a map holds, how its streets connect and what a route asks of a driver; a feature activity report says which features are on, met and counting in one drive, and a scaffold writes a record that passes the registry's rules; and eight inputs that failed far from their cause, or silently, now say what is wrong. The changes that reach code a drive runs are guards for inputs no drive gives and a reset that works far from any lane. The seeded Rules benchmark (Kitsilano, seed 1, dry, `bare` and `city`) was run before and after and compared with `scripts/compare_runs.mjs --check`, and matched ([sim diagnostics reference](../../reference/sim-diagnostics.md), [stage table](../../feature-interface.md#who-takes-part-where-the-stage-table)).
 
 1. `mapSummary(map)` (`map/map-report.js`) counts what a loaded map holds: nodes, edges, lanes, kilometres of road and lane, signals, stop and yield signs, roundabouts and its extent. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 2. `roadClassCensus(map)` lists the streets by road class with each class's edges, length and lanes, the longest first. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
@@ -30,7 +30,7 @@ The simulation and the driving brain gain tools for the questions the roadmap's 
 26. `routeDivergence(a, b)` says where two routes part and come together again, the edges only one of them drives and the change in length, for a route re-planned round a closure. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 27. `routeRevisits(route)` lists the edges and junctions a route passes more than once, the routes on which a projection without a hint can land on the wrong visit. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 28. `routeGeoJSON(route, { lonLat })` gives the route's line, controls and turns as GeoJSON, in the map's metres or in longitude and latitude from the pack's origin. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
-29. Regression check: reading every map and route report leaves the route's tracking hint where it was, so none of them can corrupt the car's route position. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
+29. `timeLost(route, rows)` (`map/route-report.js`) says on which stretches of its route a logged drive lost time against the speed plan, and how much. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 30. `DriveLog` (`sim/drive-log.js`) records the car's pose, speed, the limit in effect and the distance off the road after each step, once per tick, within a capacity, starting again when the World's clock goes back and refusing a World without a car or with a pose that is not finite. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 31. `log.kinematics()` gives a drive in numbers: distance, time moving and standing, mean and top speed, and the hardest acceleration, braking, jerk and cornering. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 32. `log.stops({ minS })` lists where the car stood still, when and for how long. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
@@ -46,7 +46,7 @@ The simulation and the driving brain gain tools for the questions the roadmap's 
 42. `log.toCSV()` writes the samples as CSV under fixed columns (`DRIVE_LOG_COLUMNS`), numbers printed in full. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 43. `log.export()` and `DriveLog.fromExport(data)` save and reload a log, refusing another format, an unknown version, a row of the wrong width, a pose that is not finite and rows out of order. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 44. `compareDriveLogs(a, b, { tolerance })` finds the first sample at which two logs of one drive part, with the field and both values, or says one ended first. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
-45. Regression check: a city drive logged at every step, with a digest log kept beside it, plays out exactly as its unlogged twin. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
+45. `NearMissLog` (`sim/near-miss-log.js`) keeps the closest pass of each road user in a drive: how near, when, on which side and at what speed. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 46. `floatHex(x)` and `hexFloat(hex)` (`sim/digest-log.js`) carry a double's exact bits as 16 hex digits and back, keeping -0 apart from 0. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 47. `ulpDistance(a, b)` counts the representable doubles between two values, 1 being the smallest difference two engines can show. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
 48. `partValues(world, part)` lists the named values behind one part of a World's digest (`traffic[3:v12].x`), and an unknown part is refused with the parts there are. Validated by: `scripts/test_k3_sim-brain_drivelog.mjs`.
@@ -95,13 +95,13 @@ The simulation and the driving brain gain tools for the questions the roadmap's 
 91. `featureScaffold(spec)` (`sim/feature-scaffold.js`) returns the source of a new feature's record, its registration line and a checklist of what the feature needs; the generated record loads and passes the registry's rules alone and beside the registered features. Validated by: `scripts/test_k3_sim-brain_features.mjs`.
 92. `scaffoldProblem(spec)` says why a set of names cannot make a feature: a missing field, a key that is not an option name, or an option, flag, World field, metric or failure text a registered feature already holds. Validated by: `scripts/test_k3_sim-brain_features.mjs`.
 93. `World.stepManual` says it needs the controls when called without them, instead of failing on a property of nothing. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
-94. `World.resetToLane()` returns whether it moved the car: false when no lane is within 80 m, where it used to do nothing without saying so. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
+94. The reset key puts a car more than 80 m from any lane back on the nearest one (`World.resetToLane`); it used to do nothing there. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
 95. `Route.laneSpan` refuses a number of lanes that is not whole, which used to give a span at NaN metres. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
 96. An `Autopilot` built without a World says so at once, instead of failing at its first step inside sensing. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
-97. `autopilot.brainNames` lists the drivers `setBrain` can switch to, for a caller whose `setBrain` returned false. Validated by: `scripts/test_k3_sim-brain_guards.mjs`.
+97. `signalTimetable(map, id, { from, seconds })` (`sim/signal-timetable.js`) lists when a junction's signals change for each approach. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 98. `freeDriveOptions` says it takes a URLSearchParams when given a plain object, instead of `params.get is not a function`. Validated by: `scripts/test_k3_sim-brain_guards.mjs` and `scripts/test_free_drive.mjs`.
 99. `StepProfiler.report({ top })` refuses a row count of zero, a fraction or NaN, which used to return empty lists that read as "nothing was profiled", and `hashString` refuses what is not a string, which used to hash every number to the same digits. Validated by: `scripts/test_k3_sim-brain_guards.mjs` and `scripts/test_k2_sim-brain_profile.mjs`.
-100. The sim diagnostics reference documents the drive log, the digest log, the flag exposure report, the decision review, the offer report, the map and route reports and the feature activity report, and the feature interface page documents the stage table, the scaffold and `stepPlan`. Validated by: `tests/test_doc_links.py`.
+100. `explainSight(world, target)` (`sim/sight-report.js`) says whether the car can see a road user and, when it cannot, what is in the way. Validated by: `scripts/test_k3_sim-brain_map.mjs`.
 
 ## Check times
 
@@ -110,10 +110,10 @@ Measured on Boat (`default`, Node 22), one at a time.
 | Check | Seconds |
 |---|---:|
 | `scripts/test_k3_sim-brain_map.mjs` | 0.5 |
-| `scripts/test_k3_sim-brain_drivelog.mjs` | 6.1 |
-| `scripts/test_k3_sim-brain_flags.mjs` | 4.8 |
-| `scripts/test_k3_sim-brain_features.mjs` | 5.7 |
-| `scripts/test_k3_sim-brain_guards.mjs` | 1.0 |
+| `scripts/test_k3_sim-brain_drivelog.mjs` | 7.4 |
+| `scripts/test_k3_sim-brain_flags.mjs` | 5.4 |
+| `scripts/test_k3_sim-brain_features.mjs` | 6.8 |
+| `scripts/test_k3_sim-brain_guards.mjs` | 1.1 |
 
 ## Shared files touched
 

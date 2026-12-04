@@ -31,8 +31,9 @@ export function loadingStep(text) {
 // What the driver can try for a startup error: { text, href?, label? }, or null when nothing applies.
 export function startupHint(error, location = globalThis.location, online = globalThis.navigator?.onLine) {
   const message = [error?.message, ...causesOf(error)].join(" ").toLowerCase();
-  // (a device that says it is offline: the public demo and a remote server both need the network)
-  if (online === false && !/3d graphics|webgl|gpu|unknown challenge/.test(message))
+  // (a device that says it is offline cannot reach the public demo; a server on this machine needs no
+  // network, so its errors keep their own hints)
+  if (online === false && !onThisMachine(location) && !/3d graphics|webgl|gpu|unknown challenge/.test(message))
     return { text: "This device is offline. Reconnect to the network, then retry." };
   if (/3d graphics|webgl|gpu/.test(message)) {
     const url = new URL(location?.href ?? "http://localhost/");
@@ -53,6 +54,15 @@ export function startupHint(error, location = globalThis.location, online = glob
     return { text: "The drive lab lists every challenge.", href: home, label: "Open the drive lab" };
   }
   return null;
+}
+
+// Whether the page came from a server on the same machine (server.py listens on loopback only).
+export function onThisMachine(location) {
+  try {
+    return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(location?.href).hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function causesOf(error, limit = 4) {

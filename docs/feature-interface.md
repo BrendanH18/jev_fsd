@@ -190,7 +190,7 @@ two sentences), pushed in its order.
 ## Who runs where: the hook table
 
 `static/js/sim/registry-report.js` reads the registry without running a hook. In the browser console,
-`const r = await import("/static/js/sim/registry-report.js")`, then:
+`const r = await import(new URL("js/sim/registry-report.js", document.baseURI))`, then:
 
 - `r.slotTable()`: every hook and data field in `SLOTS`, each slot in its declared order and the
   features there in the order they run; `r.sharedSlots()` keeps the slots two or more features share
@@ -679,7 +679,8 @@ The hook table answers "which features run at this slot?". `static/js/sim/featur
 the coarser question "what does this feature touch?": it files every hook and field of a record under
 one of twelve stages (the step, sensing, signals, candidates, wording, the built-in drivers, traffic,
 routing, the audit, the coach, what is displayed, and `other` for a hook nobody has filed yet) and
-counts them. In the browser console, `const s = await import("/static/js/sim/feature-stages.js")`, then:
+counts them. In the browser console,
+`const s = await import(new URL("js/sim/feature-stages.js", document.baseURI))`, then:
 
 - `s.featureStages(key)`: one feature's count at each stage it takes part in.
 - `s.featureStageMatrix()`: a row per feature with its count at every stage, for `console.table`.

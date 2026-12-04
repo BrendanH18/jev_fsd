@@ -480,3 +480,55 @@ test("21: the cinematic shots can run longer or shorter", () => {
   director.pose(car, 1 / 60);
   assert.ok(Math.abs(director.info().remaining - 12) < 0.1, "the shot on screen reports its paced length");
 });
+
+test("22: the overhead view climbs over a tower beside the car instead of cutting it open", () => {
+  const tower = {
+    h: 212,
+    pts: [
+      [15, -20],
+      [55, -20],
+      [55, 20],
+      [15, 20],
+    ],
+  };
+  const low = {
+    h: 60,
+    pts: [
+      [-40, -20],
+      [-15, -20],
+      [-15, 20],
+      [-40, 20],
+    ],
+  };
+  const roofAt = lens.tallRoofs([tower, low, { h: 300 }, null]);
+  assert.equal(roofAt(0, 0), 212, "15 m from the car");
+  assert.equal(roofAt(-300, 0), 0);
+  assert.equal(lens.tallRoofs(undefined)(0, 0), 0);
+  const street = { ...car, v: 0 };
+  // before: 130 m up, level with the tower's middle and with everything within 20 m cut away
+  const { view, camera } = fakeView(1.6);
+  view.setCamera("top");
+  view.updateCamera(street, 0.016);
+  assert.ok(close(camera.position.y, 130, 1e-6) && camera.near === 20, "with no towers it is as it was");
+  view.roofAt = roofAt;
+  view.setCamera("top");
+  view.updateCamera(street, 0.016);
+  assert.ok(camera.position.y >= 212 + camera.near, `${camera.position.y} m up, near plane ${camera.near} m`);
+  assert.equal(camera.near, 20);
+  // driving up to it, the camera rises smoothly, and the near plane never reaches the roof on the way
+  view.roofAt = roofAt;
+  view.setCamera("top");
+  let last = null,
+    climbed = 0;
+  for (let x = -200; x <= 0; x += 0.2) {
+    view.updateCamera({ ...car, x, v: 12 }, 1 / 60);
+    const z = camera.position.y;
+    if (last !== null) assert.ok(Math.abs(z - last) < 6, `${z - last} m in a frame`);
+    if (roofAt(camera.position.x, -camera.position.z) === 212 && z > 212.5) {
+      assert.ok(z - camera.near >= 212, `the roof is cut at ${z} m with a near plane of ${camera.near} m`);
+      climbed++;
+    }
+    last = z;
+  }
+  assert.ok(climbed > 10 && last > 212, `${last} m up beside the tower`);
+});

@@ -164,7 +164,8 @@ the destination, ahead along the route), `leaderLink(snap)`, `observedMarks(snap
 
 On a paused drive, from the console:
 
-1. `(await import("/static/js/sim/drive-inspection.js")).inspectDrive(window.__jev)`: is any state broken?
+1. `const d = await import(new URL("js/sim/drive-inspection.js", document.baseURI))`, then
+   `d.inspectDrive(window.__jev)`: is any state broken?
 2. With a trace running, `trace.explain()` for the decision now, `trace.timeline({ sinceMs })` for the
    seconds before, and `trace.whyNot("lane_keep")` for a manoeuvre it did not take.
 3. `i.speedTargetBreakdown(window.__jev.autopilot.snap)` for why it is slow, and
@@ -198,6 +199,14 @@ callback.
   for an overlay, and the seconds round an incident as a log of their own.
 - `log.toCSV()`, `log.export()` and `DriveLog.fromExport(data)`: out and back. `compareDriveLogs(a, b,
   { tolerance })` finds the first sample at which two logs of the same drive part, and the field.
+
+`sim/near-miss-log.js` keeps the smallest gap the car left to each road user: make a `NearMissLog`, call
+`misses.note(world)` after every `stepWorld`, and `misses.report({ underM: 1 })` lists the closest passes
+first, with the time, the side, what it was and both speeds. A drive that hit nothing can still have
+brushed past a cyclist.
+
+`timeLost(route, log.rows())` (`map/route-report.js`) sets a logged drive against the speed the route
+allows, stretch by stretch, and lists where the time went and how much of it the car stood still.
 
 `sim/digest-log.js` compares a drive with itself on another JavaScript engine or in another process,
 where `twinDivergence` cannot reach because the two Worlds are never in memory together:
@@ -251,6 +260,15 @@ score and every verdict (ROADMAP 9.1):
 `candidateDiff(before, after)` what changed in the offer between two decisions, `offerLatitude(candidates)`
 how much room the offer left (how many manoeuvres passed every check and how far apart they end up), and
 `stateBudget(decision.state)` where the decision state's bytes go against the server's limit.
+
+## What the car could see, and what the lights did
+
+- `explainSight(world, target)` (`sim/sight-report.js`) says why the car can or cannot see a road user or
+  a point, and how far it sees that way: too far off (through distance, darkness, weather or sun glare),
+  behind a building (with its height), or behind a vehicle or something at the roadside.
+- `signalTimetable(map, id, { from, seconds })` (`sim/signal-timetable.js`) lists what each light and
+  walk signal of a junction shows at a time and every change after it, for timing a challenge's actors to
+  a phase.
 
 ## Maps and routes
 

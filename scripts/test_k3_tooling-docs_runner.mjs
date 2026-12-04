@@ -74,6 +74,18 @@ await test("node_checks --max-seconds fails a passing check that takes longer th
   );
 });
 
+await test("node_checks --budget keeps the shortest checks whose measured times fit", () => {
+  const times = path.join(checks, "budget-times.json");
+  writeFileSync(times, JSON.stringify({ seconds: { "test_fast.mjs": 1, "test_slow.mjs": 9 } }));
+  const list = (budget) =>
+    cli("node_checks.mjs", ["--budget", budget, "--times", times, "--list", "--order", "input", slow, fast]);
+  assert.match(list("5").stdout, /^\S*test_fast\.mjs\n$/);
+  assert.match(list("5").stderr, /1 of 2 checks fit in 5 s; the rest are left out/);
+  assert.match(list("10").stdout, /test_slow\.mjs\n.*test_fast\.mjs\n/);
+  writeFileSync(times, JSON.stringify({ seconds: { "test_fast.mjs": 7, "test_slow.mjs": 9 } }));
+  assert.match(list("5").stderr, /No selected check is estimated at 5 s or less/);
+});
+
 await test("the run summary names checks that take over twice their time in the timing table", () => {
   const result = (name, seconds, ok = true) => ({ file: `/x/${name}`, label: `scripts/${name}`, seconds, ok });
   const table = { "test_a.mjs": 2, "test_b.mjs": 10, "test_c.mjs": 0.5, "test_d.mjs": 3 };
@@ -222,7 +234,7 @@ await test("check_support: a repeated test name and an empty check file are erro
     () => test("near() compares numbers within a tolerance and reports the difference", () => {}),
     /two tests are named/,
   );
-  assert.equal(testCount(), 8);
+  assert.equal(testCount(), 9);
   const script = path.join(
     tempTree({
       "empty.mjs": `import { finish } from ${JSON.stringify(path.join(REPO, "scripts/check_support.mjs"))};\nfinish();\n`,

@@ -3,7 +3,7 @@
 // record that loads, checks it against the registry's own rules and against the names the registered
 // features already hold, and lists what else the feature needs. It writes no file: the caller does.
 //
-//   const { featureScaffold } = await import(location.origin + "/static/js/sim/feature-scaffold.js");
+//   const { featureScaffold } = await import(new URL("js/sim/feature-scaffold.js", document.baseURI));
 //   const s = featureScaffold({ key: "fallenBranches", title: "Fallen branches", metric: "branch_hits",
 //     failure: "drove over a fallen branch" });
 //   s.files["static/js/sim/features/fallen-branches.js"]   // the record's source

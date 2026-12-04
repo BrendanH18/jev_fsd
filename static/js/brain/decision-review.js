@@ -3,7 +3,7 @@
 // the calls cost. These read a decision trace's entries (`trace.entries()`, or a saved export's `entries`)
 // and change nothing; an incident list comes from sim/drive-log.js (`log.counterTimeline()`, `log.eventLog()`).
 //
-//   const r = await import(location.origin + "/static/js/brain/decision-review.js");
+//   const r = await import(new URL("js/brain/decision-review.js", document.baseURI));
 //   console.log(r.reviewMarkdown(trace.entries(), log.counterTimeline()))
 
 // A Jev decision is kept under this many input tokens (AGENTS.md, docs/model-results.md).

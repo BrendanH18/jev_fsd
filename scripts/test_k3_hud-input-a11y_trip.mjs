@@ -7,6 +7,7 @@ import { remainingLine, steadyKmh, thenLine } from "../static/js/ui/guidance.js"
 import { cleanStreak, incidentRate, odometerMark, tripStatusLine } from "../static/js/ui/hud-extras.js";
 import {
   HARD_BRAKE_MPS2,
+  IncidentTally,
   Odometer,
   SPRINT_MPS,
   TripComputer,
@@ -270,6 +271,20 @@ test("the odometer is remembered, written in steps and on flush, and resets", ()
   assert.equal(formatTripDistance(250, "kmh"), "0.25 km");
   assert.equal(formatTripDistance(123456, "kmh"), "123 km");
   assert.equal(formatTripDistance(-1, "kmh"), "–");
+});
+
+test("the clean streak is measured from the incident, apart from the trip", () => {
+  const tally = new IncidentTally();
+  for (let i = 0; i < 30; i++) tally.note(0, 10);
+  assert.equal(tally.note(1, 10), true);
+  assert.equal(tally.lastAt, 310);
+  for (let i = 0; i < 12; i++) assert.equal(tally.note(1, 10), false);
+  assert.equal(cleanStreak(tally.distance, tally.lastAt), "Clean for 120 m since the last incident");
+  // (a drive whose counters start again is not an incident)
+  assert.equal(tally.note(0, 10), false);
+  assert.equal(tally.lastAt, 310);
+  assert.equal(tally.note(1, NaN), true);
+  assert.equal(tally.distance, 440);
 });
 
 test("an odometer mark is named once as each hundred is passed", () => {

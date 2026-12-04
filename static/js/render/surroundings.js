@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { LAYER, groundLayer, toThree } from "./scene.js";
-import { lighting } from "./atmosphere.js";
+import { glowsAtNight, lighting } from "./atmosphere.js";
 import { hash01 } from "./geo.js";
 import { inWater, waterBodies, waterMaterial } from "./water.js";
 
@@ -187,6 +187,43 @@ function instanced(group, geo, mat, items, { shadow = false, name = "" } = {}) {
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
   }
+}
+
+// The bulk carriers that wait at anchor in English Bay, all swung the same way by the tide: hull, hatches,
+// cranes and the white superstructure aft, as boxes { x, y, z, sx, sy, sz, rot, color }, and their deck
+// lights. `fromK` takes the Kitsilano frame to the map's.
+export function anchoredShips(fromK) {
+  const boxes = [],
+    lights = [];
+  let ships = 0;
+  for (let i = 0; i < 14 && ships < 7; i++) {
+    const kx = -3600 + 5000 * hash01(i, 401),
+      ky = 2000 + 2300 * hash01(i, 402);
+    // (afloat, with room to swing)
+    if (![0, 1, 2, 3, 4, 5, 6, 7].every((k) => isWater(kx + 260 * Math.cos(k), ky + 260 * Math.sin(k)))) continue;
+    const [x, y] = fromK(kx, ky);
+    if (boxes.some((b) => Math.hypot(b.x - x, b.y - y) < 420)) continue;
+    ships++;
+    const rot = 2.75 + 0.2 * hash01(i, 403),
+      L = 150 + 70 * hash01(i, 404),
+      W = L * 0.15;
+    const c = Math.cos(rot),
+      s = Math.sin(rot);
+    const at = (a) => ({ x: x + c * a, y: y + s * a, rot });
+    const hull = [0x7c2b22, 0x23303c, 0x1f4a3a, 0x3a3d40][Math.floor(hash01(i, 405) * 4)];
+    boxes.push({ ...at(0), z: 0, sx: L * 0.94, sy: 2.2, sz: W, color: 0x8c3a2c }); // the boot topping
+    boxes.push({ ...at(0), z: 2.2, sx: L, sy: 8, sz: W, color: hull });
+    boxes.push({ ...at(L * 0.48), z: 10.2, sx: L * 0.05, sy: 3, sz: W * 0.7, color: hull }); // the forecastle
+    for (let k = 0; k < 5; k++)
+      boxes.push({ ...at(L * (0.36 - k * 0.14)), z: 10.2, sx: L * 0.1, sy: 2, sz: W * 0.6, color: 0x9a5b3c });
+    for (let k = 0; k < 4; k++)
+      boxes.push({ ...at(L * (0.29 - k * 0.14)), z: 10.2, sx: 3, sy: 15, sz: 3, color: 0xd8c27a });
+    boxes.push({ ...at(-L * 0.39), z: 10.2, sx: L * 0.09, sy: 17, sz: W * 0.9, color: 0xe9e8e2 });
+    boxes.push({ ...at(-L * 0.45), z: 10.2, sx: L * 0.04, sy: 21, sz: W * 0.3, color: hull });
+    for (const a of [0.47, 0.2, -0.05, -0.34, -0.43])
+      lights.push({ ...at(L * a), z: a < -0.4 ? 32 : 15, sx: 3, sy: 2, sz: 3 });
+  }
+  return { ships, boxes, lights };
 }
 
 export function buildSurroundings(map) {
@@ -400,6 +437,16 @@ export function buildSurroundings(map) {
   instanced(group, blob, sceneryMaterial({ roughness: 0.9 }), trees, { name: "Surrounding trees" });
   instanced(group, cone, sceneryMaterial({ roughness: 0.95 }), forest, { name: "Stanley Park forest" });
 
+  const bay = vancouver ? anchoredShips(fromK) : { ships: 0, boxes: [], lights: [] };
+  instanced(group, box, sceneryMaterial({ roughness: 0.7 }), bay.boxes, { name: "Ships at anchor" });
+  instanced(
+    group,
+    box,
+    glowsAtNight(new THREE.MeshStandardMaterial({ color: 0xe9e2cf, emissive: 0xffdca0, fog: false }), 0, 5),
+    bay.lights,
+    { name: "Ships' lights" },
+  );
+
   // filler streets: flat asphalt strips along the grid, under everything
   const spos = [];
   const quad = (x0, y0, x1, y1) => {
@@ -423,7 +470,7 @@ export function buildSurroundings(map) {
     groundLayer(streetMesh, LAYER.water + 1);
     group.add(streetMesh);
   }
-  group.userData.counts = { houses: houses.length, towers: towers.length, forest: forest.length };
+  group.userData.counts = { houses: houses.length, towers: towers.length, forest: forest.length, ships: bay.ships };
   return group;
 }
 

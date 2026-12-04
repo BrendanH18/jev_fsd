@@ -154,10 +154,6 @@ export class Autopilot {
   get brain() {
     return this.brains[this.brainName];
   }
-  // The drivers `setBrain` can switch to now: the loaded ones, by name, in the order they were registered.
-  get brainNames() {
-    return Object.keys(this.brains).filter((name) => !!this.brains[name]);
-  }
   // Whether it switched: an unknown or unloaded driver leaves the current one driving.
   setBrain(name) {
     if (Object.hasOwn(this.brains, name) && this.brains[name]) {

@@ -3,7 +3,7 @@
 // nothing it is handed, so it can run on a paused drive's `window.__jev.autopilot.snap` or on the
 // candidates of `autopilot.lastDecision`:
 //
-//   const url = "/static/js/brain/introspect.js";
+//   const url = new URL("js/brain/introspect.js", document.baseURI);
 //   const i = await import(url);
 //   console.table(i.candidateTable(window.__jev.autopilot.lastDecision.candidates))
 

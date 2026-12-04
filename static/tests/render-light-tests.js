@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { snowable } from "../js/render/weather.js";
 import { BEAM, nightLights } from "../js/render/night-lights.js";
-import { setSkyUniforms, skyMaterial } from "../js/render/scene.js";
+import { LAYER, grassGeometry, groundLayer, setSkyUniforms, skyMaterial } from "../js/render/scene.js";
 import { atmosphereFor } from "../js/render/atmosphere.js";
 
 const SIZE = 64;
@@ -173,9 +173,122 @@ function checkSky(check, renderer) {
       "a low sun brightens and warms its own side of the sky",
       level(toward) > level(away) && toward[0] >= toward[2],
     );
+    checkNightSky(check, renderer, scene, material.uniforms);
   } finally {
     material.dispose();
   }
+}
+
+// Where the sky shader (scene.js skyMaterial) draws the first shooting star and the first airliner, and
+// when: its own hash and paths, so the checks know where to look.
+const MILKY_WAY_POLE = [0.5393, 0.4903, -0.6849];
+function skyHash(x, y) {
+  const q = [x, y, x].map((v) => (v * 0.1031) % 1);
+  const add = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+  return ((q[0] + q[1] + 2 * add) * (q[2] + add)) % 1;
+}
+function firstMeteor() {
+  let slot = 0;
+  while (skyHash(slot, 3) >= 0.5) slot++;
+  const az = 6.2832 * skyHash(slot, 5);
+  const from = new THREE.Vector3(Math.cos(az), 0.45 + 0.5 * skyHash(slot, 7), Math.sin(az)).normalize();
+  const way = new THREE.Vector3(skyHash(slot, 11) - 0.5, -0.45, skyHash(slot, 13) - 0.5);
+  way.addScaledVector(from, -from.dot(way)).normalize();
+  return { time: slot * 20 + 0.4, dir: from.addScaledVector(way, 0.17).normalize() };
+}
+function firstAirliner() {
+  const course = 6.2832 * skyHash(0, 17),
+    abeam = skyHash(0, 19) - 0.5;
+  const ahead = new THREE.Vector3(Math.cos(course), 0, Math.sin(course));
+  const dir = new THREE.Vector3(-ahead.z, 0, ahead.x).multiplyScalar(abeam * 1.4);
+  // (half way over, in the middle of a flash)
+  const time = 36 * 1.3 + 0.03;
+  dir.addScaledVector(ahead, (time / 95 - 0.5) * 4);
+  dir.y = 0.6;
+  return { time, dir: dir.normalize() };
+}
+
+// What moves or glows in a clear night sky: the Milky Way, a shooting star and an airliner's lights.
+function checkNightSky(check, renderer, scene, uniforms) {
+  setSkyUniforms(uniforms, atmosphereFor(1, "dry"));
+  const camera = new THREE.PerspectiveCamera(10, 1, 0.1, 200);
+  // the mean level and the brightest pixel of a square of sky `fov` degrees across
+  const patch = (dir, fov, time) => {
+    uniforms.cloudTime.value = time;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    camera.lookAt(dir);
+    camera.updateMatrixWorld();
+    const read = shoot(renderer, scene, camera);
+    let sum = 0,
+      peak = 0;
+    for (let i = 0; i < SIZE; i++)
+      for (let j = 0; j < SIZE; j++) {
+        const v = level(read((i + 0.5) / SIZE, (j + 0.5) / SIZE));
+        sum += v;
+        peak = Math.max(peak, v);
+      }
+    return { mean: sum / SIZE ** 2, peak };
+  };
+  const clouds = uniforms.cloudCover.value,
+    cirrus = uniforms.cirrusCover.value,
+    moon = uniforms.moonDir.value.clone();
+  uniforms.cloudCover.value = uniforms.cirrusCover.value = 0;
+  uniforms.moonDir.value.set(0, -1, 0);
+  const pole = new THREE.Vector3(...MILKY_WAY_POLE);
+  // two places the same height up the sky, one in the band and one well off it
+  const inBand = new THREE.Vector3()
+    .crossVectors(pole, new THREE.Vector3(0, 1, 0))
+    .cross(pole)
+    .normalize();
+  if (inBand.y < 0) inBand.negate();
+  const off = inBand.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  const band = patch(inBand, 25, 5),
+    dark = patch(off, 25, 5);
+  check("the Milky Way crosses a clear night sky", band.mean > dark.mean + 0.5);
+  const meteor = firstMeteor();
+  const streak = patch(meteor.dir, 6, meteor.time),
+    gone = patch(meteor.dir, 6, meteor.time + 3);
+  check("a shooting star crosses it now and then", streak.peak > gone.peak + 25);
+  const plane = firstAirliner();
+  const lights = patch(plane.dir, 3, plane.time),
+    after = patch(plane.dir, 3, plane.time + 15);
+  check("an airliner's lights cross it", lights.peak > after.peak + 25);
+  uniforms.cloudCover.value = clouds;
+  uniforms.cirrusCover.value = cirrus;
+  uniforms.moonDir.value.copy(moon);
+}
+
+// A street laid on the grass base, seen from a chase camera at places across a map. `geometry`: the base.
+export function hiddenStreet(renderer, geometry) {
+  const scene = new THREE.Scene();
+  const grass = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+  grass.rotation.x = -Math.PI / 2;
+  const street = new THREE.Mesh(
+    new THREE.PlaneGeometry(1400, 1400, 70, 70).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+  );
+  scene.add(groundLayer(grass, LAYER.grass), groundLayer(street, LAYER.asphalt));
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.3, 6000);
+  camera.layers.enableAll();
+  let hidden = 0;
+  for (const x of [-600, -247, 93, 412])
+    for (const z of [-500, -93, 220, 560])
+      for (const [dx, dz] of [
+        [20, 0],
+        [0, -20],
+      ]) {
+        camera.position.set(x, 3, z);
+        camera.lookAt(x + dx, 0, z + dz);
+        camera.updateMatrixWorld();
+        const read = shoot(renderer, scene, camera);
+        // (the lower part of the picture, all of it street)
+        for (let u = 0.05; u < 1; u += 0.1) for (const v of [0.05, 0.2, 0.35]) if (read(u, v)[1] > 60) hidden++;
+      }
+  geometry.dispose();
+  for (const mesh of [street, grass]) mesh.material.dispose();
+  street.geometry.dispose();
+  return hidden;
 }
 
 function checkFog(check, renderer) {
@@ -238,6 +351,7 @@ export function runRenderLightTests(check, renderer) {
   checkNightLights(check, renderer);
   checkCascades(check, renderer);
   checkSky(check, renderer);
+  check("the grass base hides none of a street near the camera", hiddenStreet(renderer, grassGeometry(7452)) === 0);
   checkFog(check, renderer);
   check("lighting, shadow, sky and fog fixtures draw without WebGL errors", gl.getError() === gl.NO_ERROR);
   const broken = renderer.info.programs?.filter((p) => p.diagnostics && p.diagnostics.runnable === false) ?? [];

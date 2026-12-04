@@ -6,7 +6,7 @@
 // the World's counters, to see which of them became a violation. All of it is reporting: the outcome
 // score and every verdict stay as they are, and the numbers here are kept apart from them.
 //
-//   const f = await import(location.origin + "/static/js/brain/flag-exposure.js");
+//   const f = await import(new URL("js/brain/flag-exposure.js", document.baseURI));
 //   f.flagRates(trace.entries()); console.log(f.flagReportMarkdown(trace.entries()))
 
 import { flagText } from "./tracks.js";

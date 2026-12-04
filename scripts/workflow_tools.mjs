@@ -21,10 +21,12 @@ Modes (one):
   --schedule        print the scheduled runs in week order, with their UTC day and time
   --actions         print every action the workflows use, its pinned commit and version, and its users
   --legs FILE       print one workflow's matrix legs, each with the env values it runs with
+  --job FILE[:JOB]  print a job as a shell script: its run steps in order, with the values they run with
   --required        print the gate jobs (the required checks) and the jobs each waits for
   --doc             print the generated workflow table of docs/reference/ci.md
 Options:
   --root DIR        read .github/workflows/ under another checkout
+  --leg N           with --job, the matrix leg to write in, counted from 0 (default: 0)
   --format FORMAT   text (default), markdown or json
   --write           with --doc, rewrite the table in docs/reference/ci.md between its markers
   --check           with --doc, exit 1 when the page's table is out of date
@@ -472,6 +474,39 @@ export function legCommand(run, env) {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// A job's steps as they run on one matrix leg: { name, uses } for an action, { name, run, env } for a
+// script, `env` being the workflow's, the job's and the step's values with the leg written in.
+export function jobSteps(workflow, job, leg = {}) {
+  const values = (env) =>
+    Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, expandMatrix(String(value), leg)]));
+  return (Array.isArray(job?.steps) ? job.steps : []).map((step) => {
+    const name = expandMatrix(String(step.name ?? step.uses ?? "Run"), leg);
+    if (step.run === undefined) return { name, uses: step.uses };
+    return {
+      name,
+      run: String(step.run).trimEnd(),
+      env: { ...values(workflow.doc?.env), ...values(job.env), ...values(step.env) },
+      ...(step["working-directory"] ? { directory: step["working-directory"] } : {}),
+    };
+  });
+}
+
+// Those steps as a script to read or paste. A value only GitHub has (a secret, a run id) is left as a
+// comment, and each step runs in its own subshell, so its values end with it.
+export function jobScript(steps) {
+  const quote = (value) => (/^[\w./,:=@-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`);
+  return steps
+    .map((step) => {
+      if (step.run === undefined) return `# ${step.name} (${step.uses ?? "no script"}): GitHub runs this action`;
+      const env = Object.entries(step.env).map(([name, value]) =>
+        value.includes("${{") ? `# ${name} comes from GitHub: ${value}` : `export ${name}=${quote(value)}`,
+      );
+      const cd = step.directory ? [`cd ${quote(step.directory)}`] : [];
+      return [`# ${step.name}`, "(", ...env, ...cd, step.run, ")"].join("\n");
+    })
+    .join("\n\n");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reports
 
@@ -513,13 +548,19 @@ export function refreshDoc(page, workflows) {
 
 function main(argv) {
   const flags = ["map", "schedule", "actions", "required", "doc"];
-  const { help, args } = parseOptions(argv, ["legs", "root", "format", "json"], [...flags, "write", "check"]);
+  const { help, args } = parseOptions(
+    argv,
+    ["legs", "job", "leg", "root", "format", "json"],
+    [...flags, "write", "check"],
+  );
   if (help) {
     console.log(USAGE);
     return 0;
   }
-  const chosen = [...flags, "legs"].filter((name) => args[name] !== undefined);
-  if (chosen.length !== 1) throw new Error(`Choose one mode: ${[...flags, "legs"].map((m) => `--${m}`).join(", ")}.`);
+  const modes = [...flags, "legs", "job"];
+  const chosen = modes.filter((name) => args[name] !== undefined);
+  if (chosen.length !== 1) throw new Error(`Choose one mode: ${modes.map((m) => `--${m}`).join(", ")}.`);
+  if (args.leg !== undefined && !args.job) throw new Error("--leg goes with --job.");
   const mode = chosen[0];
   const format = args.format ?? "text";
   if (!["text", "markdown", "json"].includes(format)) throw new Error("--format must be text, markdown or json.");
@@ -527,6 +568,14 @@ function main(argv) {
   const root = args.root ? path.resolve(args.root) : REPO;
   const workflows = loadWorkflows(root);
   if (!workflows.length) throw new Error(`There are no workflows under ${path.join(root, ".github/workflows")}.`);
+  const named = (file) => {
+    const wanted = path.basename(file);
+    const workflow = workflows.find((w) => path.basename(w.file) === wanted);
+    if (workflow) return workflow;
+    throw new Error(
+      `There is no workflow ${wanted}; there are ${workflows.map((w) => path.basename(w.file)).join(", ")}.`,
+    );
+  };
   let result;
   let code = 0;
   const out = [];
@@ -588,18 +637,25 @@ function main(argv) {
       if (g.missing.length) out.push(`  not waited for: ${g.missing.join(", ")}`);
     }
     if (!result.length) out.push("No workflow has a gate job.");
+  } else if (mode === "job") {
+    const [file, id] = args.job.split(":");
+    const workflow = named(file);
+    const jobs = jobsOf(workflow);
+    const job = id === undefined && jobs.length === 1 ? jobs[0] : jobs.find((j) => j.id === id);
+    if (!job) throw new Error(`Name one of the jobs of ${file}: ${jobs.map((j) => `${file}:${j.id}`).join(", ")}.`);
+    const legs = matrixLegs(job.job);
+    const at = args.leg === undefined ? 0 : Number(args.leg);
+    if (!Number.isInteger(at) || at < 0 || at >= Math.max(1, legs.length))
+      throw new Error(`--leg is a whole number from 0 to ${Math.max(1, legs.length) - 1}.`);
+    result = { file: workflow.file, job: job.id, leg: legs[at] ?? {}, steps: jobSteps(workflow, job.job, legs[at]) };
+    out.push(jobScript(result.steps));
   } else if (mode === "legs") {
-    const wanted = path.basename(args.legs);
-    const workflow = workflows.find((w) => path.basename(w.file) === wanted);
-    if (!workflow)
-      throw new Error(
-        `There is no workflow ${wanted}; there are ${workflows.map((w) => path.basename(w.file)).join(", ")}.`,
-      );
-    const named = namedLegs(workflow);
+    const workflow = named(args.legs);
+    const commands = namedLegs(workflow);
     result = jobsOf(workflow).map(({ id, job }) => ({
       job: id,
       legs: matrixLegs(job).map((leg) => {
-        const known = named.find((n) => n.job === id && JSON.stringify(n.matrix) === JSON.stringify(leg));
+        const known = commands.find((n) => n.job === id && JSON.stringify(n.matrix) === JSON.stringify(leg));
         return { matrix: leg, ...(known ? { leg: known.leg, command: known.command } : {}) };
       }),
     }));

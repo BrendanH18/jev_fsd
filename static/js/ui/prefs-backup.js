@@ -1,7 +1,7 @@
 // Backing up the display and input preferences (ui/preferences.js): every remembered choice as one
 // JSON file, read back on another browser or after clearing site data, and a reset to first-run
-// defaults. Only the app's own `jev-fsd-ui-` keys are touched: saved drives, model set-ups and any
-// other site data are left alone. Pure code, checked under Node
+// defaults. Only the app's own `jev-fsd-ui-` keys and the graphics preset (an older key, stored as plain
+// text) are touched: saved drives, model set-ups and any other site data are left alone. Pure code, checked under Node
 // (scripts/test_k3_hud-input-a11y_notices.mjs); ui/hud-extras.js binds the buttons.
 
 export const PREFERENCE_PREFIX = "jev-fsd-ui-";
@@ -9,12 +9,15 @@ export const BACKUP_KIND = "jev-fsd-preferences";
 export const BACKUP_VERSION = 1;
 export const BACKUP_MAX_BYTES = 256 * 1024;
 const KEY_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+// Preferences kept under a key from before the `ui-` prefix, as bare text (preferences.js `legacy`).
+const LEGACY_KEYS = Object.freeze({ quality: "jev-fsd-quality" });
 
 const keysOf = (storage) => {
   const keys = [];
   for (let i = 0; i < (storage?.length ?? 0); i++) {
     const key = storage.key(i);
-    if (typeof key === "string" && key.startsWith(PREFERENCE_PREFIX)) keys.push(key);
+    if (typeof key === "string" && (key.startsWith(PREFERENCE_PREFIX) || Object.values(LEGACY_KEYS).includes(key)))
+      keys.push(key);
   }
   return keys.sort();
 };
@@ -24,6 +27,11 @@ export function collectPreferences(storage = globalThis.localStorage) {
   const values = {};
   try {
     for (const key of keysOf(storage)) {
+      const legacy = Object.keys(LEGACY_KEYS).find((name) => LEGACY_KEYS[name] === key);
+      if (legacy) {
+        values[legacy] = storage.getItem(key);
+        continue;
+      }
       try {
         values[key.slice(PREFERENCE_PREFIX.length)] = JSON.parse(storage.getItem(key));
       } catch {
@@ -70,8 +78,10 @@ export function restorePreferences(preferences, storage = globalThis.localStorag
   let stored = 0;
   for (const [name, value] of Object.entries(preferences ?? {})) {
     if (!KEY_PATTERN.test(name)) continue;
+    const legacy = Object.hasOwn(LEGACY_KEYS, name) ? LEGACY_KEYS[name] : null;
+    if (legacy && typeof value !== "string") continue;
     try {
-      storage.setItem(PREFERENCE_PREFIX + name, JSON.stringify(value));
+      storage.setItem(legacy ?? PREFERENCE_PREFIX + name, legacy ? value : JSON.stringify(value));
       stored++;
     } catch {
       break; // (storage is full or blocked: say how far it got)

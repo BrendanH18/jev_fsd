@@ -143,11 +143,20 @@ export function checkInventory(
     if (mine.length > maxChecks)
       add(times.line, "check-count", `${mine.length} new Node check files, where an area may add at most ${maxChecks}`);
     const listed = new Map();
+    let column = -1; // the `Seconds` column of the table being read: its figures need no unit
     for (const l of times.lines) {
-      const m = /`(scripts\/test_[\w-]+\.mjs)`[^\d]*(\d+(?:\.\d+)?)\s*s\b/.exec(l.text);
+      const cells = l.text.trim().startsWith("|") ? l.text.split("|").map((cell) => cell.trim()) : [];
+      const heading = cells.findIndex((cell) => /^seconds$/i.test(cell));
+      if (heading > 0 || !cells.length) column = heading;
+      if (/^\d+(\.\d+)?$/.test(cells[column] ?? "")) cells[column] += " s";
+      const m = /`(scripts\/test_[\w-]+\.mjs)`[^\d]*(\d+(?:\.\d+)?)\s*s\b/.exec(cells.join("|") || l.text);
       if (m) listed.set(m[1], { seconds: Number(m[2]), line: l.line });
       else if (/`scripts\/test_[\w-]+\.mjs`/.test(l.text))
-        add(l.line, "check-times", "this line names a check without its measured seconds (12.3 s)");
+        add(
+          l.line,
+          "check-times",
+          "this line names a check without its measured seconds (12.3 s, or a Seconds column)",
+        );
     }
     for (const file of mine)
       if (!listed.has(file)) add(times.line, "check-times", `${file} is not listed with its measured seconds`);

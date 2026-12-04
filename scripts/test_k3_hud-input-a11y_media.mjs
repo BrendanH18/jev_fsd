@@ -228,14 +228,18 @@ test("the size note gives the pixels a photo will be saved at", () => {
   assert.equal(framed.height, 1080 + 76);
 });
 
-test("an offline device is told to reconnect before anything else is suggested", () => {
+test("an offline device is told to reconnect, unless the server is on the same machine", () => {
   const error = new Error("Failed to fetch");
   const here = { href: "http://localhost:8322/?map=kitsilano" };
-  assert.equal(startupHint(error, here, false).text, "This device is offline. Reconnect to the network, then retry.");
+  const demo = { href: "https://example.github.io/OpenStreetDrive/?map=kitsilano" };
+  assert.equal(startupHint(error, demo, false).text, "This device is offline. Reconnect to the network, then retry.");
+  // (a local server needs no network: the hint stays about the server)
+  for (const href of [here.href, "http://127.0.0.1:8322/", "http://[::1]:8322/"])
+    assert.equal(startupHint(error, { href }, false).text.startsWith("The page cannot reach the simulator"), true);
   assert.equal(startupHint(error, here, true).text.startsWith("The page cannot reach the simulator server"), true);
   assert.equal(startupHint(error, here, undefined).text.startsWith("The page cannot reach"), true);
   // (a graphics failure keeps its own advice, online or not)
-  assert.equal(startupHint(new Error("No 3D graphics (WebGL)"), here, false).label, "Try Low graphics");
+  assert.equal(startupHint(new Error("No 3D graphics (WebGL)"), demo, false).label, "Try Low graphics");
   assert.equal(startupHint(new Error("something else"), here, true), null);
 });
 

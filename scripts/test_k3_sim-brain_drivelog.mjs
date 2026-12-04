@@ -9,6 +9,7 @@ const { DriveLog, compareDriveLogs, DRIVE_LOG_COLUMNS, DRIVE_LOG_FORMAT } = awai
   "../static/js/sim/drive-log.js"
 );
 const d = await import("../static/js/sim/digest-log.js");
+const { NearMissLog } = await import("../static/js/sim/near-miss-log.js");
 const { worldDigest } = await import("../static/js/sim/determinism.js");
 
 let checks = 0;
@@ -41,10 +42,12 @@ function crafted(speeds, each = () => ({})) {
 const logged = drive(),
   plain = drive();
 const log = new DriveLog();
+const misses = new NearMissLog({ reachM: 6 });
 const digests = new d.DigestLog({ every: 30, parts: true }),
   twinDigests = new d.DigestLog({ every: 30, parts: true });
 await run(logged, 25, () => {
   log.sample(logged.world);
+  misses.note(logged.world);
   digests.note(logged.world);
 });
 await run(plain, 25, () => {
@@ -237,6 +240,31 @@ await test("the log keeps to its capacity, starts again when the clock goes back
   assert.throws(() => small.sample({}), /requires a World/);
   assert.throws(() => small.sample(fake(1, 1, NaN)), /pose is not finite at tick 1/);
   assert.throws(() => new DriveLog({ capacity: 1 }), /capacity/);
+});
+
+await test("NearMissLog keeps the closest pass of each road user with its time, side and speeds", () => {
+  const all = misses.report({ movingKmh: 0 });
+  assert.equal(all.length, misses.size);
+  assert.ok(all.length > 5, `${all.length} things came within 6 m on a city street`);
+  assert.ok(all.every((row, i) => row.gap_m <= 6 && (!i || all[i - 1].gap_m <= row.gap_m)));
+  assert.ok(misses.report().every((row) => row.car_kmh >= 5));
+  // A cyclist passed 0.8 m off on the right, then left behind.
+  const body = (x, y, halfLength, halfWidth) => ({ center: [x, y], heading: 0, halfLength, halfWidth });
+  const bike = { kind: "cyclist", id: "c1", v: 5, obb: () => body(20, -2.1, 0.9, 0.3) };
+  const ego = { v: 10, psi: 0, x: 0, obb: () => body(ego.x, 0, 2.4, 1) };
+  const made = new NearMissLog();
+  for (ego.x = 0; ego.x <= 40; ego.x += 0.5) made.note({ t: ego.x / 10, ego, obstaclesNear: () => [bike] });
+  const [pass] = made.report({ underM: 1, kind: "cyclist" });
+  assert.equal(pass.gap_m, 0.8);
+  assert.equal(pass.car_kmh, 36);
+  assert.equal(pass.other_kmh, 18);
+  assert.equal(pass.id, "c1");
+  assert.ok(pass.t >= 1.6 && pass.t <= 2.4, `passed at ${pass.t} s`);
+  assert.equal(made.report({ underM: 0.5 }).length, 0);
+  made.clear();
+  assert.equal(made.size, 0);
+  assert.throws(() => made.note({}), /takes a World with a car/);
+  assert.throws(() => new NearMissLog({ reachM: 0 }), /reachM must be metres above 0/);
 });
 
 await test("floatHex and hexFloat carry a double's exact bits, and ulpDistance counts the steps between two", () => {

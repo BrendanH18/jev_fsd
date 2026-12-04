@@ -1,17 +1,17 @@
 // node --experimental-default-type=module scripts/test_k3_render_view.mjs
-// Third-thousand render checks: the view's housekeeping (disposal, a fixed viewport, preset names),
-// its reports (shadows, quality, scenery detail), the teleport cut and photo lens guards, the
+// Third-thousand render checks: the view's housekeeping (a fixed viewport, preset names),
+// its reports (shadows, quality, scenery detail), the teleport cut, the
 // screen-and-ground helpers and the dynamic resolution's stepping. No renderer and no World.
 import assert from "./safe_assert.mjs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "./render_actor_test_support.mjs";
 
 const THREE = await import("three");
-const { SceneView, SUN_CASCADES, CASCADE_MAP, qualityName } = await import("../static/js/render/scene.js");
+const { SceneView, SUN_CASCADES, CASCADE_MAP, presetName } = await import("../static/js/render/scene.js");
 const { chunkLOD } = await import("../static/js/render/lod.js");
-const lens = await import("../static/js/render/camera-lens.js");
 const space = await import("../static/js/render/screen-space.js");
-const { AdaptiveResolution, ADAPTIVE, adaptiveOptions } = await import("../static/js/render/adaptive-resolution.js");
+const { AdaptiveResolution, ADAPTIVE } = await import("../static/js/render/adaptive-resolution.js");
 const { OrbitCamera } = await import("../static/js/render/orbit-camera.js");
 const { CinematicCamera } = await import("../static/js/render/cinematic-camera.js");
 const { ChaseCamera, CHASE } = await import("../static/js/render/chase-camera.js");
@@ -24,7 +24,6 @@ function fakeRenderer(size = [1440, 900]) {
   const r = {
     ratio: 1,
     size: new THREE.Vector2(...size),
-    disposed: 0,
     sizes: [],
     getPixelRatio: () => r.ratio,
     setPixelRatio: (v) => {
@@ -36,7 +35,6 @@ function fakeRenderer(size = [1440, 900]) {
       r.sizes.push([w, h]);
     },
     getDrawingBufferSize: (target) => target.copy(r.size).multiplyScalar(r.ratio),
-    dispose: () => r.disposed++,
     extensions: { has: () => false },
   };
   return r;
@@ -75,38 +73,7 @@ function fakeView() {
   return { view, camera, renderer };
 }
 
-test("1: a view lets go of what it holds", () => {
-  const { view, renderer } = fakeView();
-  const removed = [];
-  globalThis.removeEventListener = (type, handler) => removed.push([type, handler]);
-  const handler = () => {};
-  view.onResize = handler;
-  let post = 0,
-    mirror = 0,
-    sky = 0,
-    generator = 0,
-    maps = 0;
-  view.post = { dispose: () => post++ };
-  view.reflection = { dispose: () => mirror++ };
-  view.environmentTarget = { dispose: () => sky++ };
-  view.environmentGenerator = { dispose: () => generator++ };
-  for (const light of view.cascades) light.shadow.dispose = () => maps++;
-  view.sceneryLODs.add(new THREE.LOD());
-  assert.equal(view.dispose(), true);
-  assert.equal(removed.length === 1 && removed[0][0] === "resize" && removed[0][1] === handler, true);
-  assert.deepEqual([post, mirror, sky, generator, maps, renderer.disposed], [1, 1, 1, 1, SUN_CASCADES.length, 1]);
-  assert.equal(view.post, null);
-  assert.equal(view.sceneryLODs.size, 0);
-  assert.equal(view.dispose(), false, "once only");
-  assert.equal(renderer.disposed, 1);
-  // a disposed view neither draws nor resizes
-  view.render(0.016);
-  view.resize();
-  assert.equal(renderer.sizes.length, 0);
-  delete globalThis.removeEventListener;
-});
-
-test("2: a view can draw at a fixed size instead of the window's", () => {
+test("1: a view can draw at a fixed size instead of the window's", () => {
   const { view, renderer, camera } = fakeView();
   globalThis.window = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
   assert.deepEqual(view.setViewport(640.9, 360), { width: 640, height: 360 });
@@ -122,23 +89,27 @@ test("2: a view can draw at a fixed size instead of the window's", () => {
   delete globalThis.window;
 });
 
-test("3: preset names are read whatever their case and spacing", () => {
-  assert.equal(qualityName("Low"), "low");
-  assert.equal(qualityName(" ULTRA "), "ultra");
-  assert.equal(qualityName("high"), "high");
-  for (const name of ["nonsense", undefined, null, 7, "constructor", "", {}]) assert.equal(qualityName(name), "high");
+test("2: preset names are read whatever their case and spacing", () => {
+  assert.equal(presetName("Low"), "low");
+  assert.equal(presetName(" ULTRA "), "ultra");
+  assert.equal(presetName("high"), "high");
+  // (no preset: the address's ?quality= is ignored and the saved one used, as main.js does)
+  for (const name of ["nonsense", undefined, null, 7, "constructor", "", {}]) assert.equal(presetName(name), null);
+  const main = readFileSync(new URL("../static/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /presetName\(\s*params\.get\("quality"\)\s*\)\s*\?\?\s*qualitySetting\.read\(\)/);
   // the view takes its preset through it
   const { view } = fakeView();
   globalThis.window = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
   view.tuneShadows = () => {};
   view.applyCoverage = () => {};
   view.precompile = () => {};
+  view.post = { setAO() {}, setSize() {}, dispose() {} };
+  assert.equal(view.setQuality("nonsense"), "high");
   assert.equal(view.setQuality(" LOW "), "low");
-  assert.equal(view.quality, "low");
   delete globalThis.window;
 });
 
-test("4: shadowReport lists each cascade's reach and texel size", () => {
+test("3: shadowReport lists each cascade's reach and texel size", () => {
   const { view } = fakeView();
   view.tuneShadows(false);
   const report = view.shadowReport();
@@ -163,7 +134,7 @@ test("4: shadowReport lists each cascade's reach and texel size", () => {
   assert.equal(JSON.parse(JSON.stringify(report)).length, report.length);
 });
 
-test("5: qualityReport says what the preset comes to", () => {
+test("4: qualityReport says what the preset comes to", () => {
   const { view, renderer } = fakeView();
   renderer.ratio = 1.5;
   let report = view.qualityReport();
@@ -197,7 +168,7 @@ function chunk(view, x = 0) {
   return lod;
 }
 
-test("6: scenery can stay detailed further out, or less far", () => {
+test("5: scenery can stay detailed further out, or less far", () => {
   const { view } = fakeView();
   view.applyCoverage = () => {};
   const lod = chunk(view);
@@ -219,7 +190,7 @@ test("6: scenery can stay detailed further out, or less far", () => {
   assert.equal(view.qualityReport().detail_scale, 1);
 });
 
-test("7: lodReport counts the chunks showing their near and far meshes", () => {
+test("6: lodReport counts the chunks showing their near and far meshes", () => {
   const { view, camera } = fakeView();
   view.applyCoverage = () => {};
   const here = chunk(view, 0),
@@ -236,7 +207,7 @@ test("7: lodReport counts the chunks showing their near and far meshes", () => {
   assert.equal(view.lodReport().detail_scale, 4);
 });
 
-test("8: a car placed somewhere else is cut to, not flown to", () => {
+test("7: a car placed somewhere else is cut to, not flown to", () => {
   const { view, camera } = fakeView();
   view.updateCamera(car, 1 / 60);
   view.updateCamera({ ...car, x: 1 }, 1 / 60);
@@ -250,22 +221,6 @@ test("8: a car placed somewhere else is cut to, not flown to", () => {
   assert.ok(Math.abs(camera.position.x - -528) < 1e-6);
 });
 
-test("9: photo mode's lens is kept to what a projection can draw", () => {
-  assert.equal(lens.photoLens(35), 35);
-  assert.equal(lens.photoLens(500), lens.PHOTO_FOV.max);
-  assert.equal(lens.photoLens(180), lens.PHOTO_FOV.max);
-  assert.equal(lens.photoLens(0.01), lens.PHOTO_FOV.min);
-  const { view, camera } = fakeView();
-  view.photoFov = 400;
-  view.updateCamera(car, 1 / 60);
-  assert.equal(camera.fov, 120);
-  assert.equal(camera.projectionMatrix.elements.every(Number.isFinite), true);
-  assert.ok(camera.projectionMatrix.elements[5] > 0, "the frame is the right way up");
-  view.photoFov = 24;
-  view.updateCamera(car, 1 / 60);
-  assert.equal(camera.fov, 24);
-});
-
 function aimed(position, target, up = [0, 1, 0]) {
   const camera = new THREE.PerspectiveCamera(60, 2, 0.3, 6000);
   camera.position.set(...position);
@@ -275,7 +230,7 @@ function aimed(position, target, up = [0, 1, 0]) {
   return camera;
 }
 
-test("10: worldToScreen places a point of the world on screen", () => {
+test("8: worldToScreen places a point of the world on screen", () => {
   // 10 m up, 20 m south of the origin, looking north at the origin (sim y north is Three -z)
   const camera = aimed([0, 10, 20], [0, 0, 0]);
   const centre = space.worldToScreen(camera, 0, 0, 0, 800, 400);
@@ -301,7 +256,7 @@ test("10: worldToScreen places a point of the world on screen", () => {
   assert.ok(close(car3.x, 720, 1e-3), "the car is centred across the 1440 px view");
 });
 
-test("11: screenToGround finds the ground under a place on screen", () => {
+test("9: screenToGround finds the ground under a place on screen", () => {
   const camera = aimed([0, 10, 20], [0, 0, 0]);
   const centre = space.screenToGround(camera, 400, 200, 800, 400);
   assert.ok(close(centre[0], 0, 1e-4) && close(centre[1], 0, 1e-4));
@@ -326,7 +281,7 @@ test("11: screenToGround finds the ground under a place on screen", () => {
   assert.ok(Math.abs(ahead[1]) < 1e-3 && ahead[0] > -CHASE.back, "low in the frame: the road just behind the car");
 });
 
-test("12: groundFootprint gives the patch of ground in view", () => {
+test("10: groundFootprint gives the patch of ground in view", () => {
   // straight down from 100 m, north up: a rectangle around the point below
   const down = aimed([50, 100, -20], [50, 0, -20], [0, 0, -1]);
   const corners = space.groundFootprint(down, 1000);
@@ -360,7 +315,7 @@ const run = (adaptive, ms, seconds) => {
   for (let t = 0; t < seconds * 1000; t += ms) adaptive.update(ms);
 };
 
-test("13: a step up that has to be undone doubles the wait before the next try", () => {
+test("11: a step up that has to be undone doubles the wait before the next try", () => {
   const { view } = adaptiveView();
   const adaptive = new AdaptiveResolution(view);
   run(adaptive, 50, 1.2);
@@ -386,7 +341,7 @@ test("13: a step up that has to be undone doubles the wait before the next try",
   assert.equal(stubborn.snapshot().step_up_wait_s, 8);
 });
 
-test("14: the dynamic resolution reports its state and its latest changes", () => {
+test("12: the dynamic resolution reports its state and its latest changes", () => {
   const { view } = adaptiveView();
   const adaptive = new AdaptiveResolution(view);
   assert.deepEqual(adaptive.snapshot().changes, []);
@@ -410,48 +365,10 @@ test("14: the dynamic resolution reports its state and its latest changes", () =
   assert.equal(short.snapshot().changes[0].to, 0.5);
 });
 
-test("15: switching the dynamic resolution off puts the preset's pixel ratio back", () => {
-  const { view, renderer, resizes } = adaptiveView();
-  const adaptive = new AdaptiveResolution(view);
-  run(adaptive, 50, 1.2);
-  assert.equal(renderer.ratio, 0.75);
-  const before = resizes();
-  adaptive.dispose();
-  assert.equal(renderer.ratio, 1);
-  assert.equal(view.resolutionScale, 1);
-  assert.equal(resizes(), before + 1);
-  assert.equal(adaptive.scale, 1);
-  // at full size there is nothing to undo, and a ratio someone else set is left alone
-  adaptive.dispose();
-  assert.equal(resizes(), before + 1);
-  const other = new AdaptiveResolution(view);
-  run(other, 50, 1.2);
-  renderer.ratio = 2; // (a quality change)
-  other.dispose();
-  assert.equal(renderer.ratio, 2);
-});
-
-test("16: options that cannot work fall back to the defaults", () => {
-  const o = adaptiveOptions({ step: 0, floor: -1, slowMs: "x", fastMs: NaN, smoothing: 5, log: -3 });
-  for (const key of ["step", "floor", "slowMs", "fastMs", "smoothing", "log"]) assert.equal(o[key], ADAPTIVE[key], key);
-  // a fast threshold at or above the slow one would never settle
-  const crossed = adaptiveOptions({ slowMs: 20, fastMs: 30 });
-  assert.deepEqual([crossed.slowMs, crossed.fastMs], [ADAPTIVE.slowMs, ADAPTIVE.fastMs]);
-  const good = adaptiveOptions({ step: 0.1, floor: 0.6, slowMs: 33, fastMs: 18, fastS: 100 });
-  assert.deepEqual([good.step, good.floor, good.slowMs, good.fastMs], [0.1, 0.6, 33, 18]);
-  assert.equal(good.maxFastS, 100, "the limit is never under the usual wait");
-  assert.deepEqual(adaptiveOptions(), { ...ADAPTIVE });
-  // a step of zero used to leave the scale where it was for ever; now it steps as usual
-  const { view } = adaptiveView();
-  const adaptive = new AdaptiveResolution(view, { step: 0 });
-  run(adaptive, 50, 1.2);
-  assert.equal(adaptive.scale, 0.75);
-});
-
 const { atmosphereFor } = await import("../static/js/render/atmosphere.js");
 const { describeAtmosphere, fogVisibility } = await import("../static/js/render/atmosphere-report.js");
 
-test("17: report gathers what the view can say about itself", () => {
+test("13: report gathers what the view can say about itself", () => {
   const { view } = fakeView();
   view.tuneShadows(false);
   view.atmosphere = atmosphereFor(15.5, "dry");
@@ -485,7 +402,7 @@ test("17: report gathers what the view can say about itself", () => {
   assert.equal(view.report().inspection.counts.nan_transform, 1);
 });
 
-test("18: fogVisibility turns a fog density into metres", () => {
+test("14: fogVisibility turns a fog density into metres", () => {
   assert.ok(Math.abs(fogVisibility(0.0016) - 1081.7) < 1);
   assert.ok(Math.abs(fogVisibility(0.02) - 86.5) < 0.1);
   assert.equal(fogVisibility(0), Infinity);
@@ -498,7 +415,7 @@ test("18: fogVisibility turns a fog density into metres", () => {
   assert.ok(fogVisibility(fog.fogDensity) < fogVisibility(dry.fogDensity) / 3, "fog shortens it severalfold");
 });
 
-test("19: describeAtmosphere gives the light as plain numbers", () => {
+test("15: describeAtmosphere gives the light as plain numbers", () => {
   const noon = describeAtmosphere(atmosphereFor(12, "dry")),
     evening = describeAtmosphere(atmosphereFor(18.5, "dry")),
     night = describeAtmosphere(atmosphereFor(1, "dry")),

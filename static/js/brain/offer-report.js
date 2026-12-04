@@ -3,7 +3,7 @@
 // state's bytes go. brain/introspect.js explains one manoeuvre and one snapshot; these compare and
 // measure. Nothing here changes a candidate, a snapshot or a request.
 //
-//   const o = await import(location.origin + "/static/js/brain/offer-report.js");
+//   const o = await import(new URL("js/brain/offer-report.js", document.baseURI));
 //   const d = window.__jev.autopilot.lastDecision; o.offerLatitude(d.candidates); o.stateBudget(d.state)
 
 import { MAX_STATE_BYTES } from "./model-contract.js";

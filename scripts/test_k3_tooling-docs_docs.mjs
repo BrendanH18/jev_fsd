@@ -114,6 +114,18 @@ await test("inventory_check: Check times lists every new Node check, each under 
   );
   assert.equal(fine.findings.length, 0, JSON.stringify(fine.findings));
 
+  // A table whose column is headed Seconds needs no unit in its cells; any other table does.
+  const table = (heading, seconds) =>
+    checkInventory(
+      inventory([entry(1)], times([`| Check | ${heading} |`, "|---|---:|", `| \`${files(1)[0]}\` | ${seconds} |`])),
+      options(1),
+    );
+  assert.deepEqual(codes(table("Seconds", "0.09")), []);
+  assert.deepEqual(codes(table("Seconds", "31")), ["check-seconds"]);
+  assert.ok(codes(table("Seconds", "fast")).includes("check-times"));
+  assert.ok(codes(table("Time", "0.09")).includes("check-times"));
+  assert.deepEqual(codes(table("Time", "0.09 s")), []);
+
   const unlisted = checkInventory(inventory([entry(1)], times(["- `scripts/test_k3_demo_a.mjs`: 4.2 s"])), options(2));
   assert.deepEqual(codes(unlisted), ["check-times"]);
   assert.match(unlisted.findings[0].message, /test_k3_demo_b\.mjs is not listed/);
@@ -265,6 +277,21 @@ await test("script_index --write refreshes the page, --check fails a stale one, 
   assert.equal(cli("script_index.mjs", ["--write", "--root", tempTree(TOOLS)]).status, 2);
 });
 
+await test("script_index --find lists the tools that hold every word, with the options to use", () => {
+  const root = tempTree({
+    "scripts/flaky.mjs":
+      "// Runs checks many times.\nconst USAGE = `Usage: x\n  --repeat N  name the flaky checks\n  --quiet  say less`;\n",
+    "scripts/other.mjs": "// Draws a map.\n",
+  });
+  const found = cli("script_index.mjs", ["--root", root, "--find", "Flaky checks"]);
+  assert.equal(found.status, 0, found.stderr);
+  assert.equal(found.stdout, "scripts/flaky.mjs: Runs checks many times.\n    --repeat N  name the flaky checks\n");
+  const none = cli("script_index.mjs", ["--root", root, "--find", "flaky map"]);
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no tool mentions "flaky map"/);
+  assert.match(cli("script_index.mjs", ["--find", "flaky"]).stdout, /scripts\/node_checks\.mjs: /);
+});
+
 await test("docs/reference/scripts.md lists every tool with a description", () => {
   const index = scriptIndex(REPO);
   assert.ok(index.length > 40, `${index.length} tools`);
@@ -343,6 +370,33 @@ await test("doc_tools --links-to lists every link to a page or to one heading, a
   assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /docs\/guide\.md has no heading with the anchor #set-up; it has #set-up-the-app/);
   assert.equal(cli("doc_tools.mjs", ["--links-to", "docs/gone.md", "--root", root]).status, 2);
+});
+
+await test("doc_tools --retarget lists and rewrites the links to a renamed heading or a moved page", () => {
+  const root = tempTree({
+    "docs/new.md": "# New\n\n## Fresh name\n\n[here](#old-name)\n",
+    "docs/sub/a.md": "# A\n\n[x](../new.md#old-name) and [y](../new.md#fresh-name) and [z](../old.md#part)\n",
+    "README.md": "# R\n\n[x](docs/new.md#old-name)\n",
+  });
+  const run = (...args) => cli("doc_tools.mjs", ["--root", root, ...args]);
+  const rename = ["--retarget", "docs/new.md#old-name", "--to", "docs/new.md#fresh-name"];
+  const planned = run(...rename);
+  assert.equal(planned.status, 0, planned.stderr);
+  assert.match(planned.stdout, /^README\.md:3: docs\/new\.md#old-name -> docs\/new\.md#fresh-name$/m);
+  assert.match(planned.stdout, /^docs\/new\.md:5: #old-name -> #fresh-name$/m);
+  assert.match(planned.stderr, /would rewrite 3 links/);
+  const text = (file) => readFileSync(path.join(root, file), "utf8");
+  assert.match(text("README.md"), /#old-name/);
+  assert.match(run(...rename, "--write").stderr, /rewrote 3 links/);
+  assert.match(text("README.md"), /\(docs\/new\.md#fresh-name\)/);
+  // a moved page: each link keeps its own anchor
+  run("--retarget", "docs/old.md", "--to", "docs/new.md", "--write");
+  assert.match(text("docs/sub/a.md"), /\[z\]\(\.\.\/new\.md#part\)/);
+  assert.match(run("--retarget", "docs/old.md", "--to", "docs/none.md").stderr, /There is no page docs\/none\.md/);
+  assert.match(
+    run("--retarget", "docs/old.md", "--to", "docs/new.md#gone").stderr,
+    /docs\/new\.md has no heading with the anchor #gone/,
+  );
 });
 
 await test("doc_tools --orphans lists the pages under docs/ that no other page links to", () => {
