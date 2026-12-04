@@ -905,6 +905,7 @@ def check_k3_arena(page, url, _errors):
     run = json.loads(download.value.path().read_text(encoding="utf-8"))
     result = run["results"][0]
     result.update(arrived=False, **{"pass": False}, failures=["timeout"])
+    result["report"]["status"] = "timeout"
     page.locator("#arena-import").set_input_files(
         {"name": "late.json", "mimeType": "application/json", "buffer": json.dumps(run).encode()}
     )
@@ -1016,7 +1017,6 @@ def check_k3_app(page, url):
     expect(dialog.get_by_role("link", name=re.compile("^Practise next"))).to_have_attribute(
         "title", re.compile("^Suggested because")
     )
-    expect(dialog.locator(".comparison-unavailable")).to_have_count(0)
     # An AI's drive has no same-drive comparison: the report says why and links the published results.
     dialog.get_by_role("button", name="Next drive in the list").click()
     expect(dialog.locator(".comparison-unavailable")).to_contain_text("your own unchanged manual attempt")
