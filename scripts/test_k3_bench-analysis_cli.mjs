@@ -1,5 +1,5 @@
-// Checks for enhanced offline report tools (run_table, run_summary, report, compare_runs, bench_baseline)
-// and benchmark selection/runner/view options.
+// Checks for the offline report tools (run_table, run_summary, compare_runs, bench_baseline, bench_history),
+// bench_node.mjs's options and the benchmark page's search, commands and panels.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,18 +12,26 @@ import { routeKinds } from "../static/js/bench/score-display.js";
 import {
   benchmarkDownloadName,
   matchingRuns,
+  rerunCommand,
   routeMatches,
   settingsFromConfig,
 } from "../static/js/bench/view-options.js";
-import { baselinesMarkdown, listBaselines, main as baselineMain } from "./bench_baseline.mjs";
+import { asHeldout, savedPath, savedRun } from "./bench_analysis_fixtures.mjs";
 import { archiveMarkdown, historyMarkdown } from "./bench_history.mjs";
-import { failureStop, ROUTE_ORDERS, routeSelectionSummary, selectBenchRoutes } from "./bench_selection.mjs";
+import {
+  failureStop,
+  ROUTE_ORDERS,
+  routeSelectionSummary,
+  selectBenchRoutes,
+  simulationSpeed,
+} from "./bench_selection.mjs";
 import { compareReports, comparisonMarkdown, comparisonText } from "./compare_runs.mjs";
 import { formatTable, runTable, SCORE_PART_COLUMNS, statsMarkdown, tableStats } from "./run_table.mjs";
 import assert from "./safe_assert.mjs";
 
 const COMPARE_RUNS = fileURLToPath(new URL("./compare_runs.mjs", import.meta.url));
 const RUN_TABLE = fileURLToPath(new URL("./run_table.mjs", import.meta.url));
+const BENCH_BASELINE = fileURLToPath(new URL("./bench_baseline.mjs", import.meta.url));
 const BENCH_NODE = fileURLToPath(new URL("./bench_node.mjs", import.meta.url));
 
 const clean = {
@@ -142,42 +150,62 @@ try {
   rmSync(tableDir, { recursive: true, force: true });
 }
 
-// --fail-on-score-drop fails on one drive's drop, though both drives still pass.
+// compare_runs.mjs on committed runs: Rules in city rain, whose s1-12 failed on the first commit.
+const tool = (file, ...argv) =>
+  spawnSync(process.execPath, ["--experimental-default-type=module", file, ...argv], { encoding: "utf8" });
+const [rainBefore, rainAfter] = [savedPath("20261112-190003-rules"), savedPath("20261114-210003-rules")];
+const deltas = tool(COMPARE_RUNS, "--score-deltas", rainBefore, rainAfter).stdout;
+assert.match(deltas, /mean score -1\.1 \(95% interval -[\d.]+ to \+?-?[\d.]+\), mostly/);
+assert.match(deltas, /0 newly failing against 1 newly passing: could be chance \(sign-test p 1\)/);
+const [jev, rules] = ["20261203-233248-jev", "20261127-090850-rules"].map(savedPath);
+assert.match(
+  tool(COMPARE_RUNS, "--score-deltas", "--any-conditions", "--summary-only", rules, jev).stdout,
+  /5 newly failing against 0 newly passing: could be chance \(sign-test p 0\.0625\)/,
+);
+// --fail-on-score-drop fails on one drive's drop, though it still passes, and when it could not compare every drive.
 const dropDir = mkdtempSync(join(tmpdir(), "jev-k3-drop-"));
 try {
-  const [before, after] = [join(dropDir, "before.json"), join(dropDir, "after.json")];
-  writeFileSync(before, JSON.stringify(reportAfter));
-  writeFileSync(after, JSON.stringify(report));
-  const drop = (limit) =>
-    spawnSync(
-      process.execPath,
-      ["--experimental-default-type=module", COMPARE_RUNS, "--fail-on-score-drop", limit, before, after],
-      { encoding: "utf8" },
-    );
-  assert.match(drop("1").stderr, /a drive's score fell by/);
-  assert.equal(drop("1").status, 1);
-  assert.equal(drop("60").status, 0);
+  const drop = (limit, ...argv) => tool(COMPARE_RUNS, "--fail-on-score-drop", limit, ...argv);
+  assert.match(drop("5", rainBefore, rainAfter).stderr, /a drive's score fell by/);
+  assert.equal(drop("5", rainBefore, rainAfter).status, 1);
+  assert.equal(drop("60", rainBefore, rainAfter).status, 0);
+  const part = (name, change) => {
+    const run = savedRun("20261112-190003-rules");
+    writeFileSync(join(dropDir, name), JSON.stringify({ ...run, ...change(run) }));
+    return join(dropDir, name);
+  };
+  const first = part("first.json", (run) => ({ results: run.results.slice(0, 2) }));
+  const last = part("last.json", (run) => ({ results: run.results.slice(2) }));
+  const stopped = part("stopped.json", () => ({ stopped: "budget" }));
+  const held = part("held.json", asHeldout);
+  for (const pair of [
+    [first, last],
+    [rainBefore, first],
+    [rainBefore, stopped],
+    [held, held],
+  ]) {
+    assert.equal(drop("60", ...pair).status, 2, pair.join(" "));
+    assert.match(drop("60", ...pair).stderr, /requires every drive of two complete, tuned runs/);
+  }
+  // (no score change is given for a held-out run, nor the parts of its scores in a table)
+  assert.ok(!tool(COMPARE_RUNS, "--score-deltas", held, held).stdout.includes("mean score"));
+  for (const argv of [["--with-score-parts"], ["--columns", "id,score_loss"], ["--sort", "weakest_part"]])
+    assert.match(tool(RUN_TABLE, ...argv, held).stderr, /never diagnosed/);
+  assert.equal(tool(RUN_TABLE, held).status, 0);
 } finally {
   rmSync(dropDir, { recursive: true, force: true });
 }
+assert.ok(
+  !savedRunMarkdown(asHeldout(savedRun("20261203-233248-jev")), { scoreBreakdown: true }).includes("Costliest"),
+);
 
-// 64. bench_baseline.mjs listBaselines, baselinesMarkdown, --list
-const dir = mkdtempSync(join(tmpdir(), "jev-k3-baselines-"));
-try {
-  writeFileSync(join(dir, "20261127-091927-rules.json"), JSON.stringify(report));
-  const listed = listBaselines({ directory: dir, committed: false });
-  assert.equal(listed.length, 1);
-  assert.equal(listed[0].file, "20261127-091927-rules.json");
-  assert.equal(listed[0].passed, 2);
-  assert.ok(listed[0].score > 70);
-  const md = baselinesMarkdown(listed);
-  assert.ok(md.includes("| File | Map | Driver |"));
-  assert.ok(md.includes("20261127-091927-rules.json"));
-  assert.equal(await baselineMain(["--list", "--markdown"]), 0);
-  assert.equal(await baselineMain(["--list", "--json"]), 0);
-} finally {
-  rmSync(dir, { recursive: true, force: true });
-}
+// bench_baseline.mjs --markdown: a committed run is its own newest baseline.
+const baseline = tool(BENCH_BASELINE, "--check", "--markdown", rules);
+assert.equal(baseline.status, 0, baseline.stderr);
+assert.match(
+  baseline.stdout,
+  /^\| Baseline \| Engine \| Identical \|[^\n]*\n[^\n]*\n\| 20261127-090850-rules\.json \|[^|]*\| 12 \| 0 \|/,
+);
 
 // 65-67. bench_selection.mjs: --match, --order (longest/shortest), routeSelectionSummary
 const suite = [
@@ -221,6 +249,9 @@ assert.equal(failureStop(ran.slice(0, 1), 4, { maxFailures: 2 }), null);
 assert.equal(failureStop(ran, 4, { maxFailures: 2 }), "stopped after 2 failed routes (--max-failures)");
 assert.equal(failureStop(ran, 3, { maxFailures: 2 }), null);
 assert.equal(failureStop(ran.slice(0, 1), 4, { failFast: true }), "stopped after a failed (--fail-fast)");
+
+assert.equal(simulationSpeed(600, 120), "drove 10.0 simulated minutes in 2.0 (5.0 times real time)");
+assert.equal(simulationSpeed(0, 0), null);
 
 // 68-70 & 76. bench_node.mjs CLI option parsing and early validation (no server needed)
 const runNode = (...argv) =>
@@ -283,6 +314,22 @@ assert.equal(routeMatches("weakest:comfort", { id: "s1-2", tags: rough.tags }, r
 assert.equal(routeMatches("score_loss>20", { id: "s1-2", tags: rough.tags }, rough), true);
 assert.equal(routeMatches("moving_kmh<=40 stopped_share>0.3", { id: "s1-2", tags: rough.tags }, rough), true);
 assert.equal(routeMatches("score_loss>1", { id: "s1-1", tags: clean.tags }, clean), false);
+// (never for a held-out route, whose other fields can still be searched)
+const heldoutRoute = { ...rough, id: "s101-2" };
+for (const query of ["weakest:pace", "score_loss>20", "stopped_share>0.3", "moving_kmh<=40"])
+  assert.equal(routeMatches(query, { id: "s101-2", tags: rough.tags }, heldoutRoute), false, query);
+assert.equal(routeMatches("signals>1", { id: "s101-2", tags: rough.tags }, heldoutRoute), true);
+
+// The command that reruns a run or its failures: the map by the name bench_node.mjs takes, whether the run
+// was saved by the page (by its pack's hash) or by a runner, and never for held-out routes.
+const maps = [{ id: "kitsilano", bbox: [-123.17, 49.26, -123.15, 49.27] }];
+const fromPage = savedRun("20261022-092538-rules").config;
+assert.match(rerunCommand(fromPage, [], maps), /bench_node\.mjs --map kitsilano --seed 1 --count 12$/);
+assert.match(rerunCommand(fromPage, ["s1-6"], maps), /--map kitsilano .*--only s1-6$/);
+const boxed = { ...fromPage, map: "0123456789ab", bbox: [-123.2, 49.2, -123.1, 49.3] };
+assert.match(rerunCommand(boxed, [], maps), /--map -123\.2,49\.2,-123\.1,49\.3 /);
+assert.equal(rerunCommand({ ...boxed, bbox: undefined }, [], maps), null);
+assert.equal(rerunCommand({ ...report.config, seed: 102 }, ["s102-1"], maps), null);
 
 // The page's column sets name real columns, and its form takes a saved run's settings.
 for (const view of Object.values(COLUMN_VIEWS))

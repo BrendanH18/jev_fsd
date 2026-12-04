@@ -1,7 +1,4 @@
-// Checks for static/js/bench/stats.js, bench/scores.js (unroundedScores), and bench/score-display.js.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// Checks for static/js/bench/stats.js, bench/score-display.js and scripts/score_report.mjs (on committed runs).
 import {
   PART_LABELS,
   meanScoreDelta,
@@ -23,6 +20,8 @@ import {
 import { driveScores, SCORES_VERSION, unroundedScores } from "../static/js/bench/scores.js";
 import {
   bootstrapMeanInterval,
+  countInterval,
+  detectableRates,
   drivesNeeded,
   effectSize,
   fisherExact,
@@ -40,15 +39,12 @@ import {
   verdictDiscordance,
   wilsonInterval,
 } from "../static/js/bench/stats.js";
+import { asHeldout, printed, savedEntry, savedPath, savedRun } from "./bench_analysis_fixtures.mjs";
 import { describeReport } from "./run_groups.mjs";
 import assert from "./safe_assert.mjs";
 import {
-  closeCalls,
   main as scoreReportMain,
   planCost,
-  planSampleSize,
-  planSizeText,
-  SCORE_REPORT_FORMAT,
   scoreReport,
   scoreReportMarkdown,
   scoreReportText,
@@ -95,7 +91,7 @@ const wMid = wilsonInterval(9, 12);
 assert.equal(wMid.rate, 0.75);
 assert.ok(wMid.low > 0.45 && wMid.low < 0.5 && wMid.high > 0.9 && wMid.high < 0.93);
 assert.throws(() => wilsonInterval(13, 12), /exceed/);
-assert.throws(() => wilsonInterval(-1, 12), /whole number/);
+assert.throws(() => wilsonInterval(-1, 12), /at least 0/);
 assert.equal(passRateText(0, 0), "no drives");
 assert.equal(passRateText(9, 12), "9 of 12 passed (75%, 95% interval 47% to 91%)");
 
@@ -313,116 +309,86 @@ assert.deepEqual(
   ["s1-9"],
 );
 
-// 53-60. score_report.mjs: distribution, habits, top_losses, --compare, --only, --plan-size, held-out aggregate-only
-const plan = planSampleSize(0.9, 0.7);
-assert.equal(plan.difference_points, 20);
-assert.equal(plan.drives_per_driver, nNeeded);
-assert.equal(plan.city_12_repeats, Math.ceil(nNeeded / 12));
-assert.equal(plan.arena_62_repeats, Math.ceil(nNeeded / 62));
-assert.ok(planSizeText(plan).includes("12-route city suites per driver"));
-assert.ok(planSizeText(planSampleSize(0.8, 0.8)).includes("no sample size"));
+// The exact interval of a count (Garwood's tabulated values) and the pass rates a number of drives can tell apart.
+assert.deepEqual(countInterval(0), { low: 0, high: 3.69 });
+assert.deepEqual(countInterval(4), { low: 1.09, high: 10.24 });
+assert.throws(() => countInterval(-1), /whole number/);
+const reach = detectableRates(0.9, 12);
+assert.deepEqual(reach, { lower: 0.37, higher: null });
+assert.ok(drivesNeeded(0.9, 0.37) <= 12 && drivesNeeded(0.9, 0.38) > 12);
+assert.ok(detectableRates(0.5, 100).higher > 0.6);
 
-// (a plan priced from a saved run: its mean cost and time per drive)
-const priced = planCost(plan, {
-  driver: "jev",
-  wall_s: 120,
-  report: { results: [{ cost_usd: 0.1 }, { cost_usd: 0.3 }] },
-});
-assert.equal(priced.cost_usd, Math.round(plan.drives_per_driver * 20) / 100);
-assert.equal(priced.wall_hours, Math.round((plan.drives_per_driver / 60) * 10) / 10);
-
-const baseBench = {
-  suite_version: "v2",
-  config: {
-    brain: "rules",
-    map: "kitsilano",
-    count: 2,
-    seed: 1,
-    npcs: 40,
-    mode: "lockstep",
-    weather: "dry",
-    features: "city",
-    pack: 3,
-    engine: "node v22.23.5",
-  },
-  summary: { pass_rate: 1 },
-  results: [
-    { id: "s1-1", pass: true, failures: [], ...cleanDrive },
-    { id: "s1-2", pass: true, failures: [], ...roughDrive },
-  ],
-};
-const afterBench = {
-  ...baseBench,
-  results: [
-    { id: "s1-1", pass: true, failures: [], ...roughDrive },
-    { id: "s1-2", pass: true, failures: [], ...cleanDrive },
-  ],
-};
-const repBefore = describeReport(baseBench, "before.json");
-const repAfter = describeReport(afterBench, "after.json");
-const sr = scoreReport(repAfter, { top: 2, compare: repBefore });
-assert.equal(sr.format, SCORE_REPORT_FORMAT);
-assert.equal(sr.top_losses.length, 2);
-assert.equal(sr.top_losses[0].id, "s1-1");
-assert.equal(sr.comparison.matched, 2);
-assert.equal(sr.comparison.top_gains[0].id, "s1-2");
-assert.equal(sr.comparison.top_drops[0].id, "s1-1");
-assert.ok(scoreReportText(sr).includes("habits (lowest first):"));
-assert.ok(scoreReportText(sr).includes("gain s1-2:"));
-assert.ok(scoreReportMarkdown(sr).includes("## Score attribution: rules (after.json)"));
-
-assert.ok(scoreReportText(sr).includes("stopped 25% of the time, 44.4 km/h while moving"));
+// score_report.mjs on Jev's 7 of 12 in the dry city.
+const JEV = "20261203-233248-jev";
+const jev = scoreReport(savedEntry(JEV), { top: 3 });
+assert.deepEqual([jev.distribution.quartiles.min, jev.distribution.quartiles.max], [15.9, 57.6]);
+const lost = Object.values(jev.mean_loss).reduce((sum, part) => sum + part, 0);
+assert.ok(Math.abs(lost + jev.scores.score - 100) < 0.3, `${lost} lost and ${jev.scores.score} kept`);
 assert.deepEqual(
-  closeCalls(
-    [
-      { id: "a", pass: true, min_ttc_s: 1.2 },
-      { id: "b", pass: true, min_ttc_s: 4 },
-      { id: "c", pass: true, min_ttc_s: 0.8, safety_brakes: 2 },
-      { id: "d", pass: false, min_ttc_s: 0.1 },
-    ],
-    (result) => result.id,
-  ).map((row) => row.id),
-  ["c", "a"],
+  jev.habits.slice(0, 2).map((habit) => habit.part),
+  ["jerk", "lateral"],
 );
-const srOnly = scoreReport(repAfter, { only: ["s1-1"] });
-assert.equal(srOnly.drives, 1);
-assert.throws(() => scoreReport(repAfter, { only: ["s1-99"] }), /Unknown drive ID/);
-
-// Held-out aggregate-only enforcement
-const heldBench = describeReport(
-  {
-    ...baseBench,
-    config: { ...baseBench.config, heldout: true, seed: 101, seeds: [101, 102, 103] },
-    results: [{ id: "s101-1", pass: true, failures: [], ...roughDrive }],
-  },
-  "heldout.json",
+assert.deepEqual(
+  jev.close_calls.map((row) => row.id),
+  ["s1-8", "s1-6", "s1-12"],
 );
-const srHeld = scoreReport(heldBench);
-assert.equal(srHeld.heldout, true);
-assert.deepEqual(srHeld.top_losses, []);
-assert.ok(!scoreReportText(srHeld).includes("s101-1"));
-assert.ok(!scoreReportMarkdown(srHeld).includes("s101-1"));
-assert.throws(() => scoreReport(heldBench, { only: ["s101-1"] }), /aggregate only/);
+assert.equal(jev.route_kinds.find((row) => row.group === "with signals").passed, 6);
+assert.equal(jev.top_losses.length, 3);
+// Its violations per kilometre, as the exact interval leaves them, and whether it answers in time.
+assert.deepEqual(jev.violations, { count: 4, km: 12.16, per_km: 0.33, low: 0.09, high: 0.84 });
+const jevText = scoreReportText(jev);
+assert.match(jevText, /4 violations in 12\.16 km: 0\.33 per km \(95% interval 0\.09 to 0\.84\)/);
+assert.match(jevText, /answers take 0\.15 s against a decision every 0\.26 s: fast enough for real time/);
+const haiku = scoreReport(savedEntry("20261204-002204-llmclaudehaiku55"));
+assert.equal(haiku.answers.keeps_up, false);
+const RULES = "20261127-090850-rules";
+assert.equal(scoreReport(savedEntry(RULES)).answers, null);
+for (const heading of [/## Score attribution: jev/, /Component \| Mean points lost/, /Passed, but close/])
+  assert.match(scoreReportMarkdown(jev), heading);
+const oneDrive = scoreReport(savedEntry(JEV), { only: ["s1-1"] });
+assert.equal(oneDrive.drives, 1);
+assert.throws(() => scoreReport(savedEntry(JEV), { only: ["s1-99"] }), /Unknown drive ID/);
+// A newer arena report records no stopped time (nothing is said of it); an older one records no scores at all.
+const arena = scoreReport(savedEntry("2026-11-21/rules-arena"));
+assert.ok(arena.drives === 62 && !scoreReportText(arena).includes("stopped"));
+assert.ok(arena.outliers.drives.length > 0);
+assert.match(scoreReportText(arena), /unusual scores \(outside [\d.]+ to [\d.]+\): [a-z-]+ [\d.]+/);
+assert.throws(() => scoreReport(savedEntry("2026-11-20/claude-haiku-arena")), /records no scores/);
 
-const srDir = mkdtempSync(join(tmpdir(), "jev-k3-score-report-"));
-try {
-  const fBefore = join(srDir, "before.json");
-  const fAfter = join(srDir, "after.json");
-  const fOut = join(srDir, "sr.json");
-  const fSum = join(srDir, "sr.md");
-  writeFileSync(fBefore, JSON.stringify(baseBench));
-  writeFileSync(fAfter, JSON.stringify(afterBench));
-  const outBuf = [];
-  assert.equal(scoreReportMain(["--plan-size", "0.9,0.7"], { out: (t) => outBuf.push(t) }), 0);
-  assert.ok(outBuf.join("").includes("drives needed per driver"));
-  assert.equal(
-    scoreReportMain(["--compare", fBefore, "--json", fOut, "--summary", fSum, fAfter], { out: () => {} }),
-    0,
-  );
-  assert.equal(JSON.parse(readFileSync(fOut, "utf8")).format, SCORE_REPORT_FORMAT);
-  assert.ok(readFileSync(fSum, "utf8").includes("## Score attribution:"));
-} finally {
-  rmSync(srDir, { recursive: true, force: true });
-}
+// --compare: what moved each score, between runs of the same drives under the same conditions.
+const [before, after] = ["20261112-190003-rules", "20261114-210003-rules"];
+const moved = scoreReport(savedEntry(after), { compare: savedEntry(before) }).comparison;
+assert.equal(moved.matched, 12);
+assert.match(`${moved.top_gains[0]?.text} ${moved.top_drops[0]?.text}`, /(pace|comfort|margin) [+-]/);
+assert.throws(() => scoreReport(savedEntry(after), { compare: savedEntry(RULES) }), /differ in their weather/);
+const two = savedRun(after);
+two.results = two.results.slice(0, 2);
+const few = describeReport(two, "few");
+assert.throws(() => scoreReport(savedEntry(before), { compare: few }), /differ in their drives/);
+assert.equal(scoreReport(savedEntry(before), { compare: few, anyConditions: true }).comparison.matched, 2);
+
+// Held-out runs are read whole and in aggregate: no route, no kind of route.
+const held = scoreReport(describeReport(asHeldout(savedRun(JEV)), "heldout.json"));
+assert.deepEqual([held.top_losses, held.close_calls, held.route_kinds, held.outliers], [[], [], [], null]);
+assert.ok(!/s10[123]-/.test(scoreReportText(held) + scoreReportMarkdown(held)));
+assert.throws(() => scoreReport(describeReport(asHeldout(savedRun(JEV)), "h"), { only: ["s101-1"] }), /aggregate only/);
+const part = asHeldout(savedRun(JEV));
+part.results = part.results.slice(0, 1);
+assert.throws(() => scoreReport(describeReport(part, "part")), /only some of the held-out routes/);
+
+// Planning a comparison: the drives it takes, what they cost and what fewer can show.
+const plan = printed(scoreReportMain, ["--plan-size", "0.9,0.7", "--cost-from", savedPath(JEV)]).text;
+assert.match(plan, /different drives needed per driver: 62/);
+assert.match(plan, /12-route suites per driver, each with its own seed: 6/);
+assert.match(plan, /at jev's saved rate: \$9\.91 and 4\.3 hours per driver/);
+const uncosted = savedRun(JEV);
+uncosted.results = uncosted.results.map(({ cost_usd: _cost, ...result }) => result);
+assert.equal(planCost({ drives_per_driver: 62 }, describeReport(uncosted, "uncosted")).cost_usd, null);
+assert.match(printed(scoreReportMain, ["--plan-size", "0.8,0.8"]).text, /no sample size/);
+assert.equal(
+  printed(scoreReportMain, ["--detect", "0.9,12"]).text,
+  "12 drives of each driver tell 90% apart from 37% or lower.\n",
+);
+assert.throws(() => scoreReportMain(["--detect", "90,12"]), /0 to 1/);
 
 console.log("test_k3_bench-analysis_stats: ok");

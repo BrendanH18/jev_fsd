@@ -34,6 +34,7 @@ import {
   routeSelectionSummary,
   SELECTION_OPTIONS,
   selectBenchRoutes,
+  simulationSpeed,
 } from "./bench_selection.mjs";
 import { WEATHER } from "../static/js/sim/weather.js";
 import { progressText } from "../static/js/bench/progress.js";
@@ -391,7 +392,14 @@ const { buildSuite } = await import("../static/js/bench/scenarios.js");
 const { runScenario, suiteOptions, FEATURE_PRESETS, benchmarkConfig } = await import("../static/js/bench/runner.js");
 const { aggregate } = await import("../static/js/bench/metrics.js");
 const { driveScores, driverScores } = await import("../static/js/bench/scores.js");
-const { HELDOUT_SEEDS, heldoutPlan, buildHeldoutSuite } = await import("../static/js/bench/heldout.js");
+const { HELDOUT_SEEDS, heldoutPlan, buildHeldoutSuite, isHeldoutRun } = await import("../static/js/bench/heldout.js");
+// (held-out routes are driven as they are and read in aggregate, whichever option asked for them)
+if (isHeldoutRun({ config: { heldout: args.heldout === "1", seed: Number(args.seed) } })) {
+  const given = ["match", "order", "score-breakdown", "max-failures", "max-minutes"].filter(
+    (name) => args[name] !== undefined && args[name] !== "suite",
+  );
+  if (given.length) fail(`Held-out routes take no ${given.map((name) => `--${name}`).join(", ")}.`);
+}
 const { agentDefinitions } = await import("../static/js/brain/registry.js");
 const recordingModule = await import("../static/js/brain/recording.js");
 const { activeSuite, benchSuiteVersion } = await import("./canonical_suite.mjs");
@@ -844,9 +852,8 @@ const place = new Map(suite.map((sc, index) => [sc.id, index]));
 results.sort((a, b) => place.get(a.id) - place.get(b.id));
 const drivenS = results.reduce((total, r) => total + r.time_s, 0);
 const wallS = (Date.now() - drivingSince) / 1000;
-say(
-  `drove ${(drivenS / 60).toFixed(1)} simulated minutes in ${(wallS / 60).toFixed(1)} (${(drivenS / wallS).toFixed(1)} times real time)`,
-);
+const speed = simulationSpeed(drivenS, wallS);
+if (speed) say(speed);
 const summary = aggregate(results);
 const coverage = args.coverage ? { coverage: routeCoverage(suite, selected, results) } : {};
 const replayProvenance = replaying?.header.manifest;
@@ -879,11 +886,9 @@ if (args["score-breakdown"]) {
   const habits = partMeans(results);
   say(`score distribution: ${dist.text}`);
   if (habits.length) say(`driving habits: ${habits.map((h) => `${h.label} ${Math.round(h.mean * 100)}%`).join(", ")}`);
-  if (!heldout) {
-    for (const r of results) {
-      const weak = weakestPartText(r);
-      say(`  ${r.id}: ${scoreLossText(r)}${weak ? ` (weakest ${weak})` : ""}`);
-    }
+  for (const r of results) {
+    const weak = weakestPartText(r);
+    say(`  ${r.id}: ${scoreLossText(r)}${weak ? ` (weakest ${weak})` : ""}`);
   }
 }
 const failedMinScore = minScore !== null && (finalScores.score === null || finalScores.score < minScore);

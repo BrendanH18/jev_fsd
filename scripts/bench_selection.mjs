@@ -107,3 +107,9 @@ export function failureStop(results, planned, { maxFailures = Infinity, failFast
   if (failFast) return `stopped after ${last.id} failed (--fail-fast)`;
   return failures >= maxFailures ? `stopped after ${failures} failed routes (--max-failures)` : null;
 }
+
+// How fast a run simulated its drives, or null for one that stopped before its first route.
+export const simulationSpeed = (drivenS, wallS) =>
+  drivenS > 0
+    ? `drove ${(drivenS / 60).toFixed(1)} simulated minutes in ${(wallS / 60).toFixed(1)} (${(drivenS / wallS).toFixed(1)} times real time)`
+    : null;

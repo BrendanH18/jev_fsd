@@ -1,480 +1,171 @@
-// Checks for scripts/run_groups.mjs, scripts/run_spread.mjs, scripts/bench_repeat.mjs and scripts/driver_margin.mjs.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Checks for scripts/run_spread.mjs, scripts/bench_repeat.mjs, scripts/driver_margin.mjs and
+// scripts/driver_ranking.mjs, on committed runs.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { asHeldout, printed, savedEntry, savedPath, savedRun } from "./bench_analysis_fixtures.mjs";
 import { completeRepeat, main as repeatMain, repeatPlan, reservedOptions } from "./bench_repeat.mjs";
-import {
-  allMargins,
-  driverMargin,
-  MARGIN_FORMAT,
-  main as marginMain,
-  marginMarkdown,
-  marginReasons,
-  marginText,
-  pairsMarkdown,
-  perDriveMarkdown,
-} from "./driver_margin.mjs";
-import {
-  describeReport,
-  differingConditions,
-  filterReports,
-  groupByDriver,
-  isHeldout,
-  loadReports,
-  matchedDrives,
-  rangeText,
-  splitCli,
-  stopReason,
-} from "./run_groups.mjs";
-import {
-  driveHistory,
-  main as spreadMain,
-  repeatSpread,
-  SPREAD_FORMAT,
-  spreadIssues,
-  spreadMarkdown,
-  spreadText,
-} from "./run_spread.mjs";
+import { allMargins, driverMargin, main as marginMain, marginReasons, marginText } from "./driver_margin.mjs";
+import { driverRanking, main as rankingMain } from "./driver_ranking.mjs";
+import { describeReport, groupByDriver, loadReports } from "./run_groups.mjs";
+import { main as spreadMain, repeatSpread, spreadIssues, spreadText } from "./run_spread.mjs";
 import assert from "./safe_assert.mjs";
 
-const makeDrive = (id, { pass = true, failures = [], time_s = 80, rms_jerk = 1.2, collisions = 0, ...extra } = {}) => ({
-  id,
-  pass,
-  arrived: pass,
-  progress: pass ? 1 : 0.7,
-  distance_m: 800,
-  time_s,
-  stopped_s: 10,
-  rms_jerk,
-  hard_brakes: 0,
-  max_lat_accel: 1.5,
-  collisions,
-  at_fault: collisions,
-  red_lights: 0,
-  stop_signs: 0,
-  failed_to_yield: pass ? 0 : 1,
-  off_road_s: 0,
-  min_ttc_s: 4.5,
-  min_headway_s: 2.5,
-  safety_brakes: 0,
-  decisions: 100,
-  fallbacks: 0,
-  wall_ms: 1500,
-  tags: { length_m: 800, signals: 2, stops: 1, lefts: 1, rights: 1 },
-  failures: pass ? [] : failures.length ? failures : ["failed_to_yield"],
-  ...extra,
-});
-
-const makeBenchReport = ({ brain = "jev", results, weather = "dry", features = "city", track, seed = 1, ...rest }) => ({
-  suite_version: "v2",
-  config: {
-    brain,
-    map: "kitsilano",
-    count: results.length,
-    seed,
-    npcs: 40,
-    mode: "lockstep",
-    weather,
-    features,
-    ...(track ? { track } : {}),
-    pack: 3,
-    engine: "node v22.23.5",
-    ...rest.config,
-  },
-  summary: { pass_rate: results.filter((r) => r.pass).length / results.length },
-  results,
-  ...(rest.stopped ? { stopped: rest.stopped } : {}),
-});
+// Rules in city rain on two commits: s1-12 failed on the first.
+const RAIN = ["20261112-190003-rules", "20261114-210003-rules"];
+// Rules in the dry city on three commits: 12 of 12 each time.
+const DRY = ["20261112-190001-rules", "20261114-210001-rules", "20261121-075044-rules"];
+// Jev passed 2 and 7 of 12 in the dry city, Claude Haiku 3 and 10.
+const JEV = ["20261121-075524-jev", "20261203-233248-jev"];
+const HAIKU = ["20261121-092730-llmclaudehaiku55", "20261204-002204-llmclaudehaiku55"];
+const entries = (names) => names.map(savedEntry);
+const paths = (names) => names.map(savedPath);
+const heldout = (name) => describeReport(asHeldout(savedRun(name)), `heldout ${name}`);
 
 const dir = mkdtempSync(join(tmpdir(), "jev-k3-repeats-"));
 try {
-  // run_groups: splitCli, isHeldout, stopReason, describeReport, loadReports (.json, .json.gz, duplicate names, filterReports)
-  assert.deepEqual(splitCli(["a.json", "--top", "5", "--markdown", "--", "--literal"], ["top"]), {
-    options: ["--top", "5", "--markdown"],
-    paths: ["a.json", "--literal"],
-  });
+  // run_spread: the drives whose verdict varied, and the pass rate's interval.
+  const rain = repeatSpread(entries(RAIN));
+  assert.equal(rain.varied[0].id, "s1-12");
+  assert.equal(`${rain.passed.min} ${rain.passed.max}`, "11 12");
+  assert.ok(rain.score.range > 1 && rain.score.range < 1.2);
+  assert.match(spreadText(rain), /varied s1-12: passed 1 of 2 · braked hard with a tailgater close behind \(1\)/);
+  // (three repeats of twelve routes are twelve routes: the interval is as wide as one run's)
+  const dry = repeatSpread(entries(DRY));
+  assert.equal(dry.pass_rate.n, 12);
+  assert.equal(dry.pass_rate.low, repeatSpread(entries(DRY.slice(0, 1))).pass_rate.low);
+  // Identical repeats are pointed out, and only those.
+  const copy = join(dir, "copy.json.gz");
+  writeFileSync(copy, gzipSync(JSON.stringify(savedRun(JEV[0]))));
+  const copied = repeatSpread(loadReports([savedPath(JEV[0]), copy]));
+  assert.equal(copied.all_identical, true);
+  assert.match(spreadText(copied), /every repeat played out identically/);
+  assert.deepEqual(repeatSpread(entries(JEV)).identical_repeats, []);
+  // --check and --max-score-range fail on a difference, and on a single run, which shows none.
+  assert.equal(spreadMain(["--check", ...paths(RAIN)]), 1);
+  assert.equal(spreadMain(["--check", ...paths(DRY)]), 0);
+  assert.equal(spreadMain(["--max-score-range", "1", ...paths(RAIN)]), 1);
+  assert.equal(spreadMain(["--max-score-range", "2", ...paths(RAIN)]), 0);
+  assert.equal(spreadMain(["--check", savedPath(DRY[0])]), 1);
+  assert.equal(spreadIssues(repeatSpread(entries(DRY.slice(0, 1))), { maxScoreRange: 5 }).length, 1);
+  const drivers = printed(spreadMain, ["--by-driver", ...paths([...JEV, ...HAIKU])]).text;
+  assert.ok(/^jev: 2 repeats/m.test(drivers) && /^llm:claude-haiku-5-5: 2 repeats/m.test(drivers));
+  assert.throws(() => repeatSpread(entries([DRY[0], RAIN[0]])), /other conditions \(weather\)/);
+  assert.throws(() => repeatSpread(entries([DRY[0], JEV[0]])), /one driver/);
+  // Held-out runs, told by their seeds alone, are read whole and in aggregate.
+  const held = repeatSpread([heldout(RAIN[0]), heldout(RAIN[1])]);
+  assert.equal(held.drives.varied, 1);
+  assert.deepEqual([held.varied, held.always_failed], [[], []]);
+  const part = asHeldout(savedRun(RAIN[0]));
+  part.results = part.results.slice(0, 2);
+  assert.throws(() => repeatSpread([describeReport(part, "part")]), /only some of the held-out routes/);
 
-  const heldReport = makeBenchReport({
-    brain: "rules",
-    seed: 101,
-    results: [makeDrive("s101-1")],
-  });
-  assert.equal(isHeldout(heldReport), true);
-  assert.equal(stopReason(makeBenchReport({ results: [makeDrive("s1-1")], stopped: "budget" })), "budget");
-  assert.equal(stopReason(makeBenchReport({ results: [makeDrive("s1-1")] })), null);
+  // bench_repeat: the options it cannot repeat with, and held-out routes by option or by seed.
+  assert.deepEqual(reservedOptions(["--features", "city", "--json=x", "--min-score", "50"]), ["--json", "--min-score"]);
+  for (const option of ["--max-failures", "--max-minutes", "--baseline"])
+    assert.throws(() => repeatPlan({ repeats: 2, dir, forwarded: [option, "1"] }), new RegExp(`drop ${option}`));
+  for (const forwarded of [["--heldout", "1"], ["--seed", "101"], ["--seed=103"]])
+    for (const resume of [true, false])
+      assert.throws(() => repeatPlan({ repeats: 2, dir, forwarded, resume }), /Held-out routes are not repeated/);
+  assert.equal(repeatPlan({ repeats: 2, dir, forwarded: ["--heldout", "0", "--seed", "2"] }).length, 2);
 
-  const subA = mkdtempSync(join(dir, "sub-a-"));
-  const subB = mkdtempSync(join(dir, "sub-b-"));
-  const r1 = makeBenchReport({
-    brain: "jev",
-    track: "open",
-    results: [
-      makeDrive("s1-1", {
-        pass: true,
-        flagged_choices: 2,
-        model_decisions: 90,
-        fallback_decisions: 10,
-        cost_usd: 0.12,
-        tokens: 1000,
-      }),
-      makeDrive("s1-2", {
-        pass: false,
-        failures: ["red_light"],
-        red_lights: 1,
-        flagged_choices: 3,
-        model_decisions: 85,
-        fallback_decisions: 15,
-        cost_usd: 0.13,
-        tokens: 1100,
-      }),
-      makeDrive("s1-3", {
-        pass: true,
-        time_s: 90,
-        flagged_choices: 1,
-        model_decisions: 95,
-        fallback_decisions: 5,
-        cost_usd: 0.11,
-        tokens: 900,
-      }),
-    ],
-  });
-  const r2 = makeBenchReport({
-    brain: "jev",
-    track: "open",
-    results: [
-      makeDrive("s1-1", {
-        pass: true,
-        time_s: 84,
-        flagged_choices: 1,
-        model_decisions: 92,
-        fallback_decisions: 8,
-        cost_usd: 0.12,
-        tokens: 1000,
-      }),
-      makeDrive("s1-2", {
-        pass: false,
-        failures: ["red_light"],
-        red_lights: 1,
-        flagged_choices: 4,
-        model_decisions: 80,
-        fallback_decisions: 20,
-        cost_usd: 0.14,
-        tokens: 1200,
-      }),
-      makeDrive("s1-3", {
-        pass: false,
-        failures: ["failed_to_yield"],
-        time_s: 120,
-        flagged_choices: 2,
-        model_decisions: 90,
-        fallback_decisions: 10,
-        cost_usd: 0.12,
-        tokens: 950,
-      }),
-    ],
-  });
-  const r3 = makeBenchReport({
-    brain: "jev",
-    track: "open",
-    results: [
-      makeDrive("s1-1", {
-        pass: true,
-        wall_ms: 9999,
-        flagged_choices: 2,
-        model_decisions: 90,
-        fallback_decisions: 10,
-        cost_usd: 0.12,
-        tokens: 1000,
-      }),
-      makeDrive("s1-2", {
-        pass: false,
-        failures: ["red_light"],
-        red_lights: 1,
-        flagged_choices: 3,
-        model_decisions: 85,
-        fallback_decisions: 15,
-        cost_usd: 0.13,
-        tokens: 1100,
-      }),
-      makeDrive("s1-3", {
-        pass: true,
-        time_s: 90,
-        flagged_choices: 1,
-        model_decisions: 95,
-        fallback_decisions: 5,
-        cost_usd: 0.11,
-        tokens: 900,
-      }),
-    ],
-  });
-  const p1 = join(subA, "same.json");
-  const p2 = join(subB, "same.json");
-  const p3 = join(dir, "rep3.json.gz");
-  writeFileSync(p1, JSON.stringify(r1));
-  writeFileSync(p2, JSON.stringify(r2));
-  writeFileSync(p3, gzipSync(JSON.stringify(r3)));
-
-  const loaded = loadReports([p1, p2, p3]);
-  assert.equal(loaded.length, 3);
-  assert.equal(loaded[0].name, "same.json");
-  assert.equal(loaded[1].name, p2);
-  assert.equal(loaded[0].content, loaded[2].content);
-  assert.deepEqual(matchedDrives(loaded), ["s1-1", "s1-2", "s1-3"]);
-  assert.deepEqual(differingConditions(loaded), []);
-  assert.equal(groupByDriver(loaded).get("jev").length, 3);
-  assert.equal(filterReports(loaded, { driver: "jev", track: "open", weather: "dry", suite: "v2" }).length, 3);
-  assert.equal(filterReports(loaded, { weather: "rain" }).length, 0);
-  assert.equal(rangeText({ min: 2, max: 2 }), "2");
-  assert.equal(rangeText({ min: 1.5, max: 3.5 }, 1), "1.5 to 3.5");
-
-  // run_spread: repeatSpread, separate metrics, varied/always_failed/identical, markdown/text/issues/CLI
-  const spread = repeatSpread(loaded);
-  assert.equal(spread.format, SPREAD_FORMAT);
-  assert.equal(spread.repeats, 3);
-  assert.equal(spread.drives.always_passed, 1);
-  assert.equal(spread.drives.always_failed, 1);
-  assert.equal(spread.drives.varied, 1);
-  assert.equal(spread.varied[0].id, "s1-3");
-  assert.equal(spread.always_failed[0].id, "s1-2");
-  assert.equal(spread.identical_repeats.length, 1);
-  assert.equal(spread.all_identical, false);
-  assert.ok(spread.separate.flags_per_decision.mean > 0);
-  assert.ok(spread.separate.audited_violations.min >= 1);
-  assert.equal(spread.reasons[0].reason, "red_light");
-  assert.equal(spread.reasons[0].every_repeat, true);
-  assert.ok(spreadText(spread).includes("varied s1-3"));
-  assert.ok(spreadMarkdown(spread).includes("## Repeat spread: jev"));
-  assert.equal(spreadIssues(spread, { check: true }).length, 1);
-  assert.equal(spreadIssues(spread, { maxScoreRange: 0.1 }).length, 1);
-
-  // Held-out aggregate-only enforcement in run_spread
-  const heldSpread = repeatSpread([describeReport(heldReport, "h1.json"), describeReport(heldReport, "h2.json")]);
-  assert.equal(heldSpread.heldout, true);
-  assert.deepEqual(heldSpread.varied, []);
-  assert.deepEqual(heldSpread.always_failed, []);
-  assert.deepEqual(heldSpread.widest_scores, []);
-  assert.ok(spreadText(heldSpread).includes("held out: aggregate only"));
-
-  // Condition mismatch & stopped refusal
-  const rainEntry = describeReport(
-    makeBenchReport({ brain: "jev", weather: "rain", results: [makeDrive("s1-1")] }),
-    "rain.json",
-  );
-  assert.throws(() => repeatSpread([loaded[0], rainEntry]), /other conditions/);
-  assert.equal(
-    repeatSpread([loaded[0], rainEntry], { anyConditions: true }).differing_conditions.includes("weather"),
-    true,
-  );
-  const stoppedEntry = describeReport(
-    makeBenchReport({ brain: "jev", results: [makeDrive("s1-1")], stopped: "fail-fast" }),
-    "stop.json",
-  );
-  assert.throws(() => repeatSpread([loaded[0], stoppedEntry]), /stopped early/);
-
-  const spreadJsonOut = join(dir, "spread.json");
-  const spreadSummaryOut = join(dir, "spread-summary.md");
-  assert.equal(spreadMain(["--json", spreadJsonOut, "--summary", spreadSummaryOut, p1, p3]), 0);
-  assert.equal(JSON.parse(readFileSync(spreadJsonOut, "utf8")).all_identical, true);
-  assert.ok(readFileSync(spreadSummaryOut, "utf8").includes("## Repeat spread: jev"));
-  assert.equal(spreadMain(["--check", p1, p2]), 1);
-  assert.throws(() => spreadMain(["--min-repeats", "3", p1, p2]), /3 were declared/);
-  assert.deepEqual(
-    driveHistory(loaded, "s1-3").map((row) => row.pass),
-    [true, false, true],
-  );
-  assert.equal(spreadMain(["--drive", "s1-3", p1, p2]), 0);
-  assert.throws(() => driveHistory([describeReport(heldReport, "h.json")], "s101-1"), /aggregate only/);
-
-  // bench_repeat: reservedOptions, repeatPlan, --dry-run, --resume, --json, --summary, heldout guard
-  assert.deepEqual(reservedOptions(["--features", "city", "--json=x", "--check", "1"]), ["--json", "--check"]);
-  assert.throws(() => repeatPlan({ repeats: 2, dir, forwarded: ["--baseline", "newest"] }), /drop --baseline/);
-  assert.throws(() => repeatPlan({ repeats: 2, dir, forwarded: ["--heldout", "1"], resume: false }), /--resume/);
-
-  const repDir = join(dir, "bench-repeats");
-  const dryOut = [];
-  assert.equal(
-    repeatMain(["--repeats", "2", "--dir", repDir, "--dry-run", "--", "--features", "city"], {
-      out: (text) => dryOut.push(text),
-    }),
-    0,
-  );
-  assert.equal(dryOut.length, 2);
-  assert.ok(dryOut[0].includes("repeat-1.json"));
-
-  const spawned = [];
-  const repSpreadJson = join(dir, "rep-spread.json");
-  const repSummary = join(dir, "rep-summary.md");
-  const fakeSpawn = (_cmd, argv) => {
-    const outFile = argv[argv.indexOf("--json") + 1];
-    spawned.push(outFile);
-    writeFileSync(outFile, JSON.stringify(r1));
-    return { status: 0 };
-  };
-  const outLines = [];
-  assert.equal(
-    repeatMain(
-      [
-        "--repeats",
-        "2",
-        "--dir",
-        repDir,
-        "--check",
-        "--json",
-        repSpreadJson,
-        "--summary",
-        repSummary,
-        "--",
-        "--features",
-        "city",
-      ],
-      { spawn: fakeSpawn, out: (t) => outLines.push(t) },
-    ),
-    0,
-  );
-  assert.equal(spawned.length, 2);
-  assert.equal(completeRepeat(join(repDir, "repeat-1.json")), true);
-  assert.equal(JSON.parse(readFileSync(repSpreadJson, "utf8")).all_identical, true);
-  assert.ok(readFileSync(repSummary, "utf8").includes("## Repeat spread: jev"));
-
-  // --resume skips already-complete repeats
-  const spawnedResume = [];
-  assert.equal(
-    repeatMain(["--repeats", "3", "--dir", repDir, "--resume", "--", "--features", "city"], {
-      spawn: (_cmd, argv) => {
-        const outFile = argv[argv.indexOf("--json") + 1];
-        spawnedResume.push(outFile);
-        writeFileSync(outFile, JSON.stringify(r1));
-        return { status: 0 };
-      },
-      out: () => {},
-    }),
-    0,
-  );
-  assert.equal(spawnedResume.length, 1);
-  assert.ok(spawnedResume[0].endsWith("repeat-3.json"));
-
-  // --until-varied stops once a verdict has varied: the third repeat differs, the fourth is not driven
-  const untilDir = join(dir, "until");
-  const attempts = [r1, r1, r2, r1];
-  let driven = 0;
-  repeatMain(["--repeats", "4", "--dir", untilDir, "--until-varied", "--", "--features", "city"], {
-    spawn: (_cmd, argv) => {
-      writeFileSync(argv[argv.indexOf("--json") + 1], JSON.stringify(attempts[driven++]));
+  // It drives each repeat, saves it and prints the spread. `reports` stand for what the runner saves.
+  const repeat = (folder, reports, argv) => {
+    let driven = 0;
+    const spawn = (_command, args) => {
+      writeFileSync(args[args.indexOf("--json") + 1], JSON.stringify(reports[driven++ % reports.length]));
       return { status: 0 };
-    },
-    out: () => {},
-  });
-  assert.equal(driven, 3);
-
-  // --max-cost: each repeat costs $0.36, so a third would pass $1.00
-  let paid = 0;
-  const spend = {
-    spawn: (_cmd, argv) => {
-      paid++;
-      writeFileSync(argv[argv.indexOf("--json") + 1], JSON.stringify(r1));
-      return { status: 0 };
-    },
-    out: () => {},
+    };
+    let text = "";
+    const out = (part) => {
+      text += part;
+    };
+    const status = repeatMain(["--dir", join(dir, folder), ...argv], { spawn, out });
+    return { status, text, driven };
   };
-  repeatMain(["--repeats", "4", "--dir", join(dir, "paid"), "--max-cost", "1", "--", "--brain", "jev"], spend);
-  assert.equal(paid, 2);
-
-  // driver_margin: separation, overlap, reasons, all-pairs, --check-margin, --check-score-margin
-  const rulesA = makeBenchReport({
-    brain: "rules",
-    track: "open",
-    results: [
-      makeDrive("s1-1", { pass: true, time_s: 72, rms_jerk: 0.8 }),
-      makeDrive("s1-2", { pass: true, time_s: 75, rms_jerk: 0.9 }),
-      makeDrive("s1-3", { pass: true, time_s: 74, rms_jerk: 0.8 }),
-    ],
-  });
-  const rulesB = makeBenchReport({
-    brain: "rules",
-    track: "open",
-    results: [
-      makeDrive("s1-1", { pass: true, time_s: 73, rms_jerk: 0.8 }),
-      makeDrive("s1-2", { pass: true, time_s: 75, rms_jerk: 0.9 }),
-      makeDrive("s1-3", { pass: true, time_s: 74, rms_jerk: 0.8 }),
-    ],
-  });
-  const cautiousA = makeBenchReport({
-    brain: "cautious",
-    track: "open",
-    results: [
-      makeDrive("s1-1", { pass: true, time_s: 130, rms_jerk: 4.0 }),
-      makeDrive("s1-2", { pass: false, failures: ["timeout"], time_s: 160, rms_jerk: 4.2 }),
-      makeDrive("s1-3", { pass: false, failures: ["timeout"], time_s: 150, rms_jerk: 4.1 }),
-    ],
-  });
-  const cautiousB = makeBenchReport({
-    brain: "cautious",
-    track: "open",
-    results: [
-      makeDrive("s1-1", { pass: true, time_s: 128, rms_jerk: 4.0 }),
-      makeDrive("s1-2", { pass: false, failures: ["timeout"], time_s: 158, rms_jerk: 4.2 }),
-      makeDrive("s1-3", { pass: false, failures: ["timeout"], time_s: 148, rms_jerk: 4.1 }),
-    ],
-  });
-
-  const mDir = mkdtempSync(join(dir, "margin-"));
-  writeFileSync(join(mDir, "rules-1.json"), JSON.stringify(rulesA));
-  writeFileSync(join(mDir, "rules-2.json"), JSON.stringify(rulesB));
-  writeFileSync(join(mDir, "jev-1.json"), JSON.stringify(r1));
-  writeFileSync(join(mDir, "jev-2.json"), JSON.stringify(r2));
-  writeFileSync(join(mDir, "cautious-1.json"), JSON.stringify(cautiousA));
-  writeFileSync(join(mDir, "cautious-2.json"), JSON.stringify(cautiousB));
-
-  const byDriver = join(dir, "by-driver.json");
-  assert.equal(spreadMain(["--by-driver", "--json", byDriver, mDir]), 0);
-  assert.equal(JSON.parse(readFileSync(byDriver, "utf8")).drivers.length, 3);
-  const mGroups = groupByDriver(loadReports([mDir]));
-  const marginRJ = driverMargin(mGroups.get("rules"), mGroups.get("jev"));
-  assert.equal(marginRJ.format, MARGIN_FORMAT);
-  assert.equal(marginRJ.repeated, true);
-  assert.equal(marginRJ.separated, true);
-  assert.equal(marginRJ.passes.margin, 1);
-  assert.equal(marginRJ.passes.higher, "rules");
-  assert.equal(marginRJ.verdicts.unsettled, 1);
-  assert.deepEqual(marginRJ.only_a, ["s1-2"]);
-  const reasons = marginReasons(marginRJ);
-  assert.ok(reasons.some((line) => line.includes("red_light")));
-  assert.ok(reasons.some((line) => line.includes("fallbacks")));
-  assert.equal(marginRJ.a.cost_per_pass, null);
-  assert.equal(marginRJ.b.cost_per_pass, 0.2467);
-  assert.ok(reasons.some((line) => line.startsWith("cost for each passed drive: jev $0.2")));
-  assert.ok(marginText(marginRJ).includes("separated: rules passed at least 1 more"));
-  assert.ok(marginMarkdown(marginRJ).includes("## rules against jev"));
-
-  assert.equal(marginRJ.drives_needed, null);
-  assert.ok(marginRJ.per_drive.length === 3 && marginRJ.per_drive[0].a.result === "PASS");
-  assert.ok(perDriveMarkdown(marginRJ).includes("| rules | rules score | jev | jev score |"));
-  // (one run each: no separation to claim, so the report says how many drives would show one)
-  assert.ok(driverMargin(mGroups.get("rules").slice(0, 1), mGroups.get("cautious").slice(0, 1)).drives_needed > 0);
-
-  const all = allMargins(mGroups);
-  assert.equal(all.length, 3);
-  assert.ok(pairsMarkdown(all).includes("## Driver margins"));
-
-  const marginJsonOut = join(dir, "margin.json");
-  assert.equal(
-    marginMain([
-      "--drivers",
-      "rules,cautious",
-      "--check-margin",
-      "2",
-      "--check-score-margin",
-      "5",
-      "--json",
-      marginJsonOut,
-      mDir,
-    ]),
-    0,
+  const [jevA, jevB] = JEV.map(savedRun);
+  const city = ["--", "--brain", "jev", "--features", "city"];
+  const plan = repeat("study", [jevA], ["--repeats", "2", "--dry-run", ...city]);
+  assert.equal(plan.driven, 0);
+  assert.match(plan.text, /^node .*bench_node\.mjs --brain jev --features city --json .*repeat-1\.json\n/);
+  const study = repeat("study", [jevA, jevB], ["--repeats", "2", "--check", ...city]);
+  assert.equal(`${study.status} ${study.driven}`, "1 2");
+  assert.match(study.text, /^jev: 2 repeats of 12 routes/);
+  assert.equal(completeRepeat(join(dir, "study", "repeat-2.json")), true);
+  // --resume drives only what is missing, and only into a study with the same options.
+  assert.equal(repeat("study", [jevB], ["--repeats", "3", "--resume", ...city]).driven, 1);
+  assert.throws(
+    () => repeat("study", [jevB], ["--repeats", "4", "--resume", "--", "--brain", "jev"]),
+    /not \["--brain"/,
   );
-  assert.equal(JSON.parse(readFileSync(marginJsonOut, "utf8")).passes.margin, 2);
-  assert.equal(marginMain(["--drivers", "rules,jev", "--check-margin", "2", mDir]), 1);
-  assert.equal(marginMain(["--drivers", "rules,jev", "--check-score-margin", "99", mDir]), 1);
+  assert.throws(() => repeat("study", [jevB], ["--repeats", "4", ...city]), /already holds repeats/);
+  // --until-varied stops at the first changed verdict; --max-cost before the third $2.45 run passes $6.
+  assert.equal(repeat("until", [jevA, jevA, jevB, jevA], ["--repeats", "4", "--until-varied", ...city]).driven, 3);
+  assert.equal(repeat("paid", [jevA], ["--repeats", "4", "--max-cost", "6", ...city]).driven, 2);
+  assert.equal(repeat("one", [jevA], ["--repeats", "4", "--max-cost", "3", "--check", ...city]).status, 1);
+
+  // driver_margin: Rules' 12 of 12 twice against Jev's 2 and 7.
+  const apart = driverMargin(entries(DRY.slice(0, 2)), entries(JEV));
+  assert.equal(apart.separated, true);
+  assert.equal(apart.passes.margin, 5);
+  assert.match(marginText(apart), /separated: rules passed at least 5 more of 12 drives/);
+  assert.equal(apart.verdicts.only_a, 4);
+  assert.equal(apart.verdicts.unsettled, 7);
+  assert.equal(apart.verdicts.p, 0.125);
+  const why = marginReasons(apart).join("\n");
+  assert.match(why, /rules alone passed 4 drives, which jev failed with .*collision \(2\)/);
+  assert.match(why, /the widest gap in driving measures is/);
+  // Jev against Claude Haiku: not separated, with the paired score difference, effect size and rank correlation.
+  const close = driverMargin(entries(JEV), entries(HAIKU));
+  assert.equal(close.separated, false);
+  const { paired, effect_size: effect, rank_correlation: rank } = close.score;
+  assert.ok(paired.low < paired.mean && paired.mean < paired.high && Math.abs(paired.mean) < 1);
+  assert.ok(effect > 0 && effect < 0.1 && rank > 0.4 && rank < 0.5);
+  assert.match(marginText(close), /per-drive difference .* \(95% interval -.* to .*\)/);
+  assert.match(marginText(close), /effect size of the repeats' scores 0\.\d+ · they find some of the same drives hard/);
+  assert.ok(close.drives_needed > 100);
+  assert.match(marginReasons(close).join("\n"), /about \d+ different drives of each driver: this set has 12/);
+  // (Haiku costs more a run and passed two more drives on average)
+  assert.equal(close.extra_pass_cost.extra_passes, 2);
+  assert.match(marginReasons(close).join("\n"), /each drive llm:claude-haiku-5-5 passed beyond jev's costs \$2\./);
+  // A page-saved model run names its endpoint and can still be compared; arena reports save only shares.
+  const page = savedRun(JEV[0]);
+  page.config = { ...page.config, endpoint: "https://example.com/v1" };
+  assert.equal(driverMargin(entries(DRY.slice(0, 1)), [describeReport(page, "page")]).drives, 12);
+  const arena = savedRun("2026-11-11/deepseek-arena");
+  arena.results = arena.results.map((result) => ({ ...result, fallback_share: 0.3 }));
+  const rulesArena = entries(["2026-11-11/rules-arena"]);
+  const old = driverMargin(rulesArena, [describeReport(arena, "arena")]);
+  assert.match(marginReasons(old).join("\n"), /Rules decided 30% of llm:deepseek's decisions as fallbacks/);
+  assert.equal(old.score.difference, null);
+  // The command line: every pair with an overview first, each drive, and the margins to hold.
+  const all = printed(marginMain, ["--all-pairs", "--per-drive", ...paths([...DRY, ...JEV, ...HAIKU])]);
+  assert.match(all.text, /^## Driver margins\n[\s\S]*\| rules against jev \| 12 \| yes, rules ahead \| 5 \|/);
+  assert.match(all.text, /\| s1-1 \| PASS \| [\d.]+ \| FAIL \| [\d.]+ \|/);
+  assert.equal(allMargins(groupByDriver(entries([...DRY, ...JEV, ...HAIKU]))).length, 3);
+  const pair = paths([...DRY, ...JEV]);
+  assert.equal(printed(marginMain, ["--check-margin", "5", ...pair]).status, 0);
+  assert.equal(printed(marginMain, ["--check-margin", "6", ...pair]).status, 1);
+  assert.equal(printed(marginMain, ["--check-score-margin", "3", ...pair]).status, 0);
+  assert.equal(printed(marginMain, ["--check-score-margin", "30", ...pair]).status, 1);
+
+  // driver_ranking: the order, how sure it is, what the cost buys and what the score's weights decide.
+  const ranking = driverRanking(entries(["20261127-090850-rules", JEV[1], HAIKU[1]]));
+  const [first, second, third] = ranking.drivers;
+  assert.deepEqual([first.driver, second.driver, third.driver], ["rules", "llm:claude-haiku-5-5", "jev"]);
+  assert.ok(first.first_share > 0.9 && first.first_share < 1);
+  assert.ok(Math.abs(first.first_share + second.first_share + third.first_share - 1) < 0.01);
+  assert.deepEqual([first.beaten_by, third.beaten_by], [null, "rules"]);
+  assert.deepEqual(ranking.reordered_by, []);
+  const rankText = printed(rankingMain, paths(["20261127-090850-rules", JEV[1]])).text;
+  assert.match(rankText, /jev costs more than rules and does no better/);
+  assert.match(rankText, /The order by score stays the same if pace, comfort or margin counts twice/);
+  // (in snow the cautious agent scores higher than Rules, unless pace counts twice)
+  const snow = driverRanking(entries(["20261114-210004-rules", "20261111-172003-cautious"]));
+  assert.deepEqual(snow.score_order, ["cautious", "rules"]);
+  assert.deepEqual(snow.reordered_by, [{ part: "pace", order: ["rules", "cautious"] }]);
+  assert.throws(() => driverRanking(entries(["2026-11-11/rules-arena", "2026-11-11/deepseek-arena"])), /no scores/);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
