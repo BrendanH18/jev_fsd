@@ -7,6 +7,9 @@ import { MAX_ARENA_ATTEMPTS, validateArenaPlan } from "./arena-plan.js";
 // (v3: decisions no event links to are compact, and repeats are folded together: lab/trace.js)
 export const EVALUATION_SCHEMA = "jev-agent-evaluation-v3";
 const SCHEMAS = ["jev-agent-evaluation-v1", "jev-agent-evaluation-v2", EVALUATION_SCHEMA];
+// The label arena evaluations are saved and compared under (the browser arena and arena_node.mjs
+// --evaluation both use it). 4: time limits start when driving begins.
+export const HISTORY_ENGINE_VERSION = "drive-lab-4";
 export const EVALUATION_HISTORY_KEY = "jev-fsd-evaluations-v2";
 // Bound the cost of decoding and parsing a single chosen file separately from saved history.
 export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
@@ -86,6 +89,42 @@ function validDecision(d, compactAllowed) {
   );
 }
 
+// A name a person gave a saved evaluation: one line of at most 80 characters.
+export const MAX_LABEL_LENGTH = 80;
+export function cleanLabel(label) {
+  if (label == null) return null;
+  if (typeof label !== "string") throw new Error("An evaluation's name must be text.");
+  const clean = label.replace(/\s+/g, " ").trim();
+  if (clean.length > MAX_LABEL_LENGTH)
+    throw new Error(`An evaluation's name can have at most ${MAX_LABEL_LENGTH} characters.`);
+  return clean || null;
+}
+
+// The first thing wrong with one result, for the import error: the field's name, so a hand-edited or
+// truncated export can be repaired. Null when the simple per-field rules find nothing (the result
+// then fails a rule that spans fields, such as its report's status).
+export function resultProblem(r) {
+  if (!record(r)) return "not an object";
+  for (const k of ["challenge", "map", "brain", "weather", "time", "car"]) if (!text(r[k])) return k;
+  if (!["lockstep", "realtime"].includes(r.mode)) return "mode";
+  if (!Number.isSafeInteger(r.version) || r.version < 1) return "version";
+  if (!Number.isSafeInteger(r.seed)) return "seed";
+  if (!(Number.isSafeInteger(r.pack) && r.pack >= 0) && !text(r.pack)) return "pack";
+  for (const k of COUNTERS) if (!count(r[k])) return k;
+  for (const k of MEASUREMENTS) if (!finite(r[k])) return k;
+  for (const k of AUDITS) if (!optional(r[k], finite)) return k;
+  for (const k of ["arrived", "stopped"]) if (typeof r[k] !== "boolean") return k;
+  if (r.latency_p50_ms !== null && !finite(r.latency_p50_ms)) return "latency_p50_ms";
+  if (!record(r.report)) return "report";
+  if (!finite(r.report.score) || r.report.score > 100) return "report.score";
+  if (typeof r.report.qualified !== "boolean") return "report.qualified";
+  if (!Array.isArray(r.report.incidents)) return "report.incidents";
+  if (!Number.isSafeInteger(r.report.model_version) || r.report.model_version < 1) return "report.model_version";
+  if (r.report.status !== (r.simulation_error ? "error" : r.stopped ? "stopped" : r.arrived ? "arrived" : "timeout"))
+    return "report.status";
+  return null;
+}
+
 // Imports are data only. Validate before replacing the current view or saved history.
 export function validateEvaluation(value) {
   if (!value || !SCHEMAS.includes(value.schema))
@@ -150,8 +189,12 @@ export function validateEvaluation(value) {
       !Array.isArray(r.report.incidents) ||
       r.report.incidents.length > 100 ||
       r.report.incidents.some((e) => !record(e) || !finite(e.at_s) || !text(e.type) || !text(e.message))
-    )
-      throw new Error(`The export contains an invalid evaluation result at attempt ${index + 1}.`);
+    ) {
+      const problem = resultProblem(r);
+      throw new Error(
+        `The export contains an invalid evaluation result at attempt ${index + 1}${problem ? ` (${problem})` : ""}.`,
+      );
+    }
     if (value.schema !== SCHEMAS[0] && (!finite(r.limit_s) || r.limit_s === 0 || !text(r.engine_version)))
       throw new Error(`The export is missing its evaluation conditions at attempt ${index + 1}.`);
     if (
@@ -211,11 +254,13 @@ export function validateEvaluation(value) {
           });
     return { ...r, ...decided, failures: f, pass: !r.stopped && f.length === 0 };
   });
+  const label = cleanLabel(value.label);
   return {
     schema: value.schema,
     ...(value.suite_version === undefined ? {} : { suite_version: value.suite_version }),
     challenge_version: value.challenge_version,
     created_at: value.created_at,
+    ...(label ? { label } : {}),
     status,
     ...(value.plan === undefined ? {} : { plan: validateArenaPlan(value.plan, results, status, text) }),
     results,
@@ -394,6 +439,41 @@ function localHistory(storage) {
         return remaining;
       });
     },
+    // Removes every saved run.
+    async clear() {
+      return withFallbackLock(() => {
+        local().removeItem(EVALUATION_HISTORY_KEY);
+        return [];
+      });
+    },
+    // How much is saved against the limits (localStorage counts two bytes a character).
+    async usage() {
+      let raw = null;
+      try {
+        raw = local().getItem(EVALUATION_HISTORY_KEY);
+      } catch {
+        /* unavailable storage holds nothing */
+      }
+      return {
+        kind: "localStorage",
+        runs: parseFallback(raw).length,
+        bytes: (raw?.length ?? 0) * 2,
+        limit_runs: LOCAL_RUNS,
+        limit_bytes: MAX_HISTORY_BYTES,
+      };
+    },
+    // Names a saved run (null or "" removes the name), leaving its place in the history.
+    async rename(run, label) {
+      return withFallbackLock(() => {
+        const runs = parseFallback(local().getItem(EVALUATION_HISTORY_KEY)),
+          json = evaluationKey(run),
+          at = json === null ? -1 : runs.findIndex((r) => JSON.stringify(r) === json);
+        if (at === -1) throw new Error("That evaluation is no longer saved.");
+        runs[at] = validateEvaluation({ ...runs[at], label: cleanLabel(label) ?? undefined });
+        local().setItem(EVALUATION_HISTORY_KEY, JSON.stringify(runs));
+        return runs;
+      });
+    },
   };
 }
 
@@ -530,6 +610,75 @@ function databaseHistory(db, { maxRuns, maxBytes }) {
         rendered = started + 1;
         entries = entries.filter((entry) => entry.id !== id);
       }
+      return list();
+    },
+    // Removes every saved run in one transaction. The id counter stays, so no id is ever reused.
+    async clear() {
+      const tx = db.transaction([RUNS, INDEX, META], "readwrite"),
+        store = tx.objectStore(RUNS),
+        index = tx.objectStore(INDEX),
+        metadata = tx.objectStore(META),
+        done = finished(tx);
+      await Promise.all([
+        Promise.all([request(index.getAll()), request(metadata.get(LAST_ID))]).then(([stored, lastId]) => {
+          let last = count(lastId) ? lastId : 0;
+          for (const entry of stored) {
+            if (Number.isSafeInteger(entry?.id)) last = Math.max(last, entry.id);
+            store.delete(entry.id);
+            index.delete(entry.id);
+          }
+          if (last > 0) metadata.put(last, LAST_ID);
+        }),
+        done,
+      ]);
+      rendered = started + 1;
+      entries = [];
+      return list();
+    },
+    // How much is saved against the limits, from the index alone (no run is read).
+    async usage() {
+      const tx = db.transaction(INDEX, "readonly");
+      const [stored] = await Promise.all([request(tx.objectStore(INDEX).getAll()), finished(tx)]);
+      const index = sorted(stored);
+      return {
+        kind: "indexedDB",
+        runs: index.length,
+        bytes: index.reduce((sum, entry) => sum + (finite(entry.bytes) ? entry.bytes : 0), 0),
+        limit_runs: maxRuns,
+        limit_bytes: maxBytes,
+      };
+    },
+    // Names a saved run (null or "" removes the name), leaving its id and place in the history.
+    async rename(run, label) {
+      const id = keepId(run);
+      if (id == null) throw new Error("That evaluation is no longer saved.");
+      const tx = db.transaction([RUNS, INDEX], "readwrite"),
+        store = tx.objectStore(RUNS),
+        index = tx.objectStore(INDEX),
+        done = finished(tx);
+      done.catch(() => {
+        /* reported below */
+      });
+      let renamed;
+      try {
+        const [saved, entry] = await Promise.all([request(store.get(id)), request(index.get(id))]);
+        if (!saved || !entry) throw new Error("That evaluation is no longer saved.");
+        renamed = validateEvaluation({ ...saved, label: cleanLabel(label) ?? undefined });
+        store.put(renamed, id);
+        index.put({ ...entry, bytes: new Blob([JSON.stringify(renamed)]).size });
+        await done;
+      } catch (error) {
+        try {
+          tx.abort();
+        } catch {
+          /* already finished */
+        }
+        await done.catch(() => {});
+        throw error;
+      }
+      rendered = started + 1;
+      ids.set(renamed, id);
+      entries = entries.map((entry) => (entry.id === id ? { id, run: renamed } : entry));
       return list();
     },
   };

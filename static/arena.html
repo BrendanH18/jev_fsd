@@ -21,8 +21,10 @@
       <label title="Guarded: the safety filter removes every manoeuvre that fails a road-rule check. Open: it flags them instead, and the driver's own judgment decides">Track <select id="arena-track" aria-describedby="arena-track-help"><option value="guarded">Guarded · the filter removes rule breaks</option><option value="open">Open · the filter flags them, the driver decides</option></select></label>
       <label><input type="checkbox" id="arena-road-tests" aria-describedby="arena-road-tests-help"> Include road tests (longer drives)</label>
       <label>Challenge subset <select id="arena-subset" aria-controls="arena-custom-wrap"><option value="">All challenges</option><option value="road-tests">Road tests only</option><option value="compound">Compound drives only</option><option value="custom">Choose individual drives</option></select></label>
-      <div id="arena-custom-wrap" class="arena-custom" hidden><label>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help arena-custom-count"></select></label><button id="arena-custom-all" class="toggle" type="button">Select all</button><button id="arena-custom-none" class="toggle" type="button">Clear selection</button><span id="arena-custom-count" role="status"></span></div>
+      <div id="arena-custom-wrap" class="arena-custom" hidden><label>Find drives <input type="search" id="arena-drive-filter" placeholder="Title, place, hazard or weather" aria-describedby="arena-drive-filter-help" autocomplete="off"></label><label>Drives <select id="arena-custom" multiple size="5" aria-describedby="arena-custom-help arena-custom-count"></select></label><button id="arena-custom-all" class="toggle" type="button">Select all</button><button id="arena-custom-none" class="toggle" type="button">Clear selection</button><button id="arena-custom-shown" class="toggle" type="button" aria-describedby="arena-drive-filter-help">Select the drives found</button><button id="arena-sample" class="toggle" type="button" aria-describedby="arena-sample-help">Pick 10 at random</button><span id="arena-custom-count" role="status"></span></div>
       <p id="arena-plan" class="arena-plan" role="status" aria-live="polite"></p>
+      <p id="arena-estimate" class="arena-plan"></p>
+      <p class="arena-setup-share"><button id="arena-copy-setup" class="toggle" type="button" aria-describedby="arena-copy-setup-help">Copy link to this setup</button> <span id="arena-setup-status" role="status"></span></p>
       <details id="arena-targeted" hidden><summary>Selected agent and drive pairs</summary><ul id="arena-targeted-list"></ul><button id="arena-clear-targeted" class="toggle" type="button">Edit selection</button></details>
       <button id="arena-run" class="toggle on" disabled aria-controls="arena-progress arena-results-section" aria-describedby="arena-plan">Run evaluation</button><button id="arena-export" class="toggle" disabled aria-describedby="arena-export-help">Export results</button>
       <p id="arena-status" role="status">Loading the arena…</p>
@@ -33,22 +35,33 @@
       <h2 id="history-heading">Saved evaluations</h2>
       <div class="history-controls">
         <label>View <select id="arena-history"><option value="current">Current evaluation</option></select></label>
-        <label class="import-button toggle">Import JSON<input id="arena-import" type="file" accept=".json,application/json" aria-describedby="arena-import-help"></label>
+        <label class="import-button toggle">Import JSON<input id="arena-import" type="file" multiple accept=".json,.gz,application/json,application/gzip" aria-describedby="arena-import-help"></label>
         <button id="arena-delete" class="toggle" disabled aria-describedby="arena-delete-help">Delete saved run</button>
+        <button id="arena-delete-all" class="toggle" type="button" disabled aria-describedby="arena-delete-all-help">Delete all saved runs</button>
+        <button id="arena-export-gz" class="toggle" type="button" disabled aria-describedby="arena-export-gz-help">Export compressed</button>
+        <button id="arena-export-all" class="toggle" type="button" disabled aria-describedby="arena-export-all-help">Export all saved</button>
         <button id="arena-repeat" class="toggle" type="button" disabled aria-describedby="arena-repeat-help">Set up this evaluation again</button>
         <button id="arena-rerun-failed" class="toggle" type="button" disabled aria-describedby="arena-rerun-failed-help">Set up failed attempts</button>
         <button id="arena-unfinished" class="toggle" type="button" hidden aria-describedby="arena-unfinished-help">Set up unfinished attempts</button>
       </div>
       <p id="arena-drop-hint" class="arena-drop-hint">Or drop an exported evaluation JSON file on this panel to import it.</p>
       <p id="history-status" role="status">The latest evaluations are saved on this browser. Export a run to keep a permanent copy.</p>
+      <p id="arena-usage" class="arena-usage"></p>
+      <p class="arena-persist"><button id="arena-persist" class="toggle" type="button" aria-describedby="arena-persist-help">Ask the browser to keep saved runs</button> <span id="arena-persist-status" role="status"></span></p>
+      <form id="arena-rename-form" class="history-controls"><label>Name of the saved run <input id="arena-run-name" maxlength="80" autocomplete="off" disabled aria-describedby="arena-rename-help"></label><button id="arena-rename" class="toggle" type="submit" disabled>Save name</button></form>
       <div class="history-controls">
         <label>Compare against <select id="arena-baseline" aria-describedby="arena-baseline-help"><option value="">No baseline</option></select></label>
         <label>Baseline driver <select id="arena-baseline-agent" disabled aria-describedby="arena-baseline-agent-help"></select></label>
+        <button id="arena-suggest-baseline" class="toggle" type="button" disabled aria-describedby="arena-suggest-baseline-help">Compare with the closest saved run</button>
+        <button id="arena-merge" class="toggle" type="button" disabled aria-describedby="arena-merge-help">Merge the baseline into this view</button>
       </div>
       <p id="comparison-status" role="status">Choose a saved baseline to compare matching challenge conditions.</p>
       <p id="arena-run-description" class="arena-run-description"></p>
+      <p id="arena-stale" class="arena-stale" hidden></p>
       <div id="arena-summary" class="summary-grid"></div>
+      <p id="arena-difficulty" class="arena-difficulty"></p>
       <button id="arena-summary-csv" class="toggle" type="button" disabled>Export summary CSV</button>
+      <details id="arena-trend-wrap" class="arena-trend" hidden><summary>Across the saved evaluations</summary><div id="arena-trend"></div></details>
     </section>
     <section id="arena-results-section" aria-label="Evaluation results" tabindex="-1">
       <div class="arena-table-tools">
@@ -64,10 +77,17 @@
         <button id="arena-clear-filters" class="toggle" disabled aria-controls="arena-results-section">Clear filters</button>
         <button id="arena-csv" class="toggle" disabled aria-describedby="arena-csv-help">Export CSV</button>
         <button id="arena-copy-view" class="toggle" type="button">Copy link to this view</button>
+        <button id="arena-copy-markdown" class="toggle" type="button" disabled aria-describedby="arena-copy-markdown-help">Copy table as Markdown</button>
+        <button id="arena-export-shown" class="toggle" type="button" disabled aria-describedby="arena-export-shown-help">Export shown attempts</button>
+        <button id="arena-reset-sort" class="toggle" type="button" disabled>Recorded order</button>
         <span id="arena-copy-status" class="arena-copy-status" role="status"></span>
+        <label title="Drives down the side, agents across the top"><input type="checkbox" id="arena-matrix-toggle"> Side by side</label>
+        <details id="arena-columns-menu" class="arena-columns-menu"><summary>Columns</summary><div id="arena-column-choices"></div></details>
       </div>
+      <div id="arena-outcome-chips" class="arena-outcome-chips" role="group" aria-label="Attempts by outcome"></div>
       <p class="arena-keys">Press / to search the table. With the run details open, ← and → step between attempts and Escape closes them.</p>
       <div id="arena-table-wrap" class="table-wrap panel" tabindex="0" role="region" aria-label="Scrollable evaluation table"><table id="arena-result-table" aria-label="Evaluation attempts"><thead id="arena-columns"></thead><tbody id="arena-results"><tr><td colspan="11">Run an evaluation to see measured results.</td></tr></tbody><tfoot id="arena-totals"></tfoot></table></div>
+      <div id="arena-matrix-wrap" class="table-wrap panel" tabindex="0" role="region" aria-label="Scrollable table of attempts by drive and agent" hidden></div>
     </section>
     <p class="arena-note">These are local simulator results, not a verified public leaderboard. A pass requires arrival with no collision, red light, missed stop or failed yield, and less than one second off-road. The coaching score is a separate measure. Exported runs include challenge, map-pack and clock versions.</p>
     <section id="arena-details" class="panel run-details" aria-labelledby="details-heading" hidden>
@@ -91,5 +111,17 @@
   <span id="arena-repeat-help" hidden>Selects the agents, decision clock, track and drives of the evaluation shown, ready to run again.</span>
   <span id="arena-rerun-failed-help" hidden>Selects each failed agent and drive pair in the evaluation shown.</span>
   <span id="arena-unfinished-help" hidden>Selects each planned agent and drive pair that did not finish.</span>
+  <span id="arena-drive-filter-help" hidden>Narrows the list of drives to those whose title, place, hazard, difficulty or weather has every word typed. Drives already selected stay selected.</span>
+  <span id="arena-sample-help" hidden>Selects ten drives at random from those listed. The status line gives the seed.</span>
+  <span id="arena-copy-setup-help" hidden>Copies a link that opens the arena with these agents, this clock and track and these drives ready to run.</span>
+  <span id="arena-delete-all-help" hidden>Deletes every saved evaluation from this browser after a second press.</span>
+  <span id="arena-export-gz-help" hidden>Downloads the displayed evaluation as gzip-compressed JSON, which Import JSON reads.</span>
+  <span id="arena-export-all-help" hidden>Downloads every saved evaluation in one file, which Import JSON reads.</span>
+  <span id="arena-persist-help" hidden>Asks the browser not to clear this site's saved data when storage runs low.</span>
+  <span id="arena-rename-help" hidden>A name of up to 80 characters shown in the saved-run lists. Leave it empty to remove the name.</span>
+  <span id="arena-suggest-baseline-help" hidden>Chooses the saved evaluation that shares the most agent and drive pairs with the one shown.</span>
+  <span id="arena-merge-help" hidden>Shows the attempts of the evaluation shown and of the baseline as one evaluation, and saves it.</span>
+  <span id="arena-copy-markdown-help" hidden>Copies the rows shown as a Markdown table.</span>
+  <span id="arena-export-shown-help" hidden>Downloads only the attempts shown in the table as an evaluation JSON file.</span>
   <span id="arena-csv-help" hidden>Exports the matching rows from the table, with each attempt's agent, challenge, map, seed and conditions, and the baseline's outcome and deltas when one is chosen.</span>
 </body></html>

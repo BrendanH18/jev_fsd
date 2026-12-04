@@ -5,6 +5,29 @@ import { interpolatePose } from "../sim/interpolate.js";
 import { downloadBlob, downloadCsv, downloadJson } from "./export.js";
 import { repositoryArtifact, repositoryArtifactUrl, suiteLabel } from "../lab/results.js";
 import { LEGACY_SUITE, suiteVersion } from "../bench/suite-version.js";
+import {
+  REPLAY_UNITS,
+  decisionLine,
+  driveStats,
+  flagCounts,
+  flagCountsText,
+  heldDurations,
+  loopWindow,
+  matchChoice,
+  motionBands,
+  nearbyTraffic,
+  nextEvent,
+  parseReplayTime,
+  pathCsv,
+  readReplayPrefs,
+  replayEventsCsv,
+  sceneText,
+  speedIn,
+  statsText,
+  stopIntervals,
+  timeGapAtDistance,
+  writeReplayPrefs,
+} from "./replay-tools.js";
 
 const SIZE = [1100, 600];
 const SIGNALS = { red: "#ff7777", yellow: "#ffca66", green: "#80f2ad" };
@@ -677,7 +700,7 @@ export function mountPublishedReplay(root) {
   return fromUrl();
 }
 
-function replayView(replay, paired) {
+function replayView(replay, paired, unitOf = () => REPLAY_UNITS[0]) {
   const { frames } = replay;
   const duration = frames.at(-1).t;
   const driven = pathDistances(frames);
@@ -724,8 +747,9 @@ function replayView(replay, paired) {
     draw(frame, next, alpha, egoCues(index, selected, time));
     const speed = frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha;
     const metres = driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha;
-    const roundedSpeed = Math.round(speed);
-    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(roundedSpeed)} km/h${roundedSpeed < 0 ? " reversing" : ""} · ${Math.round(metres)} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
+    const unit = unitOf();
+    const roundedSpeed = Math.round(speedIn(speed, unit));
+    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(roundedSpeed)} ${unit}${roundedSpeed < 0 ? " reversing" : ""} · ${Math.round(metres)} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
     choice.textContent = selected
       ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
       : "Awaiting first decision";
@@ -733,16 +757,22 @@ function replayView(replay, paired) {
       replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
     const message = eventLabel(replay, latest) || "Drive started";
     if (message !== event.textContent) event.textContent = message;
-    sample = { time, selectedIndex, selected, speed, metres };
+    sample = { time, selectedIndex, selected, speed, metres, frame };
     return sample;
   }
+  // (a changed speed unit redraws the same moment)
+  const refresh = () => {
+    const time = sample?.time ?? 0;
+    sample = undefined;
+    return render(time);
+  };
 
   const verdict = h(
     "p",
     { class: "results-note" },
     `${replay.model} · Open track · ${replay.pass ? "Pass" : "Fail"}${replay.suite_version ? ` · ${suiteLabel(replay.suite_version)}` : ""}`,
   );
-  return { canvas, choice, event, readout, verdict, render };
+  return { canvas, choice, event, readout, verdict, render, refresh, driven };
 }
 
 const seconds = (value) => `${Number(value.toFixed(3))} s`;
@@ -781,6 +811,9 @@ function pairedReview(left, right, seek) {
       : null,
   );
   const current = h("p", { class: "published-comparison-cursor results-note" });
+  // (how far apart in time the two cars passed the point the one behind has reached)
+  const gapLine = h("p", { class: "published-comparison-gap results-note" });
+  const paths = [left, right].map((r) => ({ frames: r.frames, driven: pathDistances(r.frames) }));
   const root = h(
     "div",
     { class: "published-comparison", role: "group", "aria-label": "Replay comparison" },
@@ -803,6 +836,7 @@ function pairedReview(left, right, seek) {
         )
       : null,
     current,
+    gapLine,
   );
   function gap(delta, verb, unit, action, equal) {
     const value = Number(Math.abs(delta).toFixed(1));
@@ -814,8 +848,14 @@ function pairedReview(left, right, seek) {
       if (time > end) {
         const shorter = left.frames.at(-1).t === end ? names[0] : names[1];
         current.textContent = `Shared footage ended at ${seconds(end)} when ${shorter} finished.`;
+        gapLine.textContent = "";
         return;
       }
+      const apart = timeGapAtDistance(paths[0], paths[1], time);
+      gapLine.textContent =
+        apart === null || Math.abs(apart) < 0.05
+          ? ""
+          : `${names[apart > 0 ? 0 : 1]} reached this point ${Math.abs(apart).toFixed(1)} s earlier`;
       const speed = gap(Math.abs(a.speed) - Math.abs(b.speed), "is", "km/h", "faster", "Same speed");
       const distance = gap(a.metres - b.metres, "drove", "m", "farther", "Same distance driven");
       current.textContent = `${agreementLabels[choiceAgreement(a.selected, b.selected)]} · ${speed} · ${distance}`;
@@ -833,11 +873,16 @@ export function showDrive(
   other = null,
 ) {
   const { frames } = replay;
-  const primary = replayView(replay, !!other);
-  const secondary = other ? replayView(other, true) : null;
+  // (the reader's speed unit and playback speed are remembered in this browser)
+  const prefs = readReplayPrefs(REPLAY_SPEEDS);
+  const unitOf = () => prefs.unit;
+  const primary = replayView(replay, !!other, unitOf);
+  const secondary = other ? replayView(other, true, unitOf) : null;
   const duration = Math.max(frames.at(-1).t, other?.frames.at(-1).t ?? 0);
   const interactive = alignedTime === undefined;
   const detailed = interactive && !other;
+  // (a link's own speed wins; otherwise the speed last chosen here)
+  if (interactive && initialSpeed === 1 && prefs.speed) initialSpeed = prefs.speed;
   const flaggedChoices = replay.choices.filter((c) => c.flag);
   const flaggedTimes = flaggedChoices.map((c) => c.t);
   const sharedReadout = other ? h("span", { class: "published-replay-clock" }) : null;
