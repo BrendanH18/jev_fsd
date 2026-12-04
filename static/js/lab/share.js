@@ -39,7 +39,15 @@ export async function copyDriveLink(config) {
   return link;
 }
 
-export async function exportDriveCard(report, config = {}) {
+// The score card's line for a challenge drive: the verdict of the challenge's own audit (`verdict`
+// is lab/drive-history.js historyVerdict), which the coaching score beside it does not show.
+export function cardCaption(report, verdict) {
+  if (!report?.config?.challenge || !verdict) return null;
+  if (verdict.pass) return report.driver === "manual" ? "CLEAN ARRIVAL · CHALLENGE PASSED" : "CHALLENGE PASSED";
+  return `CHALLENGE NOT PASSED · ${verdict.failures.join(", ").toUpperCase()}`.slice(0, 80);
+}
+
+export async function exportDriveCard(report, config = {}, verdict = null) {
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
   canvas.height = 675;
@@ -99,6 +107,12 @@ export async function exportDriveCard(report, config = {}) {
     74,
     511,
   );
+  const caption = cardCaption(report, verdict);
+  if (caption) {
+    ctx.fillStyle = verdict.pass ? "#83d9c4" : "#e8a0a0";
+    ctx.font = "bold 20px system-ui";
+    ctx.fillText(caption, 74, 551);
+  }
   ctx.fillStyle = "#83d9c4";
   ctx.font = "bold 24px system-ui";
   ctx.fillText("Can you beat this drive?", 74, 596);

@@ -423,6 +423,10 @@ const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 // A failure reason's category; one added to `failures()` later, and not listed here, is "other".
 export const failureCategory = (reason) => FAIL_CATEGORY.get(reason) ?? "other";
 export const MINOR_TYPES = Object.keys(MINOR);
+// The examiner's wording of a failure reason and the incident type that marks its moment, for the
+// challenge debrief (lab/debrief.js); null for a reason neither the core nor a feature words.
+export const failureRemark = (reason) => FAIL_REMARK.get(reason) ?? null;
+export const failureIncidentType = (reason) => FAIL_INCIDENT.get(reason) ?? null;
 
 // The examiner's sheet for a finished report, or `available: false` where the report lacks the audit
 // counters to judge it (as `challengeFailures` decides).
