@@ -140,7 +140,19 @@ export function percentile(times, p) {
 export class FrameStats {
   // `visible` false: collect the numbers without showing the readout (an automated run reads them
   // through snapshot, history and summary).
-  constructor(renderer, { parent = document.body, every = 500, view = null, memoryEvery = 2000, visible = true } = {}) {
+  // `memoryBudgetMB`: flag the GPU memory line when the scene's estimate goes over this many megabytes.
+  constructor(
+    renderer,
+    {
+      parent = document.body,
+      every = 500,
+      view = null,
+      memoryEvery = 2000,
+      visible = true,
+      memoryBudgetMB = null,
+    } = {},
+  ) {
+    this.memoryBudgetMB = memoryBudgetMB > 0 ? memoryBudgetMB : null;
     this.renderer = renderer;
     this.info = renderer.info;
     this.every = every;
@@ -280,7 +292,6 @@ export class FrameStats {
       `${fps.toFixed(0)} fps  ${(elapsed / this.frames).toFixed(1)} ms`,
       `${this.calls} draws  ${(this.triangles / 1e6).toFixed(2)} M tris${this.calls > DRAW_BUDGET ? `  over ${DRAW_BUDGET}` : ""}`,
       `p95 ${percentile(this.times, 0.95).toFixed(1)} ms  worst ${Math.max(...this.times).toFixed(1)} ms  ${this.hitches} hitches`,
-      `1% low ${lowFps(this.times).toFixed(0)} fps  jitter ${jitter(this.times).toFixed(1)} ms`,
       `render ${timing.join("  ")}`,
     ];
     const passes = this.view?.passDraws;
@@ -295,13 +306,22 @@ export class FrameStats {
       lines.push(`${parts.join("  ")}  view ${rest} draws`);
     }
     const memory = this.sampleMemory(now);
+    const overMemory = !!memory && this.memoryBudgetMB !== null && megabytes(memory.total_bytes) > this.memoryBudgetMB;
+    // how many scenery chunks show their detailed mesh and how many their distant one
+    const detail = this.view?.lodReport?.() ?? null;
+    if (detail?.chunks > 0)
+      lines.push(
+        `scenery ${detail.near} near  ${detail.far} far${detail.detail_scale !== 1 ? `  detail x${detail.detail_scale}` : ""}`,
+      );
     if (memory) {
       const { renderer } = memory;
       lines.push(
-        `GPU ${megabytes(memory.total_bytes) < 1024 ? `${megabytes(memory.total_bytes).toFixed(0)} MB` : formatBytes(memory.total_bytes)}  ${renderer.geometries} geo  ${renderer.textures} tex  ${renderer.programs} prog`,
+        `GPU ${megabytes(memory.total_bytes) < 1024 ? `${megabytes(memory.total_bytes).toFixed(0)} MB` : formatBytes(memory.total_bytes)}${overMemory ? `  over ${this.memoryBudgetMB} MB` : ""}  ${renderer.geometries} geo  ${renderer.textures} tex  ${renderer.programs} prog`,
       );
       if (memory.heap_bytes !== null) lines.push(`JS heap ${megabytes(memory.heap_bytes).toFixed(0)} MB`);
     }
+    // (the last line, so the lines above keep their places)
+    lines.push(`1% low ${lowFps(this.times).toFixed(0)} fps  jitter ${jitter(this.times).toFixed(1)} ms`);
     this.last = {
       at_ms: now,
       low_fps: lowFps(this.times),
@@ -323,6 +343,9 @@ export class FrameStats {
       shadow_draws: this.shadowDraws,
       prepass_draws: prepass,
       gpu_memory_bytes: memory?.total_bytes ?? null,
+      over_memory_budget: overMemory,
+      lod_near: detail?.near ?? null,
+      lod_far: detail?.far ?? null,
       heap_bytes: memory?.heap_bytes ?? null,
     };
     this.windows.push(this.last);

@@ -387,3 +387,37 @@ test("15: censusByRoot ranks the parts of the scene by their triangles", () => {
     whole.triangles,
   );
 });
+
+test("16: the readout shows how much scenery is near and far", () => {
+  const scene = new THREE.Scene();
+  const detail = { chunks: 40, near: 12, far: 28, detail_scale: 2 };
+  const { frame } = readout({ view: { scene, lodReport: () => detail } });
+  const { shown } = feed(frame, 0, 600, 16);
+  assert.match(shown[0], /scenery 12 near {2}28 far {2}detail x2/);
+  assert.equal(frame.snapshot().lod_near, 12);
+  assert.equal(frame.snapshot().lod_far, 28);
+  // at the usual detail there is no scale to show, and a scene without chunks has no line
+  detail.detail_scale = 1;
+  assert.match(feed(frame, 700, 1300, 16).shown[0], /scenery 12 near {2}28 far\n/);
+  const bare = readout({ view: { scene, lodReport: () => ({ chunks: 0, near: 0, far: 0, detail_scale: 1 }) } });
+  assert.doesNotMatch(feed(bare.frame, 0, 600, 16).shown[0], /scenery/);
+  const older = readout({ view: { scene } });
+  assert.equal(feed(older.frame, 0, 600, 16).shown.length, 1, "a view without the report still reads out");
+  assert.equal(older.frame.snapshot().lod_near, null);
+});
+
+test("17: the readout flags GPU memory over a budget", () => {
+  const scene = new THREE.Scene();
+  const big = new THREE.DataTexture(new Uint8Array(4), 20000, 20000);
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: big })));
+  const over = readout({ view: { scene }, memoryEvery: 0, memoryBudgetMB: 512 });
+  assert.match(feed(over.frame, 0, 600, 16).shown[0], /GPU 1\.49 GB {2}over 512 MB/);
+  assert.equal(over.frame.snapshot().over_memory_budget, true);
+  const within = readout({ view: { scene }, memoryEvery: 0, memoryBudgetMB: 4096 });
+  assert.doesNotMatch(feed(within.frame, 0, 600, 16).shown[0], /over \d+ MB/);
+  assert.equal(within.frame.snapshot().over_memory_budget, false);
+  const unset = readout({ view: { scene }, memoryEvery: 0 });
+  feed(unset.frame, 0, 600, 16);
+  assert.equal(unset.frame.snapshot().over_memory_budget, false, "no budget, no flag");
+  assert.equal(readout({ memoryBudgetMB: -5 }).frame.memoryBudgetMB, null);
+});

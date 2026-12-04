@@ -16,6 +16,7 @@ export const INSPECT = Object.freeze({
   maxListed: 12, // issues listed per code (all are counted)
   fullBatch: 1, // a batch at this share of its capacity cannot take another instance
   spareBatch: 8, // capacity over this many times what is used (and over 256 spare) is reported
+  manyLights: 8, // more point and spot lights than this in view at once is reported
 });
 
 const LEVELS = Object.freeze({
@@ -31,6 +32,9 @@ const LEVELS = Object.freeze({
   batch_full: "warning",
   oversize_texture: "warning",
   batch_spare: "note",
+  instances_spare: "note",
+  many_lights: "note",
+  duplicate_root: "note",
   never_culled: "note",
   unnamed_root: "note",
 });
@@ -73,7 +77,9 @@ export function inspectScene(scene, { view = null, maxTextureSize = 0, cascades 
   let meshes = 0,
     shadowSuns = 0;
   scene.updateMatrixWorld?.();
+  const rootNames = new Map();
   for (const child of scene.children) {
+    if (child.name) rootNames.set(child.name, (rootNames.get(child.name) ?? 0) + 1);
     if (
       !child.name &&
       !child.isLight &&
@@ -82,8 +88,17 @@ export function inspectScene(scene, { view = null, maxTextureSize = 0, cascades 
     )
       add("unnamed_root", child, "profiles and memory tables label a root by its name");
   }
+  for (const [name, n] of rootNames)
+    if (n > 1) add("duplicate_root", null, `${n} top-level objects are named "${name}": profiles add them together`);
+  let lamps = 0;
   scene.traverse((object) => {
     if (finiteArray(object.matrixWorld.elements) >= 0) add("nan_transform", object, "world matrix is not finite");
+    if ((object.isPointLight || object.isSpotLight) && object.visible && object.intensity > 0) lamps++;
+    if (object.isInstancedMesh) {
+      const room = object.instanceMatrix?.count ?? 0;
+      if (object.count > 0 && room > object.count * INSPECT.spareBatch && room - object.count > 256)
+        add("instances_spare", object, `${object.count} of ${room} instances`);
+    }
     if (object.isDirectionalLight && object.castShadow) shadowSuns++;
     if (object.isLOD) {
       if (view && !view.sceneryLODs?.has(object))
@@ -162,6 +177,9 @@ export function inspectScene(scene, { view = null, maxTextureSize = 0, cascades 
         add("below_ground", object, `reaches ${(-box.min.y).toFixed(2)} m under the ground`);
     }
   });
+  // Every lit point and spot light is shaded for every pixel of every lit material.
+  if (lamps > INSPECT.manyLights)
+    add("many_lights", null, `${lamps} point and spot lights are lit (over ${INSPECT.manyLights})`);
   // The cascade shader takes over only with exactly three shadowed directional lights.
   if (cascades && shadowSuns > 0 && shadowSuns !== 3 && (view?.shadowLights?.().length ?? 3) === 3)
     add("cascade_lights", null, `${shadowSuns} shadowed directional lights: the sun's cascades need exactly 3`);

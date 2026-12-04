@@ -12,7 +12,27 @@
 # this checkout on 8322 (BASE_PORT and HEAD_PORT choose others, so a server already running on the
 # default port is left alone). Both servers stop when the script ends.
 set -euo pipefail
-base=${1:?usage: render_compare.sh BASE_REV [render_profile.py arguments]}
+usage="usage: render_compare.sh BASE_REV [render_profile.py arguments]
+  BASE_REV   the commit (or any git revision) to compare this checkout against
+  the rest   go to scripts/render_profile.py: --case high:dry, --pose pedestrian, --matrix, --inspect,
+             --cameras, --csv FILE, --fail-pass shadow=90, --fail-increase 5, --out FILE, --shots DIR
+  BASE_PORT and HEAD_PORT choose the two servers' ports (8323 and 8322)."
+case "${1:-}" in
+-h | --help)
+    echo "$usage"
+    exit 0
+    ;;
+"")
+    echo "$usage" >&2
+    exit 2
+    ;;
+-*)
+    echo "render_compare.sh: the first argument is the base revision, not an option ($1)" >&2
+    echo "$usage" >&2
+    exit 2
+    ;;
+esac
+base=$1
 shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 playwright=${PLAYWRIGHT:-playwright==1.65.2}

@@ -447,3 +447,72 @@ test("16: options that cannot work fall back to the defaults", () => {
   run(adaptive, 50, 1.2);
   assert.equal(adaptive.scale, 0.75);
 });
+
+const { atmosphereFor } = await import("../static/js/render/atmosphere.js");
+const { describeAtmosphere, fogVisibility } = await import("../static/js/render/atmosphere-report.js");
+
+test("17: report gathers what the view can say about itself", () => {
+  const { view } = fakeView();
+  view.tuneShadows(false);
+  view.atmosphere = atmosphereFor(15.5, "dry");
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  mesh.name = "Crate";
+  mesh.position.y = 2;
+  view.scene.add(mesh);
+  view.updateCamera(car, 1 / 60);
+  const report = view.report();
+  assert.deepEqual(Object.keys(report), [
+    "camera",
+    "quality",
+    "atmosphere",
+    "shadows",
+    "scenery",
+    "census",
+    "memory",
+    "inspection",
+  ]);
+  assert.equal(report.camera.mode, "chase");
+  assert.equal(report.quality.quality, "high");
+  assert.equal(report.atmosphere.weather, "dry");
+  assert.equal(report.shadows.length, SUN_CASCADES.length);
+  assert.equal(report.scenery.chunks, 0);
+  assert.equal(report.census.meshes, 1);
+  assert.ok(report.memory.total_bytes > 0);
+  assert.equal(report.inspection.clean, true);
+  assert.equal(report.inspection.errors, 0);
+  assert.equal(JSON.parse(JSON.stringify(report)).census.meshes, 1, "JSON-ready");
+  mesh.position.x = NaN;
+  assert.equal(view.report().inspection.counts.nan_transform, 1);
+});
+
+test("18: fogVisibility turns a fog density into metres", () => {
+  assert.ok(Math.abs(fogVisibility(0.0016) - 1081.7) < 1);
+  assert.ok(Math.abs(fogVisibility(0.02) - 86.5) < 0.1);
+  assert.equal(fogVisibility(0), Infinity);
+  assert.equal(fogVisibility(NaN), Infinity);
+  // at that distance 5% of the contrast is left
+  const d = fogVisibility(0.01);
+  assert.ok(Math.abs(Math.exp(-((0.01 * d) ** 2)) - 0.05) < 1e-9);
+  const dry = atmosphereFor(12, "dry"),
+    fog = atmosphereFor(12, "fog");
+  assert.ok(fogVisibility(fog.fogDensity) < fogVisibility(dry.fogDensity) / 3, "fog shortens it severalfold");
+});
+
+test("19: describeAtmosphere gives the light as plain numbers", () => {
+  const noon = describeAtmosphere(atmosphereFor(12, "dry")),
+    evening = describeAtmosphere(atmosphereFor(18.5, "dry")),
+    night = describeAtmosphere(atmosphereFor(1, "dry")),
+    fog = describeAtmosphere(atmosphereFor(12, "fog"));
+  assert.ok(noon.sun_elevation_deg > 20, `${noon.sun_elevation_deg} degrees at noon`);
+  assert.ok(evening.sun_elevation_deg < noon.sun_elevation_deg);
+  assert.ok(night.sun_elevation_deg < 0, "the sun is under the horizon at one in the morning");
+  assert.ok(night.night > noon.night);
+  assert.ok(night.key_elevation_deg > 0, "the key light at night is the moon, above the horizon");
+  assert.ok(noon.key_intensity > night.key_intensity);
+  assert.equal(fog.weather, "fog");
+  assert.ok(fog.visibility_m < noon.visibility_m);
+  assert.ok(noon.sun_bearing_deg >= 0 && noon.sun_bearing_deg < 360);
+  for (const value of Object.values(noon)) assert.ok(value === null || ["number", "string"].includes(typeof value));
+  assert.equal(describeAtmosphere(null), null);
+  assert.equal(describeAtmosphere({}).visibility_m, null);
+});

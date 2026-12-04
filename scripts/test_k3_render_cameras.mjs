@@ -435,3 +435,48 @@ test("19: the overhead view can turn with the car instead of keeping north up", 
   const turned = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   assert.ok(turned.x > 0.99);
 });
+
+test("20: the 360° view's idle turntable can be switched off", async () => {
+  const { IDLE_S } = await import("../static/js/render/orbit-camera.js");
+  const still = { ...car, v: 0 };
+  const wait = (rig) => {
+    for (let i = 0; i < (IDLE_S + 2) * 30; i++) rig.pose(still, 1.45, 1 / 30);
+  };
+  const turning = new OrbitCamera(),
+    held = new OrbitCamera();
+  const start = held.azimuth;
+  assert.equal(held.setTurntable(false), false);
+  wait(turning);
+  wait(held);
+  assert.notEqual(turning.azimuth, start, "left alone beside a standing car, the view turns");
+  assert.equal(held.azimuth, start, "switched off, it holds");
+  held.reset();
+  assert.equal(held.turntable, false, "the choice outlives a reset of the view");
+  assert.equal(held.setTurntable(1), true);
+  wait(held);
+  assert.notEqual(held.azimuth, start);
+});
+
+test("21: the cinematic shots can run longer or shorter", () => {
+  const cuts = (pace) => {
+    const director = new CinematicCamera();
+    director.setShots(["bumper", "lead"]);
+    director.setPace(pace);
+    let n = 0;
+    for (let i = 0; i < 60 * 30; i++) if (director.pose(car, 1 / 60).cut) n++;
+    return n;
+  };
+  const usual = cuts(1);
+  assert.ok(usual >= 5 && usual <= 6, `${usual} cuts in half a minute of six-second shots`);
+  assert.ok(cuts(2) <= 3);
+  assert.ok(cuts(0.5) >= 10);
+  const director = new CinematicCamera();
+  assert.equal(director.setPace(100), 4);
+  assert.equal(director.setPace(0), 0.25);
+  assert.equal(director.setPace("slow"), 1);
+  assert.equal(director.setPace(), 1);
+  director.setShots(["bumper"]);
+  director.setPace(2);
+  director.pose(car, 1 / 60);
+  assert.ok(Math.abs(director.info().remaining - 12) < 0.1, "the shot on screen reports its paced length");
+});

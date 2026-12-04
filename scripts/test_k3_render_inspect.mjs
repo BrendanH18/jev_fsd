@@ -330,3 +330,53 @@ test("16: Kitsilano's real scenery has no errors", async () => {
   // (printed for the record: what the inspection notes on the real scene)
   console.log(lines.slice(0, 16).join("\n"));
 });
+
+test("17: top-level objects that share a name are noted", () => {
+  const scene = new THREE.Scene();
+  for (const name of ["Signs", "Signs", "Trees"]) {
+    const group = new THREE.Group();
+    group.name = name;
+    group.add(box());
+    scene.add(group);
+  }
+  const report = inspectScene(scene);
+  assert.equal(report.counts.duplicate_root, 1);
+  assert.match(report.issues[0].detail, /2 top-level objects are named "Signs"/);
+  assert.equal(report.issues[0].level, "note");
+  assert.equal(report.clean, true);
+});
+
+test("18: an instanced mesh with far more room than instances is noted", () => {
+  const mesh = (room, used) => {
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), room);
+    m.count = used;
+    m.name = "Cones";
+    m.position.y = 2;
+    return m;
+  };
+  const spare = inspectScene(sceneWith(mesh(4000, 12)));
+  assert.equal(spare.counts.instances_spare, 1);
+  assert.match(spare.issues[0].detail, /12 of 4000 instances/);
+  assert.equal(inspectScene(sceneWith(mesh(4000, 1000))).issues.length, 0);
+  assert.equal(inspectScene(sceneWith(mesh(100, 4))).issues.length, 0, "small ones are let be");
+  assert.equal(
+    inspectScene(sceneWith(mesh(4000, 0))).counts.instances_spare,
+    undefined,
+    "an empty one is an empty draw",
+  );
+});
+
+test("19: many lit point and spot lights are noted", () => {
+  const lit = (n, intensity = 1) => {
+    const scene = sceneWith(box());
+    for (let i = 0; i < n; i++)
+      scene.add(i % 2 ? new THREE.PointLight(0xffffff, intensity) : new THREE.SpotLight(0xffffff, intensity));
+    return scene;
+  };
+  assert.equal(inspectScene(lit(INSPECT.manyLights)).counts.many_lights, undefined);
+  const many = inspectScene(lit(INSPECT.manyLights + 1));
+  assert.equal(many.counts.many_lights, 1);
+  assert.match(many.issues.find((issue) => issue.code === "many_lights").detail, /9 point and spot lights are lit/);
+  assert.equal(many.clean, true);
+  assert.equal(inspectScene(lit(20, 0)).counts.many_lights, undefined, "lights that are off cost nothing");
+});

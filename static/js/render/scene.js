@@ -21,6 +21,9 @@ import { ViewRigs } from "./view-rigs.js";
 import { clipPlanes, describeCamera, finitePose, fovForAspect, photoLens } from "./camera-lens.js";
 import { groundFootprint, screenToGround, worldToScreen } from "./screen-space.js";
 import { inspectScene } from "./scene-inspection.js";
+import { sceneCensus } from "./scene-census.js";
+import { describeAtmosphere } from "./atmosphere-report.js";
+import { estimateGPUMemory, viewTargets } from "./gpu-memory.js";
 
 export const toThree = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
@@ -1065,6 +1068,29 @@ export class SceneView {
       else far++;
     }
     return { chunks: this.sceneryLODs.size, near, far, detail_scale: this.detailScale ?? 1 };
+  }
+
+  // Everything the view can say about itself in one record of plain data: the camera, the preset,
+  // the light, the shadows, the scenery detail, what the scene holds, the memory it uses and the
+  // inspection's verdict. For a bug report, a screenshot's caption or a tool's manifest.
+  report() {
+    const inspection = this.inspect();
+    return {
+      camera: this.cameraState(),
+      quality: this.qualityReport(),
+      atmosphere: describeAtmosphere(this.atmosphere),
+      shadows: this.shadowReport(),
+      scenery: this.lodReport(),
+      census: sceneCensus(this.scene),
+      memory: estimateGPUMemory(this.scene, { targets: viewTargets(this) }),
+      inspection: {
+        clean: inspection.clean,
+        errors: inspection.errors,
+        warnings: inspection.warnings,
+        notes: inspection.notes,
+        counts: inspection.counts,
+      },
+    };
   }
 
   // Look the scene over for what breaks rendering quietly (scene-inspection.js): non-finite

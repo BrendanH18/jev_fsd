@@ -314,3 +314,61 @@ export async function profileMemory(app = window.__jev) {
     return null;
   }
 }
+
+// What the scene inspection finds in the live scene (render/scene-inspection.js, with the GPU's own
+// texture size limit): the counts by level and code and the first issues listed. Loaded from the
+// page's origin like profileMemory; null on a tree without the inspection.
+export async function profileInspection(app = window.__jev, { list = 20 } = {}) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  try {
+    const { inspectScene } = await import(new URL("/js/render/scene-inspection.js", location.origin).href);
+    const gl = app.view.renderer.getContext();
+    const report = inspectScene(app.view.scene, {
+      view: app.view,
+      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+    });
+    return {
+      meshes: report.meshes,
+      errors: report.errors,
+      warnings: report.warnings,
+      notes: report.notes,
+      counts: report.counts,
+      issues: report.issues.slice(0, list),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// The cost of the same moment from each camera: draw calls and triangles of one frame per view
+// (the cycle's views and the rear and wheel views where the tree has them), with the drive paused.
+// The view the page was on is put back afterwards.
+export function profileCameras(app = window.__jev, { modes = null } = {}) {
+  if (!app) throw new Error("Open the simulator and wait for it to load first");
+  const { world, view } = app,
+    info = view.renderer.info;
+  const wanted = modes ?? ["chase", "orbit", "hood", "top", "far", "cinematic", "rear", "wheel"];
+  const paused = world.paused,
+    autoReset = info.autoReset,
+    before = view.mode;
+  world.paused = true;
+  info.autoReset = false;
+  const rows = [];
+  try {
+    for (const mode of wanted) {
+      // (a tree without the view falls back to chase: leave it out rather than measure chase twice)
+      if (view.setCamera(mode) !== mode) continue;
+      app.advance(1 / 30);
+      view.render(0); // (a second frame, so every shadow cascade has been drawn from this view)
+      info.reset();
+      view.render(0);
+      rows.push({ mode, draw_calls: info.render.calls, triangles: info.render.triangles });
+    }
+  } finally {
+    view.setCamera(before);
+    app.advance(1 / 30);
+    world.paused = paused;
+    info.autoReset = autoReset;
+  }
+  return rows;
+}

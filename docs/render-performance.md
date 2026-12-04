@@ -521,3 +521,67 @@ The `/tests` suite remains independent of Three.js and also passes (146 assertio
 27 HUD and 20 explorer), as do the 158 Python tests and offline fixture checks. The subsequent drive-experience changes add
 visual interpolation and gentler manual steering; the Rules/Jev controller and decision pipeline
 remain shared with the benchmark.
+
+## Reading the frame readout
+
+`?stats=1` shows the live readout (`static/js/render/frame-stats.js`), which is also reachable as `window.__jev.view.frameStats`. Besides the frame rate, draw calls and pass shares it shows:
+
+- **1% low**: the frame rate of the slowest hundredth of the window's frames.
+- **jitter**: the standard deviation of the frame times, which tells an uneven 50 fps from a smooth one.
+- **scenery**: how many scenery chunks show their detailed mesh and how many their distant one.
+- **over N MB** on the GPU line when the readout was built with a `memoryBudgetMB` and the scene's estimate is over it.
+
+A gap of a second or more between frames (a hidden tab) is counted as a pause, not as a hitch or the window's worst frame. The readout keeps its last 120 half-second windows:
+
+```js
+const stats = window.__jev.view.frameStats;
+stats.summary();    // mean and lowest frame rate, worst frame, hitches, most draw calls
+stats.hitchesLog(); // the latest 20 hitches: when, and how long
+copy(stats.toCSV()); // the windows as CSV, for a spreadsheet
+stats.setVisible(false); // keep collecting without the overlay
+```
+
+With `?adaptive=1`, `window.__jev.view.adaptive.snapshot()` gives the dynamic resolution's scale, its waits and its latest changes. A step up that has to be undone within ten seconds doubles the wait before the next try, so the resolution does not flip back and forth.
+
+## Scene inspection
+
+`inspectScene` (`static/js/render/scene-inspection.js`), which `view.inspect()` runs on the live scene, looks the scene over for what breaks rendering without an error. Each issue has a code, a level, the object's path of names and a detail. Errors and warnings make the report not clean; notes do not.
+
+| Code | Level | What it means |
+|---|---|---|
+| `nan_transform` | error | A world matrix is not finite: the object vanishes. |
+| `nan_geometry` | error | A vertex position is not finite: the mesh's bounds are NaN and it flickers or vanishes. |
+| `nan_uniform` | error | A shader uniform is NaN: the material draws black. |
+| `ground_layer` | error | A coplanar ground layer writes depth, lacks its polygon offset, is not depth-tested or casts a shadow (see `LAYER` in `render/scene.js`). |
+| `cascade_lights` | error | The scene has a number of shadowed directional lights other than three, which turns the sun's cascades off. |
+| `below_ground` | warning | Geometry reaches more than 5 cm under the ground. |
+| `lod_unregistered`, `lod_stale` | warning | A scenery chunk was added with `scene.add` instead of `view.addScenery`, or still switches in every pass. |
+| `empty_draw` | warning | A visible mesh has nothing to draw. |
+| `batch_full` | warning | A batch has no room for another instance. |
+| `oversize_texture` | warning | A texture is larger than the GPU's limit (when the limit is given). |
+| `batch_spare`, `instances_spare` | note | A batch or instanced mesh has over eight times the room it uses. |
+| `many_lights` | note | More than eight point and spot lights are lit. |
+| `never_culled`, `unnamed_root`, `duplicate_root` | note | A mesh is drawn in every pass, or a top-level object has no name or shares one, so profiles cannot tell it apart. |
+
+Without a browser, `scripts/render_inspect.mjs` builds a bundled map's static scenery in Node and inspects it:
+
+```sh
+scripts/boat-check.sh -- node --experimental-default-type=module scripts/render_inspect.mjs --memory --census
+scripts/boat-check.sh -- node --experimental-default-type=module scripts/render_inspect.mjs --map 623b012bc8b5 --json --top 5
+```
+
+`--memory` adds the memory under each part of the scene and `--census` its meshes, instances and triangles; `--list` prints the map keys; `--strict` fails on a warning too. The exit status is 1 for an error or a builder that throws.
+
+## Profiler and looks options
+
+`scripts/render_profile.py` (and `scripts/render_compare.sh`, which passes its arguments on) takes:
+
+- `--inspect`: run the scene inspection in each case; an error fails the run.
+- `--cameras`: also measure one frame's draw calls and triangles from every camera view.
+- `--csv FILE`: write the records as CSV, a row a case with a column for each pass's draws.
+- `--fail-pass shadow=90`: a draw budget for one pass on the last server (repeatable).
+- `--fail-increase 5`: fail a case whose draw calls on the last server exceed the first server's by more than 5%.
+
+`scripts/render_looks.py` takes `--manifest` (a `looks.json` with each shot's cost, camera, preset and inspection), `--index` (an HTML contact sheet), `--inspect`, `--list`, and the camera options `--orbit-view`, `--heading-up`, `--chase-distance`, `--detail-scale` and `--shots`.
+
+In the console, `view.qualityReport()` says what the preset comes to on this display, `view.shadowReport()` lists each cascade's reach and texel size, and `memoryByRoot`, `memoryDiff` (`render/gpu-memory.js`), `sceneCensus` and `censusDiff` (`render/scene-census.js`) say where the memory and the triangles are and what a change added.

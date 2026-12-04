@@ -53,7 +53,7 @@ const text = frame(30 * 16.7, [
 ]);
 assert.match(
   text,
-  /^60 fps {2}16\.7 ms\n283 draws {2}2\.00 M tris\np95 16\.7 ms {2}worst 16\.7 ms {2}0 hitches\nrender CPU \d+\.\d ms$/,
+  /^60 fps {2}16\.7 ms\n283 draws {2}2\.00 M tris\np95 16\.7 ms {2}worst 16\.7 ms {2}0 hitches\nrender CPU \d+\.\d ms\n1% low 60 fps {2}jitter 0\.0 ms$/,
 );
 assert.equal(stats.calls, 283, "shadow, mirror, main and post passes all count");
 assert.equal(frame(31 * 16.7, [[1, 1]]), null, "the readout refreshes twice a second");

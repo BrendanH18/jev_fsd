@@ -48,6 +48,15 @@ export class OrbitCamera {
     this.turned = 0; // how far input turned it since the last frame
     this.flung = false;
     this.idle = 0;
+    this.turntable ??= true; // (a choice, kept when the view is reset)
+  }
+
+  // Switch the idle turntable off (a still framing for a photo) or back on. The view still coasts
+  // after a drag either way.
+  setTurntable(on) {
+    this.turntable = !!on;
+    this.idle = 0;
+    return this.turntable;
   }
 
   // The drag let go: `flung` (a pointer lifted, not cancelled) lets the view coast on at its speed.
@@ -144,7 +153,8 @@ export class OrbitCamera {
       } else this.spin *= Math.exp(-step / 0.05); // (held still mid-drag: the drag's speed falls away)
       this.idle += step;
       const still = Math.abs(Number(ego.v) || 0) < 0.3;
-      if (motion && still && this.idle > IDLE_S) this.azimuth = wrap(this.azimuth + TURNTABLE_RAD_S * step);
+      if (motion && this.turntable !== false && still && this.idle > IDLE_S)
+        this.azimuth = wrap(this.azimuth + TURNTABLE_RAD_S * step);
     }
     if (!motion) this.spin = 0;
     const distance = this.shown * (fov ? framingScale(fov) : 1);

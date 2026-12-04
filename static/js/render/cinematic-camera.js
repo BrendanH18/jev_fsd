@@ -78,12 +78,20 @@ export class CinematicCamera {
 
   // A trackside shot ends once the car is well past the camera (or never arrives, if it has stopped).
   finished(ego) {
-    const shot = this.shot;
-    if (this.elapsed >= shot.max) return true;
-    if (this.elapsed < shot.min || shot.name !== "trackside") return false;
+    const shot = this.shot,
+      pace = this.pace ?? 1;
+    if (this.elapsed >= shot.max * pace) return true;
+    if (this.elapsed < shot.min * pace || shot.name !== "trackside") return false;
     const [fx, fy] = this.trackDirection;
     const ahead = (this.anchor[0] - ego.x) * fx + (this.anchor[1] - ego.y) * fy;
     return ahead < -22;
+  }
+
+  // How long the shots run, as a share of their usual lengths (0.25 to 4): 2 holds each shot twice as
+  // long, 0.5 cuts twice as often. Anything that is not a number is 1. Returns the pace in use.
+  setPace(pace = 1) {
+    this.pace = Number.isFinite(pace) ? Math.max(0.25, Math.min(4, pace)) : 1;
+    return this.pace;
   }
 
   // End the shot now: the next pose cuts to the following one.
@@ -95,8 +103,9 @@ export class CinematicCamera {
   // seconds it has left at most. Null before the first pose.
   info() {
     if (this.index < 0) return null;
-    const shot = this.shot,
-      elapsed = Number.isFinite(this.elapsed) ? this.elapsed : shot.max;
+    const length = this.shot.max * (this.pace ?? 1);
+    const shot = { name: this.shot.name, max: length },
+      elapsed = Number.isFinite(this.elapsed) ? this.elapsed : length;
     return {
       shot: shot.name,
       index: this.index,
@@ -167,7 +176,7 @@ export class CinematicCamera {
       };
     else {
       // the profile: a slow dolly from the front wheel back along the car over the shot
-      const k = motion ? Math.min(1, this.elapsed / this.shot.max) : 0.5,
+      const k = motion ? Math.min(1, this.elapsed / (this.shot.max * (this.pace ?? 1))) : 0.5,
         slide = (len / 2) * 0.45 * (1 - 2 * k);
       pose = { position: at(slide, -3.6, 0.45 * low), look: at(slide + 0.8, 0, 0.6 * low), fov: 46, lag: 2e-3 };
     }

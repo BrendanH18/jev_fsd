@@ -113,7 +113,8 @@ const { estimateGPUMemory, textureBytes, targetBytes, texelBytes, viewTargets, m
   const text = frame((t += 400), 300, 80); // and a long one that closes it
   assert.ok(HITCH_MS < 80);
   const lines = text.split("\n");
-  assert.equal(lines.length, 6, text);
+  assert.equal(lines.length, 7, text);
+  assert.match(lines[6], /^1% low \d+ fps {2}jitter \d+\.\d ms$/, "the third-thousand line comes last");
   assert.match(lines[0], /^\d+ fps {2}\d+\.\d ms$/);
   assert.equal(lines[1], "300 draws  0.00 M tris", "at the budget, not over it");
   assert.match(lines[2], /^p95 80\.0 ms {2}worst 400\.0 ms {2}2 hitches$/);
