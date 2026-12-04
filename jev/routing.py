@@ -760,6 +760,173 @@ class Router:
             "restricted_movements": len(self._restriction_index),
         }
 
+    def clear_cache(self) -> int:
+        """Empty the finished-route LRU cache and return how many entries were cleared."""
+        with self._route_cache_lock:
+            removed = len(self._route_cache)
+            self._route_cache.clear()
+            return removed
+
+    def turn_angle_between(self, from_edge: str, to_edge: str) -> dict:
+        """Signed turn angle in degrees, turn classification and SHARP_TURN (130 deg) status."""
+        if from_edge not in self.edges or to_edge not in self.edges:
+            raise ValueError("both edges must exist in the router")
+        angle_rad = self.turn_angle(from_edge, to_edge)
+        deg = round(math.degrees(angle_rad), 2)
+        kind = g.classify_turn(angle_rad)
+        sharp = abs(angle_rad) > SHARP_TURN
+        return {
+            "from": from_edge,
+            "to": to_edge,
+            "angle_deg": deg,
+            "kind": kind,
+            "sharp": sharp,
+            "connected": self.edges[from_edge]["to"] == self.edges[to_edge]["from"],
+            "penalty_s": self.turn_penalty(from_edge, to_edge),
+        }
+
+    def restriction_report(self, hour: float = 15.5, weekday: int = 0) -> dict:
+        """Split all routing restrictions into active and inactive at the given clock time."""
+        _clock(True, hour, weekday)
+        records = _restriction_records(self.pack)
+        active = []
+        inactive = []
+        time_windowed = 0
+        for rec in records:
+            has_window = bool(rec.get("condition") or rec.get("suppressed_conditions"))
+            if has_window:
+                time_windowed += 1
+            entry = {
+                "id": rec.get("id"),
+                "kind": rec.get("kind"),
+                "from": rec.get("from"),
+                "to": list(rec.get("to") or ()),
+                "time_windowed": has_window,
+            }
+            if in_effect(rec, hour, weekday):
+                active.append(entry)
+            else:
+                inactive.append(entry)
+        return {
+            "hour": hour,
+            "weekday": weekday,
+            "total": len(records),
+            "time_windowed": time_windowed,
+            "active_count": len(active),
+            "inactive_count": len(inactive),
+            "active": active,
+            "inactive": inactive,
+        }
+
+    def reachable_edges(
+        self,
+        start_edge: str,
+        max_cost_s: Optional[float] = None,
+        *,
+        restrictions: bool = False,
+        hour: float = 15.5,
+        weekday: int = 0,
+        avoid: Optional[Sequence[str]] = None,
+    ) -> Dict[str, float]:
+        """Read-only Dijkstra isochrone: {edge_id: cost_s} reachable from `start_edge` within `max_cost_s`."""
+        if start_edge not in self.edges:
+            raise ValueError(f"unknown start edge {start_edge!r}")
+        if max_cost_s is not None:
+            _nonnegative(max_cost_s, "max_cost_s")
+        _clock(restrictions, hour, weekday)
+        avoid_set = _avoid_edges(avoid)
+        restriction_index = None
+        if restrictions:
+            if _restriction_records(self.pack) is not self._restriction_source:
+                self._build_restriction_index()
+            restriction_index = self._restriction_index
+        best: Dict[str, float] = {start_edge: 0.0}
+        heap: List[Tuple[float, int, str]] = [(0.0, 0, start_edge)]
+        counter = 1
+        settled = set()
+        while heap:
+            cost_cur, _, cur = heapq.heappop(heap)
+            if cur in settled:
+                continue
+            settled.add(cur)
+            for nxt in self.successors(cur):
+                if avoid_set and nxt in avoid_set:
+                    continue
+                if restriction_index:
+                    rules = restriction_index.get((cur, nxt))
+                    if rules and any(in_effect(r, hour, weekday) for r in rules):
+                        continue
+                penalty = self.turn_penalty(cur, nxt)
+                if penalty >= 1e5:
+                    continue
+                nxt_edge = self.edges[nxt]
+                nxt_cost = cost_cur + penalty + nxt_edge["length"] / max(nxt_edge["limit"], 1.0)
+                if max_cost_s is not None and nxt_cost > max_cost_s:
+                    continue
+                if nxt_cost < best.get(nxt, float("inf")):
+                    best[nxt] = nxt_cost
+                    heapq.heappush(heap, (nxt_cost, counter, nxt))
+                    counter += 1
+        return {eid: round(cost, 2) for eid, cost in sorted(best.items(), key=lambda kv: (kv[1], kv[0]))}
+
+    def diagnose_disconnected_pair(
+        self,
+        start: dict,
+        goal: dict,
+        *,
+        restrictions: bool = False,
+        hour: float = 15.5,
+        weekday: int = 0,
+        avoid: Optional[Sequence[str]] = None,
+    ) -> dict:
+        """Read-only explanation of why a start/goal pair did not route (or confirms it is routable)."""
+        _pose(start, "from")
+        _pose(goal, "to")
+        _clock(restrictions, hour, weekday)
+        avoid_set = _avoid_edges(avoid)
+        snap = self.snap(start["x"], start["y"], start.get("heading"))
+        goals = self.snap_all(goal["x"], goal["y"])
+        if snap is None or not goals:
+            return {
+                "routable": False,
+                "cause": "start_off_network" if snap is None else "goal_off_network",
+                "reason": self.no_route_reason(
+                    start, goal, restrictions=restrictions, hour=hour, weekday=weekday, avoid=avoid_set
+                ),
+                "start": self.snap_summary(snap) if snap else None,
+                "destinations": [self.snap_summary(c) for c in goals],
+            }
+        reachable_constrained = self.reachable_edges(
+            snap["edge"], restrictions=restrictions, hour=hour, weekday=weekday, avoid=avoid_set
+        )
+        goal_edges = [c["edge"] for c in goals]
+        if any(ge in reachable_constrained for ge in goal_edges):
+            return {
+                "routable": True,
+                "cause": "routable",
+                "reason": None,
+                "start": self.snap_summary(snap),
+                "destinations": [self.snap_summary(c) for c in goals],
+                "reachable_edge_count": len(reachable_constrained),
+            }
+        reachable_plain = self.reachable_edges(snap["edge"])
+        if any(ge in reachable_plain for ge in goal_edges):
+            cause = "blocked_by_avoid" if avoid_set else "blocked_by_restrictions"
+        elif len(self.successors(snap["edge"])) == 0:
+            cause = "start_dead_end"
+        else:
+            cause = "disconnected_component"
+        return {
+            "routable": False,
+            "cause": cause,
+            "reason": self.no_route_reason(
+                start, goal, restrictions=restrictions, hour=hour, weekday=weekday, avoid=avoid_set
+            ),
+            "start": self.snap_summary(snap),
+            "destinations": [self.snap_summary(c) for c in goals],
+            "reachable_edge_count": len(reachable_constrained),
+        }
+
     # Geometry
 
     def _roundabout_turn(self, path: Sequence[str], first: int, at: float) -> dict:
