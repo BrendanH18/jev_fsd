@@ -16,6 +16,7 @@ const { Vehicle, CAR, AMBULANCE } = await import("../static/js/sim/vehicle.js");
 const { EV_BOX_M } = await import("../static/js/sim/emergency.js");
 const { buildSnapshot } = await import("../static/js/brain/sensors.js");
 const { sampleCandidates, simulateAll } = await import("../static/js/brain/candidates.js");
+const { buildQuestions } = await import("../static/js/brain/state.js");
 
 const ARM = 150,
   LINE = 135,
@@ -229,6 +230,36 @@ for (const light of ["green", "red"]) {
 console.log(
   "✓ at or just over a control line, the car is short of the junction: it holds there, or pulls over before it",
 );
+
+// What a model is told, standing 5 m short of a red light when the siren comes (Jev's Kitsilano city s1-2, s1-5 and
+// s1-7, 3 December 2026): to pull over, which is driving, not to hold still for the light, and near its stop not
+// that it has pulled over until it has moved to the side.
+{
+  const told = (front, lateral) => {
+    const { world } = setup({ control: "signal", front, lateral });
+    oncoming(world);
+    while (world.t < 200 && buildSnapshot(world).intersection?.signal !== "red") world.t++;
+    world.evYield = null;
+    const snap = buildSnapshot(world);
+    const { motion } = buildQuestions(snap, simulateAll(sampleCandidates(snap, world), snap, world).eligible).questions;
+    return { text: motion.instructions, drive: motion.criteria.drive, stop: motion.criteria.stop, snap };
+  };
+  const HELD = "the car has pulled over where it stops for it";
+  for (const front of [LINE - 5, LINE - 2.2]) {
+    const standing = told(front, 0);
+    assert.ok(standing.snap.emergency.bumper_to_stop_m >= 1, "it has room to pull over");
+    assert.ok(standing.text.includes("The car has not pulled over yet: pull over"), standing.text);
+    assert.ok(!standing.text.includes("The car has pulled over"), standing.text);
+    assert.ok(standing.drive.includes("Pulling over for an emergency vehicle (`pull_over`) is driving too"));
+    assert.equal(standing.stop.includes(HELD), standing.snap.emergency.bumper_to_stop_m >= 2, standing.stop);
+  }
+  // once it has moved to the side, it holds still there
+  const over = told(LINE - 2.2, told(LINE - 2.2, 0).snap.emergency.offset_m);
+  assert.ok(over.text.includes("The car has pulled over: hold still"), over.text);
+  assert.ok(!over.drive.includes("Pulling over for an emergency vehicle"));
+  assert.ok(over.stop.includes(HELD), over.stop);
+}
+console.log("✓ a model standing at a red light is told to pull over, and to hold still only once it has");
 
 // The junction's node where the polyline has it, not 7 m on by summed edge lengths (Montréal s1-2).
 {
