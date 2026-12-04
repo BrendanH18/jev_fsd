@@ -803,12 +803,12 @@ if (args["trace-dir"]) {
     fail(`Cannot create --trace-dir ${args["trace-dir"]}: ${error.message}`);
   }
 }
-// (Ctrl-C stops the drive under way and writes the reports for the drives already finished; a
-// second Ctrl-C quits at once)
+// (Ctrl-C stops the run and writes the reports for the drives already finished: at once when the
+// driver is waiting on a model, otherwise before the next drive; a second Ctrl-C quits at once)
 const interrupt = new AbortController();
 process.once("SIGINT", () => {
   interrupt.abort();
-  console.error("Interrupted: stopping this drive and writing the reports. Press Ctrl-C again to quit at once.");
+  console.error("Interrupted: stopping and writing the reports. Press Ctrl-C again to quit at once.");
 });
 
 const trimmed = (result) =>
@@ -824,6 +824,8 @@ let budgetStop = null;
 // (wall time, for the --progress estimate only)
 const drivingSince = Date.now();
 for (const [index, challenge] of drives.entries()) {
+  // (a turn of the event loop, so a Ctrl-C that arrived during a drive that never waited is heard)
+  await new Promise((resolve) => setImmediate(resolve));
   // (too many failures, the wall-time limit, the cost cap or Ctrl-C: the report keeps the drives so far)
   const reason = interrupt.signal.aborted
     ? `interrupted before ${challenge.id}`

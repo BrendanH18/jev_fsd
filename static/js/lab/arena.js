@@ -102,6 +102,7 @@ import {
   subsetEvaluation,
   suggestBaseline,
   usageText,
+  usageWarning,
 } from "./history-tools.js";
 import { downloadBlob } from "../ui/export.js";
 
@@ -1269,7 +1270,8 @@ async function persist(run) {
 // How much is saved against the limits, and where (lab/history.js usage).
 async function showUsage() {
   try {
-    $("#arena-usage").textContent = usageText(await history.usage());
+    const usage = await history.usage();
+    $("#arena-usage").textContent = [usageText(usage), usageWarning(usage)].filter(Boolean).join(" · ");
   } catch {
     $("#arena-usage").textContent = "";
   }
@@ -1457,22 +1459,29 @@ async function importRun(files) {
     imported = null;
   const failed = [];
   try {
+    // (every file is read and validated before anything is saved)
+    const runs = [];
     for (const file of list) {
       try {
-        for (const run of evaluationsOf(await readEvaluationFile(file, MAX_IMPORT_BYTES))) {
-          const copy = findSavedCopy(saved, run);
-          if (copy >= 0) {
-            known++;
-            imported = saved[copy];
-            continue;
-          }
-          await persist(run);
-          imported = run;
-          added++;
-        }
+        runs.push(...evaluationsOf(await readEvaluationFile(file, MAX_IMPORT_BYTES)));
       } catch (error) {
-        failed.push(`${file.name || "file"}: ${error.message}`);
+        failed.push(list.length > 1 ? `${file.name || "file"}: ${error.message}` : error.message);
       }
+    }
+    // (several evaluations at once, as a bundle brings, skip the ones already saved; one evaluation
+    // on its own is saved as it always was, with a note when it is a second copy)
+    let duplicate = false;
+    for (const run of runs) {
+      const copy = findSavedCopy(saved, run);
+      if (copy >= 0 && runs.length > 1) {
+        known++;
+        imported = saved[copy];
+        continue;
+      }
+      duplicate = copy >= 0;
+      await persist(run);
+      imported = run;
+      added++;
     }
     if (!imported) throw new Error(failed.join(" · "));
     clearTargetedPlan();
@@ -1484,8 +1493,11 @@ async function importRun(files) {
     const made = Date.parse(imported.created_at);
     const several = added + known > 1;
     $("#arena-status").textContent =
-      `${several ? `Imported ${added} evaluation${added === 1 ? "" : "s"}${known ? `; ${known} already saved` : ""}. Showing the last: ` : known ? "This evaluation was already saved. Showing it: " : "Imported "}${results.length} attempts${agentsIn.length ? ` by ${agentsIn.join(", ")}` : ""}${Number.isFinite(made) ? `, evaluated ${new Date(made).toLocaleString()}` : ""}. No agents were executed.`;
+      `${several ? `Imported ${added} evaluation${added === 1 ? "" : "s"}${known ? `; ${known} already saved` : ""}. Showing the last: ` : "Imported "}${results.length} attempts${agentsIn.length ? ` by ${agentsIn.join(", ")}` : ""}${Number.isFinite(made) ? `, evaluated ${new Date(made).toLocaleString()}` : ""}. No agents were executed.`;
     if (failed.length) $("#history-status").textContent = `Not imported: ${failed.join(" · ")}`;
+    else if (duplicate)
+      $("#history-status").textContent =
+        "This evaluation was already saved on this browser; the import is a second copy. Delete saved run removes it.";
   } catch (error) {
     $("#history-status").textContent = `Import failed: ${error.message}`;
   } finally {

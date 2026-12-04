@@ -108,3 +108,14 @@
 .published-replay-log-filter label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .results .results-share-value { width: min(100%, 440px); font: inherit; }
 .results .published-replay-bar > a { font-size: 12px; }
+/* Replay player tools: the motion strip under the time slider, the held time in the log, the tools row. */
+.published-replay-motion { position: relative; height: 5px; margin-top: 3px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.published-replay-motion span { position: absolute; top: 0; bottom: 0; }
+.published-replay-motion .motion-drive { background: var(--lab); opacity: .55; }
+.published-replay-motion .motion-stop { background: var(--rose); opacity: .75; }
+.published-replay-motion .motion-reverse { background: var(--gold); opacity: .85; }
+.published-replay-log .log-held { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+.published-replay-goto-form { display: inline-flex; gap: 6px; align-items: center; }
+.published-replay-goto { width: 9em; }
+.published-replay-log-search { min-width: 12em; }
+.published-replay-stops ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 6px 0; padding: 0; }

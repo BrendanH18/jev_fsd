@@ -113,7 +113,7 @@ export async function evaluateChallenge(
     brain = "rules",
     mode = "lockstep",
     shouldStop = () => false,
-    limit = challenge.limit_s || 180,
+    limit = challenge?.limit_s || 180,
     tape = null,
     track = "guarded",
     onStep = null,

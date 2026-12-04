@@ -28,7 +28,9 @@ export function motionBands(choices, duration) {
 
 // How long each decision stayed in force: until the next decision, or the end of the drive.
 export function heldDurations(choices, duration) {
-  return choices.map((choice, index) => Math.max(0, (choices[index + 1]?.t ?? Math.max(duration, choice.t)) - choice.t));
+  return choices.map((choice, index) =>
+    Math.max(0, (choices[index + 1]?.t ?? Math.max(duration, choice.t)) - choice.t),
+  );
 }
 
 // The stretches the car stood still (under 0.5 km/h) for at least `minimum` seconds.
@@ -167,14 +169,6 @@ export function loopWindow(time, duration, before = 3, after = 3) {
     to = clamp(time + after, 0, duration);
   return to - from >= 0.5 ? { from, to } : null;
 }
-// The playback time inside a loop window: past its end wraps to its start.
-export function wrapInWindow(time, window) {
-  if (!window) return time;
-  const length = window.to - window.from;
-  if (time < window.from) return window.from;
-  return time < window.to ? time : window.from + ((time - window.from) % length);
-}
-
 // The path as spreadsheet rows: one per frame, with the distance driven so far.
 export function pathCsv(frames) {
   let distance = 0;

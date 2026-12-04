@@ -317,7 +317,8 @@ export function stopReason(results, next, { maxFailures = null, wallLimit = null
   const failed = results.filter((r) => !r.pass).length;
   if (maxFailures !== null && failed >= maxFailures)
     return `stopped before ${next}: ${failed} drive${failed === 1 ? "" : "s"} failed (--max-failures ${maxFailures})`;
-  if (wallLimit !== null && elapsedS >= wallLimit)
+  // (the wall limit never stops a run before its first drive)
+  if (wallLimit !== null && results.length && elapsedS >= wallLimit)
     return `stopped before ${next}: ${Math.round(elapsedS)} s of wall time used (--wall-limit ${wallLimit})`;
   const cost = results.reduce((sum, r) => sum + (r.cost_usd || 0), 0);
   if (maxCost !== null && cost >= maxCost)

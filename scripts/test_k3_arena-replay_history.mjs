@@ -34,6 +34,7 @@ import {
   suggestBaseline,
   trendText,
   usageText,
+  usageWarning,
   verdictFlips,
 } from "../static/js/lab/history-tools.js";
 
@@ -340,6 +341,14 @@ await test("sizes, storage persistence and the address of a saved run read plain
   assert.equal(refused.persisted, false);
   assert.match(persistenceText(refused), /may still clear/);
   assert.match(persistenceText({ supported: false }), /does not say/);
+  const room = { runs: 3, limit_runs: 20, bytes: 100, limit_bytes: 1000 };
+  assert.equal(usageWarning(room), "");
+  assert.match(
+    usageWarning({ ...room, runs: 20 }),
+    /history is full: the next evaluation saved replaces the oldest of the 20/,
+  );
+  assert.match(usageWarning({ ...room, bytes: 900 }), /nearly out of room/);
+  assert.equal(usageWarning({ ...room, bytes: 899 }), "");
   const saved = [at(2), at(1)];
   assert.equal(findRunByParam(saved, savedRunParam(saved[1])), 1);
   assert.equal(findRunByParam(saved, ""), -1);

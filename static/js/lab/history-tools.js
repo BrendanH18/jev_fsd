@@ -48,8 +48,10 @@ async function streamBytes(stream, limit) {
 // its name). The size limit applies to the file and to what it expands to.
 export async function readEvaluationFile(file, limit = MAX_IMPORT_BYTES) {
   if (file.size > limit) throw new Error(`Choose an export no larger than ${limit / (1024 * 1024)} MiB.`);
-  let bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+  const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  let text = null;
+  if (magic[0] === 0x1f && magic[1] === 0x8b) {
+    let bytes = new Uint8Array(await file.arrayBuffer());
     if (typeof DecompressionStream !== "function")
       throw new Error("This browser cannot read a compressed export. Decompress the .gz file first.");
     try {
@@ -58,9 +60,10 @@ export async function readEvaluationFile(file, limit = MAX_IMPORT_BYTES) {
       if (/expands/.test(error.message)) throw error;
       throw new Error("The compressed export is damaged.", { cause: error });
     }
+    text = new TextDecoder("utf-8").decode(bytes);
   }
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return JSON.parse(text ?? (await file.text()));
   } catch (error) {
     throw new Error("The file is not JSON.", { cause: error });
   }
@@ -228,6 +231,16 @@ export function usageText(usage) {
       ? "in this browser's database"
       : "in this browser's small fallback store (a private window, or storage is blocked)";
   return `${usage.runs} of ${usage.limit_runs} evaluations saved · ${bytesText(usage.bytes)} of ${bytesText(usage.limit_bytes)} · ${where}`;
+}
+
+// What to say when the next save would evict the oldest run: the history is at its run limit, or
+// nine tenths of its room is used. Empty while there is room.
+export function usageWarning(usage) {
+  if (usage.runs >= usage.limit_runs)
+    return `The history is full: the next evaluation saved replaces the oldest of the ${usage.limit_runs}. Export the runs to keep.`;
+  if (usage.limit_bytes > 0 && usage.bytes / usage.limit_bytes >= 0.9)
+    return "The history is nearly out of room: the next evaluation saved may replace the oldest. Export the runs to keep.";
+  return "";
 }
 
 // Asks the browser not to evict this site's storage under pressure, and reports what it holds.

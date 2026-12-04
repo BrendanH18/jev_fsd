@@ -3,7 +3,7 @@
 // stand-in server that serves the session page and the committed map packs: CSV, JUnit, evaluation
 // export, traces, shards, order, repeat, checkpoint and resume, stop limits and the dry run.
 // node --experimental-default-type=module scripts/test_k3_arena-replay_cli.mjs
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -250,6 +250,7 @@ await test("a checkpoint resumes only for the same driver, set and track, and on
 await test("a run stops before the next drive on too many failures, the wall limit or the cost cap", () => {
   const done = [r("a", false), r("b", true, { cost_usd: 0.3 }), r("c", false, { cost_usd: 0.3 })];
   assert.equal(stopReason(done, "d", {}), null);
+  assert.equal(stopReason([], "a", { wallLimit: 1, elapsedS: 5 }), null);
   assert.equal(stopReason(done, "d", { maxFailures: 3, wallLimit: 60, maxCost: 1, elapsedS: 59 }), null);
   assert.equal(stopReason(done, "d", { maxFailures: 2 }), "stopped before d: 2 drives failed (--max-failures 2)");
   assert.match(stopReason(done, "d", { wallLimit: 60, elapsedS: 61.4 }), /61 s of wall time used \(--wall-limit 60\)/);
@@ -497,6 +498,38 @@ try {
     assert.match(refused.stderr, /--resume continues a checkpoint in set order/);
     assert.equal(other.status, 1);
     assert.match(other.stderr, /this run differs in brain/);
+  });
+  await test("Ctrl-C stops the run, keeps the finished drives in the report and exits with status 1", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--experimental-default-type=module",
+        script,
+        ...["--only", "four-way-stop,right-on-red,door-zone", "--port", port, "--progress", "--quiet"],
+        ...["--json", out("interrupted.json")],
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    let stderr = "",
+      sent = false;
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (!sent && stderr.includes("[2/3] Starting")) {
+        sent = true;
+        child.kill("SIGINT");
+      }
+    });
+    const status = await new Promise((resolve) => child.on("close", resolve));
+    assert.equal(sent, true);
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, /Interrupted: stopping and writing the reports/);
+    const report = JSON.parse(readFileSync(out("interrupted.json"), "utf8"));
+    assert.match(report.stopped, /^interrupted (during|before) /);
+    assert.equal(report.results.length >= 1 && report.results.length < 3, true);
+    assert.equal(
+      report.results.every((drive) => typeof drive.pass === "boolean" && drive.stopped !== true),
+      true,
+    );
   });
 } finally {
   server.closeAllConnections?.();

@@ -393,6 +393,12 @@ test("the arena page has each new control, and arena.js wires it", () => {
     'searchParams.set("attempt"',
     'searchParams.set("matrix"',
     "applyLinkedSetup()",
+    "onProgress:",
+    "usageWarning(usage)",
+    "importRun(event.target.files)",
+    "importRun(files)",
+    "· took ${durationText(",
+    "needsPaidConfirmation(",
   ])
     assert.equal(page.includes(text), true, text);
 });
