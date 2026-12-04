@@ -67,6 +67,10 @@ routes. Each completed part keeps its own report, tape and prompt measurements.
 
 ## Complete city suites
 
+> These model results understate both models. In 9 of Jev's 10 failed drives and 7 of Haiku's 9, the
+> model was repeatedly told to hold at a stop sign the car had already passed. That bug in our
+> instructions was fixed on 3 December, and [the rerun](#3-december-2026-the-rerun) has the new results.
+
 All four drivers used the 12 dry Kitsilano city routes from seed 1, with 40 traffic cars,
 the guarded track, and the lockstep clock. The reports record the clean source revision
 `9b53a07` and Node 22.23.4. Every recorded route matched the independently regenerated
@@ -118,3 +122,38 @@ git worktree add --detach ../jev-city-replay replay/kitsilano-city-2026-11-21
 
 With Node 22.23.4, start a keyless `uv run server.py` in that worktree and run its
 `scripts/bench_node.mjs` with `--port 8322 --replay <absolute-path-to-recording> --check replay`.
+
+## 3 December 2026: the rerun
+
+The same 12 drives, again on the guarded track with the lockstep clock, after #173 stopped telling models
+to hold at a stop sign they had already passed. Both runs used `3f4aa41`, Node 22.23.5 and suite `v2`.
+
+| Driver | 21 November | 3 December | Model share | Fallbacks | Server-recorded cost |
+|---|---:|---:|---:|---:|---:|
+| [Jev 1.14.0](../../data/runs/20261203-233248-jev.json) | 2/12 | **7/12** | 99.1% | 2 | $1.918926 |
+| [Claude Haiku 5.5, low effort](../../data/runs/20261204-002204-llmclaudehaiku55.json) | 3/12 | **10/12** | 99.4% | 0 | $5.622342 |
+
+Jev's five failures:
+
+- `s1-2`, `s1-5` and `s1-7`: it didn't pull over for an emergency vehicle. Jev chose the pull-over each
+  time, but our wording also told it to hold still, and that kept the car where it was. #174 fixes the
+  wording. Jev then passed all three drives in a separate live check, which isn't published.
+- `s1-1`: it hit a pedestrian, as it did in November.
+- `s1-9`: it timed out behind a traffic jam it had no part in. A traffic car went round a double-parked
+  van and met an oncoming car nose to nose.
+
+Haiku's two failures:
+
+- `s1-1`: it timed out while a pedestrian stood in the crosswalk in front of the car for minutes. That
+  looks like a standoff in the simulation.
+- `s1-3`: an ambulance passed while the car was stopped for a child in the road and not pulled over.
+  The pull-over was never among the manoeuvres offered while the siren called. The cause isn't known yet.
+
+Both tapes replay all 12 drives exactly on `3f4aa41` with no live model calls:
+
+```sh
+git worktree add --detach ../city-replay 3f4aa41cbadfe49f052e68d1032847e00b22735d
+```
+
+Start a keyless `uv run server.py` in that worktree with Node 22.23.5, and run its `scripts/bench_node.mjs`
+with `--port 8322 --replay <absolute-path-to-recording> --check replay`.

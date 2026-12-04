@@ -20189,6 +20189,181 @@
   },
   {
    "driver": "jev",
+   "suite_version": "v2",
+   "suite": "city",
+   "track": "guarded",
+   "label": "Kitsilano, city preset, dry",
+   "map": "kitsilano",
+   "preset": "city",
+   "weather": "dry",
+   "passed": 7,
+   "total": 12,
+   "date": "2026-12-03",
+   "seed": 1,
+   "mode": "lockstep",
+   "traffic": 40,
+   "engine": "node v22.23.5",
+   "model": "jev-1.14.0",
+   "model_requested": "jev-latest",
+   "decisions": 13238,
+   "model_decisions": 13120,
+   "model_share": 0.9911,
+   "local_decisions": 116,
+   "local_share": 0.0088,
+   "fallback_decisions": 2,
+   "fallback_share": 0.0002,
+   "fallbacks": 2,
+   "hard_brakes": 0,
+   "safety_brakes": 15,
+   "driving_s": 3463.5,
+   "km": 12.16,
+   "cost_usd": 1.918926,
+   "cost_basis": "as the server counted it",
+   "failed": [
+    {
+     "id": "s1-1",
+     "map": "kitsilano",
+     "failures": [
+      "collision"
+     ]
+    },
+    {
+     "id": "s1-2",
+     "map": "kitsilano",
+     "failures": [
+      "failed to yield"
+     ]
+    },
+    {
+     "id": "s1-5",
+     "map": "kitsilano",
+     "failures": [
+      "failed to yield"
+     ]
+    },
+    {
+     "id": "s1-7",
+     "map": "kitsilano",
+     "failures": [
+      "failed to yield"
+     ]
+    },
+    {
+     "id": "s1-9",
+     "map": "kitsilano",
+     "failures": [
+      "timeout"
+     ]
+    }
+   ],
+   "sources": [
+    "data/runs/20261203-233248-jev.json",
+    "data/recordings/20261203-233248-jev.json.gz"
+   ],
+   "recording": "data/recordings/20261203-233248-jev.json.gz",
+   "note": "In 3 of the 5 failed drives (s1-2, s1-5 and s1-7) our instructions kept the car from pulling over for an emergency vehicle. That wording was fixed after this run, and Jev passed all three in a separate check.",
+   "manifest": {
+    "format": "jev-run-manifest/2",
+    "suite_version": "v2",
+    "source_commit": "3f4aa41cbadfe49f052e68d1032847e00b22735d",
+    "source_dirty": false,
+    "engine": "node v22.23.5",
+    "engine_version": "12.4.254.21-node.57",
+    "driver": "jev",
+    "model": "jev-latest",
+    "prompt_hash": "947e0d58725ddc0e",
+    "track": "guarded",
+    "suite": {
+     "kind": "bench",
+     "config": {
+      "brain": "jev",
+      "count": 12,
+      "seed": 1,
+      "npcs": 40,
+      "mode": "lockstep",
+      "weather": "dry",
+      "features": "city",
+      "map": "kitsilano",
+      "bbox": [
+       -123.17,
+       49.26,
+       -123.15,
+       49.27
+      ],
+      "pack": "6",
+      "engine": "node v22.23.5"
+     },
+     "ids": [
+      "s1-1",
+      "s1-2",
+      "s1-3",
+      "s1-4",
+      "s1-5",
+      "s1-6",
+      "s1-7",
+      "s1-8",
+      "s1-9",
+      "s1-10",
+      "s1-11",
+      "s1-12"
+     ],
+     "generated_ids": [
+      "s1-1",
+      "s1-2",
+      "s1-3",
+      "s1-4",
+      "s1-5",
+      "s1-6",
+      "s1-7",
+      "s1-8",
+      "s1-9",
+      "s1-10",
+      "s1-11",
+      "s1-12"
+     ],
+     "route_sha": "1607d4bf5bdaaeec"
+    },
+    "maps": {
+     "kitsilano": {
+      "pack_version": "6",
+      "fingerprint": "585df0725632b07b",
+      "components": {
+       "bbox": "1c9202d14fca0fc4",
+       "bridges": "428ada657542c5ee",
+       "buildings": "4e33a3e18f699156",
+       "buslanes": "ebb5f0f40dbe01c0",
+       "calming": "f5479d9eb28cf66f",
+       "contraflow": "83a42785988f140d",
+       "crossings": "4f0f89712c0dd098",
+       "driveways": "b24a83c68735bf66",
+       "edges": "7a92c5b76a96651a",
+       "extent": "2eefa060e70f8ecd",
+       "intersections": "2aa60378e8a91cbe",
+       "lanes": "1897097b7c168e5a",
+       "name": "b1cddc5a1972bb56",
+       "nodes": "df9e23e9f16c5afe",
+       "origin": "fc0e672f8966d0c5",
+       "pack_version": "d561ed8d020d5c15",
+       "parks": "c1296cb82ec2c57c",
+       "rail": "7d4588e74b08392f",
+       "restrictions": "3977979aa1145f79",
+       "roundabouts": "7321e79fecfafa47",
+       "routing_bbox": "1c9202d14fca0fc4",
+       "scrambles": "9eba7e525dbd3353",
+       "stats": "beb125fca6c76059",
+       "stops": "3419512ea6f07307",
+       "transit": "66354afaf7b99b5b",
+       "utc_offset": "01f8b23212002df8",
+       "yields": "6ea3d0d7ff48e50f",
+       "zones": "67555ef7e6758357"
+      }
+     }
+    },
+    "cost_usd": 1.918926
+   }
+  },
+  {
+   "driver": "jev",
    "suite_version": "legacy",
    "suite": "city",
    "track": "guarded",
@@ -20298,6 +20473,7 @@
     "data/recordings/20261121-075524-jev.json.gz"
    ],
    "recording": "data/recordings/20261121-075524-jev.json.gz",
+   "note": "In 9 of 10 failed drives the model was repeatedly told to hold at a stop sign the car had already passed, a bug in our instructions fixed on 2026-12-03. Suite v2 has the rerun.",
    "manifest": {
     "format": "jev-run-manifest/1",
     "source_commit": "9b53a074ba6e4e17001d904d32fcb67151260eb1",
@@ -24651,6 +24827,159 @@
   },
   {
    "driver": "llm:claude-haiku-5-5",
+   "suite_version": "v2",
+   "suite": "city",
+   "track": "guarded",
+   "label": "Kitsilano, city preset, dry",
+   "map": "kitsilano",
+   "preset": "city",
+   "weather": "dry",
+   "passed": 10,
+   "total": 12,
+   "date": "2026-12-04",
+   "seed": 1,
+   "mode": "lockstep",
+   "traffic": 40,
+   "engine": "node v22.23.5",
+   "model": "claude-haiku-5-5",
+   "model_requested": null,
+   "decisions": 11883,
+   "model_decisions": 11807,
+   "model_share": 0.9936,
+   "local_decisions": 76,
+   "local_share": 0.0064,
+   "fallback_decisions": 0,
+   "fallback_share": 0.0,
+   "fallbacks": 0,
+   "hard_brakes": 0,
+   "safety_brakes": 14,
+   "driving_s": 3105.0,
+   "km": 12.51,
+   "cost_usd": 5.622342,
+   "cost_basis": "as the server counted it",
+   "failed": [
+    {
+     "id": "s1-1",
+     "map": "kitsilano",
+     "failures": [
+      "timeout"
+     ]
+    },
+    {
+     "id": "s1-3",
+     "map": "kitsilano",
+     "failures": [
+      "failed to yield"
+     ]
+    }
+   ],
+   "sources": [
+    "data/runs/20261204-002204-llmclaudehaiku55.json",
+    "data/recordings/20261204-002204-llmclaudehaiku55.json.gz"
+   ],
+   "recording": "data/recordings/20261204-002204-llmclaudehaiku55.json.gz",
+   "manifest": {
+    "format": "jev-run-manifest/2",
+    "suite_version": "v2",
+    "source_commit": "3f4aa41cbadfe49f052e68d1032847e00b22735d",
+    "source_dirty": false,
+    "engine": "node v22.23.5",
+    "engine_version": "12.4.254.21-node.57",
+    "driver": "llm:claude-haiku-5-5",
+    "model": "claude-haiku-5-5",
+    "prompt_hash": "068f5e6a1fb9904f",
+    "track": "guarded",
+    "suite": {
+     "kind": "bench",
+     "config": {
+      "brain": "llm:claude-haiku-5-5",
+      "count": 12,
+      "seed": 1,
+      "npcs": 40,
+      "mode": "lockstep",
+      "weather": "dry",
+      "features": "city",
+      "map": "kitsilano",
+      "bbox": [
+       -123.17,
+       49.26,
+       -123.15,
+       49.27
+      ],
+      "pack": "6",
+      "engine": "node v22.23.5"
+     },
+     "ids": [
+      "s1-1",
+      "s1-2",
+      "s1-3",
+      "s1-4",
+      "s1-5",
+      "s1-6",
+      "s1-7",
+      "s1-8",
+      "s1-9",
+      "s1-10",
+      "s1-11",
+      "s1-12"
+     ],
+     "generated_ids": [
+      "s1-1",
+      "s1-2",
+      "s1-3",
+      "s1-4",
+      "s1-5",
+      "s1-6",
+      "s1-7",
+      "s1-8",
+      "s1-9",
+      "s1-10",
+      "s1-11",
+      "s1-12"
+     ],
+     "route_sha": "1607d4bf5bdaaeec"
+    },
+    "maps": {
+     "kitsilano": {
+      "pack_version": "6",
+      "fingerprint": "585df0725632b07b",
+      "components": {
+       "bbox": "1c9202d14fca0fc4",
+       "bridges": "428ada657542c5ee",
+       "buildings": "4e33a3e18f699156",
+       "buslanes": "ebb5f0f40dbe01c0",
+       "calming": "f5479d9eb28cf66f",
+       "contraflow": "83a42785988f140d",
+       "crossings": "4f0f89712c0dd098",
+       "driveways": "b24a83c68735bf66",
+       "edges": "7a92c5b76a96651a",
+       "extent": "2eefa060e70f8ecd",
+       "intersections": "2aa60378e8a91cbe",
+       "lanes": "1897097b7c168e5a",
+       "name": "b1cddc5a1972bb56",
+       "nodes": "df9e23e9f16c5afe",
+       "origin": "fc0e672f8966d0c5",
+       "pack_version": "d561ed8d020d5c15",
+       "parks": "c1296cb82ec2c57c",
+       "rail": "7d4588e74b08392f",
+       "restrictions": "3977979aa1145f79",
+       "roundabouts": "7321e79fecfafa47",
+       "routing_bbox": "1c9202d14fca0fc4",
+       "scrambles": "9eba7e525dbd3353",
+       "stats": "beb125fca6c76059",
+       "stops": "3419512ea6f07307",
+       "transit": "66354afaf7b99b5b",
+       "utc_offset": "01f8b23212002df8",
+       "yields": "6ea3d0d7ff48e50f",
+       "zones": "67555ef7e6758357"
+      }
+     }
+    },
+    "cost_usd": 5.622342
+   }
+  },
+  {
+   "driver": "llm:claude-haiku-5-5",
    "suite_version": "legacy",
    "suite": "city",
    "track": "guarded",
@@ -24751,6 +25080,7 @@
     "data/recordings/20261121-092730-llmclaudehaiku55.json.gz"
    ],
    "recording": "data/recordings/20261121-092730-llmclaudehaiku55.json.gz",
+   "note": "In 7 of 9 failed drives the model was repeatedly told to hold at a stop sign the car had already passed, a bug in our instructions fixed on 2026-12-03. Suite v2 has the rerun.",
    "manifest": {
     "format": "jev-run-manifest/1",
     "source_commit": "9b53a074ba6e4e17001d904d32fcb67151260eb1",

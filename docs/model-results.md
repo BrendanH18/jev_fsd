@@ -36,14 +36,20 @@ trees while its published result stands on the declared one. On 27 November 2026
 joins at traffic circles were made to match the router's
 ([record](validation/lane-join-parity-2026-11-26.md)); checked that day on Node 22.23.5:
 
-| Tape (`data/recordings/`) | Declared revision | On the declared revision | On the current tree |
+| Tape (`data/recordings/`) | Declared revision | On the declared revision | On main, 27 November |
 |---|---|---|---|
 | `20261121-075524-jev` (Kitsilano city, 12 drives) | `9b53a07` | all 12 | none of 12: traffic differs from the first circle on every route |
 | `20261121-092730-llmclaudehaiku55` (Kitsilano city, 12 drives) | `9b53a07` | all 12 | none of 12 |
+| `20261203-233248-jev`, `20261204-002204-llmclaudehaiku55` (Kitsilano city, 12 drives each) | `3f4aa41` | all 12, each tape | recorded later |
 | `jev-open-2026-11-20`, `claude-haiku-arena-2026-11-20`, `claude-haiku-open-2026-11-20` (62 drives each) | `a616469` | all 62, each tape | 58 of 62: `scramble`, `roundabout-gap`, `bridges-freeze-first` and `road-test-kitsilano` drift |
 | `jev-arena-2026-11-11`, `deepseek-arena-2026-11-11` (62 drives each) | `dcfc663` | all 62, each tape | 52 of 62: `door-zone`, `snow-plow`, `zipper`, `scramble`, `roundabout-gap`, `make-room`, `on-your-bumper`, `bridges-freeze-first` and both road tests drift |
 | `deepseek-door-zone-2026-11-11`, `liquid-d1-door-zone-2026-11-11`, `luna-door-zone-2026-11-11` (1 drive each) | `dcfc663` | as recorded, each tape | drifts, as before |
 | `granite-local-2026-11-11` (2 drives) | `dcfc663` | both drives | both drives |
+
+Wording changes since then ask the models different questions. On `3f4aa41` (3 December),
+`jev-open-2026-11-20` replays 57 of 62 drives, `jev-arena-2026-11-11` replays 51, and neither 62-drive
+Claude Haiku tape replays any. The two December tapes were recorded on that revision. #174 changed the
+siren wording after it, and how they replay since then hasn't been measured.
 
 A drifted replay runs out of recorded answers and falls back to Rules, so its verdicts are not the
 model's. The weekly [replay drift workflow](../.github/workflows/replay-drift.yml) replays every
@@ -60,7 +66,7 @@ On the open track the filter flags a manoeuvre that breaks a road rule instead o
 and leaves the choice to the driver; a predicted collision is still removed and the emergency brake still runs
 ([how it works](reference/benchmarks.md#benchmarks-and-validation)). The same 60 challenges and 2 road tests,
 Node 22.23.4, lockstep, each challenge's authored seed. Every model drive is recorded and replays exactly on the
-tree it was published with (`a616469`; [58 of 62 on the current tree](#which-tapes-replay-on-the-current-tree)):
+tree it was published with (`a616469`; [later trees drift](#which-tapes-replay-on-the-current-tree)):
 
 ```sh
 node --experimental-default-type=module scripts/arena_node.mjs --replay data/recordings/claude-haiku-open-2026-11-20.json.gz --check replay
@@ -202,18 +208,11 @@ stuck and failed to yield; on the other maps, one route each in five cities: Edm
 failed to yield. Rules was tuned on this suite in Phase 1 and the cautious agent
 was not, so read this as a measure of the suite, not of the agent alone.
 
-**Jev has no city result yet.** A Jev run of Kitsilano dry was made and is not published, because
-15% of its decisions fell back to Rules for reasons that had nothing to do with the model:
-
-- 1,806 requests (15%) were refused before they left the server, because the question's
-  instructions were longer than the 2,000 characters `jev/decide.py` allowed. City routes switch
-  on many features at once, and each adds a situation clause; the longest vector question on
-  Kitsilano city dry is 2,970 characters. Jev accepts 6,000 (checked live), so the limit is now
-  6,000.
-- 1,301 calls hit the server's own rate limit (`JEV_FSD_RPM`, 2,000 a minute), because three
-  runs shared one server.
-
-Both are fixed or avoidable now; the run needs repeating (about $1.40 of Jev calls).
+**Jev and Claude Haiku on the city suite.** On Kitsilano dry, Jev passes 7 of 12 drives and Claude
+Haiku 5.5 passes 10 of 12 (3 December 2026, suite `v2`). Their first runs, on 21 November, passed 2
+and 3; in most of the failed drives our instructions told them to hold at a stop sign they had
+already passed.
+[Both runs, the failures and the costs](validation/city-model-pilots.md#3-december-2026-the-rerun).
 
 ## Live check of the saved cases (ROADMAP 2.1)
 
@@ -342,8 +341,8 @@ Two things to avoid next time:
 
 ## What is still open for 2.5
 
-- Jev on the city suite, at least Kitsilano dry (about $1.40).
-- An LLM on the city suite: DeepSeek on Kitsilano dry would cost about $2.10 (10,000 decisions).
+- Both city runs again with the siren wording of #174 (about $7.50): Jev's three failures to pull over
+  came from the old wording.
 - A second LLM over the 62 drives, if wanted: GPT-6 Luna about $5.50 at billed prices. A larger LLM
   such as GPT-6.1 Terra (about $0.0055 a decision) costs about $60 for the 62 drives, so it needs a
   smaller set or a bigger budget.

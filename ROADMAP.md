@@ -178,11 +178,11 @@ Release rows were brought up to date on 26 November. How each figure was counted
 | Tools | 100 offline reports on saved runs and a matched comparison of two runs (`scripts/inspect_run.py`) |
 | Seeded benchmark, features off | Rules 12/12 on Kitsilano dry, on every change |
 | Seeded routes, features on (`city`) | Rules 48/48 on Kitsilano in four weathers (suite `v2`, 27 November), 22/22 on the other eleven maps; on held-out routes no fix was tuned against, Kitsilano dry bare 10/12 and city 8/12 (14 November, not fixed by design) |
-| Model results | Challenges and road tests: Jev 62/62 on both tracks (8 flagged choices on the open track), Claude Haiku 5.5 61/62 on each (216 flagged), DeepSeek V4.1 Flash 61/62 guarded (11 November). One run each, all recorded. Kitsilano dry city suite (21 November): Rules 12/12, Cautious 9/12, Claude Haiku 5.5 3/12, Jev 2/12. **No repeated runs yet (7.5)** |
-| Replay | Every published tape declares the revision it replays exactly on, and on 27 November each did (11 tapes; Node 22.23.5). On main after the lane-join parity fix (3.11): the two 21 November Kitsilano city tapes no longer replay, the three 20 November arena tapes replay on 58 of 62 drives, and the 11 November Jev and DeepSeek tapes on 52 of 62 ([what replays where](docs/model-results.md#which-tapes-replay-on-the-current-tree)). CI replays only the stub tape; the weekly drift report replays the rest |
+| Model results | Challenges and road tests: Jev 62/62 on both tracks (8 flagged choices on the open track), Claude Haiku 5.5 61/62 on each (216 flagged), DeepSeek V4.1 Flash 61/62 guarded (11 November). One run each, all recorded. Kitsilano dry city suite: Rules 12/12, Cautious 9/12 (21 November), Claude Haiku 5.5 10/12, Jev 7/12 (3 December; 3/12 and 2/12 before a bug in our instructions was fixed). **No repeated runs yet (7.5)** |
+| Replay | Every published tape declares the revision it replays exactly on, and on 27 November each did (11 tapes; Node 22.23.5). On main after the lane-join parity fix (3.11): the two 21 November Kitsilano city tapes no longer replay, the three 20 November arena tapes replay on 58 of 62 drives, and the 11 November Jev and DeepSeek tapes on 52 of 62. Wording changes on 3 December made most model tapes drift further ([what replays where](docs/model-results.md#which-tapes-replay-on-the-current-tree)). CI replays only the stub tape; the weekly drift report replays the rest |
 | Release | `0.4.0` (26 November), with the city results, suite `v1`, the complete feature registry and outside submissions. Unreleased since: suite `v2`, the active suite (27 November) |
 | Size | `static/js` 70,392 lines in 253 files. Not comparable with earlier counts: Biome's formatting (#80) took it from 44,706 to 69,111 lines with no code change. Since #80 it has grown 1.9% while `sim/npc.js` (3,953) and `brain/sensors.js` (3,406) shrank as six features moved out |
-| Model spend | About $144 to date: $8.36 to 11 November, $136 on 20 November (of which $116 was a Claude Sonnet run that was dropped) |
+| Model spend | About $162 to date: $8.36 to 11 November, $136 on 20 November (of which $116 was a Claude Sonnet run that was dropped), $10.26 on 21 November, about $8 on 3 December |
 
 The bold row sets the order below. A model has now driven the city people drive, once; what is
 missing is how far one run can be trusted (7.5, 7.6) and a test that separates drivers by judgment
@@ -337,6 +337,11 @@ issues and matched regressions across the saved dry city and feature-pair config
   begun late, with little room left, finishes its move within its stop) no longer fail to yield to an
   ambulance on Martha Street and Vine Street; every other route and challenge is unchanged
   (`docs/validation/yields-2026-11-20.md`). See [the seeded comparisons](docs/rules-baseline.md). Still open:
+  - Four traffic faults seen in the model city runs of 3 December (Kitsilano dry, seed 1): a traffic car
+    going round a double-parked van meets an oncoming car nose to nose and neither gives way (`s1-9`); a
+    pedestrian stands in the crosswalk in front of the waiting car for minutes (`s1-1`); a fire truck stops
+    nose to nose with the car (`s1-5`); and no pull-over is offered while the car waits for a child in the
+    road with an ambulance coming (`s1-3`).
   - Unprotected lefts in fog: 28 m of sight is too short to judge 11 m/s oncoming traffic
     (`docs/validation/night-2026-11-12.md`); the fog-night `s1-6` failure is gone for now only because
     traffic changed.
@@ -454,6 +459,9 @@ cost $0.033.
   Claude Haiku 5.5 passed 3/12. Both model tapes replayed all 12 drives exactly on their recorded
   revision without a key. Jev exceeded the 5,500-input-token target on 39 decisions. The
   [city results](docs/validation/city-model-pilots.md#complete-city-suites) include the usage and audit.
+  *Rerun 3 December:* in most of those failed drives the models were told to hold at a stop sign they had
+  already passed. With that fixed, Jev passed 7/12 and Haiku 10/12
+  ([rerun](docs/validation/city-model-pilots.md#3-december-2026-the-rerun)).
 
 Exit: someone with no key can open the repository, see how each driver did on the challenges and
 on the city suite, and replay any of the published drives. *Met for the challenges, road tests and
@@ -1007,7 +1015,7 @@ documented path, and adding it grows the repository by a stated, small amount.
 | **D4** | Is `city` a second suite, or does it replace the current one? | *Decided and built (1.2):* a second suite, so earlier records stay comparable |
 | **D5** | Is the next release 0.3.0 or 1.0? | *Decided:* 0.3.0, cut 20 November. What makes 1.0 is now D6 |
 | **D6** | What makes 1.0? | Phase 2's exit (2.5b), 7.1 to 7.3, 7.8 and 8.1 on the public demo: models on the city, results that verify on a named suite, and a person set beside them. Until then, release 0.x on a rhythm (5.7). The [six-month plan](#six-month-plan-23-november-2026-to-21-may-2027) meets this at the end of January and cuts 1.0.0 on 26 February |
-| **D7** | What is the budget for 2.5b, 7.5 and 7.6? | **21 November:** up to $30 approved for the Jev and Claude Haiku city work, starting with one route per model. Provider-reported usage at published rates put the completed suites at $10.259457 in total, including the $0.3237 pilots. That verification method was approved for this city run. At 20 November prices Jev's 62 open-track drives cost $1.47 and Claude Haiku's $4.53 (effort low), so three repeats of both are about $18. The repeat and held-out budgets are open |
+| **D7** | What is the budget for 2.5b, 7.5 and 7.6? | **21 November:** up to $30 approved for the Jev and Claude Haiku city work, starting with one route per model. Provider-reported usage at published rates put the completed suites at $10.259457 in total, including the $0.3237 pilots. That verification method was approved for this city run. At 20 November prices Jev's 62 open-track drives cost $1.47 and Claude Haiku's $4.53 (effort low), so three repeats of both are about $18. The repeat and held-out budgets are open. **3 December:** up to $15 approved to rerun both city suites after the stop-sign fix; about $8 spent |
 | **D9** | Merge the lane-join parity fix (3.11), and when? | *Decided 27 November:* merged with suite `v2` (same members as `v1`, defined from main before the merge) and the fix for Kitsilano fog `s1-3`, before the 7.5 repeat runs, so the repeats are recorded once on the suite they will be published under. The 20 and 21 November tapes replay only on their declared revisions, which Phase 7 already allows for |
 | **D8** | Where do model recordings live? | First slim them in Git (keep only what replay needs). Moving them to release assets, with a hash in Git, is a change of service and needs the owner's approval |
 
@@ -1033,3 +1041,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 30 Nov | 1,000 offline views for published replay evidence, model repeats, weekly city soaks and trace drift ([inventory](docs/validation/next-thousand/README.md)) |
 | 1 Dec | 248 published decision summaries, 26 held-out evaluation improvements and 26 replay recovery improvements ([inventory](docs/validation/three-hundred/README.md)) |
 | 2 Dec | 5,000 offline decision, outcome, practice baseline and flag views ([catalogs](docs/validation/next-five-thousand/README.md)) |
+| 3 Dec | Two faults in what models are told (stop signs already passed, pulling over for a siren) fixed; Jev and Claude Haiku rerun on the city suite: 7/12 and 10/12 ([rerun](docs/validation/city-model-pilots.md#3-december-2026-the-rerun)) |

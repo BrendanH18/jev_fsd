@@ -40,6 +40,7 @@ function checkRun(row, index) {
   require(list(row.sources, repositoryArtifact) && row.sources.length > 0, "sources");
   require(optional(row.recording, repositoryArtifact), "recording path");
   require(optional(row.model, text), "model");
+  require(optional(row.note, text), "note");
   require(optional(row.submitter, text), "submitter");
   require(optional(row.track, (track) => track === "open" || track === "guarded"), "track");
   require(optional(row.flagged_choices, count), "flag count");
@@ -109,19 +110,21 @@ export const suiteLabel = (version) =>
 export const selectedSuite = (versions, requested, preferred = versions[0]) =>
   versions.includes(requested) ? requested : (preferred ?? LEGACY_SUITE);
 
-// The suite the leaderboard opens on when its address names none: the newest in which a model has a
-// published result, else the newest. A suite that so far holds only the built-in drivers' runs (a
-// new suite the day Rules is recorded on it) has nothing to compare yet, and stays one pick away.
+// The suite the leaderboard opens on when its address names none: the newest in which a model has
+// challenge results (the main table, and the "Beat the AI" badges), else the newest with any model
+// result, else the newest. A suite that so far holds only the built-in drivers' runs, or only city
+// drives, stays one pick away.
 const BUILT_IN_KINDS = new Set(["rules", "agent"]);
 export function defaultSuite(data) {
   const versions = resultVersions(data).filter((version) => version !== CUSTOM_SUITE);
-  const hasModel = (version) =>
-    data.rows.some((row) => {
-      if (suiteVersion(row) !== version) return false;
-      const driver = Object.hasOwn(data.drivers ?? {}, row.driver) ? data.drivers[row.driver] : null;
-      return Boolean(driver?.kind) && !BUILT_IN_KINDS.has(driver.kind);
-    });
-  return versions.find(hasModel) ?? versions[0] ?? resultVersions(data)[0];
+  const fromModel = (row) => {
+    const driver = Object.hasOwn(data.drivers ?? {}, row.driver) ? data.drivers[row.driver] : null;
+    return Boolean(driver?.kind) && !BUILT_IN_KINDS.has(driver.kind);
+  };
+  const models = data.rows.filter(fromModel);
+  const challenged = models.filter((row) => row.suite === "challenges" || row.suite === "open");
+  const newestIn = (rows) => versions.find((version) => rows.some((row) => suiteVersion(row) === version));
+  return newestIn(challenged) ?? newestIn(models) ?? versions[0] ?? resultVersions(data)[0];
 }
 
 export function matchesCoverage(cells, coverage) {

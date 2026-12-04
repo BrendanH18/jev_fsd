@@ -109,9 +109,9 @@ Gamepads and touch screens are also supported ([controls and scoring](docs/drive
 
 In the November 2026 legacy runs, three models (Jev, Claude Haiku 5.5, and DeepSeek V4.1 Flash) and two hand-written drivers ran all 60 challenges and both road tests. On the guarded track, Jev passed 62/62, while Haiku (`on-your-bumper`) and DeepSeek (`double-parked`) each failed one. On Brunswick Avenue in Toronto, `Rules` got past the double-parked van in 33 seconds, whereas DeepSeek chose "stop" on 577 of 674 calls despite a safe passing manoeuvre being offered at least 55 times, timing out at three minutes.
 
-Unscripted city routes separate drivers much more sharply: on the 12-route dry Kitsilano city suite, `Rules` passed 12/12, Claude Haiku 5.5 passed 3/12, and Jev passed 2/12. In a [November 2026 measurement](docs/validation/driver-latitude-2026-11-14.md), none of the manoeuvres allowed by the guarded filter at sampled decisions led to a failure within six seconds in 55 of the 60 challenges—meaning guarded challenges mostly test the filter and forward progress, while the open track and city suite test driver judgment.
+Unscripted city routes separate drivers much more sharply: on the 12-route dry Kitsilano city suite, `Rules` passed 12/12, Claude Haiku 5.5 passed 10/12, and Jev passed 7/12 (3 December 2026, suite v2). Their November runs passed 3/12 and 2/12. In most of those failures the models were following [a bug in our instructions](docs/validation/city-model-pilots.md#3-december-2026-the-rerun). In a [November 2026 measurement](docs/validation/driver-latitude-2026-11-14.md), none of the manoeuvres allowed by the guarded filter at sampled decisions led to a failure within six seconds in 55 of the 60 challenges—meaning guarded challenges mostly test the filter and forward progress, while the open track and city suite test driver judgment.
 
-The generated tables below separate the November 2026 legacy suite from Suite v2 (which currently has `Rules` baselines only).
+The generated tables below separate the November 2026 legacy suite from Suite v2, which so far has the Kitsilano city suite for both models and the `Rules` baselines.
 
 <!-- results:start -->
 ### Legacy results
@@ -126,15 +126,23 @@ The generated tables below separate the November 2026 legacy suite from Suite v2
 
 Built from the committed records (2026-11-11 to 2026-11-21) by `scripts/build_results.py`, which also writes [`data/results.json`](data/results.json) with each row's source files. The [leaderboard](https://brendanh18.github.io/OpenStreetDrive/results.html) shows published challenge results and the newest standard benchmark run for each suite version, driver, map, preset, weather, suite size and seed. City runs in this table use suite seed 1, lockstep clock, 40 traffic cars. A driver's runs may come from different dates. On the open track the safety filter flags a manoeuvre that breaks a road rule instead of removing it, so the driver's own judgment decides ([how](docs/reference/benchmarks.md#benchmarks-and-validation)). "Flagged choices" counts how often the driver went on with one. "Own decisions" are the share of the challenge decisions the driver made itself, not answered locally or by a Rules fallback. Model drives are recorded under `data/recordings/` and replay without a key. Details, failures and costs: [model results](docs/model-results.md) and [Rules baseline](docs/rules-baseline.md).
 
+Jev, Kitsilano, city preset, dry: In 9 of 10 failed drives the model was repeatedly told to hold at a stop sign the car had already passed, a bug in our instructions fixed on 2026-12-03. Suite v2 has the rerun.
+
+Claude Haiku 5.5, Kitsilano, city preset, dry: In 7 of 9 failed drives the model was repeatedly told to hold at a stop sign the car had already passed, a bug in our instructions fixed on 2026-12-03. Suite v2 has the rerun.
+
 One-challenge pilots: GPT-6 Luna (`openai/gpt-6-luna`) 1/1 (door-zone); Liquid d1 (`liquid/d1-20260930`) 1/1 (door-zone); Granite 4.2 3B (`granite4.2:3b`) 2/2 (dont-splash, left-on-red).
 
 ### Suite v2
 
 | Driver | Model | Challenges and road tests | Open track | City suite, Kitsilano: dry · fog · rain · snow | City suite, other maps (dry) | Own decisions | Cost of the challenges |
 |---|---|---|---|---|---|---|---|
-| Rules | none | not run | not run | 12/12 · 12/12 · 12/12 · 12/12 | not run | n/a | $0 |
+| Rules | none | not run | not run | 12/12 · 12/12 · 12/12 · 12/12 | not run | n/a | n/a |
+| Jev | `jev-1.14.0` | not run | not run | 7/12 · – · – · – | not run | n/a | n/a |
+| Claude Haiku 5.5 | `claude-haiku-5-5` | not run | not run | 10/12 · – · – · – | not run | n/a | n/a |
 
-Built from the committed records (2026-11-27 to 2026-11-27) by `scripts/build_results.py`, which also writes [`data/results.json`](data/results.json) with each row's source files. The [leaderboard](https://brendanh18.github.io/OpenStreetDrive/results.html) shows published challenge results and the newest standard benchmark run for each suite version, driver, map, preset, weather, suite size and seed. City runs in this table use suite seed 1, lockstep clock, 40 traffic cars. A driver's runs may come from different dates. On the open track the safety filter flags a manoeuvre that breaks a road rule instead of removing it, so the driver's own judgment decides ([how](docs/reference/benchmarks.md#benchmarks-and-validation)). "Flagged choices" counts how often the driver went on with one. "Own decisions" are the share of the challenge decisions the driver made itself, not answered locally or by a Rules fallback. Model drives are recorded under `data/recordings/` and replay without a key. Details, failures and costs: [model results](docs/model-results.md) and [Rules baseline](docs/rules-baseline.md).
+Built from the committed records (2026-11-27 to 2026-12-04) by `scripts/build_results.py`, which also writes [`data/results.json`](data/results.json) with each row's source files. The [leaderboard](https://brendanh18.github.io/OpenStreetDrive/results.html) shows published challenge results and the newest standard benchmark run for each suite version, driver, map, preset, weather, suite size and seed. City runs in this table use suite seed 1, lockstep clock, 40 traffic cars. A driver's runs may come from different dates. On the open track the safety filter flags a manoeuvre that breaks a road rule instead of removing it, so the driver's own judgment decides ([how](docs/reference/benchmarks.md#benchmarks-and-validation)). "Flagged choices" counts how often the driver went on with one. "Own decisions" are the share of the challenge decisions the driver made itself, not answered locally or by a Rules fallback. Model drives are recorded under `data/recordings/` and replay without a key. Details, failures and costs: [model results](docs/model-results.md) and [Rules baseline](docs/rules-baseline.md).
+
+Jev, Kitsilano, city preset, dry: In 3 of the 5 failed drives (s1-2, s1-5 and s1-7) our instructions kept the car from pulling over for an emergency vehicle. That wording was fixed after this run, and Jev passed all three in a separate check.
 <!-- results:end -->
 
 ## Development and contributing

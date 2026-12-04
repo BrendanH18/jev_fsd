@@ -1052,6 +1052,7 @@ function cityTable(grid, data, version = LEGACY_SUITE) {
                         cell.failed?.length
                           ? h("small", {}, cell.failed.map((f) => `${f.id}: ${f.failures.join(", ")}`).join("; "))
                           : null,
+                        cell.note ? h("small", {}, cell.note) : null,
                         cell.date ? h("small", {}, h("time", { datetime: cell.date }, cell.date)) : null,
                         runSource(cell),
                         cell.model

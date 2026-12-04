@@ -74,8 +74,8 @@ tapes under `data/recordings/`: 39/39 committed Jev snapshots passed live on `je
 (11 November 2026); complete 62-drive arena suites exist for Jev (`jev-1.14.0`, 62/62 guarded and
 62/62 open track), Claude Haiku 5.5 (61/62 guarded and 61/62 open track, 20 November 2026) and
 DeepSeek V4.1 Flash (61/62 guarded, 11 November 2026); and full 12-route Kitsilano dry city suites
-are published for Rules (12/12), Cautious (9/12), Jev (2/12) and Claude Haiku 5.5 (3/12)
-(21 November 2026, [city results](../validation/city-model-pilots.md#complete-city-suites)).
+are published for Rules (12/12), Cautious (9/12, 21 November 2026), Jev (7/12) and Claude Haiku 5.5
+(10/12) (3 December 2026, [city results](../validation/city-model-pilots.md#3-december-2026-the-rerun)).
 
 Detailed results: [Rules benchmark baseline](../rules-baseline.md), [drive experience](../drive-experience.md),
 [realism validation](../realism-validation.md) and [rendering validation](../render-performance.md). Release history is in [CHANGELOG.md](../../CHANGELOG.md).
