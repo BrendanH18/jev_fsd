@@ -314,6 +314,8 @@ export class World {
       this.resetContactHistory();
     }
     this.events.push({ type: "reset" });
+    // (whether the car was moved: false when no lane is within 80 m of it, and it stays where it was)
+    return !!near;
   }
 
   phase(intersectionId) {
@@ -444,6 +446,8 @@ export class World {
   }
 
   stepManual(dt, input) {
+    if (!input || typeof input !== "object")
+      throw new TypeError("World.stepManual needs the controls: { throttle, brake, left, right }, each true or 0 to 1");
     // A key gives all or nothing (true, or 1); a gamepad's stick and triggers or the touch controls
     // (ui/gamepad.js, ui/touch.js) give any amount from 0 to 1, which scales the same demand.
     const amount = (v) => Math.min(1, Math.max(0, Number(v) || 0));

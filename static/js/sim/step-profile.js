@@ -68,6 +68,9 @@ export class StepProfiler {
   // step and per call, and the slowest call. `features` lists the registered features' hooks alone, `top`
   // keeps that many of each.
   report({ top = Infinity } = {}) {
+    // (a NaN or a negative count would return empty lists, which read as "nothing was profiled")
+    if (!(top === Infinity || (Number.isInteger(top) && top >= 1)))
+      throw new RangeError("StepProfiler.report top must be a whole number of rows from 1, or Infinity");
     const steps = this.#steps;
     const total = this.#stepMs;
     const row = ({ stage, feature, calls, ms, maxMs }) => ({

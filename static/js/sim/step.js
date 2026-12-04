@@ -32,6 +32,31 @@ export function describeStepError(error) {
   return `Step ${context.tick} at ${at} failed in the ${context.stage} stage${whose}: ${message}`;
 }
 
+// What one step runs and in what order, as a list a person can read: each stage of stepWorld below, and
+// for a stage that runs registered features' hooks, one entry per hook with its feature, in the order they
+// run. A stage whose hooks no feature fills is left out. Reads the hook lists and nothing else.
+export function stepPlan() {
+  const out = [];
+  const core = (stage, what) => out.push({ stage, feature: null, what });
+  const features = (stage, list) => {
+    for (const step of list) out.push({ stage, feature: step.feature ?? null, what: "feature step" });
+  };
+  features("first", FIRST);
+  core("challenge", "the challenge's scripted actors");
+  core("driver", "the autopilot's step, or the manual controls");
+  core("parked", "parked cars and their doors");
+  features("afterParked", AFTER_PARKED);
+  features("afterMerge", AFTER_MERGE);
+  features("afterOutages", AFTER_OUTAGES);
+  features("stepOuts", STEP_OUTS);
+  features("beforeTraffic", BEFORE_TRAFFIC);
+  core("traffic", "the traffic fleet");
+  features("afterTraffic", AFTER_TRAFFIC);
+  core("crowd", "people on foot");
+  core("audit", "the World's audit of the step");
+  return out;
+}
+
 function tagStepError(error, stage, feature, tick, t) {
   if (!error || typeof error !== "object" || !Object.isExtensible(error) || Object.hasOwn(error, "stepContext")) return;
   Object.defineProperty(error, "stepContext", { value: Object.freeze({ stage, feature, tick, t }) });
