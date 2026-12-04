@@ -35,19 +35,62 @@ import {
   activeFilters,
   PROGRESS_CSV_HEADERS,
   progressCsvRows,
+  PRACTICE_KEY,
+  ROAD_TEST_KEY,
+  challengeFailures,
+  importPracticeBackup,
 } from "../lab/practice.js";
 import { readHistory } from "../sim/drive-score.js";
+import { historyVerdict } from "../lab/drive-history.js";
+import {
+  driverNoteText,
+  librarySearchKey,
+  nextReason,
+  outdatedRecord,
+  relaxations,
+  resumeChallenge,
+  roadTestReadiness,
+  roadTestReadinessText,
+  streakAtRisk,
+} from "../lab/practice-stats.js";
+import {
+  failedByText,
+  publishedTally,
+  publishedTallyText,
+  publishedVerdicts,
+  sortByPublishedPasses,
+} from "../lab/versus-set.js";
+import { practiceSummary } from "./practice-summary.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 
 const PRACTICE_LABELS = { untried: "Untried", attempted: "Attempted", completed: "Completed cleanly" };
+const FILTER_NAMES = {
+  query: "search",
+  city: "City",
+  province: "Province",
+  skill: "Skill",
+  weather: "Weather",
+  time: "Time of day",
+  progress: "Progress",
+  ai: "Published models",
+};
 const ROAD_TEST_LABELS = { untried: "Untried", attempted: "Not yet passed", passed: "Passed" };
 // Challenges a published model failed (data/results.json through /api/results, lab/results.js
 // modelFailures), fetched once when the library first opens; no badges until it arrives or if it fails.
-let aiFailuresRequest = null;
+// (and each challenge's published guarded verdicts, lab/versus-set.js, from the same one request)
+let resultsRequest = null;
+const publishedResults = () =>
+  (resultsRequest ||= api("/api/results")
+    .then(checkResults)
+    .catch(() => null));
 const aiFailures = () =>
-  (aiFailuresRequest ||= api("/api/results")
-    .then((data) => modelFailures(checkResults(data)))
-    .catch(() => new Map()));
+  publishedResults()
+    .then((data) => (data ? modelFailures(data) : new Map()))
+    .catch(() => new Map());
+const challengeVerdicts = () =>
+  publishedResults()
+    .then((data) => (data ? publishedVerdicts(data) : new Map()))
+    .catch(() => new Map());
 let placesRequest = null;
 const catalogPlaces = () =>
   (placesRequest ||= api("/api/maps")
@@ -95,7 +138,7 @@ export class DriveLab {
       if (!navigate || ev.defaultPrevented || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)
         return;
       const link = ev.target.closest(
-        "a.challenge-card[href], a.road-test-card[href], a.challenge-next[href], a.practice-goal-drive[href]",
+        "a.challenge-card[href], a.road-test-card[href], a.challenge-next[href], a.practice-goal-drive[href], a.challenge-resume[href], a.practice-summary-link[href]",
       );
       if (link && (!link.target || link.target === "_self")) navigate(link.href, ev);
     });
@@ -479,12 +522,26 @@ export class DriveLab {
       render();
       controls.query.focus();
     };
+    const emptyHints = h("div", {
+      class: "challenge-relaxations",
+      role: "group",
+      "aria-label": "Show more challenges",
+    });
     const empty = h(
       "div",
       { class: "challenge-empty", hidden: true },
       h("h2", {}, "No matching challenges"),
       h("p", {}, "Try another search or clear your filters to see every drive."),
+      emptyHints,
       h("button", { class: "chip-button", onclick: reset }, "Clear filters"),
+    );
+    const resume = h("a", { class: "chip-button challenge-resume", hidden: true });
+    const driverNoteEl = h("p", { class: "lab-footnote challenge-driver-note", role: "status", hidden: true });
+    const summarySlot = h("div", { class: "practice-summary-slot" });
+    const unreadable = h(
+      "p",
+      { class: "lab-footnote practice-unreadable", role: "status", hidden: true },
+      "Some saved progress in this browser could not be read and is not shown. Your next recorded attempt replaces it; export what remains first if you need it.",
     );
     const challengeUrl = (challenge) => driveLink({ ...challengeConfig(challenge), drive: this.challengeDriver.value });
     // (road tests, lab/road-tests.js: a longer drive marked like an examiner's sheet)
@@ -525,6 +582,10 @@ export class DriveLab {
             record
               ? h("div", { class: "challenge-card-meta challenge-last-tried" }, lastTriedText(record.last_at))
               : null,
+            // (the challenges on the test's own streets you have completed cleanly: a warm-up, not a rule)
+            ((text) => (text ? h("div", { class: "challenge-card-meta road-test-readiness" }, text) : null))(
+              roadTestReadinessText(t, roadTestReadiness(t, CHALLENGES, practice.records)),
+            ),
             h("strong", {}, status === "untried" ? "Take the test →" : "Retake the test →"),
           );
         }),
@@ -534,6 +595,7 @@ export class DriveLab {
     const sortMatches = (matches) => {
       if (!filters.sort) return matches;
       if (filters.sort === "recent") return sortRecentlyTried(matches, practice.records);
+      if (filters.sort === "models") return sortByPublishedPasses(matches, verdicts);
       const statusRank = { untried: 0, attempted: 1, completed: 2 };
       const attemptRank = { attempted: 0, untried: 1, completed: 2 };
       return [...matches].sort((a, b) => {
@@ -565,16 +627,18 @@ export class DriveLab {
       });
     };
     let failedByAi = new Map();
+    // (each challenge's published guarded verdicts, once they arrive: lab/versus-set.js)
+    let verdicts = new Map();
     const progressMeter = h("progress", {
       class: "library-progress-meter",
       "aria-label": "Challenges completed cleanly",
     });
     const progressText = h("p", { class: "library-progress-text", role: "status", "aria-live": "polite" });
     let manualStarts = [];
+    let reports = [];
     try {
-      manualStarts = readHistory()
-        .filter((r) => r.driver === "manual" && r.config?.challenge)
-        .map((r) => r.started_at);
+      reports = readHistory();
+      manualStarts = reports.filter((r) => r.driver === "manual" && r.config?.challenge).map((r) => r.started_at);
     } catch {
       /* Storage can be unavailable in private or embedded browsers. */
     }
@@ -587,6 +651,8 @@ export class DriveLab {
       const city = challengeCity(c);
       const neighbourhood = challengeNeighbourhood(c);
       const place = neighbourhood.toLowerCase() === city.toLowerCase() ? city : `${city} · ${neighbourhood}`;
+      const published = verdicts.get(c.id);
+      const tally = publishedTallyText(publishedTally(published));
       return h(
         "a",
         {
@@ -608,10 +674,25 @@ export class DriveLab {
           best == null ? null : h("span", { class: "practice-badge" }, `Best: ${best}/100`),
           attempts ? h("span", { class: "practice-badge" }, `${attempts} attempt${attempts === 1 ? "" : "s"}`) : null,
           aiFail ? h("span", { class: "practice-badge beat-ai-badge", title: aiFail }, "Beat the AI") : null,
+          // (a record saved on an earlier authored version does not count for this one)
+          outdatedRecord(c, practice.records)
+            ? h(
+                "span",
+                {
+                  class: "practice-badge practice-outdated",
+                  title: "This drive changed since your last attempt, so that attempt no longer counts.",
+                },
+                "Updated since your attempt",
+              )
+            : null,
         ),
         h("p", {}, c.description),
         h("div", { class: "challenge-card-meta" }, `${place} · ${c.weather} · ${c.time}`),
         lastTried ? h("div", { class: "challenge-card-meta challenge-last-tried" }, lastTried) : null,
+        // (how the published drivers did on the guarded track: lab/versus-set.js)
+        tally
+          ? h("div", { class: "challenge-card-meta challenge-published", title: failedByText(published) }, tally)
+          : null,
         h(
           "strong",
           {},
@@ -637,14 +718,20 @@ export class DriveLab {
       const progress = libraryProgress(CHALLENGES, practice.records);
       progressMeter.max = progress.total;
       progressMeter.value = progress.completed;
+      progressMeter.setAttribute(
+        "aria-valuetext",
+        `${progress.completed} of ${progress.total} challenges completed cleanly`,
+      );
       const passedTests = ROAD_TESTS.filter((t) => roadTestStatus(t, roadTests.records) === "passed").length;
       const beaten = beatenChallenges(CHALLENGES, practice.records, failedByAi).length;
       const streak = practiceStreak(manualStarts);
+      // (a streak that ended yesterday is kept by a drive today)
+      const atRisk = streakAtRisk(manualStarts);
       progressText.textContent = [
         `${progress.completed} of ${progress.total} challenges completed cleanly, ${progress.attempted} attempted`,
         `${passedTests} of ${ROAD_TESTS.length} road tests passed`,
         failedByAi.size ? `you beat a published model on ${beaten} of the ${failedByAi.size} it failed` : null,
-        streak > 1 ? `${streak}-day practice streak` : null,
+        streak > 1 ? `${streak}-day practice streak${atRisk ? ": drive today to keep it" : ""}` : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -655,6 +742,51 @@ export class DriveLab {
           if (option.value) option.textContent = optionCountText(option.dataset.name, counts.get(option.value));
       }
       empty.hidden = matches.length > 0;
+      // (with nothing shown: the single filters whose removal would show some, lab/practice-stats.js)
+      emptyHints.replaceChildren(
+        ...(matches.length
+          ? []
+          : relaxations(CHALLENGES, filters, practice.records, failedByAi).map(({ key, count }) =>
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "chip-button challenge-relax",
+                  onclick: () => {
+                    filters[key] = "";
+                    if (controls[key]) controls[key].value = "";
+                    render();
+                    controls.query.focus();
+                  },
+                },
+                `Remove the ${FILTER_NAMES[key]} filter (${count} challenge${count === 1 ? "" : "s"})`,
+              ),
+            )),
+      );
+      // (the attempted challenge you drove most recently, to pick up where you left off)
+      const unfinished = resumeChallenge(CHALLENGES, practice.records);
+      resume.hidden = !unfinished;
+      if (unfinished) {
+        resume.textContent = `Resume: ${unfinished.title} →`;
+        resume.href = challengeUrl(unfinished);
+      } else resume.removeAttribute("href");
+      // (totals, this week, breakdowns and you against the published drivers; it stays open when redrawn)
+      const summaryOpen = !!summarySlot.firstChild?.open;
+      summarySlot.replaceChildren(
+        practiceSummary({
+          challenges: CHALLENGES,
+          records: practice.records,
+          tests: ROAD_TESTS,
+          testRecords: roadTests.records,
+          testsPassed: passedTests,
+          reports,
+          verdictOf: (r) => historyVerdict(r, challengeById, challengeFailures),
+          verdicts,
+          link: challengeUrl,
+        }),
+      );
+      summarySlot.firstChild.open = summaryOpen;
+      unreadable.hidden = !(practice.unreadable || roadTests.unreadable);
       grid.replaceChildren(...matches.map(challengeCard));
       const recommendation =
         matches.find((c) => practiceStatus(c, practice.records) === "attempted") ||
@@ -664,6 +796,15 @@ export class DriveLab {
       next.textContent = recommendation ? `Practise next: ${recommendation.title} →` : "Practise next";
       if (recommendation) next.href = challengeUrl(recommendation);
       else next.removeAttribute("href");
+      // (why this one: attempted before untried, lab/practice-stats.js)
+      next.title = nextReason(recommendation, null, practice.records) ?? "";
+      // (a driver other than you records nothing as yours)
+      const driverNote = driverNoteText(
+        this.challengeDriver.value,
+        this.challengeDriver.selectedOptions?.[0]?.textContent,
+      );
+      driverNoteEl.textContent = driverNote ?? "";
+      driverNoteEl.hidden = !driverNote;
       surprise.disabled = !matches.length;
       const inUse = activeFilters(filters, (key, value) => {
         const option = [...(controls[key]?.options ?? [])].find((o) => o.value === value);
@@ -710,6 +851,10 @@ export class DriveLab {
       failedByAi = failures;
       if (grid.isConnected) render();
     });
+    challengeVerdicts().then((published) => {
+      verdicts = published;
+      if (grid.isConnected) render();
+    });
 
     // Practice backup controls live in their own `.practice-backup` container so `.challenge-library-actions` keeps "Clear filters" first.
     let resetArmed = false,
@@ -737,6 +882,8 @@ export class DriveLab {
           resetProgressBtn.textContent = "Reset progress";
           resetProgressBtn.classList.remove("confirming");
           resetProgressBtn.disabled = true;
+          // (what is about to be cleared, kept for this visit so the reset can be undone)
+          const before = await exportPracticeBackup();
           const result = await resetPractice();
           resetProgressBtn.disabled = false;
           if (result.available) {
@@ -746,6 +893,32 @@ export class DriveLab {
           backupStatus.textContent = result.available
             ? "Practice and road-test progress cleared."
             : "Browser storage is unavailable.";
+          const hadProgress = before && Object.keys(before.practice).length + Object.keys(before.road_tests).length > 0;
+          if (result.available && hadProgress)
+            backupStatus.append(
+              " ",
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "text-button practice-reset-undo",
+                  onclick: async () => {
+                    try {
+                      const restored = await importPracticeBackup(before, undefined, () => true);
+                      if (!restored) throw new Error("Progress changed since the reset.");
+                      this.practice = practice = { records: restored.practice, available: restored.available };
+                      roadTests = { records: restored.roadTests, available: restored.available };
+                      backupStatus.textContent = "Reset undone. Your progress is back.";
+                    } catch (error) {
+                      backupStatus.textContent = `Could not undo the reset: ${error.message}`;
+                    }
+                    goals.refresh();
+                    render();
+                  },
+                },
+                "Undo",
+              ),
+            );
           goals.refresh();
           render();
         },
@@ -797,6 +970,7 @@ export class DriveLab {
               .map((a) => h("option", { value: a.id }, agentOptionLabel(a))),
           )),
         ),
+        driverNoteEl,
         goals.section,
         h(
           "section",
@@ -816,6 +990,7 @@ export class DriveLab {
           compoundGrid,
         ),
         h("div", { class: "library-progress" }, progressMeter, progressText),
+        summarySlot,
         h("h2", { class: "road-test-heading" }, "Challenges"),
         h(
           "div",
@@ -881,6 +1056,7 @@ export class DriveLab {
               ["title", "A–Z"],
               ["score", "Best clean score"],
               ["recent", "Recently tried"],
+              ["models", "Hardest for published drivers"],
             ],
             "Sort challenges",
             "Default order",
@@ -918,8 +1094,9 @@ export class DriveLab {
           resetProgressBtn,
           backupStatus,
         ),
+        unreadable,
         restore.panel,
-        h("div", { class: "challenge-library-actions" }, count, clearFilters, next, surprise),
+        h("div", { class: "challenge-library-actions" }, count, clearFilters, next, resume, surprise),
         chips,
         grid,
         empty,
@@ -941,9 +1118,29 @@ export class DriveLab {
       ),
     );
     this.libraryEvents = new AbortController();
-    window.addEventListener("storage", (event) => goals.storageChanged(event.key), {
-      signal: this.libraryEvents.signal,
-    });
+    window.addEventListener(
+      "storage",
+      (event) => {
+        goals.storageChanged(event.key);
+        // (an attempt recorded or a backup restored in another tab shows here without reopening)
+        if (![null, PRACTICE_KEY, ROAD_TEST_KEY].includes(event.key)) return;
+        this.practice = practice = readPractice();
+        roadTests = readRoadTests();
+        render();
+      },
+      { signal: this.libraryEvents.signal },
+    );
+    // (/ focuses the challenge search from anywhere in the library but a field)
+    this.dialog.addEventListener(
+      "keydown",
+      (event) => {
+        if (!librarySearchKey(event)) return;
+        event.preventDefault();
+        controls.query.focus();
+        controls.query.select?.();
+      },
+      { signal: this.libraryEvents.signal },
+    );
     // (a remembered filter whose option no longer exists falls back to showing everything)
     for (const [key, control] of Object.entries(controls))
       if (control.tagName === "SELECT" && control.value !== filters[key]) filters[key] = control.value;

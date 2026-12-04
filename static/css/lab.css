@@ -103,6 +103,46 @@
 .comparison-delta { display: block; font-size: 10px; color: var(--lab-text); font-variant-numeric: tabular-nums; }
 .comparison-delta.better { color: var(--good); }
 .comparison-delta.worse { color: var(--bad); }
+/* You against the models (third-thousand batch): debrief fixes, comparison extras, practice at a glance */
+.debrief-fixes, .comparison-parts { margin: 10px 0; }
+.debrief-fixes-heading, .comparison-parts-heading { margin: 0 0 6px; font-size: 13px; color: var(--lab); font-weight: 600; }
+.examiner-timeline summary, .practice-summary > summary { cursor: pointer; color: var(--lab); font-weight: 600; }
+.debrief-fix-list, .comparison-parts ul, .examiner-timeline ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 8px; }
+.debrief-moment { color: var(--lab-text); }
+.debrief-advice { display: block; color: var(--text); }
+.debrief-events { list-style: none; padding: 0; margin: 4px 0 0; }
+.debrief-actions, .comparison-actions, .practice-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.comparison-extras p { margin: 8px 0; }
+.comparison-standing { color: var(--text); font-weight: 600; }
+.comparison-bars { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; }
+.comparison-bar { display: grid; grid-template-columns: minmax(70px, 150px) 1fr 64px; gap: 8px; align-items: center; font-size: 12px; }
+.comparison-bar-track { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.comparison-bar-track i { display: block; height: 100%; background: var(--good); }
+.comparison-bar.failed .comparison-bar-track i { background: var(--bad); }
+.comparison-bar-value { font-variant-numeric: tabular-nums; text-align: right; }
+.practice-summary { margin: 0 0 20px; padding: 8px 14px; border: 1px solid var(--lab-border, var(--border)); border-radius: 8px; }
+.practice-summary p { margin: 8px 0; }
+.practice-week { list-style: none; padding: 0; margin: 8px 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 420px; }
+.practice-week-day { display: grid; grid-template-rows: 36px auto; gap: 4px; font-size: 11px; text-align: center; color: var(--lab-text); }
+.practice-week-day i { align-self: end; min-height: 2px; border-radius: 2px; background: var(--border); }
+.practice-week-day.today { color: var(--text); }
+.practice-week-day.today i, .practice-week-day i[style*="100%"] { background: var(--good); }
+.practice-breakdowns { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 12px 0; }
+.practice-breakdown h3, .practice-versus h3 { margin: 0 0 6px; font-size: 13px; }
+.practice-breakdown ul, .practice-versus ul, .practice-summary-tests { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 12px; }
+.practice-breakdown li { display: grid; grid-template-columns: minmax(70px, 1fr) 70px auto; gap: 8px; align-items: center; }
+.practice-breakdown progress, .practice-goal-meter { width: 100%; height: 6px; }
+.practice-goal-meter { max-width: 320px; display: block; margin: 0 0 6px; }
+.challenge-relaxations { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 0 0 10px; }
+.challenge-published, .road-test-readiness { color: var(--lab-text); }
+.examiner-category-advice { margin: 6px 0 0; font-size: 12px; }
+.examiner-remaining { display: inline-block; margin: 4px 0 0 10px; color: var(--lab-text); font-size: 12px; }
+.report-besides, .report-tally, .report-started { margin: 4px 0; }
+.report-events-csv { margin-top: 8px; }
+@media (max-width: 640px) {
+  .comparison-bar { grid-template-columns: minmax(60px, 96px) 1fr 56px; }
+  .practice-breakdowns { grid-template-columns: minmax(0, 1fr); }
+}
 .history-trend { display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 10px 14px; margin: 14px 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--fill-faint); font-size: 12px; }
 .history-trend strong { color: var(--lab); font-variant-numeric: tabular-nums; }
 .history-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 14px; }

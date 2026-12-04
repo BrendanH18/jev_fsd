@@ -1,5 +1,6 @@
 import { h } from "../common.js";
 import { PracticeProgressChanged, previewPracticeBackup } from "../lab/practice.js";
+import { restoreEffect, restoreEffectText } from "../lab/practice-stats.js";
 
 const actionLabels = { add: "Add", remove: "Remove", replace: "Replace" };
 
@@ -127,6 +128,8 @@ export function practiceImport(status, onImported, nameOf) {
       title,
       collectionList("Challenges", preview.practice, false, nameOf),
       collectionList("Road tests", preview.roadTests, true, nameOf),
+      // (the totals before and after, so a restore that would lose progress is plain to see)
+      h("p", { class: "practice-restore-effect" }, restoreEffectText(restoreEffect(preview))),
       h(
         "div",
         { class: "practice-backup" },
