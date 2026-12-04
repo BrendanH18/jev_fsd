@@ -21,6 +21,7 @@ COMPARED = "20261121-075044-rules"
 # The newest of several saved Edmonton runs of Rules under the same conditions.
 REPEATED = "20261201-144911-rules"
 OLD = "20261110-190259-rules"
+PAID = "20261203-233248-jev"
 
 
 def check_bench(page, url):
@@ -80,7 +81,7 @@ def check_bench(page, url):
     page.wait_for_function("location.hash.includes('changed=1')")
     # The score cell explains itself, including point losses and pace split.
     title = page.locator("#results tbody tr td[title^='score ']").first.get_attribute("title")
-    assert "comfort: jerk" in title and "margin" in title and "lost " in title, title
+    assert "comfort: jerk" in title and "\nlost " in title and "km/h while moving" in title, title
 
     # Exports: the Markdown summary and the CSV with the comparison columns.
     with page.expect_download() as download:
@@ -228,6 +229,67 @@ def check_bench_tools(page, url):
     print("✓ bench: linked runs, strip, kinds, columns, copies, report files, cost, tab title")
 
 
+def check_bench_runs(page, url):
+    """Runs the page reads from elsewhere: an old linked one, a paid one, one it saved and a held-out one."""
+    page.goto("about:blank")
+    page.goto(f"{url}/bench#run={OLD}&compare={COMPARED}")
+    expect(page.locator("#status")).to_contain_text(f"Viewing saved run {OLD}", timeout=TIMEOUT_MS)
+    # Swapping also works with a run too old for the list of runs to compare with.
+    page.locator("#bench-swap").click()
+    expect(page.locator("#status")).to_contain_text(f"Viewing saved run {COMPARED}", timeout=TIMEOUT_MS)
+    expect(page.locator("#compare")).to_have_value(OLD)
+    expect(page.locator("#saved-run")).to_have_value(COMPARED)
+
+    # A paid driver's run puts its cost beside the form it fills.
+    page.goto("about:blank")
+    page.goto(f"{url}/bench#run={PAID}")
+    expect(page.locator("#status")).to_contain_text(f"Viewing saved run {PAID}", timeout=TIMEOUT_MS)
+    expect(page.locator("#bench-cost")).to_be_hidden()
+    page.evaluate("document.querySelector('#brain option[value=\"jev\"]').disabled = false")
+    page.locator("#bench-settings").click()
+    expect(page.locator("#brain")).to_have_value("jev")
+    expect(page.locator("#bench-cost")).to_contain_text("for 12 routes")
+
+    # A run the page saved names its map by the pack; the copied commands name one bench_node.mjs takes.
+    root = Path(__file__).resolve().parents[1]
+    report = json.loads((root / "data/runs" / f"{SHOWN}.json").read_text(encoding="utf-8"))
+
+    def open_report(name, content):
+        data = json.dumps(content).encode()
+        page.locator("#bench-file").set_input_files({"name": name, "mimeType": "application/json", "buffer": data})
+        expect(page.locator("#status")).to_have_text(f"Viewing {name}")
+
+    open_report("page.json", {**report, "config": {**report["config"], "map": "623b012bc8b5"}})
+    for button, only in (("#bench-command", False), ("#bench-only", True)):
+        page.evaluate("navigator.clipboard.writeText('')")
+        page.locator(button).click()
+        page.wait_for_function("async () => (await navigator.clipboard.readText()) !== ''")
+        command = page.evaluate("navigator.clipboard.readText()")
+        assert "--map kitsilano " in command and ("--only s1-2,s1-8,s1-10" in command) == only, command
+
+    # A run on the held-out seeds is read in aggregate, also when it was not asked for as held out.
+    expect(page.locator("#bench-strip")).to_be_visible()
+    open_report(
+        "heldout.json",
+        {
+            **report,
+            "config": {**report["config"], "seed": 101},
+            "results": [{**r, "id": f"s{101 + i // 4}-{i % 4 + 1}"} for i, r in enumerate(report["results"])],
+        },
+    )
+    expect(page.locator("#bench-heldout")).to_be_visible()
+    for hidden in ("#bench-strip", "#bench-score-dist", "#bench-kinds"):
+        expect(page.locator(hidden)).to_be_hidden()
+    for disabled in ("#bench-settings", "#bench-command", "#bench-only"):
+        expect(page.locator(disabled)).to_be_disabled()
+    page.locator("#results thead").click(position={"x": 2, "y": 2})
+    page.keyboard.press("n")
+    expect(page.locator("#results tr:focus")).to_have_count(0)
+    for title in page.locator("#results tbody td[title^='score ']").all():
+        assert "\nlost " not in title.get_attribute("title"), title.get_attribute("title")
+    print("✓ bench: swapped old run, cost with a run's settings, page-saved commands, held-out runs", flush=True)
+
+
 def check_decision_comparison(page, url):
     page.goto(url + "/results?suite=legacy&decisions=jev-open%2Fflagger#decisions-heading")
     reader = page.locator("#recorded-decisions")
@@ -296,6 +358,7 @@ def check(url, chromium=None):
         check_bench(page, url)
         context.grant_permissions(["clipboard-read", "clipboard-write"])
         check_bench_tools(page, url)
+        check_bench_runs(page, url)
         check_decision_comparison(page, url)
         context.close()
         browser.close()
