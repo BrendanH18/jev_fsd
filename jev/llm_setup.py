@@ -761,3 +761,110 @@ def save(settings: Settings, registry: LlmRegistry, body: dict) -> dict:
 
 def remove(settings: Settings, registry: LlmRegistry, body: dict) -> dict:
     return {**remove_endpoint(LLM, settings, registry, body), "llm": public(settings, registry)}
+
+
+def validate_save_payload(pillar: Pillar, settings: Settings, body: dict) -> dict:
+    """Dry-run validation of a /save payload: resolves name, URL, key requirement and update status without writing."""
+    if not isinstance(body, dict):
+        return {"ok": False, "error": "Request body must be a JSON object."}
+    try:
+        p = pillar.provider(body.get("provider"))
+        model = text(body, "model", 200)
+        if not model:
+            raise SetupError("Choose a model.")
+        explicit = text(body, "name", 40).lower()
+        key = text(body, "api_key", 512)
+        base_url = probe_url(base_url_for(p, body), keyed=bool(key or p.get("key_env")))
+        data = _read_file(pillar, settings)
+        entries = data["endpoints"]
+        name = explicit or _free_name(entries, slug(model) or p["id"], model, base_url)
+        existing = next((e for e in entries if isinstance(e, dict) and e.get("name") == name), None)
+        reserved = pillar.reserved(settings, name)
+        if reserved:
+            raise SetupError(reserved)
+        if p.get("key_env"):
+            key_env = p["key_env"]
+            if not key and not settings.get(key_env):
+                raise SetupError("Paste your %s API key." % p["label"])
+        else:
+            key_env = pillar.custom_key_env(name) if key else (existing.get("api_key_env") if existing else None)
+            if (
+                not key
+                and existing is not None
+                and isinstance(existing.get("api_key_env"), str)
+                and existing["api_key_env"].startswith(pillar.key_prefix)
+                and settings.get(existing["api_key_env"])
+                and not _same_server(existing, base_url)
+            ):
+                raise SetupError("This endpoint's saved key is not sent to a new URL. Paste the key again.")
+        price_in = _price(body, "price_per_mtok_input")
+        price_out = _price(body, "price_per_mtok_output")
+        probe_raw = {
+            "name": name,
+            "base_url": base_url,
+            "model": model,
+            **({"api_key_env": key_env} if key_env else {}),
+            **({"price_per_mtok_input": price_in} if price_in is not None else {}),
+            **({"price_per_mtok_output": price_out} if price_out is not None else {}),
+        }
+        for field in pillar.preset_fields:
+            if field in p:
+                probe_raw[field] = p[field]
+        problems: List[str] = []
+        if not pillar.validate(probe_raw, "endpoint %r" % name, problems).ok or problems:
+            raise SetupError(problems[0])
+    except SetupError as err:
+        return {"ok": False, "error": str(err)}
+    return {
+        "ok": True,
+        "error": None,
+        "provider": p["id"],
+        "name": name,
+        "id": pillar.prefix + name,
+        "endpoint": public_url(base_url),
+        "updates_existing": existing is not None,
+        "writes_key": bool(key),
+        "key_env": key_env,
+    }
+
+
+def provider_catalog_summary(pillar: Pillar, settings: Settings) -> dict:
+    """Summarize every preset registered on a setup pillar (hosted vs local, key coverage, built-in price tables)."""
+    items = []
+    hosted = local = custom = keyed = 0
+    for p in pillar.providers:
+        base = p.get("base_url")
+        is_local = bool(base and is_local_host(base))
+        is_custom = base is None
+        if is_custom:
+            custom += 1
+        elif is_local:
+            local += 1
+        else:
+            hosted += 1
+        key_env = p.get("key_env")
+        has_key = bool(key_env and settings.get(key_env))
+        if has_key:
+            keyed += 1
+        prices = p.get("prices") or {}
+        fixed_models = p.get("models") or ()
+        items.append(
+            {
+                "id": p["id"],
+                "label": p["label"],
+                "kind": "custom" if is_custom else ("local" if is_local else "hosted"),
+                "key_env": key_env,
+                "key_set": has_key,
+                "timeout_s": p.get("timeout_s"),
+                "priced_models": len(prices) + sum(1 for m in fixed_models if m.get("prices")),
+            }
+        )
+    return {
+        "prefix": pillar.prefix,
+        "total": len(items),
+        "hosted": hosted,
+        "local": local,
+        "custom": custom,
+        "keys_configured": keyed,
+        "providers": items,
+    }

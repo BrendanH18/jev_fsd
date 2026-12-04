@@ -192,6 +192,37 @@ class SpendGuard:
             self.output_tokens += output_tokens
             self.spent_usd += cost_usd
 
+    def budget_status(self) -> dict:
+        """Derived budget utilization and per-call averages without altering snapshot()."""
+        with self._lock:
+            capped = self.budget_usd > 0
+            pct_used = round((self.spent_usd / self.budget_usd) * 100.0, 2) if capped else None
+            exhausted = capped and self.spent_usd >= self.budget_usd
+            avg_cost = self.spent_usd / self.live_calls if self.live_calls else 0.0
+            avg_in = round(self.input_tokens / self.live_calls, 1) if self.live_calls else 0.0
+            avg_out = round(self.output_tokens / self.live_calls, 1) if self.live_calls else 0.0
+            calls_per_dollar = round(1.0 / avg_cost, 1) if avg_cost > 0 else None
+            return {
+                "capped": capped,
+                "pct_used": pct_used,
+                "exhausted": exhausted,
+                "avg_cost_usd": round(avg_cost, 6),
+                "avg_input_tokens": avg_in,
+                "avg_output_tokens": avg_out,
+                "calls_per_dollar": calls_per_dollar,
+            }
+
+    def can_afford(self, estimated_cost_usd: float) -> bool:
+        """Whether adding `estimated_cost_usd` stays within `budget_usd` (always True when uncapped)."""
+        if isinstance(estimated_cost_usd, bool) or not isinstance(estimated_cost_usd, (int, float)):
+            return False
+        if not math.isfinite(estimated_cost_usd) or estimated_cost_usd < 0:
+            return False
+        with self._lock:
+            if self.budget_usd <= 0:
+                return True
+            return self.spent_usd + estimated_cost_usd <= self.budget_usd
+
     def snapshot(self) -> dict:
         now = time.monotonic()
         with self._lock:
@@ -264,6 +295,23 @@ class JevClient:
     def set_api_key(self, key: Optional[str]) -> None:
         with self._lock:
             self._memory_key = (key or "").strip() or None
+
+    def diagnostics(self) -> dict:
+        """Offline diagnostic summary of the built-in Jev client with zero secret values."""
+        from .config import DEFAULT_BASE_URL
+        from .endpoints import public_url
+
+        return {
+            "configured": self.configured,
+            "key_source": self.key_source,
+            "model": self.model,
+            "endpoint": public_url(self.base_url),
+            "custom_base_url": self.base_url != DEFAULT_BASE_URL,
+            "backend": self.backend,
+            "sdk_version": SDK_VERSION,
+            "timeout_s": self.timeout,
+            "budget": self.guard.budget_status(),
+        }
 
     def reload_settings(self) -> None:
         with self._lock:

@@ -26,11 +26,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jev.client import PRICE_PER_INPUT_TOKEN_USD, JevClient, JevError, ranked  # noqa: E402
 from jev.config import SNAPSHOTS_DIR  # noqa: E402
-from jev.decide import InvalidRequest, snapshot_notes, validate_expect, validate_request  # noqa: E402
+from jev.decide import (  # noqa: E402
+    INSTRUCTION_BUDGET_CHARS,
+    MAX_STATE_BYTES,
+    InvalidRequest,
+    snapshot_notes,
+    validate_expect,
+    validate_request,
+)
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "static/tests/fixtures/jev"
 # A rough rule for English and JSON text: about four characters per input token.
 CHARS_PER_TOKEN = 4
+# ROADMAP 2.2 target ceiling for Jev input tokens on a single decision.
+TOKEN_BUDGET_CEILING = 5500
 
 
 def check(expect: dict, answers: dict) -> list:
@@ -179,6 +188,98 @@ def report_json(paths: list) -> int:
     return 1 if invalid else 0
 
 
+def budget_report(paths: list) -> dict:
+    """Offline check of each snapshot against AGENTS.md / ROADMAP 2.2 character, token and state ceilings."""
+    records = []
+    breaches = 0
+    for path in paths:
+        try:
+            snap = load_snapshot(path)
+            validate_snapshot(snap)
+        except (InvalidRequest, ValueError, OSError, RecursionError) as err:
+            breaches += 1
+            records.append({"file": path.name, "ok": False, "error": str(err), "breaches": [str(err)]})
+            continue
+        state_bytes = len(json.dumps(snap["state"], allow_nan=False).encode("utf-8"))
+        max_instr = max((len(q.get("instructions", "")) for q in snap["questions"].values()), default=0)
+        tokens = estimate(snap)
+        file_breaches = []
+        if max_instr > INSTRUCTION_BUDGET_CHARS:
+            file_breaches.append(f"instructions {max_instr} chars > {INSTRUCTION_BUDGET_CHARS}")
+        if tokens > TOKEN_BUDGET_CEILING:
+            file_breaches.append(f"estimated {tokens} input tokens > {TOKEN_BUDGET_CEILING}")
+        if state_bytes > MAX_STATE_BYTES:
+            file_breaches.append(f"state {state_bytes} bytes > {MAX_STATE_BYTES}")
+        if file_breaches:
+            breaches += 1
+        records.append(
+            {
+                "file": path.name,
+                "ok": not file_breaches,
+                "error": None,
+                "state_bytes": state_bytes,
+                "max_instruction_chars": max_instr,
+                "approx_input_tokens": tokens,
+                "breaches": file_breaches,
+            }
+        )
+    return {
+        "ok": breaches == 0,
+        "total": len(records),
+        "breaches": breaches,
+        "ceilings": {
+            "instruction_chars": INSTRUCTION_BUDGET_CHARS,
+            "input_tokens": TOKEN_BUDGET_CEILING,
+            "state_bytes": MAX_STATE_BYTES,
+        },
+        "snapshots": records,
+    }
+
+
+def corpus_summary(paths: list) -> dict:
+    """Offline statistical summary of a snapshot corpus without making any model calls."""
+    valid_snaps = {}
+    invalid = 0
+    by_question: dict[str, int] = {}
+    by_expect: dict[str, int] = {}
+    state_sizes = []
+    max_instr_list = []
+    token_counts = []
+    for path in paths:
+        try:
+            snap = load_snapshot(path)
+            validate_snapshot(snap)
+        except (InvalidRequest, ValueError, OSError, RecursionError):
+            invalid += 1
+            continue
+        valid_snaps[path] = snap
+        for qid, q in snap["questions"].items():
+            by_question[qid] = by_question.get(qid, 0) + 1
+            max_instr_list.append(len(q.get("instructions", "")))
+        for field in snap.get("expect") or {}:
+            by_expect[field] = by_expect.get(field, 0) + 1
+        state_sizes.append(len(json.dumps(snap["state"], allow_nan=False).encode("utf-8")))
+        token_counts.append(estimate(snap))
+    dups = duplicate_names(valid_snaps)
+    total_tokens = sum(token_counts)
+    return {
+        "total": len(paths),
+        "valid": len(valid_snaps),
+        "invalid": invalid,
+        "duplicate_names": len(dups),
+        "questions": dict(sorted(by_question.items())),
+        "expectations": dict(sorted(by_expect.items())),
+        "state_bytes": {
+            "min": min(state_sizes) if state_sizes else 0,
+            "mean": round(sum(state_sizes) / len(state_sizes), 1) if state_sizes else 0.0,
+            "max": max(state_sizes) if state_sizes else 0,
+        },
+        "instruction_chars_max": max(max_instr_list) if max_instr_list else 0,
+        "approx_total_input_tokens": total_tokens,
+        "approx_live_cost_usd": round(total_tokens * PRICE_PER_INPUT_TOKEN_USD, 6),
+    }
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
         prog=Path(argv[0]).name if argv else "verify_jev.py",
@@ -186,24 +287,79 @@ def main(argv: list) -> int:
         allow_abbrev=False,
     )
     parser.add_argument("--offline", action="store_true", help="validate requests and expectations, no model calls")
-    parser.add_argument("--json", action="store_true", help="with --offline, print the report as JSON")
+    parser.add_argument("--json", action="store_true", help="with --offline, --budget-check or --summary, print JSON")
     parser.add_argument(
         "--list", action="store_true", help="print what each snapshot asks and expects (no model calls)"
     )
     parser.add_argument(
         "--estimate", action="store_true", help="estimate a live run's input tokens and cost (no model calls)"
     )
+    parser.add_argument(
+        "--budget-check",
+        action="store_true",
+        help="check every snapshot against instruction, token and state size ceilings (no model calls)",
+    )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="print corpus-wide question, expectation and size statistics (no model calls)",
+    )
     parser.add_argument("snapshots", nargs="*", metavar="SNAPSHOT", help="snapshot files or directories")
     args = parser.parse_args(argv[1:])
-    if args.json and not args.offline:
-        parser.error("--json needs --offline")
-    if sum((args.offline, args.list, args.estimate)) > 1:
-        parser.error("choose one of --offline, --list and --estimate")
-    offline = args.offline or args.list or args.estimate
+    if args.json and not (args.offline or args.budget_check or args.summary):
+        parser.error("--json needs --offline, --budget-check or --summary")
+    if sum((args.offline, args.list, args.estimate, args.budget_check, args.summary)) > 1:
+        parser.error("choose one of --offline, --list, --estimate, --budget-check and --summary")
+    offline = args.offline or args.list or args.estimate or args.budget_check or args.summary
     paths = snapshot_paths(args.snapshots)
     if not paths:
         print("No snapshots. Save some from the app's JSON panel first.")
         return 1
+    if args.budget_check:
+        report = budget_report(paths)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            for item in report["snapshots"]:
+                if item["ok"]:
+                    print(
+                        "%-28s OK    %5d state B  %4d instr ch  ~%4d tok"
+                        % (
+                            item["file"],
+                            item["state_bytes"],
+                            item["max_instruction_chars"],
+                            item["approx_input_tokens"],
+                        )
+                    )
+                else:
+                    print("%-28s OVER  %s" % (item["file"], "; ".join(item["breaches"])))
+            print("\n%d snapshot(s), %d over budget; no model was called." % (report["total"], report["breaches"]))
+        return 0 if report["ok"] else 1
+    if args.summary:
+        summary = corpus_summary(paths)
+        if args.json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print(
+                "%d snapshot(s) (%d valid, %d invalid, %d duplicate names)"
+                % (summary["total"], summary["valid"], summary["invalid"], summary["duplicate_names"])
+            )
+            print("  questions: %s" % ", ".join("%s=%d" % kv for kv in summary["questions"].items()))
+            print("  expectations: %s" % ", ".join("%s=%d" % kv for kv in summary["expectations"].items()))
+            print(
+                "  state bytes: min %d, mean %.1f, max %d; max instructions %d chars"
+                % (
+                    summary["state_bytes"]["min"],
+                    summary["state_bytes"]["mean"],
+                    summary["state_bytes"]["max"],
+                    summary["instruction_chars_max"],
+                )
+            )
+            print(
+                "  approx live cost: ~%d input tokens ($%.6f); no model was called."
+                % (summary["approx_total_input_tokens"], summary["approx_live_cost_usd"])
+            )
+        return 1 if summary["invalid"] else 0
     if args.json:
         return report_json(paths)
     snapshots, invalid = preflight(paths)

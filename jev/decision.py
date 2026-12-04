@@ -190,6 +190,47 @@ def check_answers(response: Optional[dict], questions: Dict[str, dict]) -> Tuple
     return answers, None
 
 
+def inspect_decision_answers(response: Optional[dict], questions: Dict[str, dict]) -> dict:
+    """Per-question validation, probability-sum audit and top-2 confidence margin for a decision reply."""
+    answers, error = check_answers(response, questions)
+    raw = response.get("answers") if isinstance(response, dict) and isinstance(response.get("answers"), dict) else {}
+    details: Dict[str, dict] = {}
+    for qid, question in questions.items():
+        options = list(question["criteria"])
+        parsed, why = _choice_answer(raw.get(qid), options, qid)
+        if parsed is None:
+            status = "missing" if raw.get(qid) is None else "invalid"
+            details[qid] = {
+                "status": status,
+                "optional": qid in ("route", "headlights"),
+                "error": why,
+                "choice": None,
+                "prob_sum": None,
+                "prob_sum_ok": None,
+                "margin": None,
+            }
+            continue
+        probs = sorted(parsed["probabilities"].values(), reverse=True)
+        prob_sum = round(sum(probs), 4) if probs else None
+        prob_sum_ok = (0.95 <= prob_sum <= 1.05) if prob_sum is not None else None
+        margin = round(probs[0] - probs[1], 4) if len(probs) >= 2 else (round(probs[0], 4) if len(probs) == 1 else None)
+        details[qid] = {
+            "status": "valid",
+            "optional": qid in ("route", "headlights"),
+            "error": None,
+            "choice": parsed["choice"],
+            "prob_sum": prob_sum,
+            "prob_sum_ok": prob_sum_ok,
+            "margin": margin,
+        }
+    return {
+        "ok": error is None,
+        "error": error,
+        "answered": sorted(answers),
+        "questions": details,
+    }
+
+
 def _error_text(body: Any, key: Optional[str]) -> str:
     """TypeSafe says {"detail": ...}; OpenRouter says {"error": {"code", "message"}}."""
     body = scrub(body, key)
