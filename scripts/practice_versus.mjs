@@ -186,6 +186,10 @@ export function versusTable(report) {
 }
 
 function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return;
+  }
   const options = parseArgs(argv);
   const report = versusReport(readJson(options.backup, "backup"), readJson(options.results, "results file"), {
     drivers: options.drivers,
