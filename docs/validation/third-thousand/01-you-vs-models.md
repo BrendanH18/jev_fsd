@@ -109,11 +109,11 @@ Measured one check at a time on Boat (`default` sandbox, Node 22):
 
 | Check | Seconds |
 |---|---:|
-| `scripts/test_k3_you-vs-models_debrief.mjs` | 0.1 |
-| `scripts/test_k3_you-vs-models_history.mjs` | 0.5 |
-| `scripts/test_k3_you-vs-models_library.mjs` | 1.1 |
-| `scripts/test_k3_you-vs-models_roadtest.mjs` | 1.1 |
-| `scripts/test_k3_you-vs-models_versus.mjs` | 1.0 |
+| `scripts/test_k3_you-vs-models_debrief.mjs` | 0.2 |
+| `scripts/test_k3_you-vs-models_history.mjs` | 1.2 |
+| `scripts/test_k3_you-vs-models_library.mjs` | 1.2 |
+| `scripts/test_k3_you-vs-models_roadtest.mjs` | 1.2 |
+| `scripts/test_k3_you-vs-models_versus.mjs` | 1.1 |
 
 ## Shared files touched
 
@@ -124,3 +124,4 @@ Measured one check at a time on Boat (`default` sandbox, Node 22):
 - `static/js/ui/lab.js`: also handles the Drive Lab welcome dialog and replay deck beside the challenge library; edits are limited to challenge cards, road-test cards, progress summary, filters, backup undo and search shortcuts.
 - `static/js/ui/drive-report.js`: also wires incident replay beside the debrief, same-drive comparison, road-test sheet and drive history; edits are limited to the debrief, comparison extras, road-test history pass-through, history filters/import and report summary lines.
 - `scripts/test_500_lab_arena_browser.py`: one browser check of the library, the drive report and the history (`check_k3_app`).
+- `scripts/test_browser_pages.py`: `check_incident_comparison` picks its row from the folded incident list, since the debrief now repeats one.

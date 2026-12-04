@@ -109,10 +109,10 @@ Measured on Boat (`default`, 4 vCPUs), one at a time.
 
 | Check | Seconds |
 |---|---|
-| `scripts/test_k3_leaderboard-demo_stats.mjs` | 0.04 |
-| `scripts/test_k3_leaderboard-demo_audit.mjs` | 0.05 |
-| `scripts/test_k3_leaderboard-demo_text.mjs` | 0.02 |
-| `scripts/test_k3_leaderboard-demo_demo.mjs` | 0.6 |
+| `scripts/test_k3_leaderboard-demo_stats.mjs` | 0.08 |
+| `scripts/test_k3_leaderboard-demo_audit.mjs` | 0.09 |
+| `scripts/test_k3_leaderboard-demo_text.mjs` | 0.05 |
+| `scripts/test_k3_leaderboard-demo_demo.mjs` | 1.1 |
 
 ## Shared files touched
 

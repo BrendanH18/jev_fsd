@@ -14,8 +14,6 @@ import sys
 import traceback
 from urllib.parse import parse_qs
 
-from playwright.sync_api import expect, sync_playwright
-
 TIMEOUT_MS = 180_000
 
 
@@ -24,11 +22,15 @@ def query(page):
 
 
 def ready(page):
+    from playwright.sync_api import expect
+
     expect(page.locator("#results-status")).to_contain_text("committed runs,", timeout=TIMEOUT_MS)
     expect(page.locator("main")).to_have_attribute("aria-busy", "false")
 
 
 def check_page_frame(page, url):
+    from playwright.sync_api import expect
+
     page.goto(url + "/results")
     ready(page)
     status = page.locator("#results-status").inner_text()
@@ -71,6 +73,8 @@ def check_page_frame(page, url):
 
 
 def check_summary(page, url):
+    from playwright.sync_api import expect
+
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.goto(url + "/results")
     ready(page)
@@ -149,6 +153,8 @@ def check_summary(page, url):
 
 
 def check_tables(page, url):
+    from playwright.sync_api import expect
+
     page.goto(url + "/results")
     page.evaluate(
         """async () => {
@@ -292,6 +298,8 @@ def check_tables(page, url):
 
 
 def check_lists(page, url):
+    from playwright.sync_api import expect
+
     page.goto(url + "/results")
     ready(page)
     port = page.evaluate("location.port")
@@ -357,6 +365,8 @@ def check_lists(page, url):
 
 
 def check_replay(page, url):
+    from playwright.sync_api import expect
+
     # Playback with Skip stops on passes over the time the car stands still.
     page.goto(url + "/results?replay=jev-flagger&at=0#replay-heading")
     skip = page.get_by_role("checkbox", name="Skip stops")
@@ -391,6 +401,8 @@ def check_replay(page, url):
 
 
 def check_failed_load(page, url):
+    from playwright.sync_api import expect
+
     page.route("**/api/results", lambda route: route.fulfill(status=503, body="busy"))
     page.goto(url + "/results")
     retry = page.get_by_role("button", name="Retry results")
@@ -411,6 +423,8 @@ def check_failed_load(page, url):
 
 def check_commit_pin(page, url):
     """A page built from a commit links its source files at that commit and names it in the footer."""
+    from playwright.sync_api import expect
+
     sha = "0123456789abcdef0123456789abcdef01234567"
 
     def with_commit(route):
@@ -455,6 +469,8 @@ def check_k3_results(page, url):
 
 
 def check(url, chromium=None):
+    from playwright.sync_api import sync_playwright
+
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=chromium, args=["--no-sandbox"])

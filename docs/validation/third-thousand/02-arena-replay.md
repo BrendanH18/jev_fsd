@@ -109,9 +109,9 @@ Measured on Boat (`default` sandbox, Node 22), one at a time.
 
 | Check | Seconds |
 |---|---|
-| `scripts/test_k3_arena-replay_cli.mjs` | 10.9 |
-| `scripts/test_k3_arena-replay_evaluation.mjs` | 3.0 |
-| `scripts/test_k3_arena-replay_history.mjs` | 0.2 |
+| `scripts/test_k3_arena-replay_cli.mjs` | 20.4 |
+| `scripts/test_k3_arena-replay_evaluation.mjs` | 5.6 |
+| `scripts/test_k3_arena-replay_history.mjs` | 0.3 |
 | `scripts/test_k3_arena-replay_player.mjs` | 0.1 |
 | `scripts/test_k3_arena-replay_view.mjs` | 0.1 |
 

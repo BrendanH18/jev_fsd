@@ -480,9 +480,17 @@ try {
     );
   });
 
-  await test("--resume keeps a checkpoint's finished drives and drives the rest", async () => {
-    const [resumed, refused, other] = await Promise.all([
+  await test("--resume keeps a checkpoint's finished drives, drives the rest and checks them all", async () => {
+    // (the same checkpoint, with its finished drive failed: --check 1 counts it)
+    const checkpoint = JSON.parse(readFileSync(out("checkpoint.json"), "utf8"));
+    const [drive] = checkpoint.results;
+    writeFileSync(
+      out("failed.json"),
+      JSON.stringify({ ...checkpoint, results: [{ ...drive, pass: false, failures: ["red light"] }] }),
+    );
+    const [resumed, failed, refused, other] = await Promise.all([
       cli("--resume", out("checkpoint.json"), "--port", port, "--quiet", "--json", out("resumed.json")),
+      cli("--resume", out("failed.json"), "--check", "1", "--port", port, "--quiet"),
       cli("--resume", out("checkpoint.json"), "--only", "four-way-stop", "--port", port),
       cli("--resume", out("checkpoint.json"), "--brain", "cautious", "--port", port),
     ]);
@@ -494,26 +502,12 @@ try {
       report.results.map((drive) => drive.challenge),
       lastTwo,
     );
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stderr.includes(`1 of 2 drives failed: ${lastTwo[0]}`), true, failed.stderr);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /--resume continues a checkpoint in set order/);
     assert.equal(other.status, 1);
     assert.match(other.stderr, /this run differs in brain/);
-  });
-  await test("--resume --check 1 fails when a drive failed before the checkpoint", async () => {
-    const checkpoint = JSON.parse(readFileSync(out("checkpoint.json"), "utf8"));
-    const [drive] = checkpoint.results;
-    writeFileSync(
-      out("failed.json"),
-      JSON.stringify({ ...checkpoint, results: [{ ...drive, pass: false, failures: ["red light"] }] }),
-    );
-    const [passed, failed] = await Promise.all(
-      ["checkpoint.json", "failed.json"].map((file) =>
-        cli("--resume", out(file), "--check", "1", "--port", port, "--quiet"),
-      ),
-    );
-    assert.equal(passed.status, 0, passed.stderr);
-    assert.equal(failed.status, 1);
-    assert.equal(failed.stderr.includes(lastTwo[0]), true, failed.stderr);
   });
 
   await test("Ctrl-C stops the run, keeps the finished drives in the report and exits with status 1", async () => {
