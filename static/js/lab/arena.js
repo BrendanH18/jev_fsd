@@ -1795,7 +1795,7 @@ async function boot() {
     try {
       downloadJson(
         exportName(run, "shown.json"),
-        subsetEvaluation(exportPayload(run), (r) => rows.has(r)),
+        subsetEvaluation(exportPayload(run), (_r, i) => rows.has(run.results[i])),
       );
     } catch (error) {
       $("#arena-copy-status").textContent = `Could not export the attempts shown: ${error.message}`;

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import http.client
 import io
 import json
 import tempfile
@@ -240,8 +241,18 @@ class RequestErrorTests(unittest.TestCase):
                 self.assertIn(why, reply["error"])
 
     def test_a_body_that_is_too_large_says_the_limit(self):
-        status, reply = self.refused("/api/route", b" " * (server.MAX_BODY_BYTES + 1))
-        self.assertEqual((status, reply["error"]), (400, "Request body too large: this endpoint accepts 1 MiB"))
+        # (the refusal comes before the body is read, so only the headers are sent)
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=30)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", "/api/route")
+        connection.putheader("X-Jev-Token", server.SESSION_TOKEN)
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", str(server.MAX_BODY_BYTES + 1))
+        with patch.object(server, "log"):
+            connection.endheaders()
+            reply = connection.getresponse()
+            error = json.loads(reply.read())["error"]
+        self.assertEqual((reply.status, error), (400, "Request body too large: this endpoint accepts 1 MiB"))
 
     def test_bad_boxes_and_coordinates_name_the_fault(self):
         self.assertIn("south (5) must be less than north (1)", self.refused("/api/map?bbox=0,5,1,1")[1]["error"])

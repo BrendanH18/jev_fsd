@@ -903,6 +903,9 @@ def check_k3_arena(page, url, _errors):
     with page.expect_download() as download:
         page.locator("#arena-export").click()
     run = json.loads(download.value.path().read_text(encoding="utf-8"))
+    with page.expect_download() as download:
+        page.locator("#arena-export-shown").click()
+    assert json.loads(download.value.path().read_text(encoding="utf-8"))["results"] == run["results"]
     result = run["results"][0]
     result.update(arrived=False, **{"pass": False}, failures=["timeout"])
     result["report"]["status"] = "timeout"

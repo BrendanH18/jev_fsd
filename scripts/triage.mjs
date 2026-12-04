@@ -106,7 +106,7 @@ export function boatCommand(command, { only } = {}) {
   let text = command.replace(/\s--json\s+\S+/, "").replace(/\s--baseline\s+\S+/, "");
   if (only) text += ` --only ${quote(only)}`;
   const port = /--port (\d+)/.exec(text)?.[1] ?? "8331";
-  return `scripts/boat-check.sh -- "PORT=${port} uv run --locked server.py > server.log 2>&1 & bash .github/workflows/wait-for-local-server.sh ${port} /bench \\$! && ${text.replace(/"/g, '\\"')}"`;
+  return `scripts/boat-check.sh -- "PORT=${port} uv run --locked server.py > server.log 2>&1 & bash .github/workflows/wait-for-local-server.sh ${port} /bench \\$! && ${text.replace(/[\\"]/g, "\\$&")}"`;
 }
 
 // The soak's legs by name, each with the command its workflow job runs.
@@ -331,7 +331,7 @@ const label = (item) =>
   `${item.overdue ? `overdue, week ${item.weeks}` : item.status === "recurring" ? `week ${item.weeks}` : item.status}${
     item.flaky && item.status !== "flaky" ? ", flaky" : ""
   }`;
-const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (text) => String(text).replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 
 export function triageText(report) {
   const c = report.counts;

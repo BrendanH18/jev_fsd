@@ -296,7 +296,7 @@ class AccessibleMarkupTests(unittest.TestCase):
         self.assertIn("hidden", arena["arena-custom-wrap"]["attrs"])
         self.assertIn("multiple", arena["arena-custom"]["attrs"])
         self.assertEqual(arena["arena-import"]["attrs"]["type"], "file")
-        self.assertEqual(arena["arena-import"]["attrs"]["accept"], ".json,application/json")
+        self.assertEqual(arena["arena-import"]["attrs"]["accept"], ".json,.gz,application/json,application/gzip")
         self.assertIn("disabled", arena["arena-delete"]["attrs"])
         self.assertIn("disabled", arena["arena-baseline-agent"]["attrs"])
         self.assertEqual(arena["details-heading"]["attrs"]["tabindex"], "-1")

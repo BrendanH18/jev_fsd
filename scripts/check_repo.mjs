@@ -1161,7 +1161,7 @@ export function summaryMarkdown(names, findings) {
     for (const name of names.filter(count)) out.push(`| ${name} | ${groupOf(name) ?? ""} | ${count(name)} |`);
     out.push("", "| Where | Rule | Finding |", "|---|---|---|");
     for (const f of findings)
-      out.push(`| ${f.file}:${f.line} | ${f.rule} | ${f.message.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
+      out.push(`| ${f.file}:${f.line} | ${f.rule} | ${f.message.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ")} |`);
   }
   return `${out.join("\n")}\n`;
 }

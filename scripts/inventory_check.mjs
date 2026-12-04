@@ -138,8 +138,7 @@ export function checkInventory(
   else if (!shared.lines.some((l) => l.text.trim()))
     add(shared.line, "shared-files", "the section is empty; write None when no shared file was touched");
   if (times && area) {
-    const pattern = new RegExp(`^scripts/test_${prefix}_${area.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}_[\\w-]+\\.mjs$`);
-    const mine = listChecks().filter((f) => pattern.test(f));
+    const mine = listChecks().filter((f) => f.startsWith(`scripts/test_${prefix}_${area}_`) && f.endsWith(".mjs"));
     if (mine.length > maxChecks)
       add(times.line, "check-count", `${mine.length} new Node check files, where an area may add at most ${maxChecks}`);
     const listed = new Map();

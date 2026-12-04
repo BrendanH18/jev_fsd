@@ -510,7 +510,7 @@ export function jobScript(steps) {
 // ---------------------------------------------------------------------------------------------
 // Reports
 
-const cell = (text) => String(text).replace(/\|/g, "\\|");
+const cell = (text) => String(text).replace(/[\\|]/g, "\\$&");
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The generated table of docs/reference/ci.md: one row per job.
