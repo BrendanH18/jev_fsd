@@ -10,6 +10,8 @@
 import { FEATURES } from "./features/index.js";
 
 export function freeDriveOptions(params = new URLSearchParams(), { hour = 15.5 } = {}) {
+  if (!params || typeof params.get !== "function")
+    throw new TypeError("freeDriveOptions takes a URLSearchParams (or anything with get(name)), not a plain object");
   const on = (name) => params.get(name) !== "0";
   const world = {
     // fewer people out on foot late in the evening and at night

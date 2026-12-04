@@ -76,6 +76,8 @@ export class Autopilot {
   #validateSnapshots = false;
 
   constructor(world, { onDecision = () => {}, onEvent = () => {} } = {}) {
+    // (without one, the first step would fail deep in sensing on a missing car)
+    if (!world || typeof world !== "object") throw new TypeError("Autopilot requires the World it drives in");
     this.world = world;
     this.brains = createAgents();
     this.brainName = "jev";
@@ -151,6 +153,10 @@ export class Autopilot {
 
   get brain() {
     return this.brains[this.brainName];
+  }
+  // The drivers `setBrain` can switch to now: the loaded ones, by name, in the order they were registered.
+  get brainNames() {
+    return Object.keys(this.brains).filter((name) => !!this.brains[name]);
   }
   // Whether it switched: an unknown or unloaded driver leaves the current one driving.
   setBrain(name) {

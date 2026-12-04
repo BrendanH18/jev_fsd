@@ -178,3 +178,119 @@ On a paused drive, from the console:
 (`sim/roundabout.js`) say which vehicle makes `ringBusy` or `ringJoining` hold an entry, with its arc
 to the entry and its time to get there (`reason` "passing" or "due" for a circulating vehicle).
 `ringBusy` and `ringJoining` are defined by them, so the two always agree.
+
+## A drive on record
+
+`sim/drive-log.js` is a flight recorder. Make a `DriveLog`, call `log.sample(world)` after every
+`stepWorld`, and it keeps the car's pose and speed, the limit in effect and the distance off the road at
+each tick, every change to a `world.violations` counter with its time, and each step's events (their own
+scalar fields only). It reads the World and writes nothing, so a logged drive plays out as an unlogged
+one. From the console on a live drive, sample it from a loop of your own or from a benchmark's step
+callback.
+
+- `log.kinematics()`: distance, time moving and standing, mean and top speed, and the hardest
+  acceleration, braking, jerk and cornering.
+- `log.stops()`, `log.hardBrakes({ decel })`, `log.reversing()`, `log.speeding({ marginMps })` and
+  `log.offRoad()`: the stretches of each, with when and how much.
+- `log.counterTimeline({ counter })`: which counter changed when, from what to what. The audit that
+  failed a drive is the one that counted first. `log.eventLog({ type })` lists the events.
+- `log.at(t)`, `log.path({ everyM })` and `log.window(fromS, toS)`: the pose at a time, the line driven
+  for an overlay, and the seconds round an incident as a log of their own.
+- `log.toCSV()`, `log.export()` and `DriveLog.fromExport(data)`: out and back. `compareDriveLogs(a, b,
+  { tolerance })` finds the first sample at which two logs of the same drive part, and the field.
+
+`sim/digest-log.js` compares a drive with itself on another JavaScript engine or in another process,
+where `twinDivergence` cannot reach because the two Worlds are never in memory together:
+
+- `new DigestLog({ every, parts })`, then `log.note(world)` after every step, keeps one fingerprint
+  every `every` steps (and each part's hash with `parts`). `log.export({ engine })` is JSON to carry
+  across; `compareDigestLogs(a, b)` gives the first step at which two logs part, the last they agreed at
+  and the parts that differ, and `digestLogOverlap(a, b)` how far they were compared.
+- `firstDifference(worldA, worldB)` names the first value two Worlds differ on (`traffic[3:v12].x`),
+  with both values, their bits and how many units in the last place apart they are;
+  `partValues(world, part)` lists one part's values by name.
+- `floatHex(x)` and `hexFloat(hex)` carry a double's exact bits as text, and `ulpDistance(a, b)` counts
+  the representable steps between two doubles.
+- `worldCensus(world)` counts what a World holds: traffic by kind, parked cars, open doors, people and
+  the counters above zero.
+
+## Flagged choices and decision review
+
+These read a decision trace's entries (`trace.entries()`, or a saved export's `entries`).
+
+`brain/flag-exposure.js` reports what flagged choices cost on the open track, apart from the outcome
+score and every verdict (ROADMAP 9.1):
+
+- `flaggedOffers(entries)` and `flaggedChoices(entries)`: every flagged manoeuvre on offer, and the
+  decisions that went on with one, with the check in words and how long each held.
+- `flagExposures(entries)`: consecutive choices flagged by one check as one spell, with its length.
+  `flagRates(entries)` gives each check's offers, choices, share and time.
+- `flagMargins(entries)`: how close each flagged choice's prediction came (clearance, gap, stop line).
+  `unflaggedAlternatives(entries)`: what else passed every check at that decision, and what the flag
+  gained over the best of it.
+- `flagCost(entries, { weights, perSpell })`: a display-only cost in weighted seconds.
+  `flagExposureCSV(entries)` and `flagReportMarkdown(entries, watch.report())` write the report.
+- `new FlagWatch(world, autopilot)`, then `watch.note()` after every step: each flagged spell of a live
+  drive with the counters that rose during it and for three seconds after, so `watch.report()` says
+  which flags became a violation and which stayed clean.
+
+`brain/decision-review.js` reviews a drive after the fact (ROADMAP 9.2):
+
+- `decidedByShare(entries)`, `fallbackRuns(entries)` and `decisionCadence(entries)`: who decided, when
+  Rules stood in and for how long, and the time between decisions.
+- `stallSpans(entries)`: the car told to stop for three seconds or more with no duty to and a clear way
+  on. `hardBrakeChoices(entries)`: hard braking, marked `unprompted` with no hazard on record.
+  `choiceChurn(entries)`: changes of mind (A, then B, then back to A within two seconds).
+- `overrides(entries)`: where what ran was not what was asked for. `questionShare(entries)`: how often
+  each question was asked. `spendSummary(entries)`: tokens, cost and the requests over 5,500 input tokens.
+- `reviewWindow(entries, simMs)` and `incidentReview(entries, log.counterTimeline())`: the decisions
+  round a moment, and for each counter change or event the decision in effect, how old it was and what
+  it was running. `reviewMarkdown(entries, incidents)` writes the review.
+
+`brain/offer-report.js` measures one decision's offer: `lawWords(candidate.law)` says a law in words,
+`candidateDiff(before, after)` what changed in the offer between two decisions, `offerLatitude(candidates)`
+how much room the offer left (how many manoeuvres passed every check and how far apart they end up), and
+`stateBudget(decision.state)` where the decision state's bytes go against the server's limit.
+
+## Maps and routes
+
+`map/map-report.js` reads a loaded map (`window.__jev.world.map`):
+
+- `mapSummary`, `roadClassCensus`, `speedLimitCensus`, `controlCensus` and `layerCensus`: what the map
+  holds, by class, limit, how each edge ends, and layer.
+- `turnOptions(map, edge)`, `sharpTurns(map)`, `deadEnds(map)`, `reachableFrom(map, edge)` and
+  `connectivity(map)`: how the streets connect under the routers' 130 degree rule: the ways on from an
+  edge, the joins the routers refuse, edges that cannot be left or reached, and whether every street can
+  reach every other.
+- `streetIndex(map)`, `findStreet(map, "4th")`, `shortEdges(map)`, `describeEdge(map, id)` and
+  `describeJunction(map, node)`: finding a street and reading one edge or junction as data.
+- `locate(map, x, y, heading)` and `locateWords(...)`: where a point is: the lane, how far along and to
+  the side, whether it is on the road and the nearest junction.
+
+`map/route-report.js` reads a built route (`window.__jev.world.route`) without moving its tracking hint:
+
+- `routeSummary`, `routeEdgeTable`, `routeStreets`, `routeControlsTable` and `routeLaneMoves`: what the
+  route asks of a driver, edge by edge, street by street, control by control.
+- `routeCurvature`, `tightestCurve`, `routeSpeedPlan` and `freeFlowTime`: its bends, the speed an empty
+  road allows and the least time it can take.
+- `routeDirections(route)` and `routeProgress(route, s)`: the route as directions, and how far along a
+  drive is.
+- `routeDivergence(a, b)`: where a re-planned route parts from the one it replaced and where they come
+  together again. `routeRevisits(route)`: edges and junctions passed more than once.
+- `routeGeoJSON(route, { lonLat })`: the line, controls and turns for a map viewer.
+
+## Features in a drive
+
+`sim/feature-activity.js` says what the registered features are doing in one World and fleet
+(`sim/registry-report.js` says what their records declare):
+
+- `featureActivity(world, fleet)` and `activeFeatures(world, fleet)`: which features are on, which have
+  met the car, how many calls each audit follows and each counter.
+- `offFeatureResidue(world, fleet)`: features that are off yet left a seen flag, a call or a count
+  behind. `metricGates(world)`: whether each feature metric would be reported now, and a count hidden
+  behind a shut gate.
+- `activityDifference(a, b)`: the features two drives differ in. `new FeatureWatch(world)`, then
+  `watch.note()` after every step: when each feature first met the car and first counted.
+- `worldOptionIssues(options)` and `fleetOptionIssues(options)`: option names a World or a fleet would
+  ignore without a word, each with the nearest real name or the side it belongs to, and a weather name
+  the World would drive as dry.
