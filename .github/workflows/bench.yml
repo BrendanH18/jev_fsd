@@ -78,6 +78,11 @@ jobs:
           node --experimental-default-type=module scripts/bench_node.mjs --port 8331 --map kitsilano
           --features "$FEATURES" --weather "$WEATHER" --jobs 4 --require-count --check 1 --json benchmark.json
           --summary "$GITHUB_STEP_SUMMARY" --baseline newest
+      # (each failed route with its first step and the command that reruns it on Boat: scripts/triage.mjs)
+      - name: Triage of the failed routes
+        if: ${{ failure() && !matrix.hard && hashFiles('benchmark.json') != '' }}
+        continue-on-error: true
+        run: node scripts/triage.mjs --bench benchmark.json --format issue >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && !matrix.hard && hashFiles('benchmark.json') != '' }}
         with:
@@ -95,6 +100,10 @@ jobs:
         run: >
           node --experimental-default-type=module scripts/hard_city_report.mjs --format markdown
           --output hard-city.md hard-city.json && cat hard-city.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Triage of the hard slice's failed routes
+        if: ${{ failure() && matrix.hard && hashFiles('hard-city.json') != '' }}
+        continue-on-error: true
+        run: node scripts/triage.mjs --hard hard-city.json --format issue >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && matrix.hard && hashFiles('hard-city.json') != '' }}
         with:

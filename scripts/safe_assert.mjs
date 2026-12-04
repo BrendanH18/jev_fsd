@@ -114,6 +114,26 @@ export function same(actual, expected, message) {
   });
 }
 
+// `actual` is within `tolerance` of `expected` (both finite numbers). The failure gives the
+// difference, which assert.ok(Math.abs(a - b) < t) hides.
+export function near(actual, expected, tolerance = 1e-9, message) {
+  for (const [name, value] of [
+    ["actual", actual],
+    ["expected", expected],
+    ["tolerance", tolerance],
+  ])
+    if (typeof value !== "number" || !Number.isFinite(value))
+      throw new TypeError(`near: the ${name} value must be a finite number, not ${describe(value)}`);
+  const difference = Math.abs(actual - expected);
+  if (difference <= tolerance) return;
+  throw new strict.AssertionError({
+    message: `${message ? `${message}: ` : ""}expected ${actual} to be within ${tolerance} of ${expected}; it is ${difference} away`,
+    actual,
+    expected,
+    operator: "near",
+  });
+}
+
 const assert = new Proxy(strict, {
   get(target, prop, receiver) {
     const value = Reflect.get(target, prop, receiver);

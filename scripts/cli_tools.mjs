@@ -1,3 +1,5 @@
+// Shared parts of the command-line tools in scripts/: option parsing, checks on numbers, lists and
+// modes, bounded JSON reading, input and output path checks, and artifact writes.
 import {
   chmodSync,
   lstatSync,

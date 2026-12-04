@@ -563,7 +563,7 @@ await test("the CLI: --list, --rule selection, unknown rules, --github annotatio
 await test("the required Lint job runs the import graph and the repository rules with annotations", () => {
   const lint = readFileSync(path.join(REPO, ".github/workflows/lint.yml"), "utf8");
   assert.match(lint, /run: node scripts\/import_graph\.mjs --check --github\n/);
-  assert.match(lint, /run: node --experimental-default-type=module scripts\/check_repo\.mjs --github\n/);
+  assert.match(lint, /run: >?\s+node --experimental-default-type=module scripts\/check_repo\.mjs --github\n/);
 });
 
 await test("the repository: no finding under any rule", async () => {

@@ -36,6 +36,13 @@ node scripts/check_repo.mjs                   # the repository rules the docs st
 A change to physics, traffic, the planner or the router also needs the seeded benchmark compared
 with the committed baseline ([before-and-after runs](docs/reference/benchmarks.md#before-and-after-runs)).
 
+A change someone using the app, the benchmark or the tools would notice gets one line under
+`Unreleased` in `CHANGELOG.md`. `node scripts/changelog.mjs --pr-line --base main` says whether
+your branch needs one, and `node scripts/changelog.mjs --check` checks the file
+([changelog and releases](docs/reference/development.md#changelog-and-releases)). When a CI run
+fails, [continuous integration](docs/reference/ci.md#when-a-run-fails) says where its report is and
+how to rerun the one failing check.
+
 ## Kinds of contribution
 
 | You want to | Read |
@@ -45,10 +52,10 @@ with the committed baseline ([before-and-after runs](docs/reference/benchmarks.m
 | Bring a driver (an agent, a decision model or an LLM) | [Bring your own driver](docs/agents.md) |
 | Add or fix a map | [Maps](docs/maps.md) and [custom maps](docs/reference/custom-maps.md) |
 | Fix or extend the docs | [The documentation index](docs/reference/README.md) |
-| Change the tooling or CI | [Development](docs/reference/development.md) |
+| Change the tooling or CI | [Development](docs/reference/development.md), [continuous integration](docs/reference/ci.md) and the [script index](docs/reference/scripts.md) |
 | Decide what to build next | [The roadmap](ROADMAP.md) |
 
 ## Report a problem
 
 The [issue templates](.github/ISSUE_TEMPLATE/) ask for what a report needs: a driving problem, a
-map problem, a tooling or CI problem, or a scenario proposal.
+map problem, a tooling or CI problem, a scenario proposal, or the week's triage of failed drives.

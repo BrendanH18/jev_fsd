@@ -1,3 +1,4 @@
+// Packs, verifies and publishes an outside driver's submission: a recording with its report.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";

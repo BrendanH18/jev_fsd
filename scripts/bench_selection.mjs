@@ -1,3 +1,6 @@
+// Route selection shared by the benchmark tools: the --min- and --max- ranges on a route's length,
+// signals, stops and turns, the only, skip, limit and start-at selection, and the coverage a
+// selection leaves of the generated suite.
 import { wholeNumber } from "./cli_tools.mjs";
 
 const TAGS = Object.freeze({
