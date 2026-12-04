@@ -76,13 +76,16 @@
   <p id="bench-heldout" class="bench-heldout" role="note" hidden>Held-out routes: no fix was tuned against them. Report these results apart from the tuned suites and never debug against them.</p>
   <section id="summary" class="cards" aria-label="Run summary"></section>
   <p id="comparison-note" class="muted" role="status" hidden></p>
+  <div id="bench-score-dist" class="bench-score-dist muted" role="region" aria-label="Score distribution and habits" hidden></div>
   <div class="bench-table-tools">
     <label>Find routes <input id="bench-search" type="search" placeholder="Route ID, failure, -word or score<50" aria-describedby="bench-search-help" aria-controls="results"></label>
     <label><input id="bench-failures" type="checkbox" aria-controls="results"> Failures only</label>
     <label><input id="bench-changed" type="checkbox" aria-controls="results" aria-describedby="bench-changed-help" disabled> Changed from compared run</label>
+    <button id="bench-clear-filters" class="toggle" type="button" disabled aria-describedby="bench-clear-filters-help" aria-controls="results">Clear filters</button>
     <button id="bench-csv" class="toggle" disabled aria-describedby="bench-csv-help">Export CSV</button>
     <button id="bench-json" class="toggle" disabled aria-describedby="bench-json-help">Export JSON</button>
     <button id="bench-markdown" class="toggle" disabled aria-describedby="bench-markdown-help">Export Markdown</button>
+    <button id="bench-copy-md" class="toggle" type="button" disabled aria-describedby="bench-copy-md-help">Copy summary</button>
     <button id="bench-only" class="toggle" disabled aria-describedby="bench-only-help">Copy rerun command</button>
     <span id="bench-count" class="muted" role="status"></span>
   </div>
@@ -122,6 +125,8 @@
   <span id="bench-csv-help" hidden>Download the visible route results as CSV.</span>
   <span id="bench-json-help" hidden>Download the entire run, including rows hidden by filters.</span>
   <span id="bench-markdown-help" hidden>Download the run's Markdown summary, as the Node runners write it for a CI job.</span>
+  <span id="bench-copy-md-help" hidden>Copy the run's Markdown summary, including score distribution and costliest habit, to the clipboard.</span>
+  <span id="bench-clear-filters-help" hidden>Reset route search, failures-only and changed-only filters.</span>
   <span id="bench-only-help" hidden>Copy the scripts/bench_node.mjs command that reruns the visible failed routes under this run's conditions.</span>
   <span id="bench-match-help" hidden>Compare with the newest saved run made under the shown run's conditions.</span>
   <span id="bench-changed-help" hidden>Show only the routes whose verdict or score differs from the compared run.</span>

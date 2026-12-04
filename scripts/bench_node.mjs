@@ -26,7 +26,14 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { routeCoverage, routeRanges, selectBenchRoutes, SELECTION_OPTIONS } from "./bench_selection.mjs";
+import {
+  ROUTE_ORDERS,
+  routeCoverage,
+  routeRanges,
+  routeSelectionSummary,
+  SELECTION_OPTIONS,
+  selectBenchRoutes,
+} from "./bench_selection.mjs";
 import { WEATHER } from "../static/js/sim/weather.js";
 import { progressText } from "../static/js/bench/progress.js";
 import { rerunSelection } from "./rerun_selection.mjs";
@@ -53,8 +60,11 @@ const OPTIONS = [
   "features",
   "port",
   "only",
+  "match",
+  "order",
   "json",
   "check",
+  "min-score",
   "park",
   "hour",
   "without",
@@ -97,9 +107,13 @@ const USAGE = [
   "  --heldout <0|1>           run the map's held-out routes",
   "  --diagnostics <0|1>       include incident diagnostics",
   "  --only <id,id>            run only selected scenarios",
+  "  --match <glob,glob>       select scenario IDs matching any glob pattern",
+  "  --order <suite|longest|shortest>  route order before --limit (default: suite)",
   "  --port <port>             local server port (default: PORT or 8331)",
   "  --json <path[.gz]>        write full JSON report, compressed with a .gz suffix",
   "  --check <0|1|replay|baseline>  exit 1 on failure, replay drift, or a difference from --baseline",
+  "  --min-score <N>           exit 1 if the run's mean display score is below N (0 to 100)",
+  "  --score-breakdown         print score distribution, costliest habits and per-route weakest parts",
   "  --baseline <path|newest>  compare each route with a saved run under the same conditions",
   "  --record <path[.gz]>      record model answers",
   "  --replay <path[.gz]>      replay from a model recording",
@@ -124,7 +138,7 @@ const USAGE = [
   "  --require-count           fail if suite generation returns fewer routes than requested",
   "  --progress-finish         emit route verdicts and suite planning progress to stderr",
   "  --list                   print the selected route IDs and tags without driving",
-  "  --list-format <json|markdown>  print --list as JSON (default) or a Markdown table of routes and tags",
+  "  --list-format <json|markdown|csv>  print --list as JSON (default), Markdown table or CSV",
   "  --quiet                  emit only the final JSON to stdout",
   "  --progress               report route starts to stderr",
   "  --help, -h                show this help",
@@ -159,6 +173,7 @@ try {
     "require-count",
     "progress-finish",
     "fail-fast",
+    "score-breakdown",
   ]);
 } catch (error) {
   fail(error.message);
@@ -179,12 +194,22 @@ const outputFiles = () => ({
   checkpoint: args.checkpoint,
   summary: args.summary,
 });
-let only, skip, limit, ranges, jobs;
+let only, match, order, skip, limit, ranges, jobs, minScore;
 try {
   checkMode(args.check, ["0", "1", "replay", "baseline"]);
   only = commaList("only", args.only);
+  match = commaList("match", args.match);
+  order = args.order ?? "suite";
+  if (!ROUTE_ORDERS.includes(order)) fail(`Unknown --order "${order}": use ${ROUTE_ORDERS.join(", ")}.`);
+  if (only && match) fail("Choose either --only or --match.");
   skip = commaList("skip", args.skip);
   ranges = routeRanges(args);
+  minScore = null;
+  if (args["min-score"] !== undefined) {
+    if (!/^\d+(?:\.\d+)?$/.test(args["min-score"]) || Number(args["min-score"]) > 100)
+      fail("--min-score needs a number from 0 to 100.");
+    minScore = Number(args["min-score"]);
+  }
   if (args["start-at"] !== undefined) {
     args["start-at"] = args["start-at"].trim();
     if (!args["start-at"]) fail("--start-at needs a scenario ID.");
@@ -239,10 +264,12 @@ if (
   fail("--list only plans the suite. Drop drive and output options.");
 
 if (args.record && args.replay) fail("Use --record or --replay, not both.");
-if (args["list-format"] !== undefined && (!args.list || !["json", "markdown"].includes(args["list-format"])))
-  fail("--list-format needs --list and json or markdown.");
-if (args["only-failed"] && (only || args.replay || args.trace || args["trace-from"]))
-  fail("--only-failed selects the routes itself: drop --only, --replay and --trace.");
+if (args["list-format"] !== undefined && (!args.list || !["json", "markdown", "csv"].includes(args["list-format"])))
+  fail("--list-format needs --list and json, markdown or csv.");
+if (args.list && (args["min-score"] !== undefined || args["score-breakdown"]))
+  fail("--list only plans the suite. Drop --min-score and --score-breakdown.");
+if (args["only-failed"] && (only || match || args.replay || args.trace || args["trace-from"]))
+  fail("--only-failed selects the routes itself: drop --only, --match, --replay and --trace.");
 // (held-out routes are never rerun to debug them: docs/rules-baseline.md)
 if (args["only-failed"] && args.heldout === "1") fail("--only-failed cannot rerun held-out routes.");
 if (args["fail-fast"] && (args.trace || args.list))
@@ -509,10 +536,10 @@ if (args["require-count"] && suite.length !== config.count)
   fail(`Expected ${config.count} scenarios on "${preset}"; generated ${suite.length}.`);
 if (args["progress-finish"] && !replaying && !args["trace-from"] && suite.length < config.count)
   console.error(`Generated ${suite.length} of ${config.count} requested scenarios on "${preset}".`);
-const partial = Boolean(only || skip || args["start-at"] || args.limit || ranges.length);
+const partial = Boolean(only || match || order !== "suite" || skip || args["start-at"] || args.limit || ranges.length);
 let selected;
 try {
-  selected = selectBenchRoutes(suite, { only, skip, limit, startAt: args["start-at"], ranges });
+  selected = selectBenchRoutes(suite, { only, match, order, skip, limit, startAt: args["start-at"], ranges });
 } catch (error) {
   fail(error.message);
 }
@@ -520,15 +547,33 @@ if (args.list && args["list-format"] === "markdown") {
   const { markdownTable } = await import("../static/js/bench/report.js");
   const headers = ["Route", "Length m", "Signals", "Stops", "Lefts", "Rights"];
   const rows = selected.map(({ id, tags }) => [id, tags.length_m, tags.signals, tags.stops, tags.lefts, tags.rights]);
+  const totals = routeSelectionSummary(selected);
+  const footer = `\n${totals.routes} routes · ${totals.total_km} km total (mean ${totals.mean_length_m ?? "—"} m) · ${totals.signals} signals · ${totals.stops} stops · ${totals.lefts} lefts · ${totals.rights} rights\n`;
   await new Promise((resolve) =>
-    process.stdout.write(markdownTable(headers, rows, { numeric: headers.slice(1) }), resolve),
+    process.stdout.write(`${markdownTable(headers, rows, { numeric: headers.slice(1) })}${footer}`, resolve),
   );
+  process.exit(0);
+}
+if (args.list && args["list-format"] === "csv") {
+  const lines = [
+    "id,length_m,signals,stops,lefts,rights",
+    ...selected.map(
+      ({ id, tags }) => `${id},${tags.length_m},${tags.signals},${tags.stops},${tags.lefts},${tags.rights}`,
+    ),
+  ];
+  await new Promise((resolve) => process.stdout.write(`${lines.join("\n")}\n`, resolve));
   process.exit(0);
 }
 if (args.list) {
   await new Promise((resolve) =>
     process.stdout.write(
-      `${JSON.stringify({ config, scenarios: selected.map(({ id, tags }) => ({ id, tags })), ...(args.coverage ? { coverage: routeCoverage(suite, selected, []) } : {}) })}\n`,
+      `${JSON.stringify({
+        config,
+        scenarios: selected.map(({ id, tags }) => ({ id, tags })),
+        ...(args.coverage
+          ? { coverage: routeCoverage(suite, selected, []), route_summary: routeSelectionSummary(selected) }
+          : {}),
+      })}\n`,
       resolve,
     ),
   );
@@ -783,7 +828,26 @@ const replayManifest =
 const suite_version = replaying ? replaySuiteVersion(replaying.header, replayManifest !== null) : completedVersion();
 for (const result of results) result.suite_version = suite_version;
 // (computed for display only: bench/scores.js)
-say(`${heldout ? "held-out " : ""}scores ${JSON.stringify(driverScores(results))}`);
+const finalScores = driverScores(results);
+say(`${heldout ? "held-out " : ""}scores ${JSON.stringify(finalScores)}`);
+if (args["score-breakdown"]) {
+  const { partMeans, scoreDistribution, scoreLossText, weakestPartText } = await import(
+    "../static/js/bench/score-display.js"
+  );
+  const dist = scoreDistribution(results);
+  const habits = partMeans(results);
+  say(`score distribution: ${dist.text}`);
+  if (habits.length) say(`driving habits: ${habits.map((h) => `${h.label} ${Math.round(h.mean * 100)}%`).join(", ")}`);
+  if (!heldout) {
+    for (const r of results) {
+      const weak = weakestPartText(r);
+      say(`  ${r.id}: ${scoreLossText(r)}${weak ? ` (weakest ${weak})` : ""}`);
+    }
+  }
+}
+const failedMinScore = minScore !== null && (finalScores.score === null || finalScores.score < minScore);
+if (failedMinScore)
+  console.error(`mean display score ${finalScores.score ?? "unmeasured"} is below --min-score ${minScore}`);
 if (heldout)
   say(
     `held-out suite (seeds ${config.seeds.join(", ")}): ${results.filter((r) => r.pass).length}/${results.length} passed; report apart from the tuned suites and never debug against it (docs/rules-baseline.md)`,
@@ -883,5 +947,7 @@ if (args.summary) {
   }
 }
 process.stdout.write(`${JSON.stringify({ suite_version, config, summary, ...coverage })}\n`, () =>
-  process.exit(failed.length || failedReplay || failedBaseline || budgetStop || process.exitCode ? 1 : 0),
+  process.exit(
+    failed.length || failedReplay || failedBaseline || failedMinScore || budgetStop || process.exitCode ? 1 : 0,
+  ),
 );

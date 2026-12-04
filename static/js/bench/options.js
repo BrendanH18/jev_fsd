@@ -71,3 +71,21 @@ export function presetOptions(features = "bare", options = {}) {
   }
   return featureSubset(config.without || [], { hour: config.hour ?? CITY_HOUR, park: !!config.park });
 }
+
+// A normalized view of a saved benchmark config's effective settings (filling in preset defaults such
+// as city's 15:30 hour and the guarded track) for displays and offline reports.
+export function describeBenchmarkConfig(config = {}) {
+  const preset = config.features || "bare";
+  const without = Array.isArray(config.without) ? [...new Set(config.without)].sort() : [];
+  return {
+    preset,
+    track: config.track || DEFAULT_TRACK,
+    weather: config.weather || "dry",
+    park: Boolean(config.park),
+    hour: config.hour ?? (preset === "city" ? CITY_HOUR : null),
+    cover: config.cover ?? null,
+    without,
+    excluded_count: without.length,
+    heldout: Boolean(config.heldout),
+  };
+}

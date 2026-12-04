@@ -10,6 +10,8 @@ import { buildSuite } from "./scenarios.js";
 import { runScenario, yieldNow, suiteOptions, benchmarkConfig } from "./runner.js";
 import { aggregate } from "./metrics.js";
 import { driveScores, driverScores, scorePartsText, scoresText } from "./scores.js";
+import { pacePartsText, partMeans, scoreDeltaText, scoreDistribution, scoreLossText } from "./score-display.js";
+import { passRateText } from "./stats.js";
 import { CARDS, COLUMNS, csvTable, fmt, routeLabel } from "./columns.js";
 import { failureCounts, savedRunMarkdown } from "./report.js";
 import { buildHeldoutSuite, heldoutPlan } from "./heldout.js";
@@ -18,6 +20,7 @@ import { coveringArray } from "./features.js";
 import { WEATHER } from "../sim/weather.js";
 import {
   benchmarkDownloadName,
+  comparisonDeltaSummary,
   comparisonIssue,
   onlyOption,
   progressText,
@@ -96,6 +99,12 @@ async function boot() {
   $("#bench-search").addEventListener("input", () => lastRun && render(lastRun));
   $("#bench-failures").addEventListener("change", () => lastRun && render(lastRun));
   $("#bench-changed").addEventListener("change", () => lastRun && render(lastRun));
+  $("#bench-clear-filters").addEventListener("click", () => {
+    $("#bench-search").value = "";
+    $("#bench-failures").checked = false;
+    $("#bench-changed").checked = false;
+    if (lastRun) render(lastRun);
+  });
   $("#bench-match").addEventListener("click", () => {
     const name = newestMatchingRun(lastRun);
     if (!name) {
@@ -139,11 +148,11 @@ async function boot() {
         : cells,
     );
   });
-  $("#bench-markdown").addEventListener("click", () => {
-    const { config, results, suite_version } = lastRun;
-    const stopped = lastRun.stopped || config.stopped;
+  const buildRunMarkdown = (state, { scoreBreakdown = false } = {}) => {
+    const { config, results, suite_version } = state;
+    const stopped = state.stopped || config.stopped;
     // (with a matching compared run, the routes whose verdict moved are named too)
-    const changes = comparedRoutes(lastRun);
+    const changes = comparedRoutes(state);
     const moved = changes
       ? [...changes].filter(([, change]) => change.status !== "same" && change.status !== "new")
       : [];
@@ -152,11 +161,26 @@ async function boot() {
           `Compared with ${$("#compare").value}: ${moved.length ? moved.map(([id, change]) => `${id} ${change.status}`).join(", ") : "no verdict changed"}`,
         ]
       : [];
-    const text = savedRunMarkdown(
+    return savedRunMarkdown(
       { config, results, suite_version, ...(stopped ? { stopped: "stopped early" } : {}) },
-      { notes },
+      { notes, scoreBreakdown },
     );
-    downloadBlob(benchmarkDownloadName(config, "md"), new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  };
+  $("#bench-markdown").addEventListener("click", () => {
+    const text = buildRunMarkdown(lastRun);
+    downloadBlob(
+      benchmarkDownloadName(lastRun.config, "md"),
+      new Blob([text], { type: "text/markdown;charset=utf-8" }),
+    );
+  });
+  $("#bench-copy-md").addEventListener("click", async () => {
+    const text = buildRunMarkdown(lastRun, { scoreBreakdown: true });
+    try {
+      await navigator.clipboard.writeText(text);
+      $("#status").textContent = "Copied Markdown summary to clipboard.";
+    } catch {
+      $("#status").textContent = "Clipboard unavailable: use Export Markdown instead.";
+    }
   });
   $("#bench-only").addEventListener("click", async () => {
     const ids = tableRows(lastRun)
@@ -597,11 +621,9 @@ async function loadCompareScores(name) {
       suite_version,
       manifest,
       stopped,
-      // (each route's verdict and score as well, for the table's comparison with this run)
+      // (each route's full result and display score, for the table's comparison and score-delta tooltips)
       results: results.map((result) => ({
-        id: result.id,
-        tags: result.tags,
-        pass: result.pass,
+        ...result,
         score: driveScores(result).score,
       })),
       scores: pickScores(results),
@@ -746,8 +768,29 @@ function renderReasons(state) {
   );
 }
 
+function renderScoreDist(state) {
+  const box = $("#bench-score-dist");
+  const finished = state.results.filter((result) => !result.stopped);
+  const dist = scoreDistribution(finished);
+  if (!dist.quartiles) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const habits = partMeans(finished).slice(0, 3);
+  box.hidden = false;
+  box.replaceChildren(
+    h("span", {}, "Scores 0 to 100:"),
+    h("span", { class: "spark", title: dist.text }, dist.bar),
+    h("span", {}, `lowest ${dist.quartiles.min} · median ${dist.quartiles.median} · highest ${dist.quartiles.max}`),
+    ...(habits.length
+      ? [h("span", {}, `· habits: ${habits.map((row) => `${row.label} ${Math.round(row.mean * 100)}%`).join(", ")}`)]
+      : []),
+  );
+}
+
 // "was FAIL · +3.2": the route's verdict in the compared run when it moved, and its score change.
-function comparedCell(change) {
+function comparedCell(change, beforeResult, afterResult) {
   if (!change) return h("td", {}, "");
   if (change.status === "new") return h("td", { class: "left muted" }, "not in compared run");
   const moved = change.status !== "same";
@@ -764,7 +807,9 @@ function comparedCell(change) {
   const text = [moved ? `was ${change.was}` : null, d === null ? null : `${d > 0 ? "+" : ""}${d.toFixed(1)}`]
     .filter(Boolean)
     .join(" · ");
-  return h("td", { class: "left" }, h("span", { class: `delta ${cls}`, title: change.status }, text || "same"));
+  const detail =
+    beforeResult && afterResult ? `${change.status}: ${scoreDeltaText(beforeResult, afterResult)}` : change.status;
+  return h("td", { class: "left" }, h("span", { class: `delta ${cls}`, title: detail }, text || "same"));
 }
 
 function render(state) {
@@ -775,29 +820,44 @@ function render(state) {
   const issue = compareError || (baseline && state.complete !== false && comparisonIssue(state, baseline));
   const prev = baseline && !issue && state.complete !== false ? { ...before.summary, ...baseline.scores } : null;
   const changes = prev ? comparedRoutes(state) : null;
-  // (a comparable run says at once how many verdicts moved, before any row is read)
+  const baselineById = prev && baseline ? new Map(baseline.results.map((result) => [result.id, result])) : null;
+  // (a comparable run says at once how many verdicts moved and what moved scores, before any row is read)
   const moved = changes
     ? [...changes.values()].filter((c) => c.status === "newly failing" || c.status === "newly passing")
     : [];
+  const deltaSummary = prev && baseline ? comparisonDeltaSummary(state.results, baseline.results) : null;
+  const signed = (x) => `${x > 0 ? "+" : ""}${x.toFixed(1)}`;
+  const scoreNote =
+    deltaSummary && deltaSummary.mean_score_delta !== null
+      ? ` · mean score ${signed(deltaSummary.mean_score_delta)}${deltaSummary.largest ? ` (${deltaSummary.largest} ${signed(deltaSummary.parts[deltaSummary.largest])})` : ""}`
+      : "";
   const summaryNote = changes
-    ? `Compared with ${before.name}: ${moved.length ? `${moved.filter((c) => c.status === "newly failing").length} routes newly failing, ${moved.filter((c) => c.status === "newly passing").length} newly passing` : "no verdict changed"}.`
+    ? `Compared with ${before.name}: ${moved.length ? `${moved.filter((c) => c.status === "newly failing").length} routes newly failing, ${moved.filter((c) => c.status === "newly passing").length} newly passing` : "no verdict changed"}${scoreNote}.`
     : "";
   note.hidden = !issue && !summaryNote;
   note.textContent = issue || summaryNote;
   $("#bench-changed").disabled = !changes;
+  $("#bench-clear-filters").disabled =
+    !$("#bench-search").value.trim() && !$("#bench-failures").checked && !$("#bench-changed").checked;
   $("#bench-match").disabled = !state.config || running;
   const hash = viewHash();
   if (hash !== (location.hash || "") && globalThis.history?.replaceState)
     history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
   renderConditions(state);
   renderReasons(state);
+  renderScoreDist(state);
   const s = state.summary && { ...state.summary, ...pickScores(state.results) };
+  const finishedCount = state.results.filter((r) => !r.stopped).length;
+  const passedCount = state.results.filter((r) => !r.stopped && r.pass).length;
   $("#summary").replaceChildren(
     ...(s
       ? CARDS.filter(([k]) => s[k] !== undefined).map(([k, label, f, better]) =>
           h(
             "div",
-            { class: "card" },
+            {
+              class: "card",
+              title: k === "pass_rate" && finishedCount ? passRateText(passedCount, finishedCount) : null,
+            },
             h("span", { class: "label" }, label),
             h("span", { class: "value" }, fmt(s[k], f)),
             prev ? delta(s[k], prev[k], better, f) : null,
@@ -863,8 +923,12 @@ function render(state) {
         (k === "speeding_s" && v > 3) ||
         (k === "safety_brakes" && v > 0);
       const bad = ["collisions", "at_fault", "red_lights", "stop_signs"].includes(k) && v > 0;
-      // (the score's cell explains it: progress, pace, comfort, margin and time lost)
-      const title = k === "score" ? `${scoresText(scored)}\n${scorePartsText(r)}` : null;
+      // (the score's cell explains it: progress, pace, comfort, margin, point losses and pace split)
+      const paceLine = k === "score" ? pacePartsText(r) : "";
+      const title =
+        k === "score"
+          ? [scoresText(scored), scorePartsText(r), scoreLossText(r), paceLine].filter(Boolean).join("\n")
+          : null;
       return h("td", { class: bad ? "failed" : warn ? "warn" : "", title }, fmt(v, f));
     });
     return h(
@@ -880,7 +944,7 @@ function render(state) {
         },
         r.pass ? "PASS" : r.failures?.join(", ") || "FAIL",
       ),
-      ...(changes ? [comparedCell(change)] : []),
+      ...(changes ? [comparedCell(change, baselineById?.get(r.id), r)] : []),
       ...cells,
       h(
         "td",
@@ -908,6 +972,7 @@ function render(state) {
   $("#bench-csv").disabled = !driven;
   $("#bench-json").disabled = !state.results.length;
   $("#bench-markdown").disabled = !state.results.length;
+  $("#bench-copy-md").disabled = !state.results.length;
   // (never for a held-out run: its routes are not rerun to debug them)
   $("#bench-only").disabled = !visible.some(({ result }) => result && !result.pass) || Boolean(state.config?.heldout);
   const foot = s

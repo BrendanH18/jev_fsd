@@ -1,4 +1,5 @@
 import { scoredResult } from "./columns.js";
+import { paceParts, scoreDeltaParts, scoreLoss, weakestPart } from "./score-display.js";
 import { driveScores } from "./scores.js";
 import { compatibleSuiteVersions, suiteVersion } from "./suite-version.js";
 
@@ -120,12 +121,23 @@ export function routeMatches(query, scenario, result) {
       : result?.parked === false
         ? "parking:failed"
         : "";
-  const text = [scenario.id, verdict, parking, ...(result?.failures || []), result?.simulation_error || ""]
+  const weak = result ? weakestPart(result) : null;
+  const weakestTag = weak ? `weakest:${weak.part}` : "";
+  const text = [scenario.id, verdict, parking, weakestTag, ...(result?.failures || []), result?.simulation_error || ""]
     .join(" ")
     .toLowerCase();
   let values = null;
   const fieldValue = (name) => {
-    values ??= { ...(scenario.tags || {}), ...(result ? scoredResult(result) : {}) };
+    if (!values) {
+      const loss = result ? scoreLoss(result) : null;
+      const pace = result ? paceParts(result) : null;
+      values = {
+        ...(scenario.tags || {}),
+        ...(result ? scoredResult(result) : {}),
+        ...(loss ? { score_loss: loss.lost } : {}),
+        ...(pace ? { stopped_share: pace.stopped_share, moving_kmh: pace.moving_kmh } : {}),
+      };
+    }
     const value = values[ALIASES[name] ?? name];
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   };
@@ -174,6 +186,40 @@ export function routeChanges(results, baseline) {
       ];
     }),
   );
+}
+
+// Aggregate pass-count and score-attribution summary across two matched result sets (current vs baseline).
+const DELTA_PARTS = ["progress", "pace", "comfort", "margin"];
+export function comparisonDeltaSummary(results, baseline) {
+  const beforeById = new Map((baseline || []).map((result) => [result.id, result]));
+  const matched = [];
+  const newlyFailing = [];
+  const newlyPassing = [];
+  for (const result of results || []) {
+    const prev = beforeById.get(result.id);
+    if (!prev) continue;
+    matched.push([prev, result]);
+    if (prev.pass === true && result.pass === false) newlyFailing.push(result.id);
+    else if (prev.pass === false && result.pass === true) newlyPassing.push(result.id);
+  }
+  const round = (x) => Math.round(x * 10) / 10;
+  const full = matched.filter(([prev]) => Number.isFinite(prev.distance_m) && Number.isFinite(prev.time_s));
+  const deltas = full.map(([prev, cur]) => scoreDeltaParts(prev, cur));
+  const meanOf = (key) => (deltas.length ? round(deltas.reduce((sum, d) => sum + d[key], 0) / deltas.length) : null);
+  const parts = Object.fromEntries(DELTA_PARTS.map((key) => [key, meanOf(key)]));
+  const [largest] = DELTA_PARTS.filter((key) => parts[key] !== null && parts[key] !== 0).sort(
+    (a, b) => Math.abs(parts[b]) - Math.abs(parts[a]) || DELTA_PARTS.indexOf(a) - DELTA_PARTS.indexOf(b),
+  );
+  return {
+    matched: matched.length,
+    pass_delta:
+      matched.filter(([, cur]) => cur.pass === true).length - matched.filter(([prev]) => prev.pass === true).length,
+    mean_score_delta: meanOf("score"),
+    parts,
+    largest: largest ?? null,
+    newly_failing: newlyFailing,
+    newly_passing: newlyPassing,
+  };
 }
 
 // The runner option that reruns these routes: `--only s1-2,s1-5`, or null for none.
@@ -237,13 +283,15 @@ export function runConditionsText(run) {
     .join(" · ");
 }
 
-export function benchmarkDownloadName(config, extension) {
+export function benchmarkDownloadName(config, extension, { partial = false, count = null } = {}) {
+  const partialCount = partial || config.only ? (count ?? config.completed ?? config.count) : null;
   const slug = [
     config.map,
     config.brain,
     config.features || "bare",
     config.weather || "dry",
     config.heldout ? "heldout" : `s${config.seed}`,
+    partialCount ? `only-${partialCount}` : null,
     config.track === "open" ? "open" : null,
     config.park ? "park" : null,
     config.hour !== undefined ? `hour-${config.hour}` : null,

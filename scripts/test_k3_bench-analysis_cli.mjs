@@ -1,13 +1,21 @@
 // Checks for enhanced offline report tools (run_table, run_summary, report, compare_runs, bench_baseline)
 // and benchmark selection/runner/view options.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describeBenchmarkConfig } from "../static/js/bench/options.js";
 import { savedRunMarkdown, scoreDistributionLine, weakestHabitLine } from "../static/js/bench/report.js";
+import { benchmarkDownloadName, comparisonDeltaSummary, routeMatches } from "../static/js/bench/view-options.js";
 import { baselinesMarkdown, listBaselines, main as baselineMain } from "./bench_baseline.mjs";
+import { archiveMarkdown, historyMarkdown } from "./bench_history.mjs";
+import { ROUTE_ORDERS, routeSelectionSummary, selectBenchRoutes } from "./bench_selection.mjs";
 import { compareReports, comparisonMarkdown, comparisonText } from "./compare_runs.mjs";
 import { formatTable, runTable, SCORE_PART_COLUMNS } from "./run_table.mjs";
 import assert from "./safe_assert.mjs";
+
+const BENCH_NODE = fileURLToPath(new URL("./bench_node.mjs", import.meta.url));
 
 const clean = {
   id: "s1-1",
@@ -115,5 +123,133 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
+
+// 65-67. bench_selection.mjs: --match, --order (longest/shortest), routeSelectionSummary
+const suite = [
+  { id: "s1-1", tags: { length_m: 600, signals: 1, stops: 1, lefts: 0, rights: 1 } },
+  { id: "s1-2", tags: { length_m: 1200, signals: 3, stops: 0, lefts: 2, rights: 1 } },
+  { id: "s1-3", tags: { length_m: 900, signals: 2, stops: 2, lefts: 1, rights: 0 } },
+];
+assert.deepEqual(ROUTE_ORDERS, ["suite", "longest", "shortest"]);
+assert.deepEqual(
+  selectBenchRoutes(suite, { match: ["s1-[13]"] }).map((sc) => sc.id),
+  ["s1-1", "s1-3"],
+);
+assert.throws(() => selectBenchRoutes(suite, { only: ["s1-1"], match: ["s1-*"] }), /either --only or --match/);
+assert.deepEqual(
+  selectBenchRoutes(suite, { order: "longest", limit: 2 }).map((sc) => sc.id),
+  ["s1-2", "s1-3"],
+);
+assert.deepEqual(
+  selectBenchRoutes(suite, { order: "shortest", limit: 2 }).map((sc) => sc.id),
+  ["s1-1", "s1-3"],
+);
+assert.throws(() => selectBenchRoutes(suite, { order: "random" }), /Unknown route order/);
+assert.deepEqual(routeSelectionSummary(suite), {
+  routes: 3,
+  total_km: 2.7,
+  min_length_m: 600,
+  mean_length_m: 900,
+  max_length_m: 1200,
+  signals: 6,
+  stops: 3,
+  lefts: 3,
+  rights: 2,
+});
+
+// 68-70 & 76. bench_node.mjs CLI option parsing and early validation (no server needed)
+const runNode = (...argv) =>
+  spawnSync(process.execPath, ["--experimental-default-type=module", BENCH_NODE, ...argv], { encoding: "utf8" });
+const helpRes = runNode("--help");
+assert.equal(helpRes.status, 0);
+for (const flag of ["--match", "--order", "--min-score", "--score-breakdown", "json|markdown|csv"])
+  assert.ok(helpRes.stdout.includes(flag), `missing ${flag} in bench_node --help`);
+assert.equal(runNode("--order", "invalid").status, 1);
+assert.match(runNode("--order", "invalid").stderr, /Unknown --order/);
+assert.equal(runNode("--only", "s1-1", "--match", "s1-*").status, 1);
+assert.match(runNode("--only", "s1-1", "--match", "s1-*").stderr, /either --only or --match/);
+assert.equal(runNode("--min-score", "150").status, 1);
+assert.match(runNode("--min-score", "150").stderr, /0 to 100/);
+assert.equal(runNode("--list", "--list-format", "xml").status, 1);
+assert.match(runNode("--list", "--list-format", "xml").stderr, /json, markdown or csv/);
+assert.equal(runNode("--list", "--min-score", "50").status, 1);
+assert.match(runNode("--list", "--min-score", "50").stderr, /Drop --min-score/);
+assert.equal(runNode("--list", "--score-breakdown").status, 1);
+
+// 71. bench_history.mjs archiveMarkdown & historyMarkdown
+const archMd = archiveMarkdown({
+  archive_commit: "abcdef1234567890",
+  held_out_files: 2,
+  excluded: [{ path: "x.json" }],
+  cohorts: [
+    {
+      conditions: { map: "kitsilano", brain: "rules", features: "city", weather: "dry", suite_version: "v2" },
+      drive_ids: ["s1-1", "s1-2"],
+      reports: [{ path: "data/runs/20261127-090850-rules.json" }],
+    },
+  ],
+});
+assert.ok(archMd.includes("## Benchmark archive (abcdef12)"));
+assert.ok(archMd.includes("kitsilano"));
+const histMd = historyMarkdown({
+  reference: { path: "ref.json" },
+  archive_commit: "abcdef1234567890",
+  coverage: { archived_files: 10, held_out_files: 1, matched_files: 3, drives: 1 },
+  latest_match: "data/runs/20261127-090850-rules.json",
+  drives: [
+    {
+      id: "s1-1",
+      reference: { pass: true },
+      archived_passes: 2,
+      archived_failures: 1,
+      verdict_change: "recovered",
+      failure_frequency: { failed_to_yield: 1 },
+    },
+  ],
+});
+assert.ok(histMd.includes("## Benchmark history: ref.json"));
+assert.ok(histMd.includes("recovered"));
+
+// 72-75. view-options.js & options.js: routeMatches score_loss/weakest/pace, comparisonDeltaSummary, describeBenchmarkConfig, benchmarkDownloadName partial
+assert.equal(routeMatches("weakest:pace", { id: "s1-2", tags: rough.tags }, rough), true);
+assert.equal(routeMatches("weakest:comfort", { id: "s1-2", tags: rough.tags }, rough), false);
+assert.equal(routeMatches("score_loss>20", { id: "s1-2", tags: rough.tags }, rough), true);
+assert.equal(routeMatches("moving_kmh<=40 stopped_share>0.3", { id: "s1-2", tags: rough.tags }, rough), true);
+assert.equal(routeMatches("score_loss>1", { id: "s1-1", tags: clean.tags }, clean), false);
+
+const deltaSum = comparisonDeltaSummary(reportAfter.results, report.results);
+assert.equal(deltaSum.matched, 2);
+assert.equal(deltaSum.pass_delta, 0);
+assert.ok(deltaSum.mean_score_delta > 0);
+assert.equal(deltaSum.largest, "pace");
+
+assert.deepEqual(describeBenchmarkConfig({ features: "city", without: ["ice", "geese", "ice"], park: true }), {
+  preset: "city",
+  track: "guarded",
+  weather: "dry",
+  park: true,
+  hour: 15.5,
+  cover: null,
+  without: ["geese", "ice"],
+  excluded_count: 2,
+  heldout: false,
+});
+assert.deepEqual(describeBenchmarkConfig({}), {
+  preset: "bare",
+  track: "guarded",
+  weather: "dry",
+  park: false,
+  hour: null,
+  cover: null,
+  without: [],
+  excluded_count: 0,
+  heldout: false,
+});
+
+assert.equal(
+  benchmarkDownloadName(report.config, "json", { partial: true, count: 3 }),
+  "jev-benchmark-kitsilano-rules-city-dry-s1-only-3.json",
+);
+assert.equal(benchmarkDownloadName(report.config, "json"), "jev-benchmark-kitsilano-rules-city-dry-s1.json");
 
 console.log("test_k3_bench-analysis_cli: ok");

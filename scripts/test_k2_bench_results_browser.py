@@ -27,6 +27,14 @@ def check_bench(page, url):
     expect(page.locator("#bench-conditions")).to_contain_text("cautious · city · dry · seed 1 · 12 routes")
     expect(page.locator("#bench-heldout")).to_be_hidden()
     expect(page.locator("#bench-count")).to_have_text("Showing 12 of 12 routes")
+    # Score distribution sparkbar, habits and Wilson confidence interval tooltip on the pass-rate card.
+    expect(page.locator("#bench-score-dist")).to_be_visible()
+    expect(page.locator("#bench-score-dist")).to_contain_text("Scores 0 to 100:")
+    expect(page.locator("#bench-score-dist")).to_contain_text("habits:")
+    pass_title = page.locator("#summary .card").first.get_attribute("title")
+    assert "95% interval" in pass_title, pass_title
+    expect(page.locator("#bench-copy-md")).to_be_enabled()
+    expect(page.locator("#bench-clear-filters")).to_be_disabled()
 
     # Failure reasons are buttons that find their routes.
     reasons = page.locator("#bench-reasons button")
@@ -53,18 +61,22 @@ def check_bench(page, url):
     page.locator("#compare").select_option(COMPARED)
     expect(page.locator('#results thead button[data-sort="compared"]')).to_be_visible(timeout=TIMEOUT_MS)
     expect(page.locator("#results tbody")).to_contain_text("was PASS")
-    # The note counts the moved verdicts; a card's change shows the compared run's value on hover.
+    # The note counts the moved verdicts and summarizes mean score delta; a card's change shows the compared run's value on hover.
     expect(page.locator("#comparison-note")).to_contain_text(f"Compared with {COMPARED}: 3 routes newly failing")
+    expect(page.locator("#comparison-note")).to_contain_text("mean score")
     card_title = page.locator("#summary .delta").first.get_attribute("title")
     assert card_title.startswith("compared run: "), card_title
+    compared_title = page.locator("#results tbody tr td span.delta").first.get_attribute("title")
+    assert ":" in compared_title, compared_title
     expect(page.locator("#bench-changed")).to_be_enabled()
     page.locator("#bench-changed").check()
+    expect(page.locator("#bench-clear-filters")).to_be_enabled()
     shown = page.locator("#results tbody tr").count()
     assert 3 <= shown <= 12, shown
     page.wait_for_function("location.hash.includes('changed=1')")
-    # The score cell explains itself.
+    # The score cell explains itself, including point losses and pace split.
     title = page.locator("#results tbody tr td[title^='score ']").first.get_attribute("title")
-    assert "comfort: jerk" in title and "margin" in title, title
+    assert "comfort: jerk" in title and "margin" in title and "lost " in title, title
 
     # Exports: the Markdown summary and the CSV with the comparison columns.
     with page.expect_download() as download:
@@ -92,6 +104,11 @@ def check_bench(page, url):
     page.keyboard.press("/")
     expect(page.locator("#bench-search")).to_be_focused()
     page.keyboard.press("Escape")
+    # Clear filters resets search and filter checkboxes in one click.
+    page.locator("#bench-clear-filters").click()
+    expect(page.locator("#bench-changed")).not_to_be_checked()
+    expect(page.locator("#bench-count")).to_have_text("Showing 12 of 12 routes")
+    expect(page.locator("#bench-clear-filters")).to_be_disabled()
     page.locator("#bench-match").click()
     page.wait_for_function(
         f"document.querySelector('#compare').value && document.querySelector('#compare').value !== '{SHOWN}'"

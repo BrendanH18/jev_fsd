@@ -40,3 +40,5 @@ body.bench { overflow: auto; padding: 18px 22px 40px; height: auto; min-height: 
 .bench-heldout { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--bad); }
 .bench-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
 .bench-reasons .reason { font-size: 12px; }
+.bench-score-dist { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bench-score-dist .spark { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1px; color: var(--text); }
