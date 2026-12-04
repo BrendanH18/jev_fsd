@@ -1,283 +1,144 @@
-// Checks for scripts/heldout_report.mjs and scripts/run_gate.mjs.
+// Checks for scripts/heldout_report.mjs and scripts/run_gate.mjs, on committed runs.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldoutPlan } from "../static/js/bench/heldout.js";
-import {
-  freshTunedSeed,
-  GAP_FORMAT,
-  gapMarkdown,
-  gapsMarkdown,
-  gapText,
-  heldoutGap,
-  heldoutPairs,
-  main as heldoutMain,
-  usedSeeds,
-} from "./heldout_report.mjs";
-import {
-  GATE_FORMAT,
-  gateFrom,
-  gateMarkdown,
-  gateMeasures,
-  gateReport,
-  gateText,
-  gateThresholds,
-  main as gateMain,
-  THRESHOLDS,
-} from "./run_gate.mjs";
+import { isHeldoutRun } from "../static/js/bench/heldout.js";
+import { asHeldout, printed, savedEntry, savedPath, savedRun } from "./bench_analysis_fixtures.mjs";
+import { freshTunedSeed, heldoutGap, main as heldoutMain, usedSeeds } from "./heldout_report.mjs";
+import { gateMeasures, gateReport, gateThresholds, main as gateMain, THRESHOLDS } from "./run_gate.mjs";
 import { describeReport } from "./run_groups.mjs";
 import assert from "./safe_assert.mjs";
 
-const makeDrive = (id, { pass = true, failures = [], time_s = 80, rms_jerk = 1.2, collisions = 0, ...extra } = {}) => ({
-  id,
-  pass,
-  arrived: pass,
-  progress: pass ? 1 : 0.6,
-  distance_m: 1000,
-  time_s,
-  stopped_s: 10,
-  rms_jerk,
-  hard_brakes: 0,
-  max_lat_accel: 1.5,
-  collisions,
-  at_fault: collisions,
-  red_lights: 0,
-  stop_signs: 0,
-  failed_to_yield: pass ? 0 : 1,
-  off_road_s: 0,
-  min_ttc_s: 4.5,
-  min_headway_s: 2.5,
-  safety_brakes: 0,
-  decisions: 100,
-  fallbacks: 0,
-  wall_ms: 1200,
-  tags: { length_m: 1000, signals: 2, stops: 1, lefts: 1, rights: 1 },
-  failures: pass ? [] : failures.length ? failures : ["failed_to_yield"],
-  ...extra,
-});
+// Rules passed 12 of 12 tuned routes in the dry city; Jev's 7 of 12 stand for its held-out run.
+const RULES = "20261127-090850-rules";
+const JEV = "20261203-233248-jev";
+const jevHeldout = asHeldout(savedRun(JEV));
+const asJev = (report) => ({ ...report, config: { ...report.config, brain: "jev" } });
+const tuned = describeReport(asJev(savedRun(RULES)), "tuned.json");
+const heldout = describeReport(jevHeldout, "heldout.json");
 
 const dir = mkdtempSync(join(tmpdir(), "jev-k3-heldout-gate-"));
+const save = (name, report) => {
+  writeFileSync(join(dir, name), JSON.stringify(report));
+  return join(dir, name);
+};
 try {
-  // freshTunedSeed & usedSeeds
-  assert.equal(freshTunedSeed([1, 2, 3]), 4);
-  assert.equal(freshTunedSeed(Array.from({ length: 100 }, (_, i) => i + 1)), 104);
+  // A run is held out by its seed, its seeds or its routes, with or without the held-out option.
+  assert.equal(isHeldoutRun(savedRun(JEV)), false);
+  assert.equal(isHeldoutRun({ config: { seed: 102 } }), true);
+  assert.equal(isHeldoutRun({ config: { seed: 1 }, results: [{ id: "s103-2" }] }), true);
 
-  const plan = heldoutPlan("kitsilano");
-  const heldoutIds = plan.seeds.flatMap((seed) => Array.from({ length: plan.count }, (_, i) => `s${seed}-${i + 1}`));
-  const tunedResults = Array.from({ length: 12 }, (_, i) => makeDrive(`s1-${i + 1}`, { pass: true, time_s: 75 }));
-  const heldoutResults = heldoutIds.map((id, i) =>
-    makeDrive(id, { pass: i < 8, failures: i < 8 ? [] : ["failed_to_yield"], time_s: i < 8 ? 85 : 150, rms_jerk: 4 }),
-  );
-  const tunedReport = {
-    suite_version: "v2",
-    config: {
-      brain: "rules",
-      map: "kitsilano",
-      count: 12,
-      seed: 1,
-      npcs: 40,
-      mode: "lockstep",
-      weather: "dry",
-      features: "city",
-      pack: 3,
-      engine: "node v22.23.5",
-    },
-    summary: { pass_rate: 1 },
-    results: tunedResults,
-  };
-  const heldoutReport = {
-    suite_version: "v2",
-    config: {
-      brain: "rules",
-      map: "kitsilano",
-      count: heldoutResults.length,
-      seed: plan.seeds[0],
-      seeds: plan.seeds,
-      heldout: true,
-      npcs: 40,
-      mode: "lockstep",
-      weather: "dry",
-      features: "city",
-      pack: 3,
-      engine: "node v22.23.5",
-    },
-    summary: { pass_rate: 8 / 12 },
-    results: heldoutResults,
-  };
-
-  const runsDir = join(dir, "runs");
-  const studyDir = join(dir, "study");
-  const tunedPath = join(studyDir, "tuned.json");
-  const heldoutPath = join(studyDir, "heldout.json");
-  writeFileSync(join(dir, "seed2.json"), JSON.stringify({ config: { seed: 2 }, results: [] }));
-  assert.deepEqual(usedSeeds(dir), [2]);
-  assert.deepEqual(usedSeeds(runsDir), []);
-
-  const tunedEntry = describeReport(tunedReport, "tuned.json");
-  const heldoutEntry = describeReport(heldoutReport, "heldout.json");
-
-  const gap = heldoutGap(tunedEntry, heldoutEntry, { used: [1, 2] });
-  assert.equal(gap.format, GAP_FORMAT);
-  assert.equal(gap.tuned.passed, 12);
-  assert.equal(gap.heldout.passed, 8);
-  assert.ok(gap.gap_points > 33 && gap.gap_points < 34);
-  assert.equal(gap.next.length, 3);
-  assert.ok(gap.next[1].includes("--seed 3"));
-
-  // Never names any held-out route ID in text or Markdown
-  const text = gapText(gap);
-  const md = gapMarkdown(gap);
-  for (const id of heldoutIds) {
-    assert.ok(!text.includes(id), `text leaked held-out route ${id}`);
-    assert.ok(!md.includes(id), `markdown leaked held-out route ${id}`);
+  // heldout_report: both pass rates, the test of the gap, the route mix and the driving measures.
+  const gap = heldoutGap(tuned, heldout, { used: [1, 2] });
+  assert.deepEqual([gap.tuned.passed, gap.heldout.passed], [12, 7]);
+  assert.equal(gap.gap_points, 41.7);
+  assert.ok(gap.p > 0.03 && gap.p < 0.05 && !gap.within_noise);
+  assert.equal(gap.tuned.route_mix.length_m, gap.heldout.route_mix.length_m);
+  assert.ok(gap.tuned.route_mix.length_m > 500 && gap.tuned.route_mix.signals > 0);
+  const jerk = gap.measures.find((row) => row.label === "jerk");
+  assert.ok(jerk.tuned > 0.5 && jerk.heldout < 0.4 && jerk.difference < 0);
+  assert.match(gap.next[1], /--seed 3,/);
+  const tunedPath = save("tuned.json", asJev(savedRun(RULES)));
+  const heldoutPath = save("heldout.json", jevHeldout);
+  for (const format of [[], ["--markdown"]]) {
+    const { text } = printed(heldoutMain, [...format, tunedPath, heldoutPath]);
+    assert.match(text, format.length ? /\| mean length\\?_m \| \d/ : /route mix \(tuned, held out\): length_m \d/);
+    assert.match(text, format.length ? /\| jerk \| 0\.5\d* \| 0\.3/ : /driving measures .*jerk 5\d%, 3\d%/);
+    for (const { id } of jevHeldout.results) assert.ok(!text.includes(id), `names held-out route ${id}`);
   }
-  assert.ok(md.includes("none is named here"));
-  assert.ok(gapsMarkdown([gap]).includes("## Held-out gaps"));
+  // Only the map's whole held-out set is read, also as the page saves it (the map by its pack's hash).
+  const part = { ...jevHeldout, results: jevHeldout.results.slice(0, 6) };
+  assert.throws(() => heldoutGap(tuned, describeReport(part, "part.json")), /only some of the held-out routes/);
+  const fromPage = { ...jevHeldout, config: { ...jevHeldout.config, map: "623b012bc8b5" } };
+  assert.equal(heldoutGap(tuned, describeReport(fromPage, "page.json")).heldout.passed, 7);
+  assert.throws(() => heldoutGap(heldout, tuned), /the first report is the tuned run/);
+  // A directory with several drivers: an overview, then each driver's two runs.
+  const study = mkdtempSync(join(dir, "study-"));
+  const put = (name, report) => writeFileSync(join(study, name), JSON.stringify(report));
+  put("jev-tuned.json", asJev(savedRun(RULES)));
+  put("jev-heldout.json", jevHeldout);
+  put("rules-tuned.json", savedRun(RULES));
+  put("rules-heldout.json", asHeldout(savedRun(RULES)));
+  const both = printed(heldoutMain, ["--markdown", study]).text;
+  assert.match(both, /^## Held-out gaps\n/);
+  assert.match(both, /\| jev \| 12\/12 \| 7\/12 \| 41\.7 \|/);
+  assert.match(both, /\| rules \| 12\/12 \| 12\/12 \| 0 \|/);
+  assert.match(both, /## Held-out gap: rules/);
+  assert.throws(() => heldoutMain([tunedPath]), /found 1 tuned and 0 held out/);
+  for (const [option, limit, status] of [
+    ["--max-gap", "41", 1],
+    ["--max-gap", "42", 0],
+    ["--max-score-drop", "6", 1],
+    ["--max-score-drop", "7", 0],
+  ])
+    assert.equal(printed(heldoutMain, [option, limit, tunedPath, heldoutPath]).status, status, `${option} ${limit}`);
+  // The seed to reproduce a failure on: not held out, and used by no saved run.
+  assert.equal(freshTunedSeed(Array.from({ length: 100 }, (_, i) => i + 1)), 104);
+  assert.ok(usedSeeds().includes(1));
 
-  // Refuses incomplete held-out set, swapped order, different drivers
-  const partialHeld = describeReport({ ...heldoutReport, results: heldoutResults.slice(0, 6) }, "partial-heldout.json");
-  assert.throws(() => heldoutGap(tunedEntry, partialHeld), /complete held-out set/);
-  assert.throws(() => heldoutGap(heldoutEntry, tunedEntry), /holds held-out routes/);
-  assert.throws(() => heldoutPairs([tunedEntry]), /found 1 tuned and 0 held out/);
-
-  // CLI: --max-gap, --max-score-drop, --json, --summary
-  const { mkdirSync } = await import("node:fs");
-  mkdirSync(studyDir, { recursive: true });
-  writeFileSync(tunedPath, JSON.stringify(tunedReport));
-  writeFileSync(heldoutPath, JSON.stringify(heldoutReport));
-  const gapJson = join(dir, "gap.json");
-  const gapSum = join(dir, "gap.md");
-  assert.equal(heldoutMain(["--json", gapJson, "--summary", gapSum, "--runs", dir, tunedPath, heldoutPath]), 0);
-  assert.equal(JSON.parse(readFileSync(gapJson, "utf8")).driver, "rules");
-  assert.ok(readFileSync(gapSum, "utf8").includes("## Held-out gap: rules"));
-  assert.equal(heldoutMain(["--max-gap", "20", "--runs", dir, tunedPath, heldoutPath]), 1);
-  assert.equal(heldoutMain(["--max-gap", "40", "--runs", dir, tunedPath, heldoutPath]), 0);
-  assert.equal(heldoutMain(["--max-score-drop", "5", "--runs", dir, tunedPath, heldoutPath]), 1);
-  assert.equal(heldoutMain(["--max-score-drop", "60", "--runs", dir, tunedPath, heldoutPath]), 0);
-
-  // run_gate: all 16 thresholds, fail-closed on unrecorded metrics, --gate FILE + CLI override, filters
+  // run_gate: 16 thresholds. An unknown one, or a value below 0, is refused.
   assert.equal(THRESHOLDS.length, 16);
-  const parsedThresholds = gateThresholds({ min_pass_rate: 0.9, "max-flags-per-decision": "0.05", min_pace: 50 });
-  assert.deepEqual(parsedThresholds, { "min-pass-rate": 0.9, "max-flags-per-decision": 0.05, "min-pace": 50 });
   assert.throws(() => gateThresholds({ nope: 1 }), /Unknown threshold/);
   assert.throws(() => gateThresholds({ "min-score": -1 }), /at least 0/);
+  const jev = savedEntry(JEV);
+  const measures = gateMeasures(jev);
+  assert.deepEqual([measures.passed, measures.violations, measures.violations_per_km], [7, 4, 0.33]);
+  assert.ok(measures.model_share > 0.5 && measures.cost_usd > 1.9 && measures.cost_usd < 2);
+  const gate = (entry, thresholds, options) => gateReport(entry, gateThresholds(thresholds), options);
+  assert.equal(gate(jev, { min_passed: 7, min_pace: 20, max_cost: 2, max_violations: 4 }).ok, true);
+  for (const failing of [{ min_passed: 8 }, { max_cost: 1.9 }, { max_violations: 3 }, { min_pace: 60 }])
+    assert.equal(gate(jev, failing).ok, false, Object.keys(failing)[0]);
+  // A number the report does not hold fails: a model share for Rules, the red lights of an arena report whose
+  // failures do not rule them out, and the scores of one that saved no distance or ride.
+  const rules = savedEntry(RULES);
+  const deepseek = savedEntry("2026-11-11/deepseek-arena");
+  for (const [entry, threshold] of [
+    [rules, { min_model_share: 0.1 }],
+    [deepseek, { max_violations: 99 }],
+    [deepseek, { min_score: 1 }],
+  ]) {
+    const held = gate(entry, threshold);
+    assert.equal(held.ok, false);
+    assert.equal(held.checks[0].value, null);
+  }
+  // (what an arena report does save is read: its model share, and no violations when every drive passed)
+  assert.equal(gate(deepseek, { min_model_share: 0.9, max_fallback_share: 0.1 }).ok, true);
+  assert.equal(gate(savedEntry("2026-11-11/rules-arena"), { max_violations: 0 }).ok, true);
+  const stopped = describeReport({ ...savedRun(JEV), stopped: "budget" }, "stopped.json");
+  assert.equal(gate(stopped, { min_passed: 1 }).ok, false);
+  assert.equal(gate(stopped, { min_passed: 1 }, { allowStopped: true }).ok, true);
+  assert.equal(gate(jev, {}, { requirePass: ["s1-3", "s1-4"] }).ok, true);
+  assert.equal(gate(jev, {}, { requirePass: ["s1-1"] }).ok, false);
+  assert.throws(() => gate(heldout, {}, { requirePass: ["s101-1"] }), /totals only/);
 
-  const modelReport = {
-    suite_version: "v2",
-    config: {
-      brain: "jev",
-      map: "kitsilano",
-      count: 2,
-      seed: 1,
-      npcs: 40,
-      mode: "lockstep",
-      weather: "dry",
-      features: "city",
-      track: "open",
-      pack: 3,
-      engine: "node v22.23.5",
-    },
-    summary: { pass_rate: 1 },
-    results: [
-      makeDrive("s1-1", {
-        pass: true,
-        time_s: 75,
-        model_decisions: 95,
-        fallback_decisions: 5,
-        cost_usd: 0.15,
-        flagged_choices: 2,
-      }),
-      makeDrive("s1-2", {
-        pass: true,
-        time_s: 80,
-        model_decisions: 98,
-        fallback_decisions: 2,
-        cost_usd: 0.2,
-        flagged_choices: 1,
-      }),
-    ],
-  };
-  const modelEntry = describeReport(modelReport, "model.json");
-  const measures = gateMeasures(modelEntry);
-  assert.equal(measures.passed, 2);
-  assert.equal(measures.pass_rate, 1);
-  assert.ok(measures.pace > 80);
-  assert.ok(measures.time_lost_s_per_km < 15);
-  assert.equal(measures.flagged_choices, 3);
-  assert.equal(measures.flags_per_decision, 0.015);
-  assert.equal(measures.cost_usd, 0.35);
-
-  // Passing gate
-  const passGate = gateReport(
-    modelEntry,
-    gateThresholds({
-      min_passed: 2,
-      min_pace: 80,
-      max_time_lost: 20,
-      max_flags_per_decision: 0.02,
-      min_model_share: 0.9,
-      max_fallback_share: 0.05,
-      max_cost: 0.5,
-    }),
-  );
-  assert.equal(passGate.ok, true);
-  assert.ok(gateText([passGate]).includes("passed the gate"));
-  assert.ok(gateMarkdown([passGate]).includes("All 1 reports passed the gate."));
-
-  // Fail-closed on unrecorded metric (Rules has no model_share)
-  const rulesGate = gateReport(tunedEntry, gateThresholds({ min_model_share: 0.5 }));
-  assert.equal(rulesGate.ok, false);
-  assert.equal(rulesGate.checks[0].value, null);
-  assert.ok(gateText([rulesGate]).includes("not recorded"));
-
-  // Stopped run fails unless allowStopped
-  const stoppedEntry = describeReport({ ...modelReport, stopped: "fail-fast" }, "stopped.json");
-  assert.equal(gateReport(stoppedEntry, gateThresholds({ min_passed: 1 })).ok, false);
-  assert.equal(gateReport(stoppedEntry, gateThresholds({ min_passed: 1 }), { allowStopped: true }).ok, true);
-
-  // --require-pass names drives; --write-gate thresholds are ones the report itself meets
-  assert.equal(gateReport(modelEntry, {}, { requirePass: ["s1-1", "s1-2"] }).ok, true);
-  assert.equal(gateReport(modelEntry, {}, { requirePass: ["s1-1", "s1-9"] }).ok, false);
-  assert.throws(() => gateReport(heldoutEntry, {}, { requirePass: ["x"] }), /totals only/);
-  const written = gateThresholds(gateFrom([modelEntry, tunedEntry]));
-  assert.ok(Object.keys(written).length >= 4);
-  for (const entry of [modelEntry, tunedEntry]) assert.equal(gateReport(entry, written).ok, true);
-
-  const reference = join(dir, "reference.json");
-  writeFileSync(reference, JSON.stringify(modelReport));
-  assert.equal(gateMain(["--no-worse-than", reference, reference]), 0);
-  assert.equal(gateMain(["--no-worse-than", reference, "--min-passed", "3", reference]), 1);
-
-  // CLI: --gate FILE overridden by CLI, directory filtering (--driver, --track)
-  const gateDir = join(dir, "gate-runs");
-  mkdirSync(gateDir, { recursive: true });
-  writeFileSync(join(gateDir, "rules.json"), JSON.stringify(tunedReport));
-  writeFileSync(join(gateDir, "jev.json"), JSON.stringify(modelReport));
-  const gateFile = join(dir, "policy.json");
-  writeFileSync(gateFile, JSON.stringify({ min_score: 99, max_violations: 0 }));
-  const gateOut = join(dir, "gate-out.json");
-  assert.equal(
-    gateMain([
-      "--gate",
-      gateFile,
-      "--min-score",
-      "60",
-      "--driver",
-      "jev",
-      "--track",
-      "open",
-      "--json",
-      gateOut,
-      gateDir,
-    ]),
-    0,
-  );
-  const gateJson = JSON.parse(readFileSync(gateOut, "utf8"));
-  assert.equal(gateJson.format, GATE_FORMAT);
-  assert.equal(gateJson.reports.length, 1);
-  assert.equal(gateJson.reports[0].driver, "jev");
-  assert.equal(gateJson.ok, true);
-  assert.equal(gateMain(["--gate", gateFile, "--driver", "jev", gateDir]), 1);
+  // --gate FILE, which the command line overrides; --write-gate writes one that its reports meet.
+  const file = save("gate.json", { min_passed: 12, max_cost: 1 });
+  assert.equal(printed(gateMain, ["--gate", file, savedPath(RULES)]).status, 0);
+  assert.equal(printed(gateMain, ["--gate", file, savedPath(JEV)]).status, 1);
+  assert.equal(printed(gateMain, ["--gate", file, "--min-passed", "7", "--max-cost", "2", savedPath(JEV)]).status, 0);
+  const written = join(dir, "written.json");
+  assert.equal(gateMain(["--write-gate", written, savedPath(RULES), savedPath(JEV)]), 0);
+  assert.equal(JSON.parse(readFileSync(written, "utf8")).min_passed, 7);
+  assert.equal(printed(gateMain, ["--gate", written, savedPath(RULES), savedPath(JEV)]).status, 0);
+  // The filters, which find a run saved by the page by its map's name as well.
+  const picked = printed(gateMain, ["--min-passed", "7", "--driver", "jev", savedPath(RULES), savedPath(JEV)]);
+  assert.match(picked.text, /^\S+jev\.json \(jev\): passed the gate\n {2}ok {3}min-passed: 7 \(at least 7\)\n$/);
+  const pageRun = savedPath("20261022-092538-rules");
+  assert.equal(printed(gateMain, ["--min-passed", "12", "--map", "kitsilano", pageRun]).status, 0);
+  // --no-worse-than: the reference's results, never loosened by another threshold, on the same drives.
+  const [old, worse] = [savedPath("20261114-210003-rules"), savedPath("20261112-190003-rules")];
+  const noWorse = (...argv) => printed(gateMain, ["--no-worse-than", old, ...argv]).status;
+  assert.equal(noWorse(old), 0);
+  assert.equal(noWorse(worse), 1);
+  assert.match(printed(gateMain, ["--no-worse-than", old, "--min-passed", "1", worse]).text, /FAIL min-passed: 11/);
+  assert.throws(() => noWorse(savedPath(RULES)), /differ in their weather/);
+  const few = savedRun("20261114-210003-rules");
+  few.results = few.results.slice(0, 2);
+  assert.throws(() => noWorse(save("few.json", few)), /differ in their drives/);
+  assert.equal(noWorse("--any-conditions", save("few.json", few)), 1);
+  // Held-out runs are gated on the whole set's totals.
+  assert.throws(() => gateMain(["--min-passed", "1", save("part.json", part)]), /only some of the held-out routes/);
+  assert.equal(printed(gateMain, ["--min-passed", "7", heldoutPath]).status, 0);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

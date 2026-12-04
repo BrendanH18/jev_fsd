@@ -62,9 +62,10 @@ const wholeCount = (name, value) => {
 
 // The Wilson score interval of a pass rate: `passed` of `n` drives, at `z` standard deviations (1.96
 // for 95%). Unlike passed/n plus or minus an error, it stays inside 0 to 1 and is not zero-width at
-// 0 of n or n of n, which matters at twelve routes. Null rate and bounds with no drives.
+// 0 of n or n of n, which matters at twelve routes. `passed` is fractional when repeated drives passed
+// only some of their repeats. Null rate and bounds with no drives.
 export function wilsonInterval(passed, n, z = 1.96) {
-  wholeCount("passed", passed);
+  if (!Number.isFinite(passed) || passed < 0) throw new Error("passed must be a number of at least 0.");
   wholeCount("n", n);
   if (passed > n) throw new Error("passed cannot exceed n.");
   if (!n) return { passed, n, rate: null, low: null, high: null };
@@ -186,6 +187,32 @@ export function verdictDiscordance(pairs) {
   return { n: pairs.length, ...counts, p: signTest(counts.only_a, counts.only_b) };
 }
 
+// The exact 95% interval (Garwood) of a count of rare events, such as the violations of a run: the
+// smallest and largest expected counts that `count` is not surprising under. 0 events still leave an
+// upper bound of 3.69.
+export function countInterval(count, level = 0.95) {
+  wholeCount("count", count);
+  if (!(level > 0 && level < 1)) throw new Error("level lies between 0 and 1.");
+  const tail = (1 - level) / 2;
+  // The chance of at most `n` events when `expected` are expected, and the expectation that gives `chance`.
+  const atMost = (n, expected) => {
+    let total = 0;
+    for (let i = 0; i <= n; i++) total += Math.exp(i * Math.log(expected) - expected - logFactorial(i));
+    return total;
+  };
+  const expectation = (n, chance) => {
+    let low = 0;
+    let high = n + 10 * Math.sqrt(n + 1) + 10;
+    for (let i = 0; i < 60; i++) {
+      const middle = (low + high) / 2;
+      if (atMost(n, middle) > chance) low = middle;
+      else high = middle;
+    }
+    return round(low, 2);
+  };
+  return { low: count ? expectation(count - 1, 1 - tail) : 0, high: expectation(count, tail) };
+}
+
 // Fisher's exact test, two sided, for two unpaired pass counts (`aPass` of `aTotal` against `bPass`
 // of `bTotal`): the chance of a table at least as unlikely as this one if both share a pass rate.
 // For a tuned suite against a held-out one, which share no routes.
@@ -277,6 +304,18 @@ export function spearman(x, y) {
     sy += (ry[i] - mean) ** 2;
   }
   return sx > 0 && sy > 0 ? round(top / Math.sqrt(sx * sy)) : null;
+}
+
+// The pass rates that `drives` drives of each driver can tell apart from `rate`: the highest lower one
+// and the lowest higher one, in whole percent, or null where not even 0% or 100% is far enough.
+export function detectableRates(rate, drives) {
+  wholeCount("drives", drives);
+  const reach = (step) => {
+    for (let at = Math.round(rate * 100) + step; at >= 0 && at <= 100; at += step)
+      if (drivesNeeded(rate, at / 100) <= drives) return at / 100;
+    return null;
+  };
+  return { lower: reach(-1), higher: reach(1) };
 }
 
 // How many drives each driver needs before pass rates `p1` and `p2` can be told apart (two-sided 5%

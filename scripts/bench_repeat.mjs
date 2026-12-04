@@ -11,9 +11,10 @@
 // comparison; --resume skips the repeats already saved complete, so an interrupted study continues
 // instead of paying again. --dry-run prints the commands without driving.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isHeldoutRun } from "../static/js/bench/heldout.js";
 import { isMain, parseOptions, readJson, wholeNumber } from "./cli_tools.mjs";
 import { appendText, describeReport, loadReports, writeJsonReport } from "./run_groups.mjs";
 import { repeatSpread, spreadIssues, spreadMarkdown, spreadText } from "./run_spread.mjs";
@@ -34,6 +35,9 @@ export const RESERVED = Object.freeze([
   "baseline",
   "only-failed",
   "fail-fast",
+  "max-failures",
+  "max-minutes",
+  "min-score",
   "help",
 ]);
 
@@ -62,27 +66,48 @@ export function completeRepeat(file) {
   }
 }
 
+// The bench_node.mjs options a directory's repeats were driven with, beside them (and not named .json,
+// so that the directory still reads as a set of reports).
+export const optionsFile = (dir) => join(dir, "repeat-options.txt");
+
+// Refuse to mix two studies in one directory, before anything is driven or paid for.
+function requireSameStudy(dir, plan, forwarded, resume) {
+  const saved = plan.filter((step) => statSync(step.file, { throwIfNoEntry: false }));
+  if (!saved.length) return;
+  if (!resume) throw new Error(`${dir} already holds repeats: pass --resume to continue them, or name another --dir.`);
+  const file = optionsFile(dir);
+  const options = statSync(file, { throwIfNoEntry: false }) ? readFileSync(file, "utf8").trim() : "unknown options";
+  if (options !== JSON.stringify(forwarded))
+    throw new Error(`The repeats in ${dir} were driven with ${options}, not ${JSON.stringify(forwarded)}.`);
+}
+
+// The value of a forwarded bench_node.mjs option, given as `--name value` or `--name=value`.
+function forwardedValue(forwarded, name) {
+  const at = forwarded.findLastIndex((token) => token === `--${name}` || token.startsWith(`--${name}=`));
+  return at < 0 ? undefined : forwarded[at].includes("=") ? forwarded[at].split("=")[1] : forwarded[at + 1];
+}
+
 // The repeats to run: each one's file, its bench_node.mjs arguments and whether --resume skips it.
-export function repeatPlan({ repeats, dir, forwarded = [], resume = false, runner = RUNNER }) {
+export function repeatPlan({ repeats, dir, forwarded = [], resume = false }) {
   const reserved = reservedOptions(forwarded);
   if (reserved.length)
     throw new Error(
       `bench_repeat.mjs sets ${reserved.join(", ")} itself or cannot repeat with ${reserved.length === 1 ? "it" : "them"}: drop ${reserved.join(", ")}.`,
     );
-  if (forwarded.some((token) => /^--heldout(?:=1)?$/.test(token)) && !resume)
-    // (held-out routes are for a declared study, not for casual reruns: docs/rules-baseline.md)
-    throw new Error(
-      "Held-out routes are repeated only as a declared study: pass --resume so no repeat is driven twice.",
-    );
-  return Array.from({ length: repeats }, (_, i) => {
+  const heldout = forwardedValue(forwarded, "heldout") === "1";
+  if (isHeldoutRun({ config: { heldout, seed: Number(forwardedValue(forwarded, "seed")) } }))
+    throw new Error("Held-out routes are not repeated (docs/rules-baseline.md): use a tuned seed.");
+  const plan = Array.from({ length: repeats }, (_, i) => {
     const file = repeatFile(dir, i + 1);
     return {
       index: i + 1,
       file,
       skip: resume && completeRepeat(file),
-      argv: ["--experimental-default-type=module", runner, ...forwarded, "--json", file],
+      argv: ["--experimental-default-type=module", RUNNER, ...forwarded, "--json", file],
     };
   });
+  requireSameStudy(dir, plan, forwarded, resume);
+  return plan;
 }
 
 const USAGE = [
@@ -98,7 +123,6 @@ const USAGE = [
   "  --summary <path>       append the Markdown to a file (for example GITHUB_STEP_SUMMARY)",
   "  --check                exit 1 when any route's verdict varied between repeats",
   "  --max-score-range <N>  exit 1 when the repeats' mean scores range over more than N points",
-  "  --runner <path>        the runner script to repeat (default: scripts/bench_node.mjs)",
   "  --help, -h             show this help",
   `The wrapper sets --json itself; it refuses ${RESERVED.filter((name) => name !== "help" && name !== "json")
     .map((name) => `--${name}`)
@@ -111,7 +135,7 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
   const forwarded = split < 0 ? [] : argv.slice(split + 1);
   const parsed = parseOptions(
     own,
-    ["repeats", "dir", "max-cost", "max-score-range", "runner", "json", "summary"],
+    ["repeats", "dir", "max-cost", "max-score-range", "json", "summary"],
     ["resume", "until-varied", "dry-run", "markdown", "check"],
   );
   if (parsed.help) {
@@ -131,13 +155,7 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
   }
   if (args["max-cost"] !== undefined && !/^\d+(?:\.\d+)?$/.test(args["max-cost"]))
     throw new Error("--max-cost needs an amount in US dollars.");
-  const plan = repeatPlan({
-    repeats,
-    dir: args.dir,
-    forwarded,
-    resume: Boolean(args.resume),
-    runner: args.runner ?? RUNNER,
-  });
+  const plan = repeatPlan({ repeats, dir: args.dir, forwarded, resume: Boolean(args.resume) });
   if (args["dry-run"]) {
     for (const step of plan)
       out(
@@ -146,6 +164,7 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
     return 0;
   }
   mkdirSync(args.dir, { recursive: true });
+  writeFileSync(optionsFile(args.dir), `${JSON.stringify(forwarded)}\n`);
   const files = [];
   for (const step of plan) {
     if (

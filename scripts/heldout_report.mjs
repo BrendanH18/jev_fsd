@@ -10,8 +10,7 @@
 // that is neither held out nor already used by a committed run.
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { HELDOUT_SEEDS, heldoutPlan } from "../static/js/bench/heldout.js";
-import { decidedByTotals } from "../static/js/bench/metrics.js";
+import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";
 import { markdownCell, markdownTable } from "../static/js/bench/report.js";
 import { partMeans } from "../static/js/bench/score-display.js";
 import { driverScores } from "../static/js/bench/scores.js";
@@ -22,6 +21,7 @@ import {
   differingConditions,
   groupByDriver,
   loadReports,
+  requireWholeHeldout,
   splitCli,
   writeJsonReport,
 } from "./run_groups.mjs";
@@ -77,7 +77,6 @@ function side(entry) {
       return [tag, values.length ? round(values.reduce((a, b) => a + b, 0) / values.length, 1) : null];
     }),
   );
-  const shares = decidedByTotals(results);
   return {
     report: entry.name,
     routes: results.length,
@@ -88,9 +87,22 @@ function side(entry) {
       .map(([reason, count]) => ({ reason, count })),
     route_mix: mix,
     parts: partMeans(results),
-    model_share: shares?.model_share ?? null,
-    fallback_share: shares?.fallback_share ?? null,
   };
+}
+
+// The driving measures behind comfort and margin (0 to 1, higher is better) that both sets have, the one
+// the held-out routes did worst on first.
+function measureGaps(tuned, heldout) {
+  const before = new Map(tuned.parts.map((row) => [row.part, row.mean]));
+  return heldout.parts
+    .filter((row) => before.has(row.part))
+    .map((row) => ({
+      label: row.label,
+      tuned: before.get(row.part),
+      heldout: row.mean,
+      difference: round(row.mean - before.get(row.part)),
+    }))
+    .sort((a, b) => a.difference - b.difference || a.label.localeCompare(b.label));
 }
 
 // Compare a tuned run with a held-out run of the same driver. Both are described reports
@@ -107,17 +119,7 @@ export function heldoutGap(tuned, heldout, { anyConditions = false, used = [] } 
     throw new Error(`${stopped.map((entry) => entry.name).join(", ")} stopped early: the gap needs complete runs.`);
   if (tuned.driver !== heldout.driver)
     throw new Error(`The reports are of different drivers (${tuned.driver} and ${heldout.driver}).`);
-  const config = heldout.report.config;
-  const plan = heldoutPlan(config.map);
-  const seeds = Array.isArray(config.seeds) ? config.seeds : [];
-  if (
-    seeds.length !== plan.seeds.length ||
-    plan.seeds.some((seed, i) => seeds[i] !== seed) ||
-    heldout.report.results.length !== plan.seeds.length * plan.count
-  )
-    throw new Error(
-      `${heldout.name} is not the complete held-out set of ${config.map} (${plan.seeds.length * plan.count} routes from seeds ${plan.seeds.join(", ")}).`,
-    );
+  requireWholeHeldout([heldout]);
   // (the suite's own identity differs by design: the seeds, the count and the held-out mark)
   const differ = differingConditions([tuned, heldout], ["seed", "seeds", "count", "heldout"]);
   if (differ.length && !anyConditions)
@@ -163,6 +165,7 @@ export function heldoutGap(tuned, heldout, { anyConditions = false, used = [] } 
           ? round(b.scores[key] - a.scores[key], 3)
           : null,
     })),
+    measures: measureGaps(a, b),
     next,
   };
 }
@@ -193,6 +196,7 @@ export function gapText(g) {
     `  tuned    ${rate(g.tuned)} · score ${g.tuned.scores.score ?? "—"} · failures: ${reasons(g.tuned.failures)}`,
     `  held out ${rate(g.heldout)} · score ${g.heldout.scores.score ?? "—"} · failures: ${reasons(g.heldout.failures)}`,
     `  route mix (tuned, held out): ${TAGS.map((tag) => `${tag} ${g.tuned.route_mix[tag] ?? "—"}, ${g.heldout.route_mix[tag] ?? "—"}`).join(" · ")}`,
+    `  driving measures (tuned, held out): ${g.measures.map((row) => `${row.label} ${pct(row.tuned)}, ${pct(row.heldout)}`).join(" · ")}`,
   ];
   if (g.differing_conditions.length) lines.push(`  conditions differ: ${g.differing_conditions.join(", ")}`);
   for (const step of g.next) lines.push(`  next: ${step}`);
@@ -227,6 +231,7 @@ export function gapMarkdown(g) {
       [
         ...g.scores.map((row) => [row.score, row.tuned, row.heldout, row.difference]),
         ...TAGS.map((tag) => [`mean ${tag}`, g.tuned.route_mix[tag], g.heldout.route_mix[tag], null]),
+        ...g.measures.map((row) => [row.label, row.tuned, row.heldout, row.difference]),
       ],
       { numeric: ["Tuned", "Held out", "Difference"] },
     ),

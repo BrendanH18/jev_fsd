@@ -7,16 +7,31 @@
 // directory of mixed runs gives several. --drive says since which run a drive has had its present
 // verdict. bench_history.mjs matches a whole report by its route and map fingerprints instead.
 import { markdownCell, markdownTable } from "../static/js/bench/report.js";
-import { driverScores } from "../static/js/bench/scores.js";
 import { sparkBar } from "../static/js/bench/stats.js";
+import { suiteVersion } from "../static/js/bench/suite-version.js";
 import { canonicalJson } from "../static/js/brain/recording.js";
 import { isMain, parseOptions, wholeNumber } from "./cli_tools.mjs";
 import { driveKey } from "./compare_runs.mjs";
-import { appendText, filterReports, loadReports, splitCli, writeJsonReport } from "./run_groups.mjs";
+import {
+  appendText,
+  driveScore,
+  filterReports,
+  loadReports,
+  partialHeldout,
+  savedScores,
+  splitCli,
+  writeJsonReport,
+} from "./run_groups.mjs";
 
 export const TREND_FORMAT = "jev-run-trend/1";
 // What a newer engine or map build changes between two runs of one trend.
-const PROVENANCE = ["engine", "pack", "bbox"];
+export const PROVENANCE = ["engine", "pack", "bbox"];
+// The drives themselves: their IDs and, where the report has them, what each route was made of or the
+// challenge's version. A map or suite change can put another route behind an old ID.
+const drivenSet = ({ kind, report }) =>
+  Object.fromEntries(
+    report.results.map((result) => [driveKey(kind)(result), [result.tags ?? null, result.version ?? null]]),
+  );
 
 // When a report was made: its saved time, else the time in its name (20261121-075044-rules.json).
 export function runTime(entry) {
@@ -26,17 +41,21 @@ export function runTime(entry) {
   return stamp ? `${stamp[1]}-${stamp[2]}-${stamp[3]} ${stamp[4]}:${stamp[5]}` : null;
 }
 
-// The trends among `entries` (described reports), each with its runs oldest first. Stopped runs and
-// reports without a date are left out.
+// The commit a report was driven on, when it says.
+export const sourceCommit = (entry) => entry.report.manifest?.source_commit?.slice(0, 8) ?? null;
+
+// The trends among `entries` (described reports), each with its runs oldest first: runs of the same
+// drives and suite version. Stopped runs, reports without a date and held-out runs that are not the
+// map's whole set are left out.
 export function runTrends(entries, { last = 10 } = {}) {
   const groups = new Map();
   for (const entry of entries) {
     const time = runTime(entry);
-    if (entry.stopped || !time) continue;
+    if (entry.stopped || !time || partialHeldout(entry)) continue;
     const conditions = Object.fromEntries(
       Object.entries(entry.conditions).filter(([name]) => !PROVENANCE.includes(name)),
     );
-    const key = canonicalJson([entry.driver, entry.kind, entry.report.results.length, conditions]);
+    const key = canonicalJson([entry.driver, conditions, suiteVersion(entry.report), drivenSet(entry)]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ entry, time });
   }
@@ -48,9 +67,9 @@ export function runTrends(entries, { last = 10 } = {}) {
         entry,
         time,
         name: entry.name,
-        commit: entry.report.manifest?.source_commit?.slice(0, 8) ?? null,
+        commit: sourceCommit(entry),
         passed: entry.report.results.filter((result) => result.pass).length,
-        score: driverScores(entry.report.results).score,
+        score: savedScores(entry.report.results)?.score ?? null,
       }));
     const { entry } = runs.at(-1);
     return {
@@ -61,7 +80,10 @@ export function runTrends(entries, { last = 10 } = {}) {
       runs: runs.map((run, i) => ({
         ...run,
         change: i ? run.passed - runs[i - 1].passed : null,
-        score_change: i ? Math.round((run.score - runs[i - 1].score) * 10) / 10 : null,
+        score_change:
+          i && run.score !== null && runs[i - 1].score !== null
+            ? Math.round((run.score - runs[i - 1].score) * 10) / 10
+            : null,
       })),
     };
   });
@@ -77,12 +99,15 @@ export function driveSince(trend, id) {
   if (!verdicts.length) return null;
   const now = verdicts.at(-1);
   const turned = verdicts.findLastIndex((verdict) => verdict.pass !== now.pass);
+  const [old, since] = [verdicts[turned]?.run.commit, verdicts[turned + 1].run.commit];
   return {
     id,
     pass: now.pass,
     failures: now.failures,
     since: verdicts[turned + 1].run.name,
-    commit: verdicts[turned + 1].run.commit,
+    commit: since,
+    // (the commits among which the change lies, for `git log` or `git bisect`)
+    commits: old && since && old !== since ? `${old}..${since}` : null,
     always: turned < 0,
     verdicts: verdicts.map((verdict) => (verdict.pass ? "P" : "F")).join(""),
   };
@@ -101,13 +126,43 @@ export function changingDrives(trend, top = 5) {
     .slice(0, top);
 }
 
+// The drives that still pass in the newest run but scored at least five points less than they did on
+// average before, largest loss first: a regression no verdict shows yet. Empty for held-out runs.
+export function fadingDrives(trend, top = 5) {
+  if (trend.heldout || trend.runs.length < 2 || trend.runs.some((run) => run.score === null)) return [];
+  const { entry } = trend.runs.at(-1);
+  const key = driveKey(entry.kind);
+  const earlier = trend.runs.slice(0, -1).map((run) => new Map(run.entry.report.results.map((row) => [key(row), row])));
+  return entry.report.results
+    .filter((result) => result.pass)
+    .map((result) => {
+      const before = earlier.map((run) => driveScore(run.get(key(result))));
+      const score = driveScore(result);
+      return { id: key(result), score, lost: before.reduce((sum, old) => sum + old, 0) / before.length - score };
+    })
+    .filter((drive) => drive.lost >= 5)
+    .map((drive) => ({ ...drive, lost: Math.round(drive.lost * 10) / 10 }))
+    .sort((a, b) => b.lost - a.lost || a.id.localeCompare(b.id))
+    .slice(0, top);
+}
+
+// The failure reasons of the newest run that no earlier run of the trend had.
+export function newReasons(trend) {
+  const reasons = (run) => run.entry.report.results.flatMap((result) => result.failures ?? []);
+  if (trend.runs.length < 2 || trend.heldout) return [];
+  const known = new Set(trend.runs.slice(0, -1).flatMap(reasons));
+  return [...new Set(reasons(trend.runs.at(-1)))].filter((reason) => !known.has(reason)).sort();
+}
+
 const signed = (x) => (x === null ? null : x > 0 ? `+${x}` : String(x));
 export const sinceText = (d) =>
-  `${d.id} ${d.pass ? "has passed" : `has failed (${d.failures.join(", ")})`} ${d.always ? "in every run" : `since ${d.since}${d.commit ? ` (${d.commit})` : ""}`}: ${d.verdicts}`;
+  `${d.id} ${d.pass ? "has passed" : `has failed (${d.failures.join(", ")})`} ${d.always ? "in every run" : `since ${d.since}${d.commits ? ` (changed in ${d.commits})` : d.commit ? ` (${d.commit})` : ""}`}: ${d.verdicts}`;
 
 export function trendMarkdown(trend, { drive = null } = {}) {
   const since = drive && driveSince(trend, drive);
   const changing = changingDrives(trend);
+  const fading = fadingDrives(trend);
+  const reasons = newReasons(trend);
   return `${[
     `## ${markdownCell(trend.driver)}: ${trend.conditions.map(markdownCell).join(" · ")}`,
     "",
@@ -116,6 +171,10 @@ export function trendMarkdown(trend, { drive = null } = {}) {
     ...(since ? [`${markdownCell(sinceText(since))}`, ""] : []),
     ...(changing.length
       ? [`Verdicts that changed: ${changing.map((d) => `${markdownCell(d.id)} ${d.verdicts}`).join(", ")}`, ""]
+      : []),
+    ...(reasons.length ? [`Failures seen for the first time: ${reasons.map(markdownCell).join(", ")}`, ""] : []),
+    ...(fading.length
+      ? [`Still passing, with a lower score: ${fading.map((d) => `${markdownCell(d.id)} -${d.lost}`).join(", ")}`, ""]
       : []),
     markdownTable(
       ["Run", "Made", "Commit", "Passed", "Change", "Score", "Score change"],
@@ -168,6 +227,8 @@ export function main(argv, { out = (text) => process.stdout.write(text) } = {}) 
       trends: trends.map((trend) => ({
         ...trend,
         changing: changingDrives(trend),
+        new_reasons: newReasons(trend),
+        fading: fadingDrives(trend),
         runs: trend.runs.map(({ entry: _entry, ...run }) => run),
         ...(args.drive ? { drive: driveSince(trend, args.drive) } : {}),
       })),

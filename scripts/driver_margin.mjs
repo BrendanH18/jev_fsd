@@ -10,10 +10,8 @@
 // report holds are compared. Two drivers are "separated" when the pass counts of their repeats do
 // not overlap; the margin is the gap between the two ranges. With one run each there is no spread,
 // and the report says so instead of naming a margin.
-import { decidedByTotals } from "../static/js/bench/metrics.js";
 import { markdownCell, markdownTable } from "../static/js/bench/report.js";
 import { partMeans } from "../static/js/bench/score-display.js";
-import { driverScores, driveScores } from "../static/js/bench/scores.js";
 import {
   drivesNeeded,
   effectSize,
@@ -27,11 +25,17 @@ import { commaList, isMain, parseOptions, wholeNumber } from "./cli_tools.mjs";
 import { driveKey } from "./compare_runs.mjs";
 import {
   appendText,
+  DRIVER_CONDITIONS,
+  decisionShares,
   differingConditions,
+  driveScore,
   groupByDriver,
   loadReports,
   matchedDrives,
   rangeText,
+  recordedTotal,
+  requireWholeHeldout,
+  savedScores,
   splitCli,
   writeJsonReport,
 } from "./run_groups.mjs";
@@ -40,11 +44,20 @@ export const MARGIN_FORMAT = "jev-driver-margin/1";
 const round = (x, d = 1) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 
-// What a driver spent for each drive it passed (failed drives cost too), or null for a free driver.
-function costPerPass(results) {
-  const cost = results.reduce((sum, result) => sum + (Number(result.cost_usd) || 0), 0);
-  const passed = results.filter((result) => result.pass).length;
-  return cost > 0 && passed ? round(cost / passed, 4) : null;
+// What the dearer driver's extra cost bought: how much more a run of it costs, how many more drives it
+// passed and so the price of each one (null when it passed no more). Null when the two cost the same
+// or a driver did not record its cost.
+function extraPassCost(a, b) {
+  if (!Number.isFinite(a.cost - b.cost) || a.cost === b.cost) return null;
+  const [dearer, cheaper] = a.cost > b.cost ? [a, b] : [b, a];
+  const passes = dearer.passed.mean - cheaper.passed.mean;
+  return {
+    driver: dearer.driver,
+    over: cheaper.driver,
+    extra_cost_usd: round(dearer.cost - cheaper.cost, 4),
+    extra_passes: round(passes, 2),
+    usd_per_extra_pass: passes > 0 ? round((dearer.cost - cheaper.cost) / passes, 4) : null,
+  };
 }
 
 // One driver's repeats over the matched drives: passes and score per repeat, each drive's verdicts
@@ -55,17 +68,16 @@ function driverSide(driver, entries, ids) {
   const perRepeat = entries.map((entry) => entry.report.results.filter((result) => wanted.has(key(result))));
   const byId = perRepeat.map((results) => new Map(results.map((result) => [key(result), result])));
   const all = perRepeat.flat();
-  const shares = decidedByTotals(all);
   return {
     driver,
     repeats: entries.length,
     reports: entries.map((entry) => entry.name),
     passed: summaryStats(perRepeat.map((results) => results.filter((result) => result.pass).length)),
-    score: summaryStats(perRepeat.map((results) => driverScores(results).score)),
-    repeat_scores: perRepeat.map((results) => driverScores(results).score),
-    model_share: shares?.model_share ?? null,
-    fallback_share: shares?.fallback_share ?? null,
-    cost_per_pass: costPerPass(all),
+    score: summaryStats(perRepeat.map((results) => savedScores(results)?.score)),
+    repeat_scores: perRepeat.map((results) => savedScores(results)?.score ?? null),
+    ...decisionShares(all),
+    // (the mean cost of one run)
+    cost: mean(perRepeat.map((results) => recordedTotal(results, "cost_usd") ?? NaN)),
     parts: partMeans(all),
     drives: new Map(
       ids.map((id) => {
@@ -78,7 +90,7 @@ function driverSide(driver, entries, ids) {
           id,
           {
             verdict: passes === results.length ? true : passes === 0 ? false : null,
-            score: round(mean(results.map((result) => driveScores(result).score).filter(Number.isFinite))),
+            score: round(mean(results.map(driveScore).filter(Number.isFinite))),
             reasons,
           },
         ];
@@ -105,8 +117,8 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
   const stopped = entries.filter((entry) => entry.stopped);
   if (stopped.length)
     throw new Error(`${stopped.map((entry) => entry.name).join(", ")} stopped early: a margin needs complete runs.`);
-  // (the driver and what follows from it: its model, its cost; everything else must match)
-  const differ = differingConditions(entries, ["brain", "model", "driver"]);
+  requireWholeHeldout(entries);
+  const differ = differingConditions(entries, DRIVER_CONDITIONS);
   if (differ.length && !anyConditions)
     throw new Error(
       `The drivers were run under other conditions (${differ.join(", ")}): pass --any-conditions to compare them anyway.`,
@@ -118,7 +130,9 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
   const right = driverSide(b[0].driver, b, ids);
 
   const passGap = rangeGap(left.passed, right.passed);
-  const scoreGap = rangeGap(left.score, right.score);
+  // (older arena reports record no scores: the drivers are then told apart by their passes alone)
+  const scored = Boolean(left.score && right.score);
+  const scoreGap = scored ? rangeGap(left.score, right.score) : { overlap: true, higher: null, gap: null };
   const repeated = left.repeats > 1 && right.repeats > 1;
   const higher = (gap) => (gap.higher === "a" ? left.driver : gap.higher === "b" ? right.driver : null);
 
@@ -180,7 +194,6 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
     score: side.score,
     model_share: side.model_share,
     fallback_share: side.fallback_share,
-    cost_per_pass: side.cost_per_pass,
   });
   return {
     format: MARGIN_FORMAT,
@@ -201,7 +214,7 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
       higher: higher(passGap),
     },
     score: {
-      difference: round(left.score.mean - right.score.mean),
+      difference: scored ? round(left.score.mean - right.score.mean) : null,
       overlap: scoreGap.overlap,
       margin: repeated ? scoreGap.gap : null,
       higher: higher(scoreGap),
@@ -215,6 +228,7 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
     only_b: heldout ? [] : onlyB,
     reasons: { a: sortedReasons(reasonsA), b: sortedReasons(reasonsB) },
     parts,
+    extra_pass_cost: extraPassCost(left, right),
     // (how many drives of each driver it would take to tell their pass rates apart, when they were not)
     drives_needed:
       repeated && !passGap.overlap ? null : drivesNeeded(left.passed.mean / ids.length, right.passed.mean / ids.length),
@@ -278,12 +292,15 @@ export function marginReasons(m) {
   }
   if (m.drives_needed !== null)
     out.push(
-      `telling their pass rates apart takes about ${m.drives_needed} drives of each driver, ${Math.ceil(m.drives_needed / m.drives)} repeats of this set`,
+      // (other routes, not more repeats of these: a repeat says nothing about another route)
+      `telling their pass rates apart takes about ${m.drives_needed} different drives of each driver: this set has ${m.drives}`,
     );
-  const priced = [m.a, m.b].filter((side) => side.cost_per_pass !== null);
-  if (priced.length)
+  const extra = m.extra_pass_cost;
+  if (extra)
     out.push(
-      `cost for each passed drive: ${priced.map((side) => `${side.driver} $${side.cost_per_pass.toFixed(3)}`).join(", ")}`,
+      extra.usd_per_extra_pass === null
+        ? `${extra.driver} costs $${extra.extra_cost_usd.toFixed(2)} more a run than ${extra.over} and passed no more drives`
+        : `each drive ${extra.driver} passed beyond ${extra.over}'s costs $${extra.usd_per_extra_pass.toFixed(2)}`,
     );
   for (const side of [m.a, m.b])
     if (Number.isFinite(side.fallback_share) && side.fallback_share >= 0.1)
@@ -435,14 +452,13 @@ export function main(argv) {
     throw new Error(`The reports hold ${[...groups.keys()].join(", ")}: name two with --drivers or pass --all-pairs.`);
   const margins = allMargins(groups, { anyConditions: Boolean(args["any-conditions"]), seed });
   const table = (m) => (args["per-drive"] && m.per_drive.length ? `\n${perDriveMarkdown(m)}` : "");
-  const markdown =
-    (margins.length > 1 ? `${pairsMarkdown(margins)}\n` : "") +
-    margins.map((m) => marginMarkdown(m) + table(m)).join("\n");
+  const overview = margins.length > 1 ? `${pairsMarkdown(margins)}\n` : "";
+  const markdown = overview + margins.map((m) => marginMarkdown(m) + table(m)).join("\n");
   if (args.json)
     writeJsonReport(args.json, margins.length === 1 ? margins[0] : { format: MARGIN_FORMAT, pairs: margins });
   if (args.summary) appendText(args.summary, markdown);
   if (args.json !== "-")
-    process.stdout.write(args.markdown ? markdown : margins.map((m) => marginText(m) + table(m)).join("\n"));
+    process.stdout.write(args.markdown ? markdown : overview + margins.map((m) => marginText(m) + table(m)).join("\n"));
   if (minMargin === null && minScoreMargin === null) return 0;
   let failed = false;
   if (minMargin !== null) {

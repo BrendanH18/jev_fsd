@@ -8,6 +8,7 @@
 // Arena reports work too (one row per challenge, without route tags). Scores are computed when the
 // table is printed, as on the page (bench/scores.js); the report is only read.
 import { COLUMN_VIEWS, COLUMNS, CSV_EXTRA, CSV_FIXED, csvTable, fmt, ROUTE_TAGS } from "../static/js/bench/columns.js";
+import { isHeldoutRun } from "../static/js/bench/heldout.js";
 import { paceParts, scoreLoss, weakestPartText } from "../static/js/bench/score-display.js";
 import { driveScores } from "../static/js/bench/scores.js";
 import { fiveNumber, summaryStats } from "../static/js/bench/stats.js";
@@ -57,6 +58,8 @@ export function runTable(
     Boolean(columns?.some((name) => SCORE_PART_COLUMNS.includes(name))) ||
     Boolean(sort && SCORE_PART_COLUMNS.includes(sort.split(":")[0]));
   if (wantsScoreParts) {
+    if (isHeldoutRun(report))
+      throw new Error("Held-out routes are never diagnosed (docs/rules-baseline.md): leave out the score parts.");
     table.headers.push(...SCORE_PART_COLUMNS);
     table.rows.forEach((row, i) => {
       const result = results[i];

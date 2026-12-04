@@ -16,7 +16,6 @@ from zlib import error as GzipError
 
 if __package__:
     from .run_insights import (
-        breakdown,
         changes,
         comparison,
         decisions,
@@ -30,7 +29,6 @@ if __package__:
     )
 else:
     from run_insights import (
-        breakdown,
         changes,
         comparison,
         decisions,
@@ -597,10 +595,9 @@ def main(argv=None):
             raise RuntimeError("Duplicate report ID")
         catalog.update(module.REPORTS)
     analytics = {**scores.REPORTS, **safety.EXTENDED_REPORTS, **decisions.EXTENDED_REPORTS}
-    all_paired = {**profiles.PAIRED_RATES, **scores.PAIRED_METRICS, **changes.REPORTS, **breakdown.PAIRED_REPORTS}
+    all_paired = {**profiles.PAIRED_RATES, **scores.PAIRED_METRICS, **changes.REPORTS}
     diagnostics = {**outcomes.DIAGNOSTICS, **evidence.REPORTS}
-    available = {**catalog, **profiles.REPORTS, **analytics, **all_paired, **diagnostics, **breakdown.REPORTS}
-    breakdowns = {**breakdown.REPORTS, **breakdown.PAIRED_REPORTS}
+    available = {**catalog, **profiles.REPORTS, **analytics, **all_paired, **diagnostics}
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("run", nargs="?", type=Path, help="saved benchmark or arena JSON/.json.gz file, or - for stdin")
@@ -693,8 +690,6 @@ def main(argv=None):
     mode.add_argument("--list-changes", action="store_true", help="list matched change reports")
     mode.add_argument("--changes", action="store_true", help="run all matched change reports with --compare")
     mode.add_argument("--list-repeats", action="store_true", help="list repeat spread and coverage reports")
-    mode.add_argument("--list-breakdown", action="store_true", help="list the score loss reports")
-    mode.add_argument("--breakdown", action="store_true", help="run all score loss reports")
     mode.add_argument("--list-cohorts", action="store_true", help="list recognized --cohort keys")
     mode.add_argument("--list-fields", action="store_true", help="list measured fields eligible for numeric filters")
     args = parser.parse_intermixed_args(argv)
@@ -709,7 +704,6 @@ def main(argv=None):
         (args.list_diagnostics, diagnostics, None),
         (args.list_changes, changes.REPORTS, None),
         (args.list_repeats, repeats.REPORTS, None),
-        (args.list_breakdown, breakdowns, None),
         (args.list_cohorts, profiles.COHORTS, None),
         (args.list_fields, {key: (unit, None) for key, unit in profiles.METRICS.items()}, None),
     )
@@ -772,12 +766,12 @@ def main(argv=None):
         parser.error(
             "provide a saved run or use --list, --list-profiles, --list-paired-rates, "
             "--list-scores, --list-analytics, --list-paired-metrics, --list-diagnostics, "
-            "--list-changes, --list-repeats or --list-breakdown"
+            "--list-changes or --list-repeats"
         )
     input_paths = [args.run, *([args.compare] if args.compare else args.repeat or ())]
     if input_paths.count(Path("-")) > 1:
         parser.error("standard input can supply only one saved report")
-    if args.output and any(path != Path("-") and path.resolve() == args.output.resolve() for path in input_paths):
+    if args.output and _holds_report(args.output):
         parser.error("--output would overwrite a saved report")
     if args.output and (args.output.is_dir() or not args.output.parent.is_dir()):
         parser.error(f"--output must name a file in an existing directory: {args.output}")
@@ -815,7 +809,6 @@ def main(argv=None):
         (args.analytics, "--analytics"),
         (args.paired_metrics, "--paired-metrics"),
         (args.changes, "--changes"),
-        (args.breakdown, "--breakdown"),
         (args.summary, "--summary"),
     ):
         if flag and args.reports:
@@ -893,8 +886,6 @@ def main(argv=None):
                 default = analytics
             elif args.changes:
                 default = changes.REPORTS
-            elif args.breakdown:
-                default = breakdowns if args.compare is not None else breakdown.REPORTS
             else:
                 default = catalog
             keys = args.reports or sorted(default)
@@ -939,6 +930,17 @@ def main(argv=None):
     if regression and regression["coverage"]["incomplete"]:
         return 3
     return 0
+
+
+def _holds_report(path):
+    """Whether `path` already holds a saved report, held out or not."""
+    if not path.is_file():
+        return False
+    try:
+        run = json.loads(_read_text(path))
+    except (OSError, ValueError, EOFError, GzipError, RecursionError):
+        return False
+    return isinstance(run, dict) and isinstance(run.get("results"), list)
 
 
 def _emit(text, path):

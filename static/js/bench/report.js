@@ -2,6 +2,7 @@
 // (scripts/run_summary.mjs, for a CI job summary or a pull request comment) and the /bench page's
 // Markdown export. Display only: nothing here enters a saved report.
 import { FEATURE_METRICS } from "../sim/features/index.js";
+import { isHeldoutRun } from "./heldout.js";
 import { decidedByText, decidedByTotals } from "./metrics.js";
 import { partMeans, scoreDistribution } from "./score-display.js";
 import { driverScores, driveScores } from "./scores.js";
@@ -285,12 +286,16 @@ export function savedRunHeading(report) {
 }
 
 // The Markdown summary of a saved report, as its runner would have written it.
-// `notes` are added after the heading's own (the page adds its comparison with another run).
+// `notes` are added after the heading's own (the page adds its comparison with another run). A held-out
+// run never gets the score breakdown (docs/rules-baseline.md).
 export function savedRunMarkdown(report, { notes = [], scoreBreakdown = false } = {}) {
   const heading = savedRunHeading(report);
   if (!heading) throw new Error("Not a saved benchmark or arena report.");
   const finished = report.results.filter((result) => !result.stopped);
-  const extra = scoreBreakdown ? [scoreDistributionLine(finished), weakestHabitLine(finished)].filter(Boolean) : [];
+  const extra =
+    scoreBreakdown && !isHeldoutRun(report)
+      ? [scoreDistributionLine(finished), weakestHabitLine(finished)].filter(Boolean)
+      : [];
   return runSummaryMarkdown({
     ...heading,
     notes: [...heading.notes, ...extra, ...notes],

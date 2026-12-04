@@ -15,10 +15,12 @@ import { isMain, parseOptions, wholeNumber } from "./cli_tools.mjs";
 import { driveKey } from "./compare_runs.mjs";
 import {
   appendText,
+  DRIVER_CONDITIONS,
   differingConditions,
   groupByDriver,
   loadReports,
   matchedDrives,
+  requireScores,
   splitCli,
   writeJsonReport,
 } from "./run_groups.mjs";
@@ -44,9 +46,10 @@ export function routeDifficulty(entries, { anyConditions = false } = {}) {
     throw new Error(`Give the reports of at least two drivers: found ${[...groups.keys()].join(", ")}.`);
   if (entries.some((entry) => entry.kind !== entries[0].kind))
     throw new Error("Benchmark and arena reports cannot be ranked together.");
-  const differ = differingConditions(entries, ["brain", "model", "driver"]);
+  const differ = differingConditions(entries, DRIVER_CONDITIONS);
   if (differ.length && !anyConditions)
     throw new Error(`The reports were made under other conditions (${differ.join(", ")}): pass --any-conditions.`);
+  requireScores(entries);
   const ids = matchedDrives(entries);
   if (!ids.length) throw new Error("The reports share no drive.");
   const key = driveKey(entries[0].kind);
