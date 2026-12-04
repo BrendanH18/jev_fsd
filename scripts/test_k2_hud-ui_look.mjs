@@ -72,7 +72,7 @@ const media = (matches) => {
 test("the choices and their defaults", () => {
   assert.deepEqual([...HUD_SCALES], ["compact", "standard", "large"]);
   assert.deepEqual([...HUD_SURFACES], ["glass", "solid"]);
-  assert.deepEqual([...HUD_THEMES], ["dark", "light", "system"]);
+  assert.deepEqual([...HUD_THEMES], ["dark", "light", "system", "daylight"]);
   assert.deepEqual({ ...LOOK_DEFAULTS }, { scale: "standard", surface: "glass", theme: "dark" });
 });
 

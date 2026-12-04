@@ -6,9 +6,9 @@
 
 // Words people type for a setting that its label does not hold.
 export const SYNONYMS = Object.freeze({
-  mph: "speed units",
-  miles: "speed units",
-  kph: "speed units",
+  mph: "units",
+  miles: "units",
+  kph: "units",
   volume: "sound",
   audio: "sound",
   mute: "sound",
@@ -100,7 +100,7 @@ export function settingsIndex(root) {
 // Shows a found setting: its tab, every folded section around it, then focus and a short highlight.
 export function revealSetting(entry, selectTab) {
   const control = entry?.control;
-  if (!control?.isConnected) return false;
+  if (!control) return false;
   selectTab(entry.tab);
   for (let node = control.parentElement; node; node = node.parentElement)
     if (node.tagName === "DETAILS") node.open = true;

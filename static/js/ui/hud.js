@@ -1163,23 +1163,16 @@ export class Hud {
       this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
   }
 
-  // "+2" on the notice while others wait behind it.
+  // "+2" on the notice while others wait behind it. It is drawn from an attribute (hud-extras.css),
+  // so the notice's own text stays exactly what was said.
   showWaiting() {
     const b = this.el.badge;
     const label = waitingLabel(this.badgeQueue.length);
-    let mark = b.querySelector(".badge-waiting");
-    if (!label) {
-      mark?.remove();
-      return;
-    }
-    if (!mark) {
-      mark = h("span", { class: "badge-waiting", title: "More notices are waiting" });
-      b.append(mark);
-    }
-    setText(mark, ` ${label}`);
+    if (!label) b.removeAttribute("data-waiting");
+    else if (b.getAttribute("data-waiting") !== label) b.setAttribute("data-waiting", label);
   }
 
-  // Shows the newest logged notice again (the B key), for one that went by too fast to read.
+  // Shows the newest logged notice again (the Y key), for one that went by too fast to read.
   repeatLast() {
     const entry = this.noticeLog.entries[0];
     if (!entry) return false;

@@ -959,7 +959,7 @@ export class PhotoMode {
             link = h("a", { href: url, download: name });
             document.body.append(link);
             link.click();
-            this.status.textContent = `Saved ${width} × ${height} photo as ${link.download} (${fileSize(blob.size)})`;
+            this.status.textContent = `Saved ${width} × ${height} photo (${fileSize(blob.size)}) as ${link.download}`;
           } catch {
             failed();
           } finally {

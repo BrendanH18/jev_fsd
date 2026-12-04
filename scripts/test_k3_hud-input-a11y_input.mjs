@@ -125,9 +125,10 @@ const input = new Input({
   focusMode: action("focusMode"),
 });
 
-test("B, G, U, Z, F and the brackets are one-key shortcuts", () => {
-  for (const k of ["b", "g", "u", "z", "f", "[", "]"]) assert.equal(SHORTCUT_KEYS.includes(k), true, k);
-  for (const k of ["b", "g", "u", "z", "[", "]", "f"]) {
+test("Y, G, U, N, F, 7 and 9 are one-key shortcuts", () => {
+  const keys = ["y", "g", "u", "n", "7", "9", "f"];
+  for (const k of keys) assert.equal(SHORTCUT_KEYS.includes(k), true, k);
+  for (const k of keys) {
     assert.equal(key("keydown", k), true, k);
     key("keyup", k);
   }
@@ -141,9 +142,11 @@ test("B, G, U, Z, F and the brackets are one-key shortcuts", () => {
     "focusMode",
   ]);
   // (capitals, as with Caps Lock on, reach the same actions)
-  key("keydown", "Z");
-  key("keyup", "Z");
+  key("keydown", "N");
+  key("keyup", "N");
   assert.equal(fired.at(-1), "cruise");
+  // (Z and B stay free for driving keys, and the brackets for photo mode)
+  for (const k of ["z", "b", "[", "]"]) assert.equal(SHORTCUT_KEYS.includes(k), false, k);
 });
 
 test("with no assist set the controls are exactly what was asked for", () => {

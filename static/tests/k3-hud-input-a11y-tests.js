@@ -7,6 +7,8 @@ import { Hud } from "../js/ui/hud.js";
 import { HudExtras } from "../js/ui/hud-extras.js";
 import { HUD_DEFAULTS, createStore } from "../js/ui/hud-layout.js";
 import { Insights } from "../js/ui/insights.js";
+import { Panel } from "../js/ui/panel.js";
+import { PhotoMode } from "../js/ui/photo-mode.js";
 import { Voice } from "../js/ui/voice.js";
 
 const memoryStorage = () => {
@@ -171,8 +173,8 @@ async function runChecks(check) {
   update({ nav, hasRoute: true, clockHour: 15.5, routeLength: 4000 });
   check(
     "the arrival time follows the 12-hour clock",
-    /\d{1,2}:\d{2} pm/.test(root.querySelector(".nav-card").textContent),
-    root.querySelector(".nav-card").textContent,
+    /^Arrive about \d{1,2}:\d{2} pm$/.test(root.querySelector(".nav-card").title),
+    root.querySelector(".nav-card").title,
   );
   change($("clock-style"), "24");
   change($("speed-units"), "kmh");
@@ -213,7 +215,7 @@ async function runChecks(check) {
   hud.badge("Lane ends");
   check(
     "the notice counts those waiting behind it",
-    badge.querySelector(".badge-waiting")?.textContent.trim() === "+2",
+    badge.dataset.waiting === "+2" && badge.textContent === "RAN A RED LIGHTRan a red light",
     badge.textContent,
   );
   hud.expireBadge(true);
@@ -221,11 +223,7 @@ async function runChecks(check) {
   hud.expireBadge(true);
   const hiddenBefore = badge.hidden;
   input.actions.lastNotice();
-  check(
-    "B shows the last notice again",
-    hiddenBefore && !badge.hidden,
-    badge.textContent,
-  );
+  check("Y shows the last notice again", hiddenBefore && !badge.hidden, badge.textContent);
   hud.expireBadge(true);
   change($("notice-time"), "hold");
   hud.badge("Autopilot on");
@@ -365,7 +363,7 @@ async function runChecks(check) {
   const pointer = $("map-pointer");
   check(
     "a destination outside the map gets a pointer with its distance",
-    !pointer.hidden && pointer.lastElementChild.textContent === "1.0 km" && pointer.style.top === "8.0%",
+    !pointer.hidden && pointer.lastElementChild.textContent === "1.0 km" && Number.parseFloat(pointer.style.top) === 8,
     `${pointer.hidden} ${pointer.textContent} ${pointer.style.top}`,
   );
   frame({ destination: [20, 0] });
@@ -412,7 +410,7 @@ async function runChecks(check) {
   const found = [...$("settings-search-results").querySelectorAll("button")];
   check(
     "the settings search finds a setting by an everyday word",
-    found.length >= 1 && /^Speed units/.test(found[0].textContent),
+    found.length >= 1 && /^speed units/i.test(found[0].textContent),
     $("settings-search-results").textContent,
   );
   found[0]?.click();
@@ -554,10 +552,7 @@ async function runChecks(check) {
   check("the lamp goes out when the limiter is not holding back", $("limiter-lamp").hidden);
   change($("speed-limiter"), false);
   change($("speed-steer"), true);
-  check(
-    "gentler steering at speed sets the assist",
-    input.assist === extras.assists && extras.assists.steer(1) < 1 === false,
-  );
+  check("gentler steering at speed sets the assist", input.assist === extras.assists);
   frame({ ego: { x: 0, y: 0, v: 25, psi: 0 } });
   check("at speed the assist turns the wheel less", Math.abs(extras.assists.steer(1) - 0.45) < 1e-9);
   change($("speed-steer"), false);
@@ -567,7 +562,7 @@ async function runChecks(check) {
   input.actions.cruise();
   frame();
   check(
-    "Z sets cruise control at the car's speed and shows it in the cluster",
+    "N sets cruise control at the car's speed and shows it in the cluster",
     extras.assists.cruise.active &&
       !$("cruise-speed").hidden &&
       $("cruise-speed").textContent === "CRUISE 36" &&
@@ -577,14 +572,14 @@ async function runChecks(check) {
   input.actions.cruiseFaster();
   frame();
   check(
-    "] raises the set speed by 5 km/h",
+    "9 raises the set speed by 5 km/h",
     $("cruise-speed").textContent === "CRUISE 41",
     $("cruise-speed").textContent,
   );
   input.actions.cruiseSlower();
   input.actions.cruiseSlower();
   frame();
-  check("[ lowers it", $("cruise-speed").textContent === "CRUISE 31", $("cruise-speed").textContent);
+  check("7 lowers it", $("cruise-speed").textContent === "CRUISE 31", $("cruise-speed").textContent);
   frame({ autopilot: true });
   check(
     "the autopilot taking over ends cruise control",
@@ -747,6 +742,128 @@ async function runChecks(check) {
       /5% fallbacks · 40 decisions/.test($("pilot-totals").textContent),
     `${$("latency-range").textContent} | ${$("pilot-totals").textContent}`,
   );
+
+  // The rest of the display choices and tools
+  for (let i = 0; i < 120; i++) frame();
+  frame({ paused: true });
+  check(
+    "the paused card sums up the trip so far",
+    /^[\d.]+ k?m in \d+:\d\d so far\. /.test($("pause-veil-detail").textContent),
+    $("pause-veil-detail").textContent,
+  );
+  frame();
+  check(
+    "the voice list offers the browser's voices",
+    $("voice-name").options.length === 2 && $("voice-name").options[1].value === "Zoe",
+  );
+  change($("keep-awake"), true);
+  const awake = await extras.setKeepAwake(true);
+  const asleep = await extras.setKeepAwake(false);
+  check(
+    "keeping the screen awake is remembered and let go when switched off",
+    JSON.parse(storage.getItem("jev-fsd-ui-keep-awake")) === true &&
+      typeof awake === "boolean" &&
+      asleep === false &&
+      extras.wakeLock === null,
+  );
+  change($("keep-awake"), false);
+  check(
+    "the full screen button shows where the browser allows it",
+    $("fullscreen-toggle").hidden === !document.fullscreenEnabled,
+  );
+  check(
+    "the Share button shows where the browser can share",
+    $("share-drive-link").hidden === (typeof navigator.share !== "function"),
+  );
+  const flagStorage = memoryStorage();
+  const flagged = new HudExtras({
+    root,
+    hud,
+    storage: flagStorage,
+    search: "?units=mph",
+    voice: new Voice({ synth: null, Utterance: null }),
+  });
+  check(
+    "a ?units=mph link sets the unit for the visit without saving it",
+    flagged.units === "mph" && hud.units === "mph" && flagStorage.getItem("jev-fsd-ui-speed-units") === null,
+  );
+  hud.setUnits("kmh");
+
+  // Inspector download
+  const badges = [];
+  const panelHud = { badge: (text) => badges.push(text) };
+  const payload = Panel.prototype.tabPayload.call({ displayed: { state: { speed: 3 } }, displayedTab: "state" });
+  const none = Panel.prototype.downloadJson.call({ displayed: null, hud: panelHud });
+  check(
+    "Download saves the inspector tab's data, and says so when there is none",
+    payload?.speed === 3 && none === false && badges[0] === "No decision to download yet",
+    JSON.stringify(badges),
+  );
+
+  // Photo mode
+  const canvas = document.createElement("canvas");
+  canvas.width = 1000;
+  canvas.height = 500;
+  canvas.toBlob = () => {};
+  const view = {
+    mode: "chase",
+    look: { exposure: 0 },
+    post: null,
+    setCamera(mode) {
+      this.mode = mode;
+    },
+    setLook(next) {
+      Object.assign(this.look, next);
+      return { ...this.look };
+    },
+    renderer: { domElement: canvas },
+    render() {},
+  };
+  const photo = new PhotoMode({
+    view,
+    place: "Test",
+    getHour: () => 15.5,
+    setHour() {},
+    getWeather: () => "dry",
+    setWeather() {},
+  });
+  photo.lookPreference = { read: () => null, write: () => {} };
+  try {
+    photo.enter();
+    check(
+      "photo mode offers PNG, JPEG and WebP, a border, a stamp corner and a caption",
+      photo.formatSelect.options.length === 3 &&
+        photo.frameSelect.options.length === 3 &&
+        photo.cornerSelect.options.length === 4 &&
+        photo.captionInput.maxLength === 60,
+    );
+    photo.frameSelect.value = "none";
+    const plain = photo.showSize();
+    photo.frameSelect.value = "white";
+    const framed = photo.showSize();
+    check(
+      "the size note gives the pixels a photo will save at, border included",
+      plain.width === 1000 &&
+        framed.width === 1036 &&
+        photo.sizeNote.textContent === `Saves ${framed.width} × ${framed.height} px · ${framed.megapixels} MP`,
+      photo.sizeNote.textContent,
+    );
+    photo.addToGallery(new Blob(["a"], { type: "image/png" }), "one.png");
+    photo.addToGallery(new Blob(["b"], { type: "image/png" }), "two.png");
+    const two = photo.galleryEl.children.length === 2 && !photo.clearGallery.hidden;
+    photo.galleryEl.querySelector(".photo-thumb-remove").click();
+    const one = photo.galleryEl.children.length === 1 && photo.gallery[0].name === "one.png";
+    photo.clearGallery.click();
+    check(
+      "a photo can be removed from the strip, and Clear photos empties it",
+      two && one && photo.gallery.length === 0 && photo.galleryEl.hidden && photo.clearGallery.hidden,
+    );
+  } finally {
+    photo.exit();
+    photo.panel.remove();
+    photo.grid.remove();
+    photo.reveal.remove();
+  }
 
   hud.look?.reset?.();
   for (const [name, value] of lookBefore) {

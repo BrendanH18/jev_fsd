@@ -234,6 +234,8 @@ test("the garage lists a vehicle's dimensions and its turning circle", () => {
   ]);
   assert.deepEqual(rows[4], ["Turning circle", `${((2 * 2.7) / Math.sin(0.6)).toFixed(1)} m`]);
   assert.deepEqual(vehicleDetails(null), []);
+  // (a garage model, with its figures under `spec`)
+  assert.deepEqual(vehicleDetails({ id: "x", spec: { length: 4.08 } }), [["Length", "4.08 m"]]);
   assert.deepEqual(vehicleDetails({ length: 2 }), [["Length", "2.00 m"]]);
 });
 

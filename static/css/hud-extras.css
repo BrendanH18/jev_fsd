@@ -23,7 +23,7 @@
 .notice-log-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .notice-log-tools .feature-filter { flex: 1; margin: 0; padding: 3px 8px; font-size: 11px; }
 .notice-log-tools .muted { font-size: 10px; white-space: nowrap; }
-.badge-waiting { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.badge[data-waiting]::after { content: " " attr(data-waiting); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-soft); }
 .hud[data-notice-place="top"] .badge { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); align-self: auto; max-width: calc(100vw - 40px); }
 @media (min-width: 861px) {
   .hud[data-notice-place="bottom"] .badge { position: static; transform: none; align-self: center; max-width: min(560px, 100%); }

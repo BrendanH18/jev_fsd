@@ -36,7 +36,7 @@ import {
   formatClockIn,
   formatDistanceIn,
   formatTripDistance,
-  setSpeedIn,
+  speedIn,
   unitLabel,
   unitsPreference,
 } from "./units.js";
@@ -286,6 +286,8 @@ export class HudExtras {
     this.units = hud?.units ?? "kmh";
     this.clockStyle = hud?.clockStyle ?? "24";
     this.state = {};
+    this.steps = [];
+    this.summary = "";
     this.lastSlow = -Infinity;
     this.initUnits();
     this.initDisplay();
@@ -341,7 +343,7 @@ export class HudExtras {
       this.units = units;
       this.hud?.setUnits?.(units);
       this.tripVersion = null;
-      this.stepsFor = null;
+      this.stepsFor = undefined;
     });
     this.select(this.el.clockStyle, clockPreference(this.storage), CLOCK_STYLES, (style) => {
       this.clockStyle = style;
@@ -927,7 +929,7 @@ export class HudExtras {
     this.input?.setAssist?.(limiter || speedSteer || this.assists.cruise.active ? this.assists : null);
   }
 
-  // Cruise control (the Z key): hold the speed the car has now, or cancel.
+  // Cruise control (the N key): hold the speed the car has now, or cancel.
   toggleCruise() {
     const cruise = this.assists.cruise;
     const s = this.state;
@@ -940,7 +942,7 @@ export class HudExtras {
       this.hud?.badge("Cruise control needs at least 15 km/h", "", 2200);
     } else {
       this.hud?.badge(
-        `Cruise control set · ${setSpeedIn(cruise.target, this.units)} ${unitLabel(this.units)}`,
+        `Cruise control set · ${Math.round(speedIn(cruise.target, this.units))} ${unitLabel(this.units)}`,
         "",
         1800,
       );
@@ -949,11 +951,11 @@ export class HudExtras {
     return cruise.active;
   }
 
-  // [ and ]: the set speed down or up by 5 km/h.
+  // 7 and 9: the set speed down or up by 5 km/h.
   adjustCruise(steps) {
     const target = this.assists.cruise.adjust(steps);
     if (target === null) return null;
-    this.hud?.badge(`Cruise control · ${setSpeedIn(target, this.units)} ${unitLabel(this.units)}`, "", 1200);
+    this.hud?.badge(`Cruise control · ${Math.round(speedIn(target, this.units))} ${unitLabel(this.units)}`, "", 1200);
     return target;
   }
 
@@ -1042,7 +1044,7 @@ export class HudExtras {
     }
   }
 
-  // The keys this module adds (ui/input.js lists them): B, G, U, Z and F.
+  // The keys this module adds (ui/input.js lists them): Y, G, U, N, 7, 9 and F.
   bindKeys() {
     const actions = this.input?.actions;
     if (!actions) return;
@@ -1100,7 +1102,7 @@ export class HudExtras {
       this.syncAssist();
     }
     setHidden(this.el.cruiseSpeed, !cruise.active);
-    if (cruise.active) setText(this.el.cruiseSpeed, `CRUISE ${setSpeedIn(cruise.target, this.units)}`);
+    if (cruise.active) setText(this.el.cruiseSpeed, `CRUISE ${Math.round(speedIn(cruise.target, this.units))}`);
     // (the limiter's lamp lights while it holds the accelerator back)
     const easing =
       this.assistState.limiter &&
@@ -1235,15 +1237,17 @@ export class HudExtras {
 // The garage's Dimensions rows for a vehicle model: size, weight and the turning circle its
 // wheelbase and steering lock give.
 export function vehicleDetails(model) {
-  if (!model) return [];
+  // (a garage model keeps its simulation figures in `spec`)
+  const spec = model?.spec ?? model;
+  if (!spec) return [];
   const m = (v) => `${Number(v).toFixed(2)} m`;
   const rows = [];
-  if (Number.isFinite(model.length)) rows.push(["Length", m(model.length)]);
-  if (Number.isFinite(model.width)) rows.push(["Width", m(model.width)]);
-  if (Number.isFinite(model.wheelbase)) rows.push(["Wheelbase", m(model.wheelbase)]);
-  if (Number.isFinite(model.mass)) rows.push(["Mass", `${Math.round(model.mass).toLocaleString("en-US")} kg`]);
-  const lock = model.maxSteer ?? (32 * Math.PI) / 180;
-  if (Number.isFinite(model.wheelbase) && lock > 0)
-    rows.push(["Turning circle", `${((2 * model.wheelbase) / Math.sin(lock)).toFixed(1)} m`]);
+  if (Number.isFinite(spec.length)) rows.push(["Length", m(spec.length)]);
+  if (Number.isFinite(spec.width)) rows.push(["Width", m(spec.width)]);
+  if (Number.isFinite(spec.wheelbase)) rows.push(["Wheelbase", m(spec.wheelbase)]);
+  if (Number.isFinite(spec.mass)) rows.push(["Mass", `${Math.round(spec.mass).toLocaleString("en-US")} kg`]);
+  const lock = spec.maxSteer ?? (32 * Math.PI) / 180;
+  if (Number.isFinite(spec.wheelbase) && lock > 0)
+    rows.push(["Turning circle", `${((2 * spec.wheelbase) / Math.sin(lock)).toFixed(1)} m`]);
   return rows;
 }
