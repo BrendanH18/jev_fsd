@@ -105,7 +105,7 @@ This area adds server diagnostics and CLI inspection modes, security and `.env` 
 
 ## Check times
 
-(Recorded after all new Node checks are added.)
+- `scripts/test_k3_python_connect.mjs`: 0.07 s (Node 22.23.5 on Boat)
 
 ## Shared files touched
 
