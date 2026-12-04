@@ -21,6 +21,7 @@ fails the Lint job when it is out of date.
 | `scripts/audit_jev_tokens.mjs` | Summarise provider-reported tokens from saved model tapes without replaying the drives. |
 | `scripts/audit_map_evidence.py` | Review turn connectivity and co-located driving features in prepared map bundles. |
 | `scripts/audit_transit_layers.mjs` | Inspect transit and rail data offline, using the same street packs as the arena. |
+| `scripts/bench_analysis_fixtures.mjs` | Saved runs for the benchmark analysis checks (scripts/test_k3_bench-analysis_*.mjs): the committed reports themselves, so that the tools are checked on what they read in use. |
 | `scripts/bench_baseline.mjs` | Compare a benchmark run with a saved one under the same conditions (AGENTS.md: after a change to physics, traffic, planner or router, rerun suite seed 1 and compare with the newest committed run in data/runs/). |
 | `scripts/bench_history.mjs` | Inspect tracked benchmark reports under the same measured conditions. |
 | `scripts/bench_node.mjs` | Run the production bench suite under Node against a running local server: the same suite builder, runner and metrics as /bench, without a browser. |
@@ -48,6 +49,7 @@ fails the Lint job when it is out of date.
 | `scripts/compare_recorded_decisions.mjs` | Compare only the aggregate answers allowed in the public recording summaries. |
 | `scripts/compare_repeats.mjs` | Summarise repeated arena recordings without calling a model. |
 | `scripts/compare_runs.mjs` | Compare two saved runs offline, drive by drive, on every field except timings and provenance: the before-and-after check a change to physics, traffic, the planner, the router or the benchmark needs (AGENTS.md "Checking… |
+| `scripts/condition_effect.mjs` | What a condition costs each driver: fog, rain or snow against dry roads, city features against bare streets, or the open track against the guarded one. |
 | `scripts/demo_doc_links.py` | Check repository-relative links and anchors in Markdown without network access. |
 | `scripts/demo_manifest.py` | Inventory, verify or compare a packaged demo without using the source checkout. |
 | `scripts/diagnose_route.py` | Explain a manually specified route on a prepared map without starting a server. |
@@ -58,6 +60,7 @@ fails the Lint job when it is out of date.
 | `scripts/driver_conformance.mjs` | Offline conformance for a trusted local driver module: no server, no map and no drive. |
 | `scripts/driver_latitude.mjs` | How much is left to the driver (ROADMAP 4.1): for each challenge, count the decisions at which the safety filter leaves the driver a manoeuvre that leads to a failure. |
 | `scripts/driver_margin.mjs` | Whether two drivers differ by more than their own spread, and why (the ROADMAP Phase 9 exit: "differ by a stated margin over repeated runs, for reasons the report names"). |
+| `scripts/driver_ranking.mjs` | Which driver is best, and how firmly, over the drives they all drove. |
 | `scripts/driver_report.mjs` | Read a comparison saved by check_driver.mjs --out again, without a server or a drive: the standing against Rules, the cautious starter and the published drivers, a Markdown table, and what moved since an earlier… |
 | `scripts/driver_scaffold.mjs` | Writes a starter agent module for a new driver (the --scaffold option of scripts/check_driver.mjs). |
 | `scripts/driver_submission.mjs` | Packs, verifies and publishes an outside driver's submission: a recording with its report. |
