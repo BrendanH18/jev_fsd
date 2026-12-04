@@ -47,6 +47,7 @@ around the code. Contributors start at [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 - [Benchmarks and validation](benchmarks.md)
 - [Arena tools: command line, saved runs and the replay player](arena-cli.md)
+- [The results leaderboard: address parameters, search, exports and data checks](leaderboard.md)
 - [Development](development.md)
 
 ## Features

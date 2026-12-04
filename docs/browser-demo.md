@@ -107,6 +107,32 @@ same loaders as the local app, and compares leaderboard and replay bytes with th
 The JSON report includes the release version, leaderboard SHA-256, per-map sizes and the ten
 largest files. Use it to diagnose growth in the Pages artifact before deploying.
 
+The report also gives the build commit, what the bundled leaderboard holds (`leaderboard`: runs,
+drivers, maps, suite versions, recordings and the newest run date), files and bytes per top-level
+directory (`by_directory`), what each page loads before it can run (`page_weights`: its HTML, the
+modules its entry imports statically, its stylesheets, and the modules it may import later) and the
+project modules no page reaches (`unreachable_modules`).
+
+The build and `--check` print the file count and size. Both refuse a file over 100 MB or a site
+over 1 GB, which are GitHub's limits. `--max-total-bytes BYTES` sets a smaller budget for a build,
+`--check` or `--report`; a build over its budget leaves no output.
+
+`--commit SHA` (a full hash; `GITHUB_SHA` is used when it is one) records the commit in every page
+as `<meta name="jev-commit">`. The leaderboard then links source files at that commit instead of
+`main` and names it in its footer. Every page also carries its own canonical address, `og:url` and
+`og:title`, and the build writes `sitemap.xml`, `robots.txt` and a `404.html` whose links are
+absolute. `--check` verifies all of these, and that each page has a title, a language and a
+device-width viewport.
+
+`scripts/demo_manifest.py compare` and `verify` take `--format text` for plain lines instead of
+JSON. A comparison includes `bytes_delta` and the ten files that moved the most bytes
+(`largest_changes`). `scripts/demo_manifest.py summary MANIFEST` prints a manifest's size by
+directory and by file type.
+
+In the browser, the leaderboard tries a failed download of the results once more after a short wait,
+and a download that takes over 60 seconds is stopped with a message. The leaderboard shows the
+download's progress while it loads. An action that needs the local app says so by name.
+
 The map directory of a bundled site is `demo-data/`; its filenames are public map IDs such as
 `kitsilano.json`. In the source checkout, packs and layers are named by the bounding box's cache
 key. Use the [pack table](maps.md) to locate the corresponding source. A successful build needs
