@@ -176,7 +176,7 @@ test("each leaderboard cohort selects its own newest runs", () => {
 
 test("every recording offered for replay is committed", () => {
   const list = recordings(data);
-  assert.equal(list.length, 11);
+  assert.equal(list.length, 13);
   for (const r of list) {
     assert.ok(fs.existsSync(new URL(`../${r.recording}`, import.meta.url)), r.recording);
     const row = data.rows.find((row) => row.recording === r.recording);
@@ -255,6 +255,11 @@ test("Open the leaderboard on the newest suite a model has a result in", () => {
   assert.equal(defaultSuite({ drivers, rows: [row("jev", "custom"), row("rules", "v2")] }), "v2");
   assert.equal(defaultSuite({ drivers, rows: [row("rules", "custom")] }), "custom");
   assert.equal(defaultSuite({ drivers, rows: [] }), undefined);
+  // a model with city drives alone on the new suite: its challenge results are still the older ones
+  const suiteRow = (driver, suite_version, suite) => ({ driver, suite_version, suite });
+  const older = [suiteRow("jev", undefined, "challenges"), suiteRow("jev", "v2", "city")];
+  assert.equal(defaultSuite({ drivers, rows: older }), "legacy");
+  assert.equal(defaultSuite({ drivers, rows: [...older, suiteRow("jev", "v2", "challenges")] }), "v2");
   // an unknown driver id is not taken for a model (nor an inherited key for a driver)
   assert.equal(defaultSuite({ drivers, rows: [row("constructor", "v2"), row("jev")] }), "legacy");
   // the published results today

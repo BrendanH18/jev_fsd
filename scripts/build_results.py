@@ -171,6 +171,22 @@ LEGACY_REPLAY_SOURCES = {
 }
 
 
+# What a reader must know about a published run that its own file can't say, by the run's file name. The
+# leaderboard shows the note with the run's result and the README lists it under the table.
+HOLD_NOTE = (
+    "In {failed} failed drives the model was repeatedly told to hold at a stop sign the car had already passed, "
+    "a bug in our instructions fixed on 2026-12-03. Suite v2 has the rerun."
+)
+RUN_NOTES = {
+    "20261121-075524-jev.json": HOLD_NOTE.format(failed="9 of 10"),
+    "20261121-092730-llmclaudehaiku55.json": HOLD_NOTE.format(failed="7 of 9"),
+    "20261203-233248-jev.json": (
+        "In 3 of the 5 failed drives (s1-2, s1-5 and s1-7) our instructions kept the car from pulling over for an "
+        "emergency vehicle. That wording was fixed after this run, and Jev passed all three in a separate check."
+    ),
+}
+
+
 def rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
 
@@ -1236,6 +1252,7 @@ def run_rows(drivers: dict) -> list[dict]:
                 ],
                 "sources": sources,
                 "recording": rel(recording_path) if recording is not None else None,
+                **({"note": RUN_NOTES[path.name]} if path.name in RUN_NOTES else {}),
                 **({"manifest": manifest} if manifest else {}),
             }
         )
@@ -1358,7 +1375,7 @@ def readme_cohort(data: dict, rows: list[dict]) -> str:
         if submitter and model_id:
             model = submission_markdown(model_id)
         # (a driver run on the open track alone: that run's cost, said so)
-        cost = money(full["cost_usd"]) if full else f"{money(opened['cost_usd'])} (open track)" if opened else "$0"
+        cost = money(full["cost_usd"]) if full else f"{money(opened['cost_usd'])} (open track)" if opened else "n/a"
         lines.append(
             f"| {label} | {model} | {challenge} | {open_track} | {home} | {other} | {percent(share) if full and 'model_share' in full else 'n/a'} | {cost} |"
         )
@@ -1384,6 +1401,9 @@ def readme_cohort(data: dict, rows: list[dict]) -> str:
         "Model drives are recorded under `data/recordings/` and replay without a key. "
         "Details, failures and costs: [model results](docs/model-results.md) and [Rules baseline](docs/rules-baseline.md).",
     ]
+    for r in city_rows:
+        if r.get("note"):
+            notes += ["", f"{drivers[r['driver']]['label']}, {r['label']}: {r['note']}"]
     if pilots:
         notes += ["", "One-challenge pilots: " + "; ".join(pilots) + "."]
     return "\n".join(lines + notes)
@@ -1391,14 +1411,16 @@ def readme_cohort(data: dict, rows: list[dict]) -> str:
 
 def readme_block(data: dict) -> str:
     versions = sorted(CANONICAL, key=lambda version: int(version[1:]), reverse=True)
-    # As on the leaderboard (`defaultSuite`): suites in which a model has a result come first, so a new
-    # suite that holds only the built-in drivers' runs does not push the comparison down the page.
+    # As on the leaderboard (`defaultSuite`): suites in which a model has challenge results come first, so
+    # a new suite with only the built-in drivers' runs, or only city drives, does not push the comparison down.
     with_model, without = [], []
     for version in [*versions, LEGACY_SUITE]:
         title = "Legacy results" if version == LEGACY_SUITE else f"Suite {version}"
         rows = [r for r in data["rows"] if r["suite_version"] == version]
         if any(r["suite"] in ("challenges", "open", "city") for r in rows):
-            kinds = {data["drivers"].get(r["driver"], {}).get("kind") for r in rows}
+            kinds = {
+                data["drivers"].get(r["driver"], {}).get("kind") for r in rows if r["suite"] in ("challenges", "open")
+            }
             has_model = any(kind and kind not in ("rules", "agent") for kind in kinds)
             (with_model if has_model else without).append(f"### {title}\n\n" + readme_cohort(data, rows))
     return "\n\n".join(with_model + without)

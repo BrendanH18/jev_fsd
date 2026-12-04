@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Publish new Kitsilano city results: Jev passes 7 of 12 drives (2 before) and Claude Haiku 5.5 passes 10
+  (3 before). The old runs stay, with a note about the bug in our instructions.
+  [City results](docs/validation/city-model-pilots.md#3-december-2026-the-rerun)
 - Tell decision models and LLMs stopped at a red light or stop sign to pull over for an ambulance or fire
   truck. They were told to hold still for the light, or that they had already pulled over.
 - Stop telling decision models and LLMs to hold still for a stop sign they have already passed. Turning
