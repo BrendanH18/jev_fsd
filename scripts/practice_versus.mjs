@@ -5,7 +5,7 @@
 //
 //   node --experimental-default-type=module scripts/practice_versus.mjs BACKUP.json
 //       [--results data/results.json] [--driver ID]... [--only tried|untried|ahead|behind]
-//       [--json | --csv]
+//       [--json | --csv | --markdown]
 //
 // Yours counts clean manual completions under the authored conditions (lab/practice.js); theirs is the
 // guarded challenge run of the leaderboard's suite (lab/versus-set.js). Nothing is written.
@@ -30,7 +30,7 @@ import { csvText } from "../static/js/ui/export.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ONLY = ["tried", "untried", "ahead", "behind"];
 const USAGE =
-  "usage: practice_versus.mjs BACKUP.json [--results FILE] [--driver ID]... [--only tried|untried|ahead|behind] [--json | --csv]";
+  "usage: practice_versus.mjs BACKUP.json [--results FILE] [--driver ID]... [--only tried|untried|ahead|behind] [--json | --csv | --markdown]";
 
 class UsageError extends Error {}
 
@@ -53,8 +53,8 @@ export function parseArgs(argv) {
     else if (arg === "--only") {
       options.only = value();
       if (!ONLY.includes(options.only)) throw new UsageError(`--only takes one of ${ONLY.join(", ")}`);
-    } else if (arg === "--json" || arg === "--csv") {
-      if (options.format !== "text") throw new UsageError("choose one of --json and --csv");
+    } else if (["--json", "--csv", "--markdown"].includes(arg)) {
+      if (options.format !== "text") throw new UsageError("choose one of --json, --csv and --markdown");
       options.format = arg.slice(2);
     } else if (arg.startsWith("--")) throw new UsageError(`unknown option ${arg}`);
     else if (options.backup) throw new UsageError("give one backup file");
@@ -139,13 +139,37 @@ export function versusCsv(report) {
   return csvText(headers, rows);
 }
 
-export function versusTable(report) {
-  const header = ["Challenge", "You", ...report.drivers.map((d) => d.label)];
-  const lines = report.rows.map((row) => [
+const tableHeader = (report) => ["Challenge", "You", ...report.drivers.map((d) => d.label)];
+const tableLines = (report) =>
+  report.rows.map((row) => [
     row.title,
     row.attempts ? `${YOU[row.you]} (${row.attempts})` : YOU[row.you],
     ...report.drivers.map((d) => cell(row.drivers[d.id]) || "-"),
   ]);
+const closingLines = (report) => [
+  `${report.rows.length} of ${report.challenges} challenges shown; you have completed ${report.completed} cleanly.`,
+  ...report.head_to_head.map(headToHeadText),
+  report.unbeaten.length
+    ? `No published driver passed, and you have not completed: ${report.unbeaten.map((c) => c.title).join(", ")}.`
+    : "Every challenge has been passed by you or a published driver.",
+];
+
+// The same table and summary in Markdown, to paste into an issue, a pull request or notes.
+export function versusMarkdown(report) {
+  const row = (cells) => `| ${cells.map((text) => text.replaceAll("|", "\\|")).join(" | ")} |`;
+  const header = tableHeader(report);
+  return [
+    row(header),
+    row(header.map(() => "---")),
+    ...tableLines(report).map(row),
+    "",
+    ...closingLines(report).map((line) => `- ${line}`),
+  ].join("\n");
+}
+
+export function versusTable(report) {
+  const header = tableHeader(report);
+  const lines = tableLines(report);
   const widths = header.map((name, i) => Math.max(name.length, ...lines.map((line) => line[i].length)));
   const format = (line) =>
     line
@@ -157,11 +181,7 @@ export function versusTable(report) {
     format(widths.map((w) => "-".repeat(w))),
     ...lines.map(format),
     "",
-    `${report.rows.length} of ${report.challenges} challenges shown; you have completed ${report.completed} cleanly.`,
-    ...report.head_to_head.map(headToHeadText),
-    report.unbeaten.length
-      ? `No published driver passed, and you have not completed: ${report.unbeaten.map((c) => c.title).join(", ")}.`
-      : "Every challenge has been passed by you or a published driver.",
+    ...closingLines(report),
   ].join("\n");
 }
 
@@ -173,6 +193,7 @@ function main(argv) {
   });
   if (options.format === "json") process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else if (options.format === "csv") process.stdout.write(versusCsv(report));
+  else if (options.format === "markdown") process.stdout.write(`${versusMarkdown(report)}\n`);
   else process.stdout.write(`${versusTable(report)}\n`);
 }
 

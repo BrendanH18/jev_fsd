@@ -5,6 +5,7 @@ import { copyText, h } from "../common.js";
 import {
   BREAKDOWNS,
   citiesCompleted,
+  drivesOfTheDay,
   gradeCounts,
   gradeCountsText,
   longestStreak,
@@ -34,6 +35,21 @@ import {
 import { downloadCsv } from "./export.js";
 
 const SHOWN_BREAKDOWNS = ["skill", "weather", "time"];
+
+// The day's drives in one line above the panel, each a link that starts it.
+export function dayLine({ challenges, records, link, now = Date.now() }) {
+  const drives = drivesOfTheDay(challenges, records, now);
+  return h(
+    "p",
+    { class: "practice-day", title: "The same drives for everyone today. Every challenge comes round in turn." },
+    "Today's drives: ",
+    drives.flatMap(({ challenge, driven }, i) => [
+      i ? " · " : "",
+      h("a", { class: "practice-summary-link", href: link(challenge) }, challenge.title),
+      driven ? " (driven today)" : "",
+    ]),
+  );
+}
 
 // `link(challenge)` is the address that drives it; `verdicts` is lab/versus-set.js publishedVerdicts
 // (an empty Map until the published results arrive); `reports` are the saved drive reports and

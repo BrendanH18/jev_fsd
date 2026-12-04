@@ -28,9 +28,14 @@ export function parkingText(parking) {
   return ` · ${parking.result}${kerb}`;
 }
 
+// Whether two reports are of one drive: the saved copy of a report is a different object.
+const sameReport = (a, b) =>
+  a === b || (startedAt(a) !== null && startedAt(a) === startedAt(b) && a.title === b.title && a.driver === b.driver);
 // The other saved attempts at the same drive by the same driver, as authored.
 const sameDrive = (history, report) =>
-  history.filter((r) => r !== report && driveOf(r) === driveOf(report) && r.driver === report.driver && plain(r));
+  history.filter(
+    (r) => !sameReport(r, report) && driveOf(r) === driveOf(report) && r.driver === report.driver && plain(r),
+  );
 
 // Your saved record on the drive of `report`: tries, passes (`verdictOf` is the challenge audit) and
 // the best qualified score, counting this report. Null when it is the only saved try.
@@ -128,6 +133,60 @@ export const incidentCsvRows = (report) =>
     i?.type ?? null,
     i?.message ?? null,
   ]);
+
+// The other saved drives of the same one, by any driver, newest first, and how a picker names them.
+export const otherAttempts = (history, report) =>
+  history
+    .filter((r) => !sameReport(r, report) && driveOf(r) === driveOf(report))
+    .sort((a, b) => (startedAt(b) ?? -Infinity) - (startedAt(a) ?? -Infinity));
+export function attemptLabel(r) {
+  const when = startedAt(r);
+  return [
+    when === null ? "Undated" : new Date(when).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+    r.driver === "manual" ? "you" : r.driver,
+    r.branched ? "replay branch" : null,
+    r.modified ? "modified" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Two reports of one drive, measurement by measurement. `change` is the first minus the second.
+export function attemptRows(report, other, verdictOf = () => null) {
+  const score = (r) => (r.qualified && Number.isFinite(r.score) ? r.score : null);
+  const verdict = (r) => ((v) => (v ? (v.pass ? "Passed" : "Failed") : "—"))(verdictOf(r));
+  const row = (label, value, show = String, digits = 0) => {
+    const [mine, theirs] = [value(report), value(other)].map((v) => (Number.isFinite(v) ? v : null));
+    const diff = mine === null || theirs === null ? null : Number((mine - theirs).toFixed(digits));
+    return {
+      label,
+      mine: mine === null ? "—" : show(mine),
+      theirs: theirs === null ? "—" : show(theirs),
+      change: diff === null ? "" : diff === 0 ? "same" : `${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(digits)}`,
+    };
+  };
+  return [
+    { label: "Challenge", mine: verdict(report), theirs: verdict(other), change: "" },
+    row("Score", score),
+    row(
+      "Time (s)",
+      (r) => r.elapsed_s,
+      (v) => v.toFixed(1),
+      1,
+    ),
+    row("Peak speed (km/h)", (r) => r.max_kmh),
+    row("Events", (r) => (Array.isArray(r.incidents) ? r.incidents.length : null)),
+    ...Object.entries(CATEGORY_NAMES).map(([key, label]) => row(label, (r) => r.categories?.[key])),
+  ];
+}
+
+// How far and how long the drives shown went: "12.3 km in 1 h 2 min".
+export function drivenText(history) {
+  const total = (key) => history.reduce((sum, r) => sum + (finite(r[key]) ? r[key] : 0), 0);
+  const minutes = Math.round(total("elapsed_s") / 60);
+  const time = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return history.length ? `${(total("distance_m") / 1000).toFixed(1)} km in ${time}` : "—";
+}
 
 // How many of the challenge drives shown passed and failed the challenge's own audit.
 export function verdictCounts(history, verdictOf) {

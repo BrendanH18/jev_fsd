@@ -553,8 +553,9 @@ export function sourceFindings(text, { path } = {}) {
   const importPattern = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)(["'])([^"'\n]+)\1/g;
   for (const [index, lineText] of lines.entries()) {
     const line = index + 1;
-    if (/^\s*\/\//.test(lineText)) continue;
-    for (const match of lineText.matchAll(importPattern)) {
+    // (an import in a comment loads nothing; a key in one is shared all the same)
+    const comment = /^\s*\/\//.test(lineText);
+    for (const match of comment ? [] : lineText.matchAll(importPattern)) {
       const specifier = match[2];
       if (specifier.startsWith("node:") || NODE_BUILTINS.has(specifier)) {
         add(

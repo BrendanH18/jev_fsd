@@ -777,7 +777,7 @@ function replayView(replay, paired, unitOf = () => REPLAY_UNITS[0]) {
 
 const seconds = (value) => `${Number(value.toFixed(3))} s`;
 
-function pairedReview(left, right, seek) {
+function pairedReview(left, right, seek, unitOf) {
   const { end, different, unknown, differences } = pairedChoiceIntervals(left, right);
   const names = [left, right].map((r) => MODEL_NAMES[r.model] || r.model);
   const events = [left, right]
@@ -856,7 +856,9 @@ function pairedReview(left, right, seek) {
         apart === null || Math.abs(apart) < 0.05
           ? ""
           : `${names[apart > 0 ? 0 : 1]} reached this point ${Math.abs(apart).toFixed(1)} s earlier`;
-      const speed = gap(Math.abs(a.speed) - Math.abs(b.speed), "is", "km/h", "faster", "Same speed");
+      const unit = unitOf();
+      const faster = speedIn(Math.abs(a.speed) - Math.abs(b.speed), unit);
+      const speed = gap(faster, "is", unit, "faster", "Same speed");
       const distance = gap(a.metres - b.metres, "drove", "m", "farther", "Same distance driven");
       current.textContent = `${agreementLabels[choiceAgreement(a.selected, b.selected)]} · ${speed} · ${distance}`;
     },
@@ -886,7 +888,7 @@ export function showDrive(
   const flaggedChoices = replay.choices.filter((c) => c.flag);
   const flaggedTimes = flaggedChoices.map((c) => c.t);
   const sharedReadout = other ? h("span", { class: "published-replay-clock" }) : null;
-  const comparison = other ? pairedReview(replay, other, seek) : null;
+  const comparison = other ? pairedReview(replay, other, seek, unitOf) : null;
   const play = h("button", { class: "chip-button", type: "button", disabled: duration <= 0 }, "Play replay");
   const scrub = h("input", {
     type: "range",

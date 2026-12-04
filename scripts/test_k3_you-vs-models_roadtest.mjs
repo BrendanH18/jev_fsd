@@ -10,6 +10,8 @@ import { Element, blobs, copied } from "./k3_you-vs-models_dom.mjs";
 const { MAX_REPEAT, examine } = await import("../static/js/lab/examiner.js");
 const { ROAD_TESTS } = await import("../static/js/lab/road-tests.js");
 const review = await import("../static/js/lab/road-test-review.js");
+const { CHALLENGES } = await import("../static/js/lab/challenges.js");
+const { roadTestWarmUps } = await import("../static/js/lab/practice-stats.js");
 const { examinerSheet } = await import("../static/js/ui/road-test.js");
 
 const road = ROAD_TESTS[0];
@@ -199,6 +201,27 @@ test("The examiner's sheet draws the review, and exports and copies it", async (
   const lines = copied.at(-1).split("\n");
   assert.equal(lines.at(-2), `${review.weakestCategoryText(review.weakestCategory(sheet))}.`);
   assert.match(lines.at(-1), /^2 further repeats not marked/);
+});
+
+test("A failed sheet links challenges on its own streets to warm up on, and a passed one does not", () => {
+  const local = CHALLENGES.filter((c) => c.map === road.map);
+  const done = (c, completed) => ({ [c.id]: { version: c.version || 1, attempts: 1, completed, best_score: null } });
+  const records = { ...done(local[0], true), ...done(local[2], false) };
+  const picked = roadTestWarmUps(road, CHALLENGES, records);
+  assert.deepEqual(
+    picked.map((c) => c.id),
+    [local[2].id, local[1].id, local[3].id],
+  );
+  const warmUps = picked.map((c) => ({ title: c.title, href: `/?challenge=${c.id}` }));
+  const failed = examinerSheet(road, marked, () => new Element("li"), { history, warmUps });
+  assert.deepEqual(
+    failed
+      .one("examiner-warm-ups")
+      .all((n) => n.tag === "a")
+      .map((a) => [a.textContent, a.attributes.href]),
+    warmUps.map((w) => [w.title, w.href]),
+  );
+  assert.equal(examinerSheet(road, arrived(), () => new Element("li"), { warmUps }).one("examiner-warm-ups"), null);
 });
 
 test("A clean sheet has no review lines, and a first attempt no history line", () => {

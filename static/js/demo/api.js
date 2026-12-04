@@ -1,5 +1,6 @@
 import { MapData } from "../map/mapdata.js";
 import { CUSTOM_SUITE, LEGACY_SUITE } from "../bench/suite-version.js";
+import { checkResults } from "../lab/results.js";
 import { browserRoute, browserDrives } from "./routing.js";
 
 const root = new URL("../../demo-data/", import.meta.url);
@@ -160,7 +161,7 @@ async function waitForShared(promise, signal) {
 }
 
 // Listeners told how a bundled download is going: { name, loaded, total, done }. `total` is null when
-// the server sends no length. With no listener the body is read in one piece, as before.
+// the server sends no length.
 const downloadListeners = new Set();
 export function onDemoDownload(listener) {
   if (typeof listener !== "function") throw new TypeError("onDemoDownload requires a listener function.");
@@ -177,10 +178,11 @@ function reportDownload(progress) {
   }
 }
 
-// The limits on one bundled download: how long it may take, and how a failed one is tried again.
-// Tests shorten them with setDemoDownloadLimits; the returned function restores the previous ones.
-// No retry by default: the app and the arena have their own Retry controls. The leaderboard allows one.
-const downloadLimits = { timeoutMs: 60_000, retries: 0, retryDelayMs: 400 };
+// The limits on one bundled download: how long it may go without receiving anything, and how a failed
+// one is tried again. Tests shorten them with setDemoDownloadLimits; the returned function restores the
+// previous ones. No retry by default: the app and the arena have their own Retry controls. The
+// leaderboard allows one.
+const downloadLimits = { stallMs: 60_000, retries: 0, retryDelayMs: 400 };
 export function setDemoDownloadLimits(limits = {}) {
   const previous = { ...downloadLimits };
   for (const key of Object.keys(downloadLimits)) {
@@ -191,22 +193,11 @@ export function setDemoDownloadLimits(limits = {}) {
   return () => Object.assign(downloadLimits, previous);
 }
 
-const pause = (ms, signal) =>
-  new Promise((resolve, reject) => {
-    const done = () => {
-      signal?.removeEventListener("abort", stop);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    function stop() {
-      clearTimeout(timer);
-      reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
-    }
-    signal?.addEventListener("abort", stop, { once: true });
-  });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function readBody(response, name) {
-  if (!downloadListeners.size || !response.body?.getReader) return response.json();
+// `received()` is called for every piece that arrives.
+async function readBody(response, name, received) {
+  if (!response.body?.getReader) return response.json();
   const total = Number(response.headers?.get("content-length")) || null;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -215,6 +206,7 @@ async function readBody(response, name) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    received();
     loaded += value.byteLength;
     text += decoder.decode(value, { stream: true });
     // (the length a server reports may be the compressed size: never report more than all of it)
@@ -225,36 +217,41 @@ async function readBody(response, name) {
   return JSON.parse(text);
 }
 
-// One attempt at a bundled file. A download that takes longer than the limit is stopped and reported
-// as such; `transient` marks the failures worth another attempt (no answer, or a server error).
-async function download(name, signal) {
+// Files whose last copy was damaged: the next attempt skips the browser's cached copy.
+const damaged = new Set();
+
+// One attempt at a bundled file. A download that stops arriving is stopped and reported as such, however
+// slow a connection that keeps delivering is; `transient` marks the failures worth another attempt (no
+// answer, or a server error).
+async function download(name) {
   const url = new URL(name, root);
-  const timeout = new AbortController();
-  let timedOut = false;
-  const forward = () => timeout.abort(signal.reason);
-  signal?.addEventListener("abort", forward, { once: true });
-  if (signal?.aborted) forward();
-  const timer = downloadLimits.timeoutMs
-    ? setTimeout(() => {
-        timedOut = true;
-        timeout.abort(new DOMException("Timed out", "TimeoutError"));
-      }, downloadLimits.timeoutMs)
-    : null;
+  const stall = new AbortController();
+  let timer = null;
+  const received = () => {
+    clearTimeout(timer);
+    if (downloadLimits.stallMs)
+      timer = setTimeout(() => stall.abort(new DOMException("Timed out", "TimeoutError")), downloadLimits.stallMs);
+  };
   const failed = (message, cause, transient) => {
-    throwIfAborted(signal);
+    const stalled = stall.signal.aborted;
     const error = new Error(
-      timedOut
-        ? `Bundled demo data ${name} took longer than ${downloadLimits.timeoutMs / 1000} s to download. Check the connection and retry.`
+      stalled
+        ? `The download of bundled demo data ${name} stalled: nothing arrived for ${downloadLimits.stallMs / 1000} s. Check the connection and retry.`
         : message,
       { cause },
     );
-    error.transient = transient || timedOut;
+    error.transient = transient || stalled;
     return error;
   };
+  received();
   try {
     let response;
     try {
-      response = await fetch(url, { signal: timeout.signal, redirect: "error" });
+      response = await fetch(url, {
+        signal: stall.signal,
+        redirect: "error",
+        cache: damaged.has(name) ? "reload" : "default",
+      });
     } catch (error) {
       throw failed(`Could not download bundled demo data ${name}. Check the connection and retry.`, error, true);
     }
@@ -268,8 +265,9 @@ async function download(name, signal) {
     if (Number(response.headers?.get("content-length")) > SMALL_ASSET_LIMIT)
       throw new Error(`Bundled demo data ${name} is too large.`);
     try {
-      return await readBody(response, name);
+      return await readBody(response, name, received);
     } catch (error) {
+      if (!stall.signal.aborted) damaged.add(name);
       throw failed(
         `Could not read bundled demo data ${name} as JSON. Check that the demo is served over HTTP.`,
         error,
@@ -278,28 +276,27 @@ async function download(name, signal) {
     }
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", forward);
   }
 }
 
-async function json(name, { signal, validate } = {}) {
+async function json(name, { validate } = {}) {
   let data;
   for (let attempt = 0; ; attempt++) {
     try {
-      data = await download(name, signal);
+      data = await download(name);
       break;
     } catch (error) {
-      throwIfAborted(signal);
       if (!error?.transient || attempt >= downloadLimits.retries) throw error;
       // (one more try after a short wait: a dropped connection or a server hiccup often clears)
-      await pause(downloadLimits.retryDelayMs, signal);
+      await pause(downloadLimits.retryDelayMs);
     }
   }
-  throwIfAborted(signal);
-  if (validate) {
-    const issue = validate(data);
-    if (issue) throw new Error(`Invalid bundled demo data ${name}: ${issue}.`);
+  const issue = validate?.(data);
+  if (issue) {
+    damaged.add(name);
+    throw new Error(`Invalid bundled demo data ${name}: ${issue}.`);
   }
+  damaged.delete(name);
   return data;
 }
 
@@ -401,8 +398,12 @@ function resultsIssue(data) {
   // (say which row, and what it lacks: the page can then show nothing from it)
   const bad = data.rows.findIndex((row) => !isObject(row));
   if (bad >= 0) return `invalid leaderboard row ${bad + 1}`;
-  const unnamed = data.rows.findIndex((row) => typeof row.driver !== "string" || typeof row.suite !== "string");
-  if (unnamed >= 0) return `leaderboard row ${unnamed + 1} has no driver or suite`;
+  // (the check the pages make, made here too: a file they would refuse is not kept for their Retry)
+  try {
+    checkResults(data);
+  } catch (error) {
+    return error.message.replace(/\.$/, "");
+  }
   return null;
 }
 
@@ -427,15 +428,6 @@ function cachedPack(item) {
   packCache.set(item.id, entry);
   while (packCache.size > PACK_CACHE_LIMIT) packCache.delete(packCache.keys().next().value);
   return entry;
-}
-// What the demo holds in memory and how downloads are limited, for a console or a test.
-export function demoCacheState() {
-  return {
-    packs: [...packCache.keys()],
-    pack_limit: PACK_CACHE_LIMIT,
-    results: Boolean(resultsPromise),
-    ...downloadLimits,
-  };
 }
 
 function loadPack(item) {

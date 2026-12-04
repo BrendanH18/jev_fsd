@@ -1,7 +1,7 @@
 // Your practice at a glance: totals, breakdowns, activity, milestones and what to drive next, from the
 // saved practice records (lab/practice.js) and the saved drive reports' start times. Pure functions,
 // checked in Node; ui/practice-summary.js and the challenge library (ui/lab.js) draw them.
-import { challengeCity, challengeProvince, filterChallenges, practiceStatus } from "./practice.js";
+import { challengeCity, filterChallenges, practiceStatus } from "./practice.js";
 
 const DAY_MS = 86_400_000;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -54,8 +54,8 @@ export const BREAKDOWNS = {
   skill: { label: "By skill", value: (c) => c.difficulty },
   weather: { label: "By weather", value: (c) => c.weather },
   time: { label: "By time of day", value: (c) => c.time },
+  // (counted for the cities completed, not drawn as bars)
   city: { label: "By city", value: challengeCity },
-  province: { label: "By province", value: challengeProvince },
 };
 export function progressBy(challenges, records = {}, key = "skill") {
   const value = BREAKDOWNS[key]?.value;
@@ -222,6 +222,32 @@ export function roadTestReadinessText(test, readiness) {
     ? `Warm-up done: all ${readiness.total} ${place} challenges completed cleanly`
     : `Warm-up: ${readiness.completed} of ${readiness.total} ${place} challenges completed cleanly`;
 }
+
+// Challenges on the test's own map to warm up on: not completed cleanly, the attempted ones first.
+export function roadTestWarmUps(test, challenges, records = {}, limit = 3) {
+  const local = challenges.filter((c) => c.map === test.map);
+  return ["attempted", "untried"]
+    .flatMap((status) => local.filter((c) => practiceStatus(c, records) === status))
+    .slice(0, limit);
+}
+
+// The day's drives: the same for everyone on the same date, and every challenge comes round in turn.
+// `driven` marks the ones you have attempted today.
+export function drivesOfTheDay(challenges, records = {}, now = Date.now(), count = 3) {
+  const n = challenges.length;
+  if (!n) return [];
+  const today = dayNumber(now);
+  // (a step that shares no factor with the number of challenges visits them all, neighbours far apart)
+  const step = [23, 29, 31].find((prime) => n % prime) ?? 1;
+  return Array.from({ length: Math.min(count, n) }, (_, i) => {
+    const challenge = challenges[((today * count + i) * step) % n];
+    const record = recordOf(challenge, records);
+    return { challenge, driven: !!record && dayNumber(Date.parse(record.last_at)) === today };
+  });
+}
+
+// The challenges listed, each with its link, to send to someone: one per line.
+export const challengeLinks = (challenges, link) => challenges.map((c) => `${c.title}: ${link(c)}`).join("\n");
 
 // A saved record made on an earlier authored version of a drive: the drive shows as untried, and this
 // says why.
