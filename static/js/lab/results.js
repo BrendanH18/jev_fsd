@@ -20,12 +20,18 @@ export function repositoryArtifact(path) {
   );
 }
 
-export const repositoryArtifactUrl = (path) =>
-  `https://github.com/BrendanH18/OpenStreetDrive/blob/main/${path.split("/").map(encodeURIComponent).join("/")}`;
+// `ref` pins the link to a commit (the demo's build commit) so it keeps pointing at the file the
+// page was built from; anything but a full commit hash falls back to main.
+export const repositoryRef = (ref) => (typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) ? ref : "main");
+export const repositoryArtifactUrl = (path, ref = "main") =>
+  `https://github.com/BrendanH18/OpenStreetDrive/blob/${repositoryRef(ref)}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 function checkRun(row, index) {
   const require = (valid, field) => {
-    if (!valid) throw new Error(`Results row ${index + 1} has invalid ${field}.`);
+    if (valid) return;
+    // (name the row as the tables do, when it has that much)
+    const name = record(row) && text(row.driver) && text(row.suite) ? ` (${row.driver}, ${row.suite})` : "";
+    throw new Error(`Results row ${index + 1}${name} has invalid ${field}.`);
   };
   require(record(row), "run data");
   require(text(row.driver), "driver");
@@ -268,7 +274,7 @@ export function cityGrid(data, version = LEGACY_SUITE) {
 // Recorded drives that replay with no key, one command each.
 export const mapDisplayName = (data, id) => (Object.hasOwn(data.maps ?? {}, id) ? data.maps[id] : id);
 
-export function recordings(data) {
+export function recordings(data, { port = 8322 } = {}) {
   return data.rows
     .filter((r) => r.recording)
     .map((r) => {
@@ -283,7 +289,7 @@ export function recordings(data) {
         sourceCommit: r.manifest?.source_commit ?? r.replay_source_commit,
         engine: r.manifest?.engine || r.engine,
         legacyReplay,
-        command: `node --experimental-default-type=module scripts/${runner}.mjs --port 8322 --replay ${shellPath(r.recording)}${legacyReplay ? "" : " --check replay"}`,
+        command: `node --experimental-default-type=module scripts/${runner}.mjs --port ${port} --replay ${shellPath(r.recording)}${legacyReplay ? "" : " --check replay"}`,
       };
     });
 }

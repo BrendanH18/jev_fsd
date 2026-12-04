@@ -74,8 +74,48 @@ export function routeFromLanes(map, chain, startS = 0, goalS = null) {
     turns,
     start_s: startS,
     goal_s: goalS ?? chain.at(-1).length,
-    summary: `${Math.round(length)} m · ${turns.length} turns`,
+    summary: `${Math.round(length)} m · ${turns.length} turn${turns.length === 1 ? "" : "s"}`,
   };
+}
+
+// A min-heap of { cost, order, id }, least cost first and, among equal costs, least order first.
+class Frontier {
+  #items = [];
+  #before(a, b) {
+    return a.cost < b.cost || (a.cost === b.cost && a.order < b.order);
+  }
+  push(cost, order, id) {
+    const items = this.#items;
+    let at = items.length;
+    const entry = { cost, order, id };
+    items.push(entry);
+    while (at > 0) {
+      const parent = (at - 1) >> 1;
+      if (!this.#before(entry, items[parent])) break;
+      items[at] = items[parent];
+      at = parent;
+    }
+    items[at] = entry;
+  }
+  pop() {
+    const items = this.#items;
+    if (!items.length) return null;
+    const top = items[0];
+    const last = items.pop();
+    if (items.length) {
+      let at = 0;
+      for (;;) {
+        let child = at * 2 + 1;
+        if (child >= items.length) break;
+        if (child + 1 < items.length && this.#before(items[child + 1], items[child])) child++;
+        if (!this.#before(items[child], last)) break;
+        items[at] = items[child];
+        at = child;
+      }
+      items[at] = last;
+    }
+    return top;
+  }
 }
 
 // `avoid`: edge ids no route may enter (a block closed for an event, sim/road-closures.js), as on the
@@ -91,14 +131,23 @@ export function browserRoute(map, from, to, options = {}) {
   if (closed?.has(goal.lane.edge)) return null;
   if (start.lane.edge === goal.lane.edge && goal.s > start.s + 2)
     return routeFromLanes(map, [start.lane], start.s, goal.s);
+  // The frontier is a binary heap ordered by distance, then by when the edge joined the frontier. That
+  // is the edge a scan of the frontier in insertion order would pick (the first of the nearest), so
+  // the route is the one the scan found, in O(log n) a step instead of O(n).
   const distances = new Map([[start.lane.edge, 0]]),
     parents = new Map(),
-    pending = new Set([start.lane.edge]);
-  let found = false;
-  while (pending.size) {
-    let current = null;
-    for (const id of pending) if (current === null || distances.get(id) < distances.get(current)) current = id;
-    pending.delete(current);
+    joined = new Map([[start.lane.edge, 0]]),
+    frontier = new Frontier();
+  frontier.push(0, 0, start.lane.edge);
+  let found = false,
+    order = 1;
+  for (;;) {
+    const entry = frontier.pop();
+    if (!entry) break;
+    const current = entry.id;
+    // (a stale entry: the edge has left the frontier, or was pushed again with a shorter distance)
+    if (joined.get(current) !== entry.order || distances.get(current) !== entry.cost) continue;
+    joined.delete(current);
     if (current === goal.lane.edge && current !== start.lane.edge) {
       found = true;
       break;
@@ -113,7 +162,8 @@ export function browserRoute(map, from, to, options = {}) {
       if (cost < (distances.get(next) ?? Infinity)) {
         distances.set(next, cost);
         parents.set(next, current);
-        pending.add(next);
+        if (!joined.has(next)) joined.set(next, order++);
+        frontier.push(cost, joined.get(next), next);
       }
     }
   }

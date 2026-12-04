@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import sys
@@ -72,7 +73,69 @@ ATTRIBUTION = (
     "Three.js: MIT, see vendor/three/LICENSE. Jev FSD: MIT.\n"
 )
 REQUIRED_ASSETS = (".nojekyll", *EXTRA_ASSETS, "ATTRIBUTION.txt", "vendor/three/LICENSE")
-ALIASES = {"three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/"}
+# What each page is called where a link to it is shared (og:title).
+PAGE_TITLES = {
+    "index.html": "OpenStreetDrive",
+    "bench.html": "Benchmark · OpenStreetDrive",
+    "arena.html": "Agent arena · OpenStreetDrive",
+    "results.html": "Results · OpenStreetDrive",
+}
+# GitHub refuses a file over 100 MB and asks that a Pages site stay under 1 GB.
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_SITE_BYTES = 1_000_000_000
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# Files the build writes besides the pages and the data: what crawlers read, and the page GitHub
+# Pages serves for an address that does not exist.
+SITE_FILES = ("sitemap.xml", "robots.txt", "404.html")
+
+
+def page_url(page: str) -> str:
+    return DEMO_URL if page == "index.html" else f"{DEMO_URL}{page}"
+
+
+def sitemap() -> str:
+    urls = "".join(f"  <url><loc>{page_url(page)}</loc></url>\n" for page in PAGES)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
+    )
+
+
+def robots() -> str:
+    return f"User-agent: *\nAllow: /\nSitemap: {DEMO_URL}sitemap.xml\n"
+
+
+def not_found_page() -> str:
+    """The page for an address the demo does not have. It is served from any depth, so its links are absolute."""
+    links = "".join(
+        f'<li><a href="{page_url(page)}">{PAGE_TITLES[page].split(" · ")[0]}</a></li>' for page in PAGES
+    )
+    return (
+        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="robots" content="noindex">\n<title>Page not found · OpenStreetDrive</title>\n'
+        "<style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:15vh auto;padding:0 1.5rem;"
+        "background:#0b1014;color:#e8eef2}a{color:#83d9c4}</style>\n</head>\n<body>\n<main>\n"
+        "<h1>This page is not part of the demo.</h1>\n"
+        "<p>The address may be from the local app, which serves <code>/bench</code>, <code>/arena</code> and "
+        "<code>/results</code> without <code>.html</code>. The demo's pages are:</p>\n"
+        f"<ul>{links}</ul>\n</main>\n</body>\n</html>\n"
+    )
+
+
+SITE_FILE_TEXT = {"sitemap.xml": sitemap, "robots.txt": robots, "404.html": not_found_page}
+
+
+def build_commit(value: str | None) -> str | None:
+    """The commit a build names: a full hash, or none."""
+    if value is None or value == "":
+        return None
+    if not COMMIT.fullmatch(value):
+        raise ValueError("--commit takes a full 40-character commit hash")
+    return value
+
+
+ALIASES ={"three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/"}
 # The project uses static import/export declarations and literal lazy imports.
 STATIC_IMPORT = re.compile(r"""^(?:import\s*|(?:import|export)\s+[^;]*?\sfrom\s*)['"]([^'"\n]+)['"]""", re.MULTILINE)
 LAZY_IMPORT = re.compile(r"""\bimport\(\s*['"]([^'"\n]+)['"]\s*\)""")
@@ -98,12 +161,29 @@ class DemoPage(HTMLParser):
         self.forbidden: list[str] = []
         self.social_images: list[str | None] = []
         self.versions: list[str | None] = []
+        self.commits: list[str | None] = []
+        self.canonicals: list[str | None] = []
+        self.social_urls: list[str | None] = []
+        self.social_titles: list[str | None] = []
+        self.languages: list[str | None] = []
+        self.viewports: list[str | None] = []
+        self.titles: list[str] = []
         self._in_importmap = False
+        self._in_title = False
         self.feed(text)
         self.close()
 
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
+        if tag == "html":
+            self.languages.append(attrs.get("lang"))
+        if tag == "title":
+            self._in_title = True
+            self.titles.append("")
+        if tag == "link" and "canonical" in (attrs.get("rel") or "").lower().split():
+            # (the one absolute address a page may name: its own published URL)
+            self.canonicals.append(attrs.get("href"))
+            return
         if tag == "base":
             self.forbidden.append("<base> overrides the project path")
         if tag in {"object", "embed", "iframe"}:
@@ -131,6 +211,14 @@ class DemoPage(HTMLParser):
                 self.demo_markers.append(attrs.get("content"))
             if name == "jev-version":
                 self.versions.append(attrs.get("content"))
+            if name == "jev-commit":
+                self.commits.append(attrs.get("content"))
+            if name == "viewport":
+                self.viewports.append(attrs.get("content"))
+            if attrs.get("property") == "og:url":
+                self.social_urls.append(attrs.get("content"))
+            if attrs.get("property") == "og:title":
+                self.social_titles.append(attrs.get("content"))
             if name.lower() == "jev-csrf":
                 self.session_tokens += 1
             if (attrs.get("http-equiv") or "").lower() == "refresh":
@@ -150,8 +238,12 @@ class DemoPage(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "script":
             self._in_importmap = False
+        if tag == "title":
+            self._in_title = False
 
     def handle_data(self, data):
+        if self._in_title:
+            self.titles[-1] += data
         if self._in_importmap:
             source, line = self.importmaps[-1]
             self.importmaps[-1] = (source + data, line)
@@ -268,9 +360,25 @@ def verify_importmap(output: Path, page: Path, doc: DemoPage) -> None:
 
 def verify_pages(output: Path) -> None:
     pages = {output / page: DemoPage(read_text(output / page)) for page in PAGES}
+    commits = {tuple(doc.commits) for doc in pages.values()}
+    if len(commits) != 1:
+        raise ValueError("The demo pages disagree about the commit they were built from")
     for page, doc in pages.items():
         if doc.demo_markers != ["rules-only"]:
             raise ValueError(f"{page.name}: expected one rules-only demo marker")
+        if len(doc.commits) > 1 or any(not commit or not COMMIT.fullmatch(commit) for commit in doc.commits):
+            raise ValueError(f"{page.name}: the build commit must be one full commit hash")
+        # What a browser tab, a screen reader and a phone need from every page.
+        if not doc.titles or not doc.titles[0].strip():
+            raise ValueError(f"{page.name}: the page needs a title")
+        if not doc.languages or not doc.languages[0]:
+            raise ValueError(f"{page.name}: the page must state its language (<html lang>)")
+        if len(doc.viewports) != 1 or "width=device-width" not in (doc.viewports[0] or ""):
+            raise ValueError(f"{page.name}: the page needs one viewport sized to the device")
+        if doc.canonicals != [page_url(page.name)] or doc.social_urls != [page_url(page.name)]:
+            raise ValueError(f"{page.name}: expected the page's published address as its canonical link and og:url")
+        if doc.social_titles != [PAGE_TITLES[page.name]]:
+            raise ValueError(f"{page.name}: expected the page's own title for sharing (og:title)")
         if doc.session_tokens:
             raise ValueError(f"{page.name}: contains a local Jev session token")
         if doc.versions != [VERSION]:
@@ -472,10 +580,23 @@ def verify(output: Path) -> None:
     if not output.is_dir():
         raise ValueError(f"Demo output directory does not exist: {output}")
     files = set()
+    total = 0
     for path in paths_in(output):
         check_regular(path, output)
         if path.is_file():
             files.add(path.relative_to(output).as_posix())
+            size = path.stat().st_size
+            total += size
+            if size > MAX_FILE_BYTES:
+                raise ValueError(
+                    f"{path.relative_to(output).as_posix()} is {size} bytes, over GitHub's 100 MB limit for one file"
+                )
+    if total > MAX_SITE_BYTES:
+        raise ValueError(f"The demo is {total} bytes, over the 1 GB a GitHub Pages site may hold")
+    for name, text in SITE_FILE_TEXT.items():
+        path = output / name
+        if not path.is_file() or path.read_bytes() != text().encode("utf-8"):
+            raise ValueError(f"Missing or changed generated file: {name}")
     for asset in REQUIRED_ASSETS:
         path = output / asset
         if not path.is_file() or (asset != ".nojekyll" and path.stat().st_size == 0):
@@ -493,7 +614,14 @@ def verify(output: Path) -> None:
             if name.startswith("replays/"):
                 raise ValueError(f"Bundled replay differs from source: {destination.name}")
             raise ValueError(f"Bundled asset differs from source: {name}")
-    generated = {*PAGES, ".nojekyll", "ATTRIBUTION.txt", "demo-data/catalog.json", "demo-data/results.json"}
+    generated = {
+        *PAGES,
+        *SITE_FILES,
+        ".nojekyll",
+        "ATTRIBUTION.txt",
+        "demo-data/catalog.json",
+        "demo-data/results.json",
+    }
     generated.update(f"demo-data/{item['id']}.json" for item in maps)
     for name in sorted(files - assets.keys() - generated):
         if name.startswith("replays/"):
@@ -516,19 +644,23 @@ def rebase_url(url: str) -> str:
     return urlunsplit(("", "", path, parts.query, parts.fragment))
 
 
-def render_page(source: str, page: str, count: int) -> str:
+def render_page(source: str, page: str, count: int, commit: str | None = None) -> str:
     if len(HEAD.findall(source)) != 1 or len(HEAD_END.findall(source)) != 1:
         raise ValueError(f"{page}: expected one HTML head")
+    # (the commit the pages were built from, so their links to source files name that tree)
+    built_from = f'  <meta name="jev-commit" content="{commit}">\n' if commit else ""
     content = HEAD.sub(
         lambda match: (
             match[0] + '\n  <meta name="jev-demo" content="rules-only">\n'
-            f'  <meta name="jev-version" content="{VERSION}">\n'
+            f'  <meta name="jev-version" content="{VERSION}">\n{built_from}'
             '  <meta name="description" content="Open-source 3D driving simulator and benchmark built on OpenStreetMap. Drive the streets yourself or compare automated drivers.">'
         ),
         source,
     )
     content = HEAD_END.sub(
-        '<meta property="og:title" content="OpenStreetDrive">\n'
+        f'<link rel="canonical" href="{page_url(page)}">\n'
+        f'<meta property="og:url" content="{page_url(page)}">\n'
+        f'<meta property="og:title" content="{PAGE_TITLES.get(page, "OpenStreetDrive")}">\n'
         f'<meta property="og:description" content="Drive {count} Canadian neighbourhoods, take on 60 challenges and 2 road tests, or replay decisions from recorded model drives.">\n'
         f'<meta property="og:image" content="{DEMO_URL}assets/social.jpg">\n'
         '<meta name="twitter:card" content="summary_large_image">\n</head>',
@@ -574,14 +706,16 @@ def check_destination(output: Path) -> None:
             raise ValueError("Choose an empty directory or a previous demo build as the output.")
 
 
-def assemble(stage: Path, maps: list, assets: dict[str, Path]) -> None:
+def assemble(stage: Path, maps: list, assets: dict[str, Path], commit: str | None = None) -> None:
     for name, source in assets.items():
         target = stage / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     for page in PAGES:
         source = read_text(ROOT / "static" / page)
-        (stage / page).write_text(render_page(source, page, len(maps)), encoding="utf-8")
+        (stage / page).write_text(render_page(source, page, len(maps), commit), encoding="utf-8")
+    for name, text in SITE_FILE_TEXT.items():
+        (stage / name).write_text(text(), encoding="utf-8")
     data = stage / "demo-data"
     data.mkdir()
     for item in maps:
@@ -594,7 +728,25 @@ def assemble(stage: Path, maps: list, assets: dict[str, Path]) -> None:
     (stage / "ATTRIBUTION.txt").write_text(ATTRIBUTION, encoding="utf-8")
 
 
-def build(output: Path) -> None:
+def site_size(output: Path) -> tuple[int, int]:
+    files = [path for path in paths_in(output) if path.is_file()]
+    return len(files), sum(path.stat().st_size for path in files)
+
+
+def check_budget(output: Path, limit: int | None) -> None:
+    """Fail when the site holds more bytes than the caller's budget."""
+    if limit is None:
+        return
+    _, total = site_size(output)
+    if total > limit:
+        raise ValueError(f"The demo is {total} bytes, {total - limit} over the budget of {limit}")
+
+
+def megabytes(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB"
+
+
+def build(output: Path, commit: str | None = None, max_total_bytes: int | None = None) -> None:
     if output.is_symlink():
         raise ValueError("The output directory must not be a symbolic link.")
     output = output.resolve()
@@ -608,8 +760,10 @@ def build(output: Path) -> None:
     try:
         stage = working / "stage"
         stage.mkdir(mode=0o755)
-        assemble(stage, maps, assets)
+        assemble(stage, maps, assets, commit)
         verify(stage)
+        check_budget(stage, max_total_bytes)
+        count, size = site_size(stage)
         check_destination(output)
         if not output.exists():
             stage.rename(output)
@@ -630,20 +784,112 @@ def build(output: Path) -> None:
     finally:
         if not keep_backup:
             shutil.rmtree(working)
-    print(f"Built {len(maps)} bundled neighbourhoods in {output}")
+    print(f"Built {len(maps)} bundled neighbourhoods in {output} ({count} files, {megabytes(size)})")
 
 
-def report(output: Path) -> dict:
+def module_targets(output: Path, path: Path, pattern: re.Pattern) -> list[Path]:
+    """The demo files one module imports with `pattern` (static or lazy imports)."""
+    targets = []
+    for specifier in pattern.findall(read_text(path)):
+        if specifier in ALIASES:
+            targets.append((output / ALIASES[specifier]).resolve())
+        elif specifier.startswith("three/addons/"):
+            targets.append((output / ALIASES["three/addons/"] / specifier.removeprefix("three/addons/")).resolve())
+        elif specifier.startswith(("./", "../")):
+            targets.append((path.parent / specifier).resolve())
+    return [target for target in targets if target.is_file()]
+
+
+def module_closure(output: Path, entries: list[Path], pattern: re.Pattern | None = None) -> set[Path]:
+    """Every module reachable from `entries` by static imports, and by `pattern` imports too when given."""
+    seen: set[Path] = set()
+    pending = [entry.resolve() for entry in entries]
+    while pending:
+        path = pending.pop()
+        if path in seen or path.suffix != ".js":
+            continue
+        seen.add(path)
+        pending.extend(module_targets(output, path, STATIC_IMPORT))
+        if pattern:
+            pending.extend(module_targets(output, path, pattern))
+    return seen
+
+
+def page_weights(output: Path) -> list[dict]:
+    """What each page loads before it can run: its entry module's static imports and its stylesheets.
+
+    `lazy_*` counts what the page may load later through literal dynamic imports.
+    """
+    weights = []
+    for page, (module, *styles) in PAGES.items():
+        entry = output / module
+        eager = module_closure(output, [entry])
+        everything = module_closure(output, [entry], LAZY_IMPORT)
+        lazy = everything - eager
+        weights.append(
+            {
+                "page": page,
+                "html_bytes": (output / page).stat().st_size,
+                "modules": len(eager),
+                "module_bytes": sum(path.stat().st_size for path in eager),
+                "style_bytes": sum((output / style).stat().st_size for style in styles),
+                "lazy_modules": len(lazy),
+                "lazy_module_bytes": sum(path.stat().st_size for path in lazy),
+            }
+        )
+    return weights
+
+
+def unreachable_modules(output: Path) -> list[str]:
+    """The demo's own modules (not vendored ones) that no page reaches by a static or literal lazy import."""
+    reached = module_closure(output, [output / module for module, *_ in PAGES.values()], LAZY_IMPORT)
+    own = (path.resolve() for path in paths_in(output / "js") if path.suffix == ".js")
+    return sorted(path.relative_to(output.resolve()).as_posix() for path in own if path not in reached)
+
+
+def directory_sizes(output: Path, files: list[Path]) -> dict:
+    """Files and bytes per top-level directory; files at the top are under "(root)"."""
+    sizes: dict[str, dict] = {}
+    for path in files:
+        parts = path.relative_to(output).parts
+        entry = sizes.setdefault(parts[0] if len(parts) > 1 else "(root)", {"files": 0, "bytes": 0})
+        entry["files"] += 1
+        entry["bytes"] += path.stat().st_size
+    return dict(sorted(sizes.items(), key=lambda item: (-item[1]["bytes"], item[0])))
+
+
+def leaderboard_summary(results: dict) -> dict:
+    """What the bundled leaderboard holds, to tell a stale copy from a current one at a glance."""
+    rows = results["rows"]
+    dates = sorted(row["date"] for row in rows if isinstance(row.get("date"), str))
+    return {
+        "rows": len(rows),
+        "drivers": len(results["drivers"]),
+        "maps": len(results["maps"]),
+        "suite_versions": sorted({row.get("suite_version") or "legacy" for row in rows}),
+        "recordings": len({row["recording"] for row in rows if row.get("recording")}),
+        "newest_date": dates[-1] if dates else None,
+    }
+
+
+def report(output: Path, max_total_bytes: int | None = None) -> dict:
     verify(output)
+    check_budget(output, max_total_bytes)
     output = output.resolve()
     files = [path for path in paths_in(output) if path.is_file()]
     maps = artifact_json(output / "demo-data/catalog.json", list)
+    commits = DemoPage(read_text(output / "index.html")).commits
     return {
         "format": "jev-demo-report/1",
         "version": VERSION,
+        "commit": commits[0] if commits else None,
         "leaderboard_sha256": hashlib.sha256((output / "demo-data/results.json").read_bytes()).hexdigest(),
+        "leaderboard": leaderboard_summary(artifact_json(output / "demo-data/results.json", dict)),
         "files": len(files),
         "total_bytes": sum(path.stat().st_size for path in files),
+        "by_directory": directory_sizes(output, files),
+        "page_weights": page_weights(output),
+        "unreachable_modules": unreachable_modules(output),
         "pages": list(PAGES),
         "maps": [
             {"id": item["id"], "bytes": (output / "demo-data" / f"{item['id']}.json").stat().st_size} for item in maps
@@ -671,7 +917,27 @@ def main(argv=None):
         help="check repository Markdown links (all docs by default)",
     )
     parser.add_argument("--format", choices=("text", "json", "github"), help="output format for --check-docs")
+    parser.add_argument(
+        "--commit",
+        help="the commit the build is made from (default: GITHUB_SHA when it is a full hash); "
+        "the pages then link source files at that commit instead of main",
+    )
+    parser.add_argument(
+        "--max-total-bytes",
+        type=int,
+        metavar="BYTES",
+        help="fail a build, --check or --report when the demo holds more than this many bytes",
+    )
     args = parser.parse_args(argv)
+    if args.max_total_bytes is not None and args.max_total_bytes <= 0:
+        parser.error("--max-total-bytes takes a positive number of bytes")
+    if args.commit is not None and (args.check or args.report or args.list_maps or args.check_docs is not None):
+        parser.error("--commit applies to a build only")
+    try:
+        environment = os.environ.get("GITHUB_SHA", "")
+        commit = build_commit(args.commit) or (environment if COMMIT.fullmatch(environment) else None)
+    except ValueError as error:
+        parser.error(str(error))
     if args.check_docs is not None:
         try:
             findings = check_paths(ROOT, args.check_docs)
@@ -685,11 +951,13 @@ def main(argv=None):
             print(json.dumps(catalog(MAPS_DIR)))
         elif args.check:
             verify(args.output)
-            print(f"Verified demo in {args.output}")
+            check_budget(args.output, args.max_total_bytes)
+            count, size = site_size(args.output)
+            print(f"Verified demo in {args.output} ({count} files, {megabytes(size)})")
         elif args.report:
-            print(json.dumps(report(args.output), indent=2))
+            print(json.dumps(report(args.output, args.max_total_bytes), indent=2))
         else:
-            build(args.output)
+            build(args.output, commit, args.max_total_bytes)
     except (OSError, ValueError) as error:
         parser.exit(1, f"build_demo: {error}\n")
     return 0
