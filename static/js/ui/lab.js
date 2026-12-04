@@ -535,8 +535,8 @@ export class DriveLab {
       { class: "challenge-empty", hidden: true },
       h("h2", {}, "No matching challenges"),
       h("p", {}, "Try another search or clear your filters to see every drive."),
-      emptyHints,
       h("button", { class: "chip-button", onclick: reset }, "Clear filters"),
+      emptyHints,
     );
     const resume = h("a", { class: "chip-button challenge-resume", hidden: true });
     const driverNoteEl = h("p", { class: "lab-footnote challenge-driver-note", role: "status", hidden: true });

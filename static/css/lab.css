@@ -133,7 +133,7 @@
 .practice-breakdown li { display: grid; grid-template-columns: minmax(70px, 1fr) 70px auto; gap: 8px; align-items: center; }
 .practice-breakdown progress, .practice-goal-meter { width: 100%; height: 6px; }
 .practice-goal-meter { max-width: 320px; display: block; margin: 0 0 6px; }
-.challenge-relaxations { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 0 0 10px; }
+.challenge-relaxations { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 10px 0 0; }
 .challenge-published, .road-test-readiness { color: var(--lab-text); }
 .examiner-category-advice { margin: 6px 0 0; font-size: 12px; }
 .examiner-remaining { display: inline-block; margin: 4px 0 0 10px; color: var(--lab-text); font-size: 12px; }
