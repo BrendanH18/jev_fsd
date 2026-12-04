@@ -130,10 +130,34 @@ jobs:
           path: legs
       - name: Failed legs
         run: python3 scripts/soak_summary.py legs --json soak-summary.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      # The week's triage (ROADMAP "Every week"): one item per failed route, harness failure or leg
+      # without a result, each with the command that reruns it on Boat (scripts/triage.mjs). The
+      # table goes in the run summary; triage.json and a ready issue body join the artifact below.
+      # Report-only, like the soak.
+      - name: Weekly triage
+        if: ${{ !cancelled() && hashFiles('soak-summary.json') != '' }}
+        continue-on-error: true
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/triage.mjs --soak soak-summary.json --run "$RUN_URL" --format markdown \
+            --json triage.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/triage.mjs --soak soak-summary.json --run "$RUN_URL" --format issue > triage-issue.md
+      # (a notice when no release is due and a warning when the monthly release is: ROADMAP 5.7)
+      - name: Release due
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node scripts/changelog.mjs --due --github
       # (the week's verdicts as JSON, kept longer than the legs, so soaks can be compared over time)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && hashFiles('soak-summary.json') != '' }}
         with:
           name: soak-summary
-          path: soak-summary.json
+          path: |
+            soak-summary.json
+            triage.json
+            triage-issue.md
           retention-days: 90

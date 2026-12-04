@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { checkChangelog, projectVersion } from "./changelog.mjs";
+import { DOC as INDEX_DOC, refreshIndex, scriptIndex } from "./script_index.mjs";
 import {
   actionUses,
   DOC as CI_DOC,
@@ -146,12 +147,12 @@ export function attributePattern(pattern) {
   const body = pattern
     .replace(/^\//, "")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*\//g, "\u0000")
-    .replace(/\*\*/g, "\u0001")
+    .replace(/\*\*\//g, "\uE000")
+    .replace(/\*\*/g, "\uE001")
     .replace(/\*/g, "[^/]*")
     .replace(/\?/g, "[^/]")
-    .replace(/\u0000/g, "(?:.*/)?")
-    .replace(/\u0001/g, ".*");
+    .replace(/\uE000/g, "(?:.*/)?")
+    .replace(/\uE001/g, ".*");
   return new RegExp(`${anchored ? "^" : "(?:^|/)"}${body}$`);
 }
 
@@ -189,7 +190,7 @@ export function registerMore(rule, { docFiles, markdownParts }) {
 
   rule(
     "run-expressions",
-    "no workflow `run:` script holds a ${{ }} expression: values reach a script through `env:`",
+    "no workflow `run:` script holds a $\u007b{ }} expression: values reach a script through `env:`",
     (r) => {
       const out = [];
       for (const w of workflows(r))
@@ -233,11 +234,20 @@ export function registerMore(rule, { docFiles, markdownParts }) {
       for (const w of workflows(r)) {
         const top = w.doc.permissions;
         if (top === undefined) {
-          out.push({ file: w.file, line: 1, message: "no top-level `permissions`: the token gets the repository's default, which may write" });
+          out.push({
+            file: w.file,
+            line: 1,
+            message: "no top-level `permissions`: the token gets the repository's default, which may write",
+          });
           continue;
         }
         if (typeof top === "string") {
-          if (top !== "read-all") out.push({ file: w.file, line: lineOf(w.doc, "permissions"), message: `top-level permissions are ${top}; grant read access there and write access in the job that needs it` });
+          if (top !== "read-all")
+            out.push({
+              file: w.file,
+              line: lineOf(w.doc, "permissions"),
+              message: `top-level permissions are ${top}; grant read access there and write access in the job that needs it`,
+            });
           continue;
         }
         for (const [scope, level] of Object.entries(top ?? {}))
@@ -249,7 +259,11 @@ export function registerMore(rule, { docFiles, markdownParts }) {
             });
         for (const { id, job } of jobsOf(w))
           if (job.permissions === "write-all")
-            out.push({ file: w.file, line: lineOf(job, "permissions"), message: `job ${id} takes write-all; name the scopes it writes` });
+            out.push({
+              file: w.file,
+              line: lineOf(job, "permissions"),
+              message: `job ${id} takes write-all; name the scopes it writes`,
+            });
       }
       return out;
     },
@@ -268,11 +282,20 @@ export function registerMore(rule, { docFiles, markdownParts }) {
           const line = lineOf(entry, "cron");
           const cron = readCron(entry?.cron);
           if (!cron) {
-            out.push({ file: w.file, line, message: `cron "${entry?.cron}" is not five fields of numbers, lists and *` });
+            out.push({
+              file: w.file,
+              line,
+              message: `cron "${entry?.cron}" is not five fields of numbers, lists and *`,
+            });
             continue;
           }
           if (cron.minute === 0)
-            out.push({ file: w.file, line, message: "the schedule fires on the hour, when GitHub's queue is longest and runs start late; pick another minute" });
+            out.push({
+              file: w.file,
+              line,
+              message:
+                "the schedule fires on the hour, when GitHub's queue is longest and runs start late; pick another minute",
+            });
           if (!drives) continue;
           for (const day of cron.days ?? [0, 1, 2, 3, 4, 5, 6]) {
             const other = heavy.get(day);
@@ -315,19 +338,28 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     for (const w of workflows(r))
       for (const { id, job } of jobsOf(w)) {
         if (typeof job.name !== "string" || !job.name.trim())
-          out.push({ file: w.file, line: lineOf(w.doc.jobs, id), message: `job ${id} has no name; the checks page would show its id` });
+          out.push({
+            file: w.file,
+            line: lineOf(w.doc.jobs, id),
+            message: `job ${id} has no name; the checks page would show its id`,
+          });
         else names.add(job.name);
       }
     if (!r.has("AGENTS.md")) return out;
     const text = r.read("AGENTS.md");
-    const m = /ruleset requires \w+ checks?:([^.]*)\./.exec(text);
+    const m = /ruleset requires \w+ checks?:([\s\S]*?)\.(?:\s|$)/.exec(text);
     if (!m) return out;
     const line = text.slice(0, m.index).split("\n").length;
     for (const [, name] of m[1].matchAll(/`([^`]+)`/g)) {
       if (/\.ya?ml$/.test(name)) {
-        if (!r.has(`.github/workflows/${name}`)) out.push({ file: "AGENTS.md", line, message: `there is no workflow ${name}` });
+        if (!r.has(`.github/workflows/${name}`))
+          out.push({ file: "AGENTS.md", line, message: `there is no workflow ${name}` });
       } else if (!names.has(name))
-        out.push({ file: "AGENTS.md", line, message: `no workflow job is named "${name}", so the required check would never report` });
+        out.push({
+          file: "AGENTS.md",
+          line,
+          message: `no workflow job is named "${name}", so the required check would never report`,
+        });
     }
     return out;
   });
@@ -360,7 +392,8 @@ export function registerMore(rule, { docFiles, markdownParts }) {
           if (!/^actions\/upload-artifact@/.test(String(step?.uses ?? ""))) continue;
           const name = step.with?.name;
           let ok = perLeg(name);
-          for (const [, key] of String(name ?? "").matchAll(/env\.(\w+)/g)) ok ||= perLeg(job.env?.[key]) || perLeg(step.env?.[key]);
+          for (const [, key] of String(name ?? "").matchAll(/env\.(\w+)/g))
+            ok ||= perLeg(job.env?.[key]) || perLeg(step.env?.[key]);
           // (an upload guarded by a matrix value runs in one leg only)
           if (!ok && perLeg(step.if)) ok = true;
           if (!ok)
@@ -374,31 +407,67 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     return out;
   });
 
-  rule("report-only-jobs", "a job that may fail without failing the run is read by a later job that reports it", (r) => {
-    const out = [];
-    for (const w of workflows(r)) {
-      const all = jobsOf(w);
-      for (const { id, job } of all) {
-        if (job["continue-on-error"] !== true) continue;
-        if (!all.some((o) => o.id !== id && [].concat(o.job.needs ?? []).includes(id)))
-          out.push({
-            file: w.file,
-            line: lineOf(job, "continue-on-error"),
-            message: `job ${id} is report-only and no job waits for it, so nothing lists what failed`,
-          });
+  rule(
+    "report-only-jobs",
+    "a job that may fail without failing the run is read by a later job that reports it",
+    (r) => {
+      const out = [];
+      for (const w of workflows(r)) {
+        const all = jobsOf(w);
+        for (const { id, job } of all) {
+          if (job["continue-on-error"] !== true) continue;
+          if (!all.some((o) => o.id !== id && [].concat(o.job.needs ?? []).includes(id)))
+            out.push({
+              file: w.file,
+              line: lineOf(job, "continue-on-error"),
+              message: `job ${id} is report-only and no job waits for it, so nothing lists what failed`,
+            });
+        }
       }
-    }
-    return out;
-  });
+      return out;
+    },
+  );
 
   rule("ci-doc", `the workflow table in ${CI_DOC} is the one scripts/workflow_tools.mjs generates`, (r) => {
     if (!r.has(CI_DOC)) return [];
     const page = r.read(CI_DOC);
     const fresh = refreshDoc(page, workflows(r));
-    if (fresh === null) return [{ file: CI_DOC, line: 1, message: "the page has no <!-- workflows:start --> and <!-- workflows:end --> markers" }];
+    if (fresh === null)
+      return [
+        {
+          file: CI_DOC,
+          line: 1,
+          message: "the page has no <!-- workflows:start --> and <!-- workflows:end --> markers",
+        },
+      ];
     if (fresh === page) return [];
     const line = page.slice(0, page.indexOf("<!-- workflows:start -->")).split("\n").length;
-    return [{ file: CI_DOC, line, message: "the workflow table is out of date; run node scripts/workflow_tools.mjs --doc --write" }];
+    return [
+      {
+        file: CI_DOC,
+        line,
+        message: "the workflow table is out of date; run node scripts/workflow_tools.mjs --doc --write",
+      },
+    ];
+  });
+
+  rule("script-index", `the table in ${INDEX_DOC} is the one scripts/script_index.mjs generates`, (r) => {
+    if (!r.has(INDEX_DOC) || !r.has("scripts")) return [];
+    const page = r.read(INDEX_DOC);
+    const fresh = refreshIndex(page, scriptIndex(r.root));
+    if (fresh === null)
+      return [
+        {
+          file: INDEX_DOC,
+          line: 1,
+          message: "the page has no <!-- scripts:start --> and <!-- scripts:end --> markers",
+        },
+      ];
+    if (fresh === page) return [];
+    const line = page.slice(0, page.indexOf("<!-- scripts:start -->")).split("\n").length;
+    return [
+      { file: INDEX_DOC, line, message: "the script table is out of date; run node scripts/script_index.mjs --write" },
+    ];
   });
 
   // -------------------------------------------------------------------------------------------
@@ -438,19 +507,34 @@ export function registerMore(rule, { docFiles, markdownParts }) {
       const out = [];
       let modes = "";
       try {
-        modes = execFileSync("git", ["ls-files", "-s", "-z"], { cwd: r.root, encoding: "utf8", maxBuffer: 64 << 20 });
+        modes = execFileSync("git", ["ls-files", "-s", "-z"], {
+          cwd: r.root,
+          encoding: "utf8",
+          maxBuffer: 64 << 20,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
       } catch {
         // not a git checkout: the mode check is skipped
       }
       for (const entry of modes.split("\0").filter(Boolean)) {
         const [meta, file] = entry.split("\t");
         if (meta.startsWith("120000"))
-          out.push({ file, line: 1, message: "a symbolic link: the Boat sync, the demo build and Windows checkouts do not follow it; commit the file" });
+          out.push({
+            file,
+            line: 1,
+            message:
+              "a symbolic link: the Boat sync, the demo build and Windows checkouts do not follow it; commit the file",
+          });
       }
       const folded = new Map();
       for (const file of r.tracked()) {
         const key = file.toLowerCase();
-        if (folded.has(key)) out.push({ file, line: 1, message: `differs from ${folded.get(key)} only by case; one replaces the other on a Mac or Windows checkout` });
+        if (folded.has(key))
+          out.push({
+            file,
+            line: 1,
+            message: `differs from ${folded.get(key)} only by case; one replaces the other on a Mac or Windows checkout`,
+          });
         else folded.set(key, file);
         for (const part of file.split("/")) {
           if (/[<>:"|?*\\]/.test(part) || /[. ]$/.test(part) || WINDOWS_RESERVED.test(part)) {
@@ -472,14 +556,17 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     if (!config.root) at("`root = true` is missing, so an editor keeps reading parent directories");
     const value = (extension, key) => {
       let found;
-      for (const section of config.sections) if ((section.glob === "*" || covers(section.glob, extension)) && key in section.values) found = section.values[key];
+      for (const section of config.sections)
+        if ((section.glob === "*" || covers(section.glob, extension)) && key in section.values)
+          found = section.values[key];
       return found;
     };
     const expect = (extension, key, wanted, source) => {
       const got = value(extension, key);
       if (got !== String(wanted)) at(`*.${extension}: ${key} is ${got ?? "unset"} but ${source} uses ${wanted}`);
     };
-    if (value("md", "end_of_line") !== "lf") at("end_of_line = lf is not set for every file (the line-endings rule requires LF)");
+    if (value("md", "end_of_line") !== "lf")
+      at("end_of_line = lf is not set for every file (the line-endings rule requires LF)");
     if (r.has("biome.jsonc")) {
       const biome = r.read("biome.jsonc");
       const width = /"lineWidth":\s*(\d+)/.exec(biome)?.[1];
@@ -516,25 +603,35 @@ export function registerMore(rule, { docFiles, markdownParts }) {
         if (attributes.some((a) => /^linguist-(generated|vendored)(=true)?$/.test(a))) marked.push(re);
       });
       for (const sample of GENERATED) {
-        const kind = sample.split("/").slice(0, -1).join("/") || sample;
-        const present = r.tracked().some((f) => f === sample || (sample.includes("/") && f.startsWith(`${path.posix.dirname(sample)}/`)));
+        // A sample named x.* or a pack or vendored module stands for its whole directory.
+        const tree = /\/(x\.[\w.]+|[^/]+\.pack\.json|three\.module\.js)$/.test(sample);
+        const kind = tree ? path.posix.dirname(sample) : sample;
+        const present = r.tracked().some((f) => f === sample || (tree && f.startsWith(`${kind}/`)));
         if (present && !marked.some((re) => re.test(sample)))
-          out.push({ file, line: 1, message: `${kind} is generated or vendored but not marked linguist-generated or linguist-vendored, so its diffs open in every review` });
+          out.push({
+            file,
+            line: 1,
+            message: `${kind} is generated or vendored but not marked linguist-generated or linguist-vendored, so its diffs open in every review`,
+          });
       }
       return out;
     },
   );
 
-  rule("changelog", "CHANGELOG.md keeps its structure: Unreleased first, releases newest first, dated, none repeated", (r) => {
-    const file = "CHANGELOG.md";
-    if (!r.has(file)) return [];
-    const version = r.has("pyproject.toml") ? projectVersion(r.read("pyproject.toml")) : undefined;
-    return checkChangelog(r.read(file), { version, today: Math.floor(Date.now() / 86_400_000) }).map((f) => ({
-      file,
-      line: f.line,
-      message: f.message,
-    }));
-  });
+  rule(
+    "changelog",
+    "CHANGELOG.md keeps its structure: Unreleased first, releases newest first, dated, none repeated",
+    (r) => {
+      const file = "CHANGELOG.md";
+      if (!r.has(file)) return [];
+      const version = r.has("pyproject.toml") ? projectVersion(r.read("pyproject.toml")) : undefined;
+      return checkChangelog(r.read(file), { version, today: Math.floor(Date.now() / 86_400_000) }).map((f) => ({
+        file,
+        line: f.line,
+        message: f.message,
+      }));
+    },
+  );
 
   // -------------------------------------------------------------------------------------------
   // The structure of the docs and the checks
@@ -557,7 +654,8 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     const out = [];
     for (const file of r.tracked().filter((f) => f.endsWith(".md"))) {
       const line = openFence(r.read(file));
-      if (line) out.push({ file, line, message: "this code fence never closes, so the rest of the page renders as code" });
+      if (line)
+        out.push({ file, line, message: "this code fence never closes, so the rest of the page renders as code" });
     }
     return out;
   });
@@ -569,7 +667,11 @@ export function registerMore(rule, { docFiles, markdownParts }) {
       for (const m of prose.matchAll(/\]\((http:\/\/[^)\s]+)\)|<(http:\/\/[^>\s]+)>/g)) {
         const url = m[1] ?? m[2];
         if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(url)) continue;
-        out.push({ file, line: prose.slice(0, m.index).split("\n").length, message: `${url} is an http link; use https` });
+        out.push({
+          file,
+          line: prose.slice(0, m.index).split("\n").length,
+          message: `${url} is an http link; use https`,
+        });
       }
     }
     return out;
@@ -579,8 +681,15 @@ export function registerMore(rule, { docFiles, markdownParts }) {
     const out = [];
     for (const file of r.tracked()) {
       if (/^tests\/test_[^/]*\.py$/.test(file) && !/^\s*(async\s+)?def test\w*\(/m.test(r.read(file)))
-        out.push({ file, line: 1, message: "defines no `def test...`, so unittest runs nothing from it and it always passes" });
-      if (/^scripts\/test_[^/]*\.mjs$/.test(file) && !/\bassert\b|\bexpect\w*\(|process\.exit(Code)?\b|throw new Error/.test(r.read(file)))
+        out.push({
+          file,
+          line: 1,
+          message: "defines no `def test...`, so unittest runs nothing from it and it always passes",
+        });
+      if (
+        /^scripts\/test_[^/]*\.mjs$/.test(file) &&
+        !/\bassert\b|\bexpect\w*\(|process\.exit(Code)?\b|throw new Error/.test(r.read(file))
+      )
         out.push({ file, line: 1, message: "asserts nothing, so it passes whatever the code does" });
     }
     return out;
@@ -644,12 +753,21 @@ export const GROUPS = {
     "feature-table",
     "issue-templates",
     "ci-doc",
+    "script-index",
     "changelog",
     "doc-tables",
     "doc-fences",
     "doc-http-links",
   ],
-  tests: ["python-test-names", "node-check-exit", "sim-asserts", "fixtures-used", "pack-filenames", "empty-checks", "tool-usage"],
+  tests: [
+    "python-test-names",
+    "node-check-exit",
+    "sim-asserts",
+    "fixtures-used",
+    "pack-filenames",
+    "empty-checks",
+    "tool-usage",
+  ],
   repo: [
     "claude-md",
     "instructions-tracked",

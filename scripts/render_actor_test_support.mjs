@@ -1,3 +1,5 @@
+// Lets a Node check import the render modules: resolves the bare `three` and `three/addons/`
+// imports to the vendored copy under static/vendor/three/, as the browser's import map does.
 import { registerHooks } from "node:module";
 
 registerHooks({

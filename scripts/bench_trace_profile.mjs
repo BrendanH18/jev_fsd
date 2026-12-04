@@ -1,3 +1,5 @@
+// Profiles how far two traces of the same drive drift apart, by window, signal and measure, so the
+// first step at which they differ can be found without reading both traces.
 import { angularDistance, traceDecisionDifference, validateTracePair } from "./bench_trace.mjs";
 import { checkFiles, commaList, isMain, parseOptions, readJson, writeArtifact } from "./cli_tools.mjs";
 import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";

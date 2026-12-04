@@ -23,6 +23,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # (two commits, so the changelog step below can compare a pull request's merge commit
+          # with the base it merges into)
+          fetch-depth: 2
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
@@ -46,4 +49,13 @@ jobs:
       - name: Check imports and the headless layer
         run: node scripts/import_graph.mjs --check --github
       - name: Check repository rules
-        run: node --experimental-default-type=module scripts/check_repo.mjs --github
+        run: >
+          node --experimental-default-type=module scripts/check_repo.mjs --github
+          --summary "$GITHUB_STEP_SUMMARY"
+      # A change a user would notice adds its line under Unreleased in CHANGELOG.md (ROADMAP 5.7).
+      # Report-only: a notice or a warning on the pull request, never a failed check. HEAD is the
+      # pull request's merge commit, whose first parent is the base branch.
+      - name: Changelog line
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/changelog.mjs --pr-line --base HEAD^1 --github

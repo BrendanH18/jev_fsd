@@ -17,7 +17,10 @@ const counts = [...workflow.matchAll(/scripts\/ci_shard\.mjs --shards (\d+) --sh
   Number(m[1]),
 );
 assert.equal(counts.length, 1, "demo.yml runs scripts/ci_shard.mjs --shards N --shard <the matrix shard> once");
-assert.match(workflow, /\n {8}env:\n {10}SHARD: \$\{\{ matrix\.shard \}\}\n {8}run: \|\n {10}files=\$\(node scripts\/ci_shard\.mjs/);
+assert.match(
+  workflow,
+  /\n {8}env:\n {10}SHARD: \$\{\{ matrix\.shard \}\}\n {8}run: \|\n {10}files=\$\(node scripts\/ci_shard\.mjs/,
+);
 const count = counts[0];
 const matrices = [...workflow.matchAll(/^\s+shard: \[([\d, ]+)\]\s*$/gm)].map((m) => m[1].split(",").map(Number));
 assert.equal(matrices.length, 1, "demo.yml has one shard matrix");

@@ -1,3 +1,4 @@
+// Writes a starter agent module for a new driver (the --scaffold option of scripts/check_driver.mjs).
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { checkLocalDriverId } from "./local_recording.mjs";

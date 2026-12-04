@@ -15,9 +15,10 @@ import path from "node:path";
 import { isMain, parseOptions, readJson, wholeNumber, writeArtifact } from "./cli_tools.mjs";
 import { loadWorkflows, namedLegs, REPO } from "./workflow_tools.mjs";
 
-const USAGE = `Usage: node scripts/triage.mjs (--soak SUMMARY.json | --bench REPORT[,REPORT...]) [options]
+const USAGE = `Usage: node scripts/triage.mjs (--soak SUMMARY.json | --bench REPORT[,REPORT...] | --hard REPORT) [options]
   --soak FILE        a soak summary (scripts/soak_summary.py --json; the soak-summary artifact)
   --bench LIST       benchmark reports (scripts/bench_node.mjs --json; the benchmark-* and leg artifacts)
+  --hard FILE        the hard city slice's report (scripts/soak.mjs --mode hard --json; the hard-city artifact)
   --previous FILE    last week's triage (--json output): marks items new, recurring or flaky, lists the fixed
   --week DATE        this triage's date, YYYY-MM-DD (default: today), recorded for next week
   --run URL          the workflow run's address, linked from the issue body
@@ -195,6 +196,44 @@ export function benchItems(report, source = "report") {
       reasons: [`stopped: ${report.stopped}`],
       reproduce: live ? null : boatCommand(command),
     });
+  return items;
+}
+
+// The items of a soak report (scripts/soak.mjs --json), the form the hard city slice uploads: one
+// per failed route of each configuration, and one per configuration the harness could not run.
+// `leg` names the slice; each item's command reruns its configuration alone.
+export function soakRunItems(report, { leg = "hard city slice", mode = "hard" } = {}) {
+  const runs = report?.runs;
+  if (!Array.isArray(runs)) throw new Error("expected a soak report with a runs array (scripts/soak.mjs --json)");
+  const command = `node --experimental-default-type=module scripts/soak.mjs --port 8331 --mode ${mode}`;
+  const items = [];
+  for (const run of runs) {
+    const config = typeof run?.id === "string" ? run.id : null;
+    const reproduce = boatCommand(command, { only: config });
+    for (const key of ["harness_error", "stopped"])
+      if (run?.[key])
+        items.push({
+          kind: "harness",
+          leg,
+          config,
+          route: null,
+          reasons: [`${key === "stopped" ? "stopped" : "harness error"}: ${run[key]}`],
+          reproduce,
+        });
+    for (const route of Array.isArray(run?.results) ? run.results : []) {
+      const reasons = Array.isArray(route.failures) ? [...new Set(route.failures.map(String))] : [];
+      if (route.simulation_error && !reasons.includes("simulation error")) reasons.unshift("simulation error");
+      if (route.pass !== false && !reasons.length) continue;
+      items.push({
+        kind: "drive",
+        leg,
+        config,
+        route: String(route.id),
+        reasons: reasons.length ? reasons : ["failed"],
+        reproduce,
+      });
+    }
+  }
   return items;
 }
 
@@ -388,6 +427,7 @@ function main(argv) {
   const { help, args } = parseOptions(argv, [
     "soak",
     "bench",
+    "hard",
     "previous",
     "week",
     "run",
@@ -402,7 +442,10 @@ function main(argv) {
     console.log(USAGE);
     return 0;
   }
-  if (!args.soak && !args.bench) throw new Error("Name a soak summary (--soak) or benchmark reports (--bench).");
+  if (!args.soak && !args.bench && !args.hard)
+    throw new Error(
+      "Name a soak summary (--soak), benchmark reports (--bench) or the hard city slice's report (--hard).",
+    );
   const format = args.format ?? "text";
   if (!["text", "markdown", "issue", "roadmap", "json"].includes(format))
     throw new Error("--format must be text, markdown, issue, roadmap or json.");
@@ -423,6 +466,13 @@ function main(argv) {
   }
   for (const file of args.bench ? args.bench.split(",").filter(Boolean) : [])
     items.push(...benchItems(readJson(file), file));
+  if (args.hard) {
+    try {
+      items.push(...soakRunItems(readJson(args.hard)));
+    } catch (error) {
+      throw new Error(`${args.hard}: ${error.message}`);
+    }
+  }
   if (args.only) items = items.filter((item) => item.kind === args.only);
   let previous = null;
   if (args.previous) {

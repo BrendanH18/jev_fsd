@@ -47,6 +47,8 @@ around the code. Contributors start at [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 - [Benchmarks and validation](benchmarks.md)
 - [Development](development.md)
+- [Continuous integration: the workflows, the week and what to do when a run fails](ci.md)
+- [Scripts: every tool in `scripts/` and what it does](scripts.md)
 
 ## Features
 

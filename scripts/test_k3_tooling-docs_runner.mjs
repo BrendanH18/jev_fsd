@@ -26,14 +26,20 @@ await test("node_checks --shard lists exactly the files CI's shard runs", () => 
 });
 
 await test("node_checks --shard refuses a shard outside the count, half the pair, and another selection", () => {
-  assert.match(cli("node_checks.mjs", ["--shard", "6", "--shards", "6", "--list"]).stderr, /--shard must be a decimal whole number from 0 to 5/);
+  assert.match(
+    cli("node_checks.mjs", ["--shard", "6", "--shards", "6", "--list"]).stderr,
+    /--shard must be a decimal whole number from 0 to 5/,
+  );
   assert.match(cli("node_checks.mjs", ["--shard", "1", "--list"]).stderr, /--shard and --shards go together/);
   assert.match(cli("node_checks.mjs", ["--shards", "6", "--list"]).stderr, /--shard and --shards go together/);
   assert.match(
     cli("node_checks.mjs", ["--shard", "0", "--shards", "6", "--since", "HEAD", "--list"]).stderr,
     /each choose the checks; use one/,
   );
-  assert.match(cli("node_checks.mjs", ["--shard", "0", "--shards", "6", "scripts/test_ci_shard.mjs"]).stderr, /--shard cannot be combined with explicit check files/);
+  assert.match(
+    cli("node_checks.mjs", ["--shard", "0", "--shards", "6", "scripts/test_ci_shard.mjs"]).stderr,
+    /--shard cannot be combined with explicit check files/,
+  );
 });
 
 const checks = tempTree({
@@ -58,15 +64,27 @@ await test("node_checks --max-seconds fails a passing check that takes longer th
   const within = cli("node_checks.mjs", ["--max-seconds", "30", "--jobs", "2", fast, slow]);
   assert.equal(within.status, 0, within.stdout + within.stderr);
   assert.doesNotMatch(within.stdout, /over the/);
-  assert.match(cli("node_checks.mjs", ["--max-seconds", "0", fast]).stderr, /--max-seconds must be a decimal whole number at least 1/);
-  assert.match(cli("node_checks.mjs", ["--max-seconds", "5", "--repeat", "2", fast]).stderr, /cannot be combined with --repeat/);
+  assert.match(
+    cli("node_checks.mjs", ["--max-seconds", "0", fast]).stderr,
+    /--max-seconds must be a decimal whole number at least 1/,
+  );
+  assert.match(
+    cli("node_checks.mjs", ["--max-seconds", "5", "--repeat", "2", fast]).stderr,
+    /cannot be combined with --repeat/,
+  );
 });
 
 await test("the run summary names checks that take over twice their time in the timing table", () => {
   const result = (name, seconds, ok = true) => ({ file: `/x/${name}`, label: `scripts/${name}`, seconds, ok });
   const table = { "test_a.mjs": 2, "test_b.mjs": 10, "test_c.mjs": 0.5, "test_d.mjs": 3 };
   const drifted = slowerThanTable(
-    [result("test_a.mjs", 9), result("test_b.mjs", 19), result("test_c.mjs", 4), result("test_d.mjs", 40, false), result("test_new.mjs", 50)],
+    [
+      result("test_a.mjs", 9),
+      result("test_b.mjs", 19),
+      result("test_c.mjs", 4),
+      result("test_d.mjs", 40, false),
+      result("test_new.mjs", 50),
+    ],
     table,
   );
   assert.deepEqual(drifted, [{ label: "scripts/test_a.mjs", seconds: 9, table: 2 }]);
@@ -76,9 +94,21 @@ await test("the run summary names checks that take over twice their time in the 
   writeFileSync(times, JSON.stringify({ seconds: { "test_fast.mjs": 0.1, "test_slow.mjs": 0.1 } }));
   writeFileSync(path.join(checks, "test_slower.mjs"), "await new Promise((resolve) => setTimeout(resolve, 5300));\n");
   writeFileSync(times, JSON.stringify({ seconds: { "test_fast.mjs": 0.1, "test_slower.mjs": 0.2 } }));
-  const ran = cli("node_checks.mjs", ["--times", times, "--summary", summary, "--jobs", "2", fast, path.join(checks, "test_slower.mjs")]);
+  const ran = cli("node_checks.mjs", [
+    "--times",
+    times,
+    "--summary",
+    summary,
+    "--jobs",
+    "2",
+    fast,
+    path.join(checks, "test_slower.mjs"),
+  ]);
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(readFileSync(summary, "utf8"), /Over twice their time in the timing table, so worth measuring again: .*test\\_slower\.mjs \(5\.\d s, table 0\.2 s\)\./);
+  assert.match(
+    readFileSync(summary, "utf8"),
+    /Over twice their time in the timing table, so worth measuring again: .*test_slower\.mjs \(5\.\d s, table 0\.2 s\)\./,
+  );
 });
 
 await test("ci_shard --from-run takes several reports and prints one new timing table", () => {
@@ -88,31 +118,72 @@ await test("ci_shard --from-run takes several reports and prints one new timing 
     "test_c.mjs": "",
     "times.json": JSON.stringify({ seconds: { "test_a.mjs": 1, "test_b.mjs": 1, "test_gone.mjs": 9 } }),
     "shard0.json": JSON.stringify({ checks: [{ file: "scripts/test_a.mjs", ok: true, seconds: 4.5 }] }),
-    "shard1.json": JSON.stringify({ checks: [{ file: "scripts/test_b.mjs", ok: false, seconds: 99 }, { file: "scripts/test_c.mjs", ok: true, seconds: 2.5 }] }),
+    "shard1.json": JSON.stringify({
+      checks: [
+        { file: "scripts/test_b.mjs", ok: false, seconds: 99 },
+        { file: "scripts/test_c.mjs", ok: true, seconds: 2.5 },
+      ],
+    }),
   });
   const args = ["--shards", "2", "--directory", dir, "--times", path.join(dir, "times.json")];
-  const table = cli("ci_shard.mjs", [...args, "--from-run", `${path.join(dir, "shard0.json")},${path.join(dir, "shard1.json")}`, "--timings"]);
+  const table = cli("ci_shard.mjs", [
+    ...args,
+    "--from-run",
+    `${path.join(dir, "shard0.json")},${path.join(dir, "shard1.json")}`,
+    "--timings",
+  ]);
   assert.equal(table.status, 0, table.stderr);
-  assert.deepEqual(JSON.parse(table.stdout).seconds, { "test_a.mjs": 4.5, "test_b.mjs": 1, "test_c.mjs": 2.5, "test_gone.mjs": 9 });
+  assert.deepEqual(JSON.parse(table.stdout).seconds, {
+    "test_a.mjs": 4.5,
+    "test_b.mjs": 1,
+    "test_c.mjs": 2.5,
+    "test_gone.mjs": 9,
+  });
   const one = cli("ci_shard.mjs", [...args, "--from-run", path.join(dir, "shard0.json"), "--timings"]);
   assert.equal(JSON.parse(one.stdout).seconds["test_c.mjs"], undefined);
-  assert.equal(cli("ci_shard.mjs", [...args, "--from-run", `${path.join(dir, "shard0.json")},${path.join(dir, "missing.json")}`, "--timings"]).status, 2);
+  assert.equal(
+    cli("ci_shard.mjs", [
+      ...args,
+      "--from-run",
+      `${path.join(dir, "shard0.json")},${path.join(dir, "missing.json")}`,
+      "--timings",
+    ]).status,
+    2,
+  );
 });
 
 await test("ci_shard --suggest gives the fewest shards that keep the slowest under a budget", () => {
   const files = ["test_a.mjs", "test_b.mjs", "test_c.mjs", "test_d.mjs"];
   const times = { "test_a.mjs": 50, "test_b.mjs": 40, "test_c.mjs": 30, "test_d.mjs": 20 };
-  assert.deepEqual(suggestShards(files, times, 140), { shards: 1, slowest_seconds: 140, total_seconds: 140, longest: { file: "test_a.mjs", seconds: 50 } });
+  assert.deepEqual(suggestShards(files, times, 140), {
+    shards: 1,
+    slowest_seconds: 140,
+    total_seconds: 140,
+    longest: { file: "test_a.mjs", seconds: 50 },
+  });
   assert.equal(suggestShards(files, times, 70).shards, 2);
   assert.equal(suggestShards(files, times, 69).shards, 3);
   assert.equal(suggestShards(files, times, 50).shards, 3);
   assert.equal(suggestShards(files, times, 49).shards, null);
-  const dir = tempTree({ "test_a.mjs": "", "test_b.mjs": "", "times.json": JSON.stringify({ seconds: { "test_a.mjs": 50, "test_b.mjs": 40 } }) });
+  const dir = tempTree({
+    "test_a.mjs": "",
+    "test_b.mjs": "",
+    "times.json": JSON.stringify({ seconds: { "test_a.mjs": 50, "test_b.mjs": 40 } }),
+  });
   const args = ["--directory", dir, "--times", path.join(dir, "times.json")];
-  assert.equal(cli("ci_shard.mjs", [...args, "--suggest", "60"]).stdout, "2 shards: the slowest is estimated at 50 s (90 s of checks in 2 files)\n");
-  assert.equal(cli("ci_shard.mjs", [...args, "--suggest", "45"]).stdout, "No shard count fits 45 s: test_a.mjs alone takes 50 s.\n");
+  assert.equal(
+    cli("ci_shard.mjs", [...args, "--suggest", "60"]).stdout,
+    "2 shards: the slowest is estimated at 50 s (90 s of checks in 2 files)\n",
+  );
+  assert.equal(
+    cli("ci_shard.mjs", [...args, "--suggest", "45"]).stdout,
+    "No shard count fits 45 s: test_a.mjs alone takes 50 s.\n",
+  );
   assert.equal(JSON.parse(cli("ci_shard.mjs", [...args, "--suggest", "90", "--json"]).stdout).shards, 1);
-  assert.match(cli("ci_shard.mjs", [...args, "--suggest", "60", "--shards", "2"]).stderr, /--suggest works out the shard count itself/);
+  assert.match(
+    cli("ci_shard.mjs", [...args, "--suggest", "60", "--shards", "2"]).stderr,
+    /--suggest works out the shard count itself/,
+  );
   const real = cli("ci_shard.mjs", ["--suggest", "600"]);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /^\d+ shards?: the slowest is estimated at \d+ s \(\d+ s of checks in \d+ files\)$/m);
@@ -137,7 +208,9 @@ await test("import_graph --check reports app code that imports a browser test mo
   const found = check(buildGraph(tempTree(files))).filter((f) => f.rule === "test-import");
   assert.deepEqual(
     found.map((f) => `${f.file}:${f.line}: ${f.message}`),
-    ["static/js/main.js:1: app code imports the test module static/tests/helper.js; move what it needs into static/js/"],
+    [
+      "static/js/main.js:1: app code imports the test module static/tests/helper.js; move what it needs into static/js/",
+    ],
   );
   const clean = { ...files, "static/js/main.js": "export const x = 1;\n" };
   assert.equal(check(buildGraph(tempTree(clean))).filter((f) => f.rule === "test-import").length, 0);
@@ -145,9 +218,17 @@ await test("import_graph --check reports app code that imports a browser test mo
 });
 
 await test("check_support: a repeated test name and an empty check file are errors, and trees are removed", async () => {
-  await assert.rejects(() => test("near() compares numbers within a tolerance and reports the difference", () => {}), /two tests are named/);
+  await assert.rejects(
+    () => test("near() compares numbers within a tolerance and reports the difference", () => {}),
+    /two tests are named/,
+  );
   assert.equal(testCount(), 8);
-  const script = path.join(tempTree({ "empty.mjs": `import { finish } from ${JSON.stringify(path.join(REPO, "scripts/check_support.mjs"))};\nfinish();\n` }), "empty.mjs");
+  const script = path.join(
+    tempTree({
+      "empty.mjs": `import { finish } from ${JSON.stringify(path.join(REPO, "scripts/check_support.mjs"))};\nfinish();\n`,
+    }),
+    "empty.mjs",
+  );
   const empty = cli(script);
   assert.notEqual(empty.status, 0);
   assert.match(empty.stderr, /no test ran/);

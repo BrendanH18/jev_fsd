@@ -120,8 +120,10 @@ function parseArgs(argv) {
     opts.shards = wholeNumber("shards", opts.shards, undefined, { min: 1, max: 10_000 });
     opts.shard = wholeNumber("shard", opts.shard, undefined, { min: 0, max: opts.shards - 1 });
   }
-  if (opts["max-seconds"] !== undefined) opts.maxSeconds = wholeNumber("max-seconds", opts["max-seconds"], undefined, { min: 1 });
-  if (opts.maxSeconds !== undefined && opts.repeat > 1) throw new Error("--max-seconds cannot be combined with --repeat.");
+  if (opts["max-seconds"] !== undefined)
+    opts.maxSeconds = wholeNumber("max-seconds", opts["max-seconds"], undefined, { min: 1 });
+  if (opts.maxSeconds !== undefined && opts.repeat > 1)
+    throw new Error("--max-seconds cannot be combined with --repeat.");
   const picks = ["rerun", "selection", "affected", "since", "shard"].filter((name) => opts[name] !== undefined);
   if (picks.length > 1) throw new Error(`--${picks[0]} and --${picks[1]} each choose the checks; use one.`);
   if (picks.length && opts.files.length) throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);

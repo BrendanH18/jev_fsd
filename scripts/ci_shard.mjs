@@ -165,10 +165,17 @@ function main(argv) {
     overlayRun(times, report, discovered);
   if (args.suggest !== undefined) {
     const budget = wholeNumber("suggest", args.suggest, undefined, { min: 1 });
-    const suggestion = suggestShards(files, times, budget, args.fallback === undefined ? undefined : wholeNumber("fallback", args.fallback));
+    const suggestion = suggestShards(
+      files,
+      times,
+      budget,
+      args.fallback === undefined ? undefined : wholeNumber("fallback", args.fallback),
+    );
     if (args.json) console.log(JSON.stringify(suggestion));
     else if (suggestion.shards === null)
-      console.log(`No shard count fits ${budget} s: ${suggestion.longest.file} alone takes ${suggestion.longest.seconds} s.`);
+      console.log(
+        `No shard count fits ${budget} s: ${suggestion.longest.file} alone takes ${suggestion.longest.seconds} s.`,
+      );
     else
       console.log(
         `${suggestion.shards} shard${suggestion.shards === 1 ? "" : "s"}: the slowest is estimated at ${Math.round(suggestion.slowest_seconds)} s (${Math.round(suggestion.total_seconds)} s of checks in ${files.length} files)`,

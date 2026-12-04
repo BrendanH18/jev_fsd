@@ -40,7 +40,12 @@ export function repo(root = REPO) {
     tracked() {
       if (!tracked) {
         try {
-          tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 })
+          tracked = execFileSync("git", ["ls-files", "-z"], {
+            cwd: root,
+            encoding: "utf8",
+            maxBuffer: 64 << 20,
+            stdio: ["ignore", "pipe", "ignore"],
+          })
             .split("\0")
             .filter(Boolean)
             .filter((f) => existsSync(path.join(root, f)));
@@ -1119,7 +1124,8 @@ export function selectGroups(list) {
     .map((s) => s.trim())
     .filter(Boolean);
   for (const group of wanted)
-    if (!Object.hasOwn(GROUPS, group)) throw new Error(`Unknown group ${group}; the groups are ${Object.keys(GROUPS).join(", ")}.`);
+    if (!Object.hasOwn(GROUPS, group))
+      throw new Error(`Unknown group ${group}; the groups are ${Object.keys(GROUPS).join(", ")}.`);
   return Object.keys(RULES).filter((name) => wanted.includes(groupOf(name)));
 }
 
@@ -1154,7 +1160,8 @@ export function summaryMarkdown(names, findings) {
     out.push("", "| Rule | Group | Findings |", "|---|---|---|");
     for (const name of names.filter(count)) out.push(`| ${name} | ${groupOf(name) ?? ""} | ${count(name)} |`);
     out.push("", "| Where | Rule | Finding |", "|---|---|---|");
-    for (const f of findings) out.push(`| ${f.file}:${f.line} | ${f.rule} | ${f.message.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
+    for (const f of findings)
+      out.push(`| ${f.file}:${f.line} | ${f.rule} | ${f.message.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
   }
   return `${out.join("\n")}\n`;
 }
@@ -1200,11 +1207,14 @@ async function main(argv) {
     return 0;
   }
   if (args.list) {
-    for (const r of Object.values(RULES)) console.log(`${r.name.padEnd(22)} ${(groupOf(r.name) ?? "").padEnd(6)} ${r.about}`);
+    for (const r of Object.values(RULES))
+      console.log(`${r.name.padEnd(22)} ${(groupOf(r.name) ?? "").padEnd(6)} ${r.about}`);
     return 0;
   }
-  if (args.changed !== undefined && args.since !== undefined) throw new Error("--changed and --since each name the changed files; use one.");
-  if (args.baseline !== undefined && args["save-baseline"] !== undefined) throw new Error("--baseline reads a baseline and --save-baseline writes one; use one.");
+  if (args.changed !== undefined && args.since !== undefined)
+    throw new Error("--changed and --since each name the changed files; use one.");
+  if (args.baseline !== undefined && args["save-baseline"] !== undefined)
+    throw new Error("--baseline reads a baseline and --save-baseline writes one; use one.");
   let names = args.rule ? selectRules(args.rule) : Object.keys(RULES);
   if (args.group) {
     const grouped = new Set(selectGroups(args.group));
@@ -1213,14 +1223,23 @@ async function main(argv) {
   }
   let changed = null;
   if (args.changed !== undefined)
-    changed = (args.changed === "-" ? readFileSync(0, "utf8").split("\n") : args.changed.split(",")).map((f) => f.trim()).filter(Boolean);
+    changed = (args.changed === "-" ? readFileSync(0, "utf8").split("\n") : args.changed.split(","))
+      .map((f) => f.trim())
+      .filter(Boolean);
   else if (args.since !== undefined) {
     const git = (...a) => execFileSync("git", a, { cwd: REPO, encoding: "utf8", maxBuffer: 64 << 20 }).trim();
     try {
       const base = git("merge-base", args.since, "HEAD");
-      changed = [...new Set([...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")])].filter(Boolean);
+      changed = [
+        ...new Set([
+          ...git("diff", "--name-only", base).split("\n"),
+          ...git("ls-files", "--others", "--exclude-standard").split("\n"),
+        ]),
+      ].filter(Boolean);
     } catch (error) {
-      throw new Error(`Cannot list the files changed since ${args.since}: ${String(error.stderr || error.message).trim()}`);
+      throw new Error(
+        `Cannot list the files changed since ${args.since}: ${String(error.stderr || error.message).trim()}`,
+      );
     }
   }
   const timings = args.timings ? {} : undefined;
@@ -1231,13 +1250,16 @@ async function main(argv) {
   }
   if (args["save-baseline"]) {
     writeArtifact(args["save-baseline"], `${JSON.stringify({ format: BASELINE_FORMAT, findings }, null, 2)}\n`);
-    console.error(`check_repo: saved ${findings.length} finding${findings.length === 1 ? "" : "s"} as the baseline ${args["save-baseline"]}`);
+    console.error(
+      `check_repo: saved ${findings.length} finding${findings.length === 1 ? "" : "s"} as the baseline ${args["save-baseline"]}`,
+    );
     return 0;
   }
   let known = 0;
   if (args.baseline) {
     const saved = readJson(args.baseline);
-    if (saved?.format !== BASELINE_FORMAT || !Array.isArray(saved.findings)) throw new Error(`${args.baseline} is not a ${BASELINE_FORMAT} file (--save-baseline writes one).`);
+    if (saved?.format !== BASELINE_FORMAT || !Array.isArray(saved.findings))
+      throw new Error(`${args.baseline} is not a ${BASELINE_FORMAT} file (--save-baseline writes one).`);
     const fresh = newFindings(findings, saved.findings);
     known = findings.length - fresh.length;
     findings = fresh;

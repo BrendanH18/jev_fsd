@@ -14,6 +14,7 @@ import {
   itemId,
   readFailureLine,
   soakItems,
+  soakRunItems,
   soakLegs,
   triage,
   triageIssue,
@@ -402,6 +403,38 @@ await test("benchmark reports give one item per failed route, with a command for
   assert.throws(() => benchItems({ results: [] }, "x.json"), /x\.json: expected a benchmark report/);
 });
 
+await test("the hard city slice's soak report gives items per configuration, each with its rerun command", () => {
+  const report = {
+    runs: [
+      {
+        id: "hard/fog-night",
+        results: [
+          { id: "s1-3", pass: false, failures: ["collision"] },
+          { id: "s1-5", pass: true, failures: [] },
+        ],
+      },
+      { id: "hard/snow", harness_error: "timed out", results: [] },
+      { id: "hard/rain", results: [{ id: "s1-8", pass: true, failures: [], simulation_error: "RangeError: x" }] },
+    ],
+  };
+  const items = soakRunItems(report);
+  assert.deepEqual(
+    items.map((i) => [i.kind, i.config, i.route, i.reasons.join("+")]),
+    [
+      ["drive", "hard/fog-night", "s1-3", "collision"],
+      ["harness", "hard/snow", null, "harness error: timed out"],
+      ["drive", "hard/rain", "s1-8", "simulation error"],
+    ],
+  );
+  assert.match(items[0].reproduce, /scripts\/soak\.mjs --port 8331 --mode hard --only hard\/fog-night"$/);
+  assert.equal(items[0].leg, "hard city slice");
+  assert.throws(() => soakRunItems({ results: [] }), /expected a soak report with a runs array/);
+  const root = tempTree({ "hard.json": JSON.stringify(report) });
+  const ran = cli("triage.mjs", ["--hard", path.join(root, "hard.json"), "--format", "issue"]);
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.match(ran.stdout, /\*\*hard city slice \/ hard\/fog-night \/ s1-3\*\* \(open\): collision/);
+});
+
 await test("item ids are stable across weeks and leg order, and ignore a drive's changing reasons", () => {
   const a = { kind: "drive", leg: "soak-3", config: "c", route: "s1-1", reasons: ["timeout"] };
   assert.equal(itemId(a), itemId({ ...a, reasons: ["collision"] }));
@@ -577,7 +610,10 @@ await test("the triage CLI reads summaries and reports, saves its JSON and compa
 
 await test("the triage CLI refuses inputs it cannot read", () => {
   const root = tempTree({ "bad.json": "{}", "soak.json": JSON.stringify(SUMMARY) });
-  assert.match(cli("triage.mjs", []).stderr, /Name a soak summary \(--soak\) or benchmark reports \(--bench\)/);
+  assert.match(
+    cli("triage.mjs", []).stderr,
+    /Name a soak summary \(--soak\), benchmark reports \(--bench\) or the hard city slice/,
+  );
   const bad = cli("triage.mjs", ["--soak", path.join(root, "bad.json")]);
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /bad\.json: expected a jev-soak-summary\/1 file/);

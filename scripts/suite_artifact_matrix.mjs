@@ -1,3 +1,5 @@
+// Reviews one saved run report or recording against the suite definition it declares, and lists
+// what disagrees.
 import { CUSTOM_SUITE, LEGACY_SUITE } from "../static/js/bench/suite-version.js";
 import { canonicalJson, RECORDING_FORMAT } from "../static/js/brain/recording.js";
 import { arenaSuiteIssues, benchSuiteIssues } from "./canonical_suite.mjs";

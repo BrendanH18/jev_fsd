@@ -12,6 +12,24 @@ fails the Lint job when it is out of date. "Legs" is the number of matrix legs a
 benchmark's fog, rain and snow legs run only on the schedule and on manual runs).
 
 <!-- workflows:start -->
+| Workflow | Runs on | Job | Legs | Limit | Waits for |
+|---|---|---|---|---|---|
+| [Seeded benchmark](../../.github/workflows/bench.yml) | push to main; pull request; Monday at 09:17 UTC; manual run | `suite` | 6 | varies | — |
+|  |  | Benchmark passed (required) | 1 | 5 min | suite |
+| [CodeQL](../../.github/workflows/codeql.yml) | push to main; pull request; Monday at 08:29 UTC; manual run | `analyze` | 3 | 30 min | — |
+| [Browser demo](../../.github/workflows/demo.yml) | push to main; pull request; manual run | Python checks and Jev fixtures | 1 | 30 min | — |
+|  |  | `node` | 6 | 30 min | — |
+|  |  | `browser` | 7 | 30 min | — |
+|  |  | Build the browser demo | 1 | 10 min | — |
+|  |  | Demo checks passed (required) | 1 | 5 min | python, node, browser, build |
+|  |  | Deploy the demo to GitHub Pages | 1 | 20 min | demo-passed |
+| [Lint](../../.github/workflows/lint.yml) | push to main; pull request; manual run | Lint and format | 1 | 10 min | — |
+| [Published recording replay drift](../../.github/workflows/replay-drift.yml) | Tuesday at 09:34 UTC; manual run | List the published tapes | 1 | 5 min | — |
+|  |  | `replay` (report-only) | 1 | 90 min | tapes |
+|  |  | Replay evidence | 1 | 5 min | tapes, replay |
+| [City interaction soak](../../.github/workflows/soak.yml) | Thursday at 09:43 UTC; manual run | `soak` (report-only) | 8 | 60 min | — |
+|  |  | `park-night` (report-only) | 4 | 60 min | — |
+|  |  | Soak summary | 1 | 5 min | soak, park-night |
 <!-- workflows:end -->
 
 Print the same facts in a terminal:
