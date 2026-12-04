@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import threading
+from collections import deque
 from typing import Iterable, Optional
 
 # Smaller replies are sent as they are: gzip would add more latency than it saves bytes.
@@ -121,12 +122,16 @@ class RequestStats:
     method, the path of a known route (others are grouped) and the status are kept, never a query or
     a body."""
 
+    SAMPLE_WINDOW = 256
+
     def __init__(self):
         self._lock = threading.Lock()
         self.total = 0
         self.by_status: dict = {}
         self.routes: dict = {}
         self.slow = 0
+        self._samples: deque = deque(maxlen=self.SAMPLE_WINDOW)
+        self._route_samples: dict = {}
 
     def record(self, method: str, path: str, status: int, ms: float, *, known: bool, slow: bool = False) -> None:
         if known:
@@ -145,6 +150,60 @@ class RequestStats:
             item["total_ms"] += ms
             item["max_ms"] = max(item["max_ms"], ms)
             self.slow += slow
+            self._samples.append(ms)
+            bucket = self._route_samples.get(label)
+            if bucket is None:
+                bucket = deque(maxlen=self.SAMPLE_WINDOW)
+                self._route_samples[label] = bucket
+            bucket.append(ms)
+
+    def reset(self) -> None:
+        """Clear accumulated request counts and latency windows."""
+        with self._lock:
+            self.total = 0
+            self.by_status.clear()
+            self.routes.clear()
+            self.slow = 0
+            self._samples.clear()
+            self._route_samples.clear()
+
+    def percentiles(self, route: Optional[str] = None) -> dict:
+        """p50, p95 and p99 latency in milliseconds over the recent window (overall or for one route)."""
+        with self._lock:
+            values = list(self._route_samples.get(route, ())) if route is not None else list(self._samples)
+        if not values:
+            return {"count": 0, "p50_ms": None, "p95_ms": None, "p99_ms": None}
+        values.sort()
+        return {
+            "count": len(values),
+            "p50_ms": round(_percentile(values, 0.50), 1),
+            "p95_ms": round(_percentile(values, 0.95), 1),
+            "p99_ms": round(_percentile(values, 0.99), 1),
+        }
+
+    def error_rate(self, route: Optional[str] = None) -> float:
+        """Fraction of 4xx/5xx responses (0.0 when no requests have been recorded)."""
+        with self._lock:
+            if route is not None:
+                item = self.routes.get(route)
+                if not item or not item["count"]:
+                    return 0.0
+                return round(item["errors"] / item["count"], 4)
+            if not self.total:
+                return 0.0
+            errors = sum(count for code, count in self.by_status.items() if int(code) >= 400)
+            return round(errors / self.total, 4)
+
+    def top_slowest(self, limit: int = 5) -> list[dict]:
+        """Routes ranked by slowest max_ms, breaking ties by mean_ms then label."""
+        if limit <= 0:
+            return []
+        snap = self.snapshot()["routes"]
+        ranked = sorted(
+            ({"route": label, **stats} for label, stats in snap.items()),
+            key=lambda item: (-item["max_ms"], -item["mean_ms"], item["route"]),
+        )
+        return ranked[:limit]
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -163,6 +222,49 @@ class RequestStats:
                 "slow": self.slow,
                 "routes": routes,
             }
+
+
+def _percentile(sorted_values: list, q: float) -> float:
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    pos = (len(sorted_values) - 1) * q
+    low = int(pos)
+    high = min(len(sorted_values) - 1, low + 1)
+    frac = pos - low
+    return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * frac
+
+
+def compression_summary(reply: JsonReply) -> dict:
+    """Measure a cached JsonReply's identity and gzipped transfer sizes."""
+    raw_bytes = len(reply.data)
+    gz_bytes = len(reply.gzipped())
+    saved = raw_bytes - gz_bytes
+    ratio = round(gz_bytes / raw_bytes, 4) if raw_bytes else 1.0
+    return {
+        "raw_bytes": raw_bytes,
+        "gzip_bytes": gz_bytes,
+        "saved_bytes": saved,
+        "ratio": ratio,
+        "etag": reply.etag,
+    }
+
+
+def negotiate_reply(
+    accept_encoding: Iterable[str],
+    sec_fetch_dest: Iterable[str],
+    body_len: int,
+    status: int = 200,
+) -> dict:
+    """Decide whether an API JSON reply should be gzip-compressed and why, preserving browser-only gating."""
+    if status in (204, 304):
+        return {"compress": False, "vary": False, "reason": "empty_status"}
+    if body_len < MIN_GZIP_BYTES:
+        return {"compress": False, "vary": False, "reason": "below_threshold"}
+    if not accepts_gzip(accept_encoding):
+        return {"compress": False, "vary": True, "reason": "client_refused"}
+    if not from_browser(sec_fetch_dest):
+        return {"compress": False, "vary": True, "reason": "script_identity"}
+    return {"compress": True, "vary": True, "reason": "browser_gzip"}
 
 
 def describe(handler) -> str:

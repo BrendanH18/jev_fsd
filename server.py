@@ -37,7 +37,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from jev import VERSION, decide, decision, decision_setup, key_setup, llm, llm_setup, security, serving
+from jev import (
+    VERSION,
+    decide,
+    decision,
+    decision_setup,
+    envfile,
+    key_setup,
+    llm,
+    llm_setup,
+    security,
+    server_diag,
+    serving,
+)
 from jev.client import PRICE_PER_INPUT_TOKEN_USD, JevClient, JevError
 from jev.config import (
     DEFAULT_PORT,
@@ -538,6 +550,12 @@ def api_diagnostics(_body, _query):
             "decision": decision_registry.public(),
         },
         "spend": client.guard.snapshot(),
+        "server_health": {
+            "latency_percentiles": _request_stats.percentiles(),
+            "error_rate": _request_stats.error_rate(),
+            "top_slowest": _request_stats.top_slowest(5),
+            "security": security.security_posture(settings.port, CSP % "nonce", PERMISSIONS_POLICY),
+        },
     }
 
 
@@ -1434,11 +1452,16 @@ class Handler(BaseHTTPRequestHandler):
             cache = "private, no-cache"
             if serving.etag_matches(self._header_values("If-None-Match"), etag):
                 return self._send_headers(304, 0, content_type, extra=extra, cache=cache)
-        if json_api and status not in (204, 304) and len(data) >= serving.MIN_GZIP_BYTES:
-            extra.append(("Vary", "Accept-Encoding, Sec-Fetch-Dest"))
-            if serving.accepts_gzip(self._header_values("Accept-Encoding")) and serving.from_browser(
-                self._header_values("Sec-Fetch-Dest")
-            ):
+        if json_api:
+            decision_enc = serving.negotiate_reply(
+                self._header_values("Accept-Encoding"),
+                self._header_values("Sec-Fetch-Dest"),
+                len(data),
+                status,
+            )
+            if decision_enc["vary"]:
+                extra.append(("Vary", "Accept-Encoding, Sec-Fetch-Dest"))
+            if decision_enc["compress"]:
                 data = reply.gzipped() if reply is not None else serving.gzip_bytes(data)
                 extra.append(("Content-Encoding", "gzip"))
         self._send_headers(status, len(data), content_type, nonce, allow=allow, extra=extra, cache=cache)
@@ -1722,7 +1745,32 @@ def _arguments(argv):
     parser.add_argument(
         "--check", action="store_true", help="load the settings and the startup map, report problems, and exit"
     )
-    parser.add_argument("--json", action="store_true", help="with --check, print the report as JSON")
+    parser.add_argument(
+        "--all-maps",
+        action="store_true",
+        help="with --check, also audit every bundled preset's prepared files",
+    )
+    parser.add_argument(
+        "--fix-env-perms",
+        action="store_true",
+        help="with --check, tighten a group/world-readable .env file to chmod 600 before checking",
+    )
+    parser.add_argument(
+        "--routes", action="store_true", help="print every API endpoint and HTML page, then exit without listening"
+    )
+    parser.add_argument(
+        "--config",
+        action="store_true",
+        help="print effective settings, sources and .env audit (no keys), then exit without listening",
+    )
+    parser.add_argument(
+        "--diagnose-url",
+        metavar="PATH",
+        help="validate a request path and show how the server would dispatch it, then exit",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="with --check, --routes, --config or --diagnose-url, print JSON"
+    )
     parser.add_argument("--version", action="version", version="Jev FSD %s" % VERSION)
     return parser.parse_args(argv)
 
@@ -1788,9 +1836,17 @@ def _startup_audit():
     return out
 
 
-def _check(machine=False):
+def _check(machine=False, *, all_maps=False, fix_env_perms=False):
     """`server.py --check`: everything startup would report, without listening. 0 when nothing is wrong.
     With `machine`, one JSON object: ok, version, the map's label, edges and load time, and problems."""
+    if fix_env_perms and settings.env_file.exists():
+        try:
+            changed = envfile.fix_permissions(settings.env_file)
+            if changed and not machine:
+                print("  fixed permissions on %s (chmod 600)" % settings.env_file.name)
+        except (envfile.EnvFileError, OSError) as err:
+            if not machine:
+                print("  could not fix %s permissions: %s" % (settings.env_file.name, err))
     problems = settings.problems() + llm_registry.problems + decision_registry.problems
     try:
         entry = load_map()
@@ -1816,6 +1872,12 @@ def _check(machine=False):
     if warning:
         problems.append(warning)
     problems.extend(_startup_audit())
+    preset_audits = None
+    if all_maps:
+        preset_audits = server_diag.audit_all_presets(MAPS_DIR)
+        for item in preset_audits:
+            for problem in item["problems"]:
+                problems.append(f"preset {item['preset']}: {problem}")
     if machine:
         report = {
             "ok": not problems,
@@ -1829,6 +1891,7 @@ def _check(machine=False):
                 "synthetic": bool(entry["error"]),
             },
             "problems": problems,
+            **({"presets": preset_audits} if preset_audits is not None else {}),
         }
         sys.stdout.write(json.dumps(report) + "\n")
         return 1 if problems else 0
@@ -1840,12 +1903,48 @@ def _check(machine=False):
 
 def main(argv=None):
     args = _arguments([] if argv is None else argv)
-    if args.json and not args.check:
-        print("server.py: --json needs --check", file=sys.stderr)
+    inspect_modes = sum((bool(args.check), bool(args.routes), bool(args.config), args.diagnose_url is not None))
+    if inspect_modes > 1:
+        print("server.py: choose one of --check, --routes, --config and --diagnose-url", file=sys.stderr)
+        return 2
+    if args.json and inspect_modes == 0:
+        print("server.py: --json needs --check, --routes, --config or --diagnose-url", file=sys.stderr)
+        return 2
+    if (args.all_maps or args.fix_env_perms) and not args.check:
+        print("server.py: --all-maps and --fix-env-perms need --check", file=sys.stderr)
         return 2
     _apply_arguments(args)
+    if args.routes:
+        entries = server_diag.route_table(ROUTES, PAGES, REVALIDATED_GETS)
+        if args.json:
+            sys.stdout.write(json.dumps({"version": VERSION, "routes": entries}, indent=2) + "\n")
+        else:
+            print(server_diag.render_route_table(entries))
+        return 0
+    if args.config:
+        jev_info = {
+            "configured": client.configured,
+            "key_source": client.key_source,
+            "model": client.model,
+            "backend": client.backend,
+        }
+        report = server_diag.config_report(settings, llm_registry.public(), decision_registry.public(), jev_info)
+        if args.json:
+            sys.stdout.write(json.dumps(report, indent=2) + "\n")
+        else:
+            print(server_diag.render_config_report(report))
+        return 0
+    if args.diagnose_url is not None:
+        result = server_diag.diagnose_url(args.diagnose_url, ROUTES, PAGES, STATIC)
+        if args.json:
+            sys.stdout.write(json.dumps(result, indent=2) + "\n")
+        else:
+            status = result["status"]
+            detail = result.get("error") or result.get("hint") or result.get("kind") or ""
+            print(f"{status} {args.diagnose_url} ({detail})")
+        return 0 if result["status"] == 200 else 1
     if args.check:
-        return _check(machine=args.json)
+        return _check(machine=args.json, all_maps=args.all_maps, fix_env_perms=args.fix_env_perms)
     port = settings.port
     for problem in settings.problems():
         log(f"settings: {problem}")

@@ -129,3 +129,142 @@ REASONS = {
     "token": "Refused: missing or stale session token. Reload the page.",
     "content-type": "Refused: POST bodies must be application/json.",
 }
+
+SENSITIVE_HEADERS = frozenset({"x-jev-token", "authorization", "x-api-key", "cookie", "proxy-authorization"})
+MIN_TOKEN_CHARS = 32
+
+
+def is_loopback_origin(origin: str | None, port: int) -> bool:
+    """Whether an Origin header matches one of this loopback server's allowed origins."""
+    if not isinstance(origin, str) or not origin.strip(" \t"):
+        return False
+    return origin.strip(" \t").lower() in allowed_origins(port)
+
+
+def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Copy headers with session tokens, API keys and cookies replaced so logs never leak secrets."""
+    out: dict[str, str] = {}
+    for key, value in headers.items():
+        if key.lower() in SENSITIVE_HEADERS:
+            out[key] = "[redacted]"
+        else:
+            out[key] = value
+    return out
+
+
+def validate_csrf_token_strength(token: str) -> list[str]:
+    """Check that a session token is printable ASCII, at least 32 chars, and not trivially repetitive."""
+    problems: list[str] = []
+    if not isinstance(token, str) or not token:
+        return ["Session token is empty."]
+    if not token.isascii() or not token.isprintable() or any(ch.isspace() for ch in token):
+        problems.append("Session token must contain visible ASCII characters without whitespace.")
+    if len(token) < MIN_TOKEN_CHARS:
+        problems.append("Session token is shorter than %d characters (%d)." % (MIN_TOKEN_CHARS, len(token)))
+    if len(set(token)) < 8:
+        problems.append("Session token has too few distinct characters (%d)." % len(set(token)))
+    return problems
+
+
+def audit_headers(
+    method: str,
+    headers: Mapping[str, str],
+    token: str,
+    port: int,
+    has_body: bool = False,
+    *,
+    private_read: bool = False,
+) -> dict:
+    """Evaluate all five request guards without short-circuiting so callers can see every failure."""
+    safe = method in SAFE_METHODS
+    host_header = headers.get("Host")
+    host_ok = not _ambiguous(headers, "Host") and host_allowed(host_header, port)
+    site = headers.get("Sec-Fetch-Site")
+    site_checked = not safe or private_read
+    site_ok = True
+    if site_checked:
+        site_ok = not _ambiguous(headers, "Sec-Fetch-Site") and (
+            site is None or site.strip(" \t").lower() in ("same-origin", "none")
+        )
+    origin = headers.get("Origin")
+    origin_ok = True
+    if site_checked:
+        if _ambiguous(headers, "Origin"):
+            origin_ok = False
+        elif origin is not None:
+            norm = origin.strip(" \t").lower()
+            if host_ok and host_header:
+                name, _ = split_host(host_header)
+                origin_ok = norm == f"http://{name}:{port}" or (port == 80 and norm == f"http://{name}")
+            else:
+                origin_ok = norm in allowed_origins(port)
+    token_checked = not safe
+    supplied = headers.get(TOKEN_HEADER) or ""
+    token_ok = True
+    if token_checked:
+        token_ok = (
+            not _ambiguous(headers, TOKEN_HEADER)
+            and bool(supplied)
+            and supplied.isascii()
+            and secrets.compare_digest(supplied, token)
+        )
+    ctype_checked = not safe and has_body
+    media_type = (headers.get("Content-Type") or "").partition(";")[0].strip().lower()
+    ctype_ok = True
+    if ctype_checked:
+        ctype_ok = not _ambiguous(headers, "Content-Type") and media_type == "application/json"
+    checks = {
+        "host": {"checked": True, "ok": host_ok},
+        "sec-fetch-site": {"checked": site_checked, "ok": site_ok},
+        "origin": {"checked": site_checked, "ok": origin_ok},
+        "token": {"checked": token_checked, "ok": token_ok},
+        "content-type": {"checked": ctype_checked, "ok": ctype_ok},
+    }
+    first = check_request(method, headers, token, port, has_body=has_body, private_read=private_read)
+    failed = [name for name, item in checks.items() if not item["ok"]]
+    return {
+        "allowed": first is None,
+        "first_reason": first,
+        "failed": failed,
+        "checks": checks,
+    }
+
+
+def security_posture(port: int, csp: str, permissions_policy: str) -> dict:
+    """Audit server response security headers and loopback configuration for missing protections."""
+    findings: list[str] = []
+    directives: dict[str, str] = {}
+    for part in csp.split(";"):
+        piece = part.strip()
+        if not piece:
+            continue
+        name, _, value = piece.partition(" ")
+        directives[name.lower()] = value.strip()
+    for required, expected in (
+        ("default-src", "'self'"),
+        ("base-uri", "'none'"),
+        ("form-action", "'none'"),
+        ("frame-ancestors", "'none'"),
+    ):
+        if directives.get(required) != expected:
+            findings.append(f"CSP {required} should be {expected}")
+    if "unsafe-eval" in directives.get("script-src", ""):
+        findings.append("CSP script-src must not allow unsafe-eval")
+    disabled_features = {
+        part.split("=", 1)[0].strip().lower()
+        for part in permissions_policy.split(",")
+        if "=" in part and part.split("=", 1)[1].strip() == "()"
+    }
+    for feature in ("camera", "microphone", "geolocation", "payment", "usb", "serial"):
+        if feature not in disabled_features:
+            findings.append(f"Permissions-Policy should disable {feature}")
+    if not 1 <= port <= 65535:
+        findings.append("listen port must be from 1 to 65535")
+    return {
+        "ok": not findings,
+        "loopback_hosts": list(LOOPBACK_HOSTS),
+        "allowed_origins": list(allowed_origins(port)),
+        "csp_directives": sorted(directives),
+        "disabled_permissions": sorted(disabled_features),
+        "findings": findings,
+    }
