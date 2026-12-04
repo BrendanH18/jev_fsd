@@ -87,3 +87,31 @@ body.arena { background: radial-gradient(ellipse at 80% 0, #193a34, var(--lab-de
   .arena-table-tools select, .arena-table-tools input[type="search"], .history-controls select { width: 100%; max-width: none; }
   .arena th, .arena td { padding: 10px 8px; }
 }
+/* Column chooser: a hidden column leaves the header, body and totals rows together. */
+.arena table.hide-col-1 :is(th, td):nth-child(2), .arena table.hide-col-2 :is(th, td):nth-child(3),
+.arena table.hide-col-3 :is(th, td):nth-child(4), .arena table.hide-col-4 :is(th, td):nth-child(5),
+.arena table.hide-col-5 :is(th, td):nth-child(6), .arena table.hide-col-6 :is(th, td):nth-child(7),
+.arena table.hide-col-7 :is(th, td):nth-child(8), .arena table.hide-col-8 :is(th, td):nth-child(9),
+.arena table.hide-col-9 :is(th, td):nth-child(10), .arena table.hide-col-10 :is(th, td):nth-child(11) { display: none; }
+#arena-column-choices { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 0; }
+#arena-outcome-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.outcome-chip[aria-pressed="true"] { border-color: var(--lab); color: var(--lab); }
+.arena-matrix td.empty { opacity: .5; }
+.arena-matrix tr.split th { border-left: 3px solid var(--rose); padding-left: 8px; }
+.arena-matrix th small, .arena-matrix td small { display: block; opacity: .7; }
+.details-strip { position: relative; height: 18px; margin: 12px 0; border-bottom: 1px solid currentColor; }
+.strip-mark { position: absolute; bottom: 0; width: 8px; height: 14px; margin-left: -4px; padding: 0; border: 0; border-radius: 2px; background: var(--lab); cursor: pointer; }
+.strip-mark:focus-visible { outline: 2px solid var(--rose); outline-offset: 2px; }
+.details-diff tr.changed td, .details-diff tr.changed th { font-weight: 600; }
+.details-diff td, .details-diff th { padding: 2px 12px 2px 0; text-align: left; }
+.trend-flips { margin: 4px 0; padding-left: 20px; }
+#arena-estimate, #arena-usage, #arena-stale, #arena-difficulty { margin: 4px 0; font-size: .9em; opacity: .85; }
+/* Printing keeps the results and leaves out the controls. */
+@media print {
+  .arena .history-controls, .arena .arena-table-tools, .arena .arena-custom, .arena .arena-setup-share,
+  .arena #arena-load-form, .arena .arena-nav, .arena .arena-keys, .arena .arena-drop-hint,
+  .arena button:not(.result-button), .arena input, .arena select { display: none !important; }
+  .arena main { padding: 0; }
+  .arena table { font-size: 9pt; }
+  .arena .result-button { color: inherit; text-decoration: none; }
+}

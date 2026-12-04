@@ -5,6 +5,29 @@ import { interpolatePose } from "../sim/interpolate.js";
 import { downloadBlob, downloadCsv, downloadJson } from "./export.js";
 import { repositoryArtifact, repositoryArtifactUrl, suiteLabel } from "../lab/results.js";
 import { LEGACY_SUITE, suiteVersion } from "../bench/suite-version.js";
+import {
+  REPLAY_UNITS,
+  decisionLine,
+  driveStats,
+  flagCounts,
+  flagCountsText,
+  heldDurations,
+  loopWindow,
+  matchChoice,
+  motionBands,
+  nearbyTraffic,
+  nextEvent,
+  parseReplayTime,
+  pathCsv,
+  readReplayPrefs,
+  replayEventsCsv,
+  sceneText,
+  speedIn,
+  statsText,
+  stopIntervals,
+  timeGapAtDistance,
+  writeReplayPrefs,
+} from "./replay-tools.js";
 
 const SIZE = [1100, 600];
 const SIGNALS = { red: "#ff7777", yellow: "#ffca66", green: "#80f2ad" };
@@ -677,7 +700,7 @@ export function mountPublishedReplay(root) {
   return fromUrl();
 }
 
-function replayView(replay, paired) {
+function replayView(replay, paired, unitOf = () => REPLAY_UNITS[0]) {
   const { frames } = replay;
   const duration = frames.at(-1).t;
   const driven = pathDistances(frames);
@@ -724,8 +747,9 @@ function replayView(replay, paired) {
     draw(frame, next, alpha, egoCues(index, selected, time));
     const speed = frame.ego.speed + ((next?.ego.speed ?? frame.ego.speed) - frame.ego.speed) * alpha;
     const metres = driven[index] + ((next ? driven[index + 1] : driven[index]) - driven[index]) * alpha;
-    const roundedSpeed = Math.round(speed);
-    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(roundedSpeed)} km/h${roundedSpeed < 0 ? " reversing" : ""} · ${Math.round(metres)} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
+    const unit = unitOf();
+    const roundedSpeed = Math.round(speedIn(speed, unit));
+    readout.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} s · ${Math.abs(roundedSpeed)} ${unit}${roundedSpeed < 0 ? " reversing" : ""} · ${Math.round(metres)} m driven${frame.lights.length ? ` · Approach light ${frame.lights[0]}` : ""}${paired && ended ? " · Finished" : ""}`;
     choice.textContent = selected
       ? `Decision ${selectedIndex + 1} of ${replay.choices.length} · Chosen: ${selected.id || selected.motion} · ${selected.motion}${selected.flag ? ` · Flagged: ${selected.flag}` : ""}`
       : "Awaiting first decision";
@@ -733,16 +757,22 @@ function replayView(replay, paired) {
       replay.events[replayIndex(replay.events, ended ? duration + REPORT_INCIDENT_TIME_TOLERANCE_S : time)]?.message;
     const message = eventLabel(replay, latest) || "Drive started";
     if (message !== event.textContent) event.textContent = message;
-    sample = { time, selectedIndex, selected, speed, metres };
+    sample = { time, selectedIndex, selected, speed, metres, frame };
     return sample;
   }
+  // (a changed speed unit redraws the same moment)
+  const refresh = () => {
+    const time = sample?.time ?? 0;
+    sample = undefined;
+    return render(time);
+  };
 
   const verdict = h(
     "p",
     { class: "results-note" },
     `${replay.model} · Open track · ${replay.pass ? "Pass" : "Fail"}${replay.suite_version ? ` · ${suiteLabel(replay.suite_version)}` : ""}`,
   );
-  return { canvas, choice, event, readout, verdict, render };
+  return { canvas, choice, event, readout, verdict, render, refresh, driven };
 }
 
 const seconds = (value) => `${Number(value.toFixed(3))} s`;
@@ -781,6 +811,9 @@ function pairedReview(left, right, seek) {
       : null,
   );
   const current = h("p", { class: "published-comparison-cursor results-note" });
+  // (how far apart in time the two cars passed the point the one behind has reached)
+  const gapLine = h("p", { class: "published-comparison-gap results-note" });
+  const paths = [left, right].map((r) => ({ frames: r.frames, driven: pathDistances(r.frames) }));
   const root = h(
     "div",
     { class: "published-comparison", role: "group", "aria-label": "Replay comparison" },
@@ -803,6 +836,7 @@ function pairedReview(left, right, seek) {
         )
       : null,
     current,
+    gapLine,
   );
   function gap(delta, verb, unit, action, equal) {
     const value = Number(Math.abs(delta).toFixed(1));
@@ -814,8 +848,14 @@ function pairedReview(left, right, seek) {
       if (time > end) {
         const shorter = left.frames.at(-1).t === end ? names[0] : names[1];
         current.textContent = `Shared footage ended at ${seconds(end)} when ${shorter} finished.`;
+        gapLine.textContent = "";
         return;
       }
+      const apart = timeGapAtDistance(paths[0], paths[1], time);
+      gapLine.textContent =
+        apart === null || Math.abs(apart) < 0.05
+          ? ""
+          : `${names[apart > 0 ? 0 : 1]} reached this point ${Math.abs(apart).toFixed(1)} s earlier`;
       const speed = gap(Math.abs(a.speed) - Math.abs(b.speed), "is", "km/h", "faster", "Same speed");
       const distance = gap(a.metres - b.metres, "drove", "m", "farther", "Same distance driven");
       current.textContent = `${agreementLabels[choiceAgreement(a.selected, b.selected)]} · ${speed} · ${distance}`;
@@ -833,11 +873,16 @@ export function showDrive(
   other = null,
 ) {
   const { frames } = replay;
-  const primary = replayView(replay, !!other);
-  const secondary = other ? replayView(other, true) : null;
+  // (the reader's speed unit and playback speed are remembered in this browser)
+  const prefs = readReplayPrefs(REPLAY_SPEEDS);
+  const unitOf = () => prefs.unit;
+  const primary = replayView(replay, !!other, unitOf);
+  const secondary = other ? replayView(other, true, unitOf) : null;
   const duration = Math.max(frames.at(-1).t, other?.frames.at(-1).t ?? 0);
   const interactive = alignedTime === undefined;
   const detailed = interactive && !other;
+  // (a link's own speed wins; otherwise the speed last chosen here)
+  if (interactive && initialSpeed === 1 && prefs.speed) initialSpeed = prefs.speed;
   const flaggedChoices = replay.choices.filter((c) => c.flag);
   const flaggedTimes = flaggedChoices.map((c) => c.t);
   const sharedReadout = other ? h("span", { class: "published-replay-clock" }) : null;
@@ -868,12 +913,25 @@ export function showDrive(
       })
     : null;
   const chart = sparkline ? speedChart(sparkline, frames, duration, flaggedTimes) : null;
+  // (what the drive held in numbers, the stops, and the line that follows the cursor)
+  const stats = detailed ? driveStats(frames) : null;
+  const statsLine = stats ? h("span", {}, statsText(stats, prefs.unit)) : null;
+  const stops = detailed ? stopIntervals(frames) : [];
+  const flagged = flagCounts(replay.choices);
+  const context = detailed ? h("p", { class: "published-replay-context results-note" }) : null;
+  const loopHere = h(
+    "button",
+    { class: "chip-button", type: "button", "aria-pressed": "false", onclick: () => toggleWindow() },
+    "Loop around here",
+  );
+  let loopSpan = null;
   let time = 0,
     speedRate = REPLAY_SPEEDS.includes(String(initialSpeed)) ? initialSpeed : 1,
     startedAt = 0,
     animation = null,
     activeChoiceIndex = -1;
 
+  const held = detailed ? heldDurations(replay.choices, frames.at(-1).t) : [];
   const logItems = detailed
     ? replay.choices.map((c, idx) => {
         const li = h(
@@ -889,6 +947,7 @@ export function showDrive(
             },
             h("span", { class: "log-time" }, `${c.t.toFixed(1)}s`),
             h("span", {}, `${c.id || c.motion} · ${c.motion}`),
+            h("span", { class: "log-held" }, `held ${held[idx].toFixed(1)} s`),
             c.flag ? h("span", { class: "log-flag" }, c.flag) : null,
           ),
         );
@@ -900,21 +959,32 @@ export function showDrive(
   // (the decision log can show the flagged choices alone)
   // (aria-live rather than a status role: the player's one status is the event line)
   const logCount = h("span", { class: "results-note", "aria-live": "polite" });
-  const flaggedOnly = h("input", {
-    type: "checkbox",
-    disabled: !flaggedChoices.length,
-    onchange: () => {
-      for (const li of logItems) li.hidden = flaggedOnly.checked && !li.classList.contains("flagged");
-      logCount.textContent = flaggedOnly.checked
-        ? `Showing ${flaggedChoices.length} of ${replay.choices.length} decisions`
-        : "";
-    },
+  // (the flagged-only box and the search narrow the log together)
+  const filterLog = () => {
+    let shown = 0;
+    for (const [idx, li] of logItems.entries()) {
+      li.hidden =
+        (flaggedOnly.checked && !li.classList.contains("flagged")) ||
+        !matchChoice(replay.choices[idx], logSearch.value);
+      if (!li.hidden) shown++;
+    }
+    logCount.textContent =
+      flaggedOnly.checked || logSearch.value.trim() ? `Showing ${shown} of ${replay.choices.length} decisions` : "";
+  };
+  const flaggedOnly = h("input", { type: "checkbox", disabled: !flaggedChoices.length, onchange: filterLog });
+  const logSearch = h("input", {
+    type: "search",
+    class: "published-replay-log-search",
+    placeholder: "Search decisions",
+    "aria-label": "Search the decision log",
+    oninput: filterLog,
   });
   const logFilter = logList
     ? h(
         "div",
         { class: "published-replay-bar published-replay-log-filter" },
         h("label", {}, flaggedOnly, " Flagged decisions only"),
+        logSearch,
         logCount,
       )
     : null;
@@ -928,6 +998,21 @@ export function showDrive(
     scrub.value = time;
     scrub.setAttribute("aria-valuetext", `${time.toFixed(1)} of ${duration.toFixed(1)} seconds`);
     chart?.draw(time);
+    if (context) {
+      const upcoming = nextEvent(replay.events, time);
+      const near = nearbyTraffic(sample.frame);
+      context.textContent = [
+        upcoming
+          ? `Next event in ${upcoming.in_s.toFixed(1)} s: ${eventLabel(replay, upcoming.message)}`
+          : "No further recorded event",
+        near.nearest_m === null
+          ? "no other vehicle recorded"
+          : `${near.within} vehicle${near.within === 1 ? "" : "s"} within 30 m, nearest ${Math.round(near.nearest_m)} m`,
+        loopSpan ? `looping ${loopSpan.from.toFixed(1)} to ${loopSpan.to.toFixed(1)} s` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
     if (logList && selectedIndex !== activeChoiceIndex) {
       if (activeChoiceIndex >= 0 && logItems[activeChoiceIndex]) {
         logItems[activeChoiceIndex].classList.remove("active");
@@ -957,7 +1042,12 @@ export function showDrive(
   }
   function advance(now) {
     if (!root.contains(primary.canvas) || !root.isConnected || document.hidden) pause();
-    else if (render(((now - startedAt) / 1000) * speedRate)) {
+    else if (loopSpan && ((now - startedAt) / 1000) * speedRate >= loopSpan.to) {
+      // (a loop window plays its few seconds again and again)
+      render(loopSpan.from);
+      startedAt = now - (loopSpan.from * 1000) / speedRate;
+      animation = requestAnimationFrame(advance);
+    } else if (render(((now - startedAt) / 1000) * speedRate)) {
       // (looping restarts from the first frame instead of stopping at the end)
       if (loop.checked && duration > 0) {
         render(0);
@@ -981,13 +1071,88 @@ export function showDrive(
   }
   function seek(to) {
     if (to === null) return;
+    // (seeking outside the loop window ends it)
+    if (loopSpan && (to < loopSpan.from || to > loopSpan.to)) setWindow(null);
     render(to);
     pause();
   }
+  function setWindow(next) {
+    loopSpan = next;
+    loopHere.textContent = loopSpan ? "Stop looping here" : "Loop around here";
+    loopHere.setAttribute("aria-pressed", String(Boolean(loopSpan)));
+  }
+  const toggleWindow = () => {
+    if (loopSpan) {
+      setWindow(null);
+      render(time);
+      return;
+    }
+    const next = loopWindow(time, duration);
+    if (!next) return;
+    setWindow(next);
+    render(next.from);
+    if (animation === null) togglePlay();
+    else startedAt = performance.now() - (time * 1000) / speedRate;
+  };
+  const stepFrame = (dir) => seek(replayMoment(frames, time, dir));
+  const remember = () => writeReplayPrefs({ unit: prefs.unit, speed: speedRate });
+  const toolStatus = h("span", { class: "results-note", "aria-live": "polite" });
+  const copyDecision = async () => {
+    const index = replayIndex(replay.choices, time);
+    if (index < 0) {
+      toolStatus.textContent = "No decision yet at this moment.";
+      return;
+    }
+    const line = decisionLine(replay, index, held[index]);
+    toolStatus.textContent = (await copyText(line)) ? "Decision copied." : line;
+  };
+  const describe = () => {
+    toolStatus.textContent = sceneText(frames[Math.max(0, replayIndex(frames, time))], { unit: prefs.unit });
+  };
+  const goTo = h("input", {
+    type: "text",
+    class: "published-replay-goto",
+    inputmode: "decimal",
+    placeholder: "1:05 or 40%",
+    "aria-label": "Go to time",
+  });
+  const goToForm = h(
+    "form",
+    {
+      class: "published-replay-goto-form",
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const to = parseReplayTime(goTo.value, duration);
+        if (to === null) toolStatus.textContent = "Enter seconds (83.5), minutes and seconds (1:23) or a share (40%).";
+        else {
+          toolStatus.textContent = "";
+          seek(to);
+        }
+      },
+    },
+    goTo,
+    h("button", { class: "chip-button", type: "submit" }, "Go to time"),
+  );
+  const unitSelect = h(
+    "select",
+    {
+      "aria-label": "Speed unit",
+      onchange: () => {
+        prefs.unit = unitSelect.value;
+        remember();
+        primary.refresh();
+        secondary?.refresh();
+        if (statsLine) statsLine.textContent = statsText(stats, prefs.unit);
+        render(time);
+      },
+    },
+    REPLAY_UNITS.map((unit) => h("option", { value: unit, selected: unit === prefs.unit || null }, unit)),
+  );
   const stepDecision = (dir) => seek(replayMoment(replay.choices, time, dir));
   const changeSpeed = (dir) => {
     speedRate = stepReplaySpeed(speedRate, dir);
     speedSelect.value = String(speedRate);
+    remember();
     if (animation !== null) startedAt = performance.now() - (time * 1000) / speedRate;
   };
   // (the frame as drawn, as a PNG named for the drive and moment)
@@ -1005,6 +1170,7 @@ export function showDrive(
   play.onclick = togglePlay;
   speedSelect.onchange = () => {
     speedRate = Number(speedSelect.value) || 1;
+    remember();
     if (animation !== null) startedAt = performance.now() - (time * 1000) / speedRate;
   };
   scrub.oninput = () => {
@@ -1073,6 +1239,7 @@ export function showDrive(
                 stepButtons("decision", replay.choices, stepDecision),
                 stepButtons("event", replay.events, stepEvent),
                 stepButtons("flag", flaggedChoices, stepFlag),
+                stepButtons("frame", frames, stepFrame),
               ]
             : null,
         ),
@@ -1081,6 +1248,19 @@ export function showDrive(
           { class: "published-replay-track" },
           scrub,
           markerButtons.length ? h("div", { class: "published-replay-markers" }, ...markerButtons) : null,
+          detailed
+            ? h(
+                "div",
+                { class: "published-replay-motion", "aria-hidden": "true" },
+                motionBands(replay.choices, duration).map((band) =>
+                  h("span", {
+                    class: `motion-${band.motion}`,
+                    style: { left: `${band.left}%`, width: `${band.width}%` },
+                    title: `${band.motion} · ${band.from.toFixed(1)} to ${band.to.toFixed(1)} s`,
+                  }),
+                ),
+              )
+            : null,
         ),
         // (after the time slider, which stays the player's first input)
         h(
@@ -1092,7 +1272,47 @@ export function showDrive(
           detailed && document.fullscreenEnabled
             ? h("button", { class: "chip-button", type: "button", onclick: fullscreen }, "Full screen")
             : null,
+          unitSelect,
         ),
+        detailed
+          ? h(
+              "div",
+              { class: "published-replay-bar published-replay-tools" },
+              goToForm,
+              loopHere,
+              h("button", { class: "chip-button", type: "button", onclick: describe }, "Describe this moment"),
+              replay.choices.length
+                ? h("button", { class: "chip-button", type: "button", onclick: copyDecision }, "Copy decision")
+                : null,
+              h(
+                "button",
+                {
+                  class: "chip-button",
+                  type: "button",
+                  onclick: () => {
+                    const { headers, rows } = pathCsv(frames);
+                    downloadCsv(`${replay.challenge}-${replay.model}-path.csv`, headers, rows);
+                  },
+                },
+                "Download path CSV",
+              ),
+              replay.events.length
+                ? h(
+                    "button",
+                    {
+                      class: "chip-button",
+                      type: "button",
+                      onclick: () => {
+                        const { headers, rows } = replayEventsCsv(replay.events, (m) => eventLabel(replay, m));
+                        downloadCsv(`${replay.challenge}-${replay.model}-events.csv`, headers, rows);
+                      },
+                    },
+                    "Download events CSV",
+                  )
+                : null,
+              toolStatus,
+            )
+          : null,
       )
     : primary.readout;
 
@@ -1141,6 +1361,22 @@ export function showDrive(
               // (the previous or next logged decision, as the Prev and Next decision buttons do)
               ev.preventDefault();
               stepDecision(ev.key === "," ? -1 : 1);
+            } else if ((ev.key === "<" || ev.key === ">") && detailed) {
+              // (one recorded frame back or on)
+              ev.preventDefault();
+              stepFrame(ev.key === "<" ? -1 : 1);
+            } else if ((ev.key === "e" || ev.key === "E") && detailed && replay.events.length) {
+              ev.preventDefault();
+              stepEvent(ev.key === "E" ? -1 : 1);
+            } else if ((ev.key === "f" || ev.key === "F") && detailed && flaggedChoices.length) {
+              ev.preventDefault();
+              stepFlag(ev.key === "F" ? -1 : 1);
+            } else if (ev.key === "l" || ev.key === "L") {
+              ev.preventDefault();
+              loop.checked = !loop.checked;
+            } else if (ev.key === "g" && detailed) {
+              ev.preventDefault();
+              goTo.focus();
             } else if (ev.key === "[" || ev.key === "]") {
               ev.preventDefault();
               changeSpeed(ev.key === "[" ? -1 : 1);
@@ -1160,6 +1396,52 @@ export function showDrive(
           `${flaggedChoices.length} flagged choices in ${replay.choices.length} logged decisions`,
         )
       : null,
+    detailed && flagged.length
+      ? h("p", { class: "published-replay-flags results-note" }, `Flagged for: ${flagCountsText(flagged)}`)
+      : null,
+    detailed
+      ? h(
+          "p",
+          { class: "published-replay-stats results-note" },
+          statsLine,
+          " ",
+          h("button", { class: "chip-button", type: "button", onclick: () => seek(stats.top.t) }, "Go to top speed"),
+          " ",
+          h(
+            "button",
+            {
+              class: "chip-button",
+              type: "button",
+              disabled: !(stats.brake.kmh_per_s > 0),
+              title: `${stats.brake.kmh_per_s.toFixed(1)} km/h lost per second`,
+              onclick: () => seek(stats.brake.t),
+            },
+            "Go to hardest braking",
+          ),
+        )
+      : null,
+    detailed && stops.length
+      ? h(
+          "details",
+          { class: "published-replay-stops" },
+          h("summary", {}, `Stops (${stops.length})`),
+          h(
+            "ul",
+            {},
+            stops.map((stop) =>
+              h(
+                "li",
+                {},
+                h(
+                  "button",
+                  { type: "button", class: "chip-button", onclick: () => seek(stop.from) },
+                  `${stop.from.toFixed(1)} to ${stop.to.toFixed(1)} s · ${stop.seconds.toFixed(1)} s`,
+                ),
+              ),
+            ),
+          ),
+        )
+      : null,
     other
       ? h("div", { class: "published-replay-pair" }, panel(primary, replay.model), panel(secondary, other.model))
       : primary.canvas,
@@ -1174,13 +1456,14 @@ export function showDrive(
           { class: "published-replay-keys results-note" },
           other
             ? "With the player focused, Space plays or pauses both drives. Use ← and → to step a second, or hold Shift to step five."
-            : "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, [ and ] change the speed, 0 to 9 jump to that tenth of the drive, Home and End jump to the ends.",
+            : "Keys with the player focused: Space plays or pauses, ← and → step a second (Shift for five), comma and full stop step between decisions, [ and ] change the speed, 0 to 9 jump to that tenth of the drive, Home and End jump to the ends, e and f go to the next event and flag (Shift for the previous), < and > step one frame, l turns looping on or off, g goes to a typed time.",
         )
       : null,
     other ? null : controls,
     chart ? sparkline : null,
     other ? null : primary.choice,
     other ? null : primary.event,
+    context,
     logFilter,
     logList,
   );
