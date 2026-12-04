@@ -9,6 +9,7 @@ import { hooks } from "./index.js";
 import { EmergencyTraffic } from "../emergency-traffic.js";
 import { auditEmergency } from "../emergency-audit.js";
 import { EV_STOP_DECEL, emergencyAhead, emergencyYield } from "../emergency-yield.js";
+import { FOLLOWING_STANDSTILL_M } from "../following.js";
 import { EMERGENCY_NAMES, FOLLOW_M, isEmergency, isEmergencyVehicle, nearestCall } from "../emergency.js";
 
 // (stopping before where a registered feature's move in the lane takes the car, a narrowed stretch between
@@ -18,8 +19,22 @@ const PULL_OVER_DETOUR = hooks("pullOverDetour");
 
 const EV_FROM = { behind: "behind", ahead: "ahead, the other way", left: "the left", right: "the right" };
 
+// The car has yet to move to the side for an emergency vehicle, and has room to: short of where it stops
+// and of a vehicle it is queued behind, and not as far right as it pulls over to. Standing at a red light
+// when the siren comes, say: near the stop it is given, it has not pulled over yet.
+const PULL_ROOM_M = 1; // (`target` below has the car stand from here on)
+const PULLED_OVER_M = 0.2;
+const pulledOver = (snap) => snap.emergency.offset_m - (snap.routeProj.lateral - snap.lane.center) <= PULLED_OVER_M;
+const stillToPullOver = (snap) => {
+  const e = snap.emergency;
+  if (!e || e.lead || e.clearing) return false;
+  const room = Math.min(e.bumper_to_stop_m, (snap.following?.gap_m ?? Infinity) - FOLLOWING_STANDSTILL_M);
+  return room >= PULL_ROOM_M && !pulledOver(snap);
+};
+
 // An emergency vehicle with its lights and siren on calling on the car to give way.
-function emergencyClause(e) {
+function emergencyClause(snap) {
+  const e = snap.emergency;
   const name = `${/^[aeiou]/.test(e.kind) ? "An" : "A"} ${e.kind}`;
   const where =
     e.from === "behind"
@@ -31,8 +46,10 @@ function emergencyClause(e) {
   if (e.lead)
     return `${lead}. It is stuck behind the car and cannot get past: drive on ahead of it, at the usual speed, and pull over where there is room.`;
   const w = Math.max(0, Math.round(e.bumper_to_stop_m));
-  if (w < 2)
-    return `${lead}. The car has pulled over: hold still at the side of the road until it has passed (\`pull_over\`).`;
+  if (stillToPullOver(snap))
+    return `${lead}. The car has not pulled over yet: pull over ${r1(e.offset_m)} m to the right and stop ${w} m ahead (\`pull_over\`), even from a stop at a red light or a stop sign: it stops again short of the junction.`;
+  if (e.bumper_to_stop_m < 2)
+    return `${lead}. ${pulledOver(snap) ? "The car has pulled over: hold still at the side of the road" : "There is no room to pull over further: hold still here"} until it has passed (\`pull_over\`).`;
   return `${lead}. ${e.clearing ? "The car is too close to the junction ahead to stop short of it, or already in it: clear the junction, then " : ""}${e.clearing ? "pull" : "Pull"} over ${r1(e.offset_m)} m to the right and stop ${w} m ahead (\`pull_over\`).`;
 }
 
@@ -255,7 +272,7 @@ export default {
     },
   },
   clause: [
-    { at: "afterRearTraffic", run: (snap) => (snap.emergency ? emergencyClause(snap.emergency) : null) },
+    { at: "afterRearTraffic", run: (snap) => (snap.emergency ? emergencyClause(snap) : null) },
     {
       at: "beforeFollowing",
       run: (snap) =>
@@ -264,14 +281,19 @@ export default {
           : null,
     },
   ],
-  // And giving way to an emergency vehicle, once pulled over.
+  // And giving way to an emergency vehicle, once pulled over (and not near its stop without having moved over).
   holdStill: {
     at: "afterLate",
     run: (snap) =>
-      snap.emergency && !snap.emergency.lead
+      snap.emergency && !snap.emergency.lead && !(snap.emergency.bumper_to_stop_m < 2 && stillToPullOver(snap))
         ? ", when an emergency vehicle is coming and the car has pulled over where it stops for it (`emergency_vehicle.stop_in_m` under 2)"
         : "",
   },
+  // (holding at a red light is a reason to stop of its own, which must not keep the car from pulling over)
+  driveCriterion: (snap) =>
+    stillToPullOver(snap)
+      ? " Pulling over for an emergency vehicle (`pull_over`) is driving too, until the car has moved to the side."
+      : "",
   prompt: {
     at: "afterRightHook",
     text: "- Choose `pull_over` when `situation` says an emergency vehicle is coming and the car must give way to it, and keep choosing it until it has passed.",

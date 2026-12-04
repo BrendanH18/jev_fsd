@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tell decision models and LLMs stopped at a red light or stop sign to pull over for an ambulance or fire
+  truck. They were told to hold still for the light, or that they had already pulled over.
 - Stop telling decision models and LLMs to hold still for a stop sign they have already passed. Turning
   left at a stop sign, they were told that the stop was not completed until the drive timed out.
 - Start the app with `uv run openstreetdrive` from the checkout (`uv run server.py` still works), and open
