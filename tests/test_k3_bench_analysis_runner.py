@@ -73,6 +73,24 @@ class BenchRunnerTest(unittest.TestCase):
         self.assertIn("times real time", run.stdout)
         self.assertIn("score distribution:", run.stdout)
 
+    def test_held_out_routes_are_never_singled_out(self):
+        """Nor diagnosed, whether the suite is held out by its option or by its seed."""
+        refused = (
+            ("--match", "s101-2"),
+            ("--order", "longest"),
+            ("--score-breakdown",),
+            ("--max-failures", "1"),
+            ("--max-minutes", "1"),
+        )
+        for suite in (("--heldout", "1"), ("--seed", "101")):
+            for option in refused:
+                with self.subTest(suite=suite, option=option):
+                    run = self.bench(*suite, *option)
+                    self.assertEqual(run.returncode, 1)
+                    self.assertIn("held-out", run.stderr.lower())
+                    self.assertNotIn("s101-", run.stdout + run.stderr)
+        self.assertEqual(self.bench("--list", "--seed", "101", "--count", "2").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
