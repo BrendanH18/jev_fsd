@@ -754,3 +754,29 @@ def audited_map_data(
             filename = f"{cache_key(bbox)}.{name}.v{versions[0]}.json"
             artifacts.append(Artifact(filename, name, status, selected=False))
     return MapAudit(area, bbox, artifacts), selected_data
+
+
+def audit_summary_by_category(audit: MapAudit) -> dict:
+    """Group audit issues by artifact kind and failure category (missing, schema, geometry, cross_reference)."""
+    by_kind: dict[str, int] = {}
+    by_category: dict[str, int] = {"missing": 0, "schema": 0, "geometry": 0, "cross_reference": 0}
+    for artifact in audit.artifacts:
+        if artifact.status == "missing":
+            by_kind[artifact.kind] = by_kind.get(artifact.kind, 0) + 1
+            by_category["missing"] += 1
+        for issue in artifact.issues:
+            by_kind[artifact.kind] = by_kind.get(artifact.kind, 0) + 1
+            msg = issue.message.lower()
+            if any(word in msg for word in ("coordinate", "point", "offset", "heading", "distance", "station", "ring")):
+                by_category["geometry"] += 1
+            elif any(word in msg for word in ("unknown", "match", "missing", "approach", "reference", "node", "edge")):
+                by_category["cross_reference"] += 1
+            else:
+                by_category["schema"] += 1
+    return {
+        "area": audit.area,
+        "ok": audit.ok,
+        "total_issues": sum(by_category.values()),
+        "by_category": by_category,
+        "by_kind": dict(sorted(by_kind.items())),
+    }

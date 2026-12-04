@@ -12,6 +12,17 @@
 import { api, h } from "../common.js";
 import { agentDefinitions, agentOptionLabel } from "../brain/registry.js";
 import { decisionIds } from "../brain/decision.js";
+import {
+  buildSavePayload,
+  classifySetupError,
+  estimateDriveSpend,
+  formatEndpointHealth,
+  formatPriceBadge,
+  keyUsageSummary,
+  maskSecretForLog,
+  validateConnectForm,
+  validateServerUrl,
+} from "./connect-helpers.js";
 
 const money = (value) => (Number.isFinite(value) && value >= 0 ? String(value) : "");
 const hasPrice = (model) => money(model?.price_per_mtok_input) !== "" || money(model?.price_per_mtok_output) !== "";
@@ -346,7 +357,7 @@ export class ModelSetup {
     const detail = (d) =>
       d.id === "jev"
         ? `TypeSafe · ${d.available === false ? "no key yet: choose TypeSafe below" : "key set"}`
-        : `${endpointOf(d).model} · ${d.note || "configured"}`;
+        : `${endpointOf(d).model} · ${d.note || formatEndpointHealth(endpointOf(d))}`;
     this.saved.replaceChildren(
       ...(agents.length
         ? [
@@ -451,10 +462,13 @@ export class ModelSetup {
     if (this.mutation || !this.dialog.open) return;
     const p = this.provider;
     this.invalidateModelList();
-    if (p.id === "custom" && (!this.url.value.trim() || !this.url.reportValidity())) {
-      this.modelStatus.textContent = "Enter a valid server URL first.";
-      if (test) this.url.focus();
-      return;
+    if (p.id === "custom") {
+      const checkedUrl = validateServerUrl(this.url.value, { needsKey: Boolean(this.key.value.trim()) });
+      if (!checkedUrl.ok || !this.url.reportValidity()) {
+        this.modelStatus.textContent = checkedUrl.ok ? "Enter a valid server URL first." : checkedUrl.error;
+        if (test) this.url.focus();
+        return;
+      }
     }
     const request = (this.modelRequest = new AbortController());
     this.modelStatus.textContent = test ? "Testing connection…" : "Loading models…";
@@ -479,7 +493,7 @@ export class ModelSetup {
       this.models = [...models.values()];
       this.list.replaceChildren(
         ...this.models.map((m) =>
-          h("option", { value: m.id }, [m.name || m.id, priceText(m)].filter(Boolean).join(" · ")),
+          h("option", { value: m.id }, [m.name || m.id, formatPriceBadge(m, this.kind)].filter(Boolean).join(" · ")),
         ),
       );
       const count = this.models.length;
@@ -492,7 +506,11 @@ export class ModelSetup {
         this.model.value = this.jevModel || this.models[0]?.id || "";
       this.fillPrices();
     } catch (error) {
-      if (this.modelRequest === request) this.modelStatus.textContent = `Could not list models. ${error.message}`;
+      if (this.modelRequest === request) {
+        const clean = maskSecretForLog(error.message, this.key.value);
+        const { hint } = classifySetupError(error, p);
+        this.modelStatus.textContent = `Could not list models. ${clean}${hint ? ` ${hint}` : ""}`;
+      }
     } finally {
       if (this.modelRequest === request) {
         this.modelRequest = null;
@@ -527,7 +545,13 @@ export class ModelSetup {
       this.priceIn.value !== "" && `$${this.priceIn.value} per M input`,
       this.kind === "llm" && this.priceOut.value !== "" && `$${this.priceOut.value} per M output`,
     ].filter(Boolean);
-    this.priceSummary.textContent = set.length ? `Price: ${set.join(" · ")}` : "Price: not set (optional)";
+    const est = estimateDriveSpend({
+      kind: this.kind,
+      priceIn: this.priceIn.value === "" ? undefined : Number(this.priceIn.value),
+      priceOut: this.priceOut.value === "" ? undefined : Number(this.priceOut.value),
+    });
+    const suffix = est.priced ? ` (${est.label})` : "";
+    this.priceSummary.textContent = set.length ? `Price: ${set.join(" · ")}${suffix}` : "Price: not set (optional)";
   }
 
   label(model, listed) {
@@ -560,27 +584,39 @@ export class ModelSetup {
     const kind = this.kind;
     const model = this.model.value.trim();
     const listed = this.models.find((m) => m.id === model);
-    if (!model) {
-      this.status.textContent = "Enter a model ID before saving.";
-      this.model.focus();
+    const validation = validateConnectForm({
+      kind,
+      provider: p,
+      model,
+      baseUrl: this.url.value,
+      apiKey: this.key.value,
+      priceIn: this.priceIn.value,
+      priceOut: this.priceOut.value,
+    });
+    if (!validation.ok) {
+      this.status.textContent = validation.errors[0];
+      ({ model: this.model, url: this.url, key: this.key, priceIn: this.priceIn, priceOut: this.priceOut })[
+        validation.field
+      ]?.focus();
       return;
     }
-    if (p.id === "custom" && (!this.url.value.trim() || !this.url.reportValidity())) {
+    if (p.id === "custom" && !this.url.reportValidity()) {
       this.status.textContent = "Enter a valid server URL before saving.";
       this.url.focus();
       return;
     }
     if (!this.priceIn.reportValidity() || (kind === "llm" && !this.priceOut.reportValidity())) return;
-    const payload = {
-      provider: p.id,
+    const payload = buildSavePayload({
+      kind,
+      provider: p,
       model,
-      label: this.label(model, listed),
-      base_url: p.id === "custom" ? this.url.value.trim() : undefined,
-      api_key: this.key.value.trim() || undefined,
-      price_per_mtok_input: this.priceIn.value === "" ? undefined : Number(this.priceIn.value),
-      price_per_mtok_output:
-        kind === "decision" || this.priceOut.value === "" ? undefined : Number(this.priceOut.value),
-    };
+      listed,
+      baseUrl: this.url.value,
+      apiKey: this.key.value,
+      priceIn: this.priceIn.value,
+      priceOut: this.priceOut.value,
+      labelFn: (m, l) => this.label(m, l),
+    });
     const session = this.session;
     this.lock("Saving…");
     this.modelRequest?.abort();
@@ -604,7 +640,10 @@ export class ModelSetup {
         this.onUse(res.id);
       }
     } catch (error) {
-      if (session === this.session) this.status.textContent = `Could not save the model. ${error.message}`;
+      if (session === this.session) {
+        const clean = maskSecretForLog(error.message, this.key.value);
+        this.status.textContent = `Could not save the model. ${clean}`;
+      }
     } finally {
       this.unlock();
     }
@@ -681,11 +720,12 @@ export class ModelSetup {
         ),
       );
     };
+    const keySummary = keyUsageSummary(this.keys);
     return [
       h(
         "p",
         { class: "muted" },
-        "One key per provider, saved in .env on this computer. It serves every model from that provider and never reaches the browser again.",
+        `One key per provider, saved in .env on this computer (${keySummary.label}). It serves every model from that provider and never reaches the browser again.`,
       ),
       h("section", { class: "llm-saved key-list", "aria-label": "API keys" }, ...this.keys.map(row)),
       h("div", { class: "dialog-footer" }, (this.status = h("p", { class: "muted llm-status", role: "status" }))),
@@ -731,7 +771,7 @@ export class ModelSetup {
       message = done(res);
       changed = true;
     } catch (error) {
-      message = `Could not change the key. ${error.message}`;
+      message = `Could not change the key. ${maskSecretForLog(error.message, body.api_key)}`;
     } finally {
       this.mutation = null;
       this.dialog.removeAttribute("aria-busy");
@@ -753,13 +793,6 @@ export class ModelSetup {
     }
     if (this.status) this.status.textContent = message;
   }
-}
-
-function priceText(m) {
-  const input = money(m.price_per_mtok_input);
-  const output = money(m.price_per_mtok_output);
-  if (input === "0" && output === "0") return "free";
-  return [input && `$${input} per M input`, output && `$${output} per M output`].filter(Boolean).join(" / ");
 }
 
 // A ▾ menu: pick which model a pillar button drives with, or open the setup dialog.
