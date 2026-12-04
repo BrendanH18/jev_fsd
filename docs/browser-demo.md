@@ -25,7 +25,11 @@ validates a staged replacement before publishing it. If staging fails, you can k
 the existing output. A successful rebuild removes pages and artifacts left over from old builds,
 so keep unrelated files outside the generated directory.
 
-To reproduce the project-path deployment locally, generate a child directory and serve its parent.
+`python3 scripts/build_demo.py --serve` previews the built demo as GitHub Pages serves it, at
+[localhost:8323/OpenStreetDrive/](http://localhost:8323/OpenStreetDrive/) with its 404 page. Give a
+port after `--serve` to change it, and `--output` for a demo built elsewhere.
+
+To reproduce the project-path deployment with another server, generate a child directory and serve its parent.
 
 ```sh
 python3 scripts/build_demo.py --output /tmp/jev-pages/OpenStreetDrive
@@ -130,7 +134,7 @@ JSON. A comparison includes `bytes_delta` and the ten files that moved the most 
 directory and by file type.
 
 In the browser, the leaderboard tries a failed download of the results once more after a short wait,
-and a download that takes over 60 seconds is stopped with a message. The leaderboard shows the
+and a download from which nothing arrives for 60 seconds is stopped with a message. The leaderboard shows the
 download's progress while it loads. An action that needs the local app says so by name.
 
 The map directory of a bundled site is `demo-data/`; its filenames are public map IDs such as

@@ -1,6 +1,6 @@
 import { showDrive } from "./published-replay.js";
 import { describe } from "./hud.js";
-import { $, api, h, appUrl } from "../common.js";
+import { $, api, copyText, h, appUrl } from "../common.js";
 import { downloadCsv, downloadJson } from "./export.js";
 import { checkResults, modelFailures } from "../lab/results.js";
 import { CHALLENGES, COMPOUND_DRIVES, challengeById, challengeConfig } from "../lab/challenges.js";
@@ -42,7 +42,9 @@ import {
 } from "../lab/practice.js";
 import { readHistory } from "../sim/drive-score.js";
 import { historyVerdict } from "../lab/drive-history.js";
+import { readNotes } from "../lab/practice-notes.js";
 import {
+  challengeLinks,
   driverNoteText,
   librarySearchKey,
   nextReason,
@@ -59,8 +61,9 @@ import {
   publishedTallyText,
   publishedVerdicts,
   sortByPublishedPasses,
+  timeToBeatText,
 } from "../lab/versus-set.js";
-import { practiceSummary } from "./practice-summary.js";
+import { dayLine, practiceSummary } from "./practice-summary.js";
 import { ROAD_TESTS } from "../lab/road-tests.js";
 
 const PRACTICE_LABELS = { untried: "Untried", attempted: "Attempted", completed: "Completed cleanly" };
@@ -532,12 +535,13 @@ export class DriveLab {
       { class: "challenge-empty", hidden: true },
       h("h2", {}, "No matching challenges"),
       h("p", {}, "Try another search or clear your filters to see every drive."),
-      emptyHints,
       h("button", { class: "chip-button", onclick: reset }, "Clear filters"),
+      emptyHints,
     );
     const resume = h("a", { class: "chip-button challenge-resume", hidden: true });
     const driverNoteEl = h("p", { class: "lab-footnote challenge-driver-note", role: "status", hidden: true });
     const summarySlot = h("div", { class: "practice-summary-slot" });
+    const daySlot = h("div", {});
     const unreadable = h(
       "p",
       { class: "lab-footnote practice-unreadable", role: "status", hidden: true },
@@ -642,6 +646,7 @@ export class DriveLab {
     } catch {
       /* Storage can be unavailable in private or embedded browsers. */
     }
+    const notes = readNotes();
     const challengeCard = (c) => {
       const status = practiceStatus(c, practice.records);
       const best = cleanScore(c);
@@ -653,6 +658,8 @@ export class DriveLab {
       const place = neighbourhood.toLowerCase() === city.toLowerCase() ? city : `${city} · ${neighbourhood}`;
       const published = verdicts.get(c.id);
       const tally = publishedTallyText(publishedTally(published));
+      const toBeat = timeToBeatText(published);
+      const note = notes[c.id];
       return h(
         "a",
         {
@@ -693,6 +700,9 @@ export class DriveLab {
         tally
           ? h("div", { class: "challenge-card-meta challenge-published", title: failedByText(published) }, tally)
           : null,
+        toBeat ? h("div", { class: "challenge-card-meta challenge-to-beat" }, toBeat) : null,
+        // (written in the drive report: ui/report-extras.js)
+        note ? h("p", { class: "challenge-note" }, `Your note: ${note}`) : null,
         h(
           "strong",
           {},
@@ -771,6 +781,7 @@ export class DriveLab {
         resume.href = challengeUrl(unfinished);
       } else resume.removeAttribute("href");
       // (totals, this week, breakdowns and you against the published drivers; it stays open when redrawn)
+      daySlot.replaceChildren(dayLine({ challenges: CHALLENGES, records: practice.records, link: challengeUrl }));
       const summaryOpen = !!summarySlot.firstChild?.open;
       summarySlot.replaceChildren(
         practiceSummary({
@@ -806,6 +817,8 @@ export class DriveLab {
       driverNoteEl.textContent = driverNote ?? "";
       driverNoteEl.hidden = !driverNote;
       surprise.disabled = !matches.length;
+      shown = matches;
+      copyLinks.disabled = !matches.length;
       const inUse = activeFilters(filters, (key, value) => {
         const option = [...(controls[key]?.options ?? [])].find((o) => o.value === value);
         return option?.dataset.name || option?.textContent || value;
@@ -847,6 +860,23 @@ export class DriveLab {
       },
       "Surprise me",
     );
+    // (the challenges shown, to send to someone: the filters choose the set)
+    let shown = [];
+    const copyLinks = h(
+      "button",
+      {
+        type: "button",
+        class: "chip-button",
+        onclick: async () => {
+          const copied = await copyText(challengeLinks(shown, challengeUrl));
+          linkStatus.textContent = copied
+            ? `Copied ${shown.length} link${shown.length === 1 ? "" : "s"}.`
+            : "Could not copy the links.";
+        },
+      },
+      "Copy links",
+    );
+    const linkStatus = h("span", { class: "muted challenge-link-status", "aria-live": "polite" });
     aiFailures().then((failures) => {
       failedByAi = failures;
       if (grid.isConnected) render();
@@ -990,6 +1020,7 @@ export class DriveLab {
           compoundGrid,
         ),
         h("div", { class: "library-progress" }, progressMeter, progressText),
+        daySlot,
         summarySlot,
         h("h2", { class: "road-test-heading" }, "Challenges"),
         h(
@@ -1096,7 +1127,17 @@ export class DriveLab {
         ),
         unreadable,
         restore.panel,
-        h("div", { class: "challenge-library-actions" }, count, clearFilters, next, resume, surprise),
+        h(
+          "div",
+          { class: "challenge-library-actions" },
+          count,
+          clearFilters,
+          next,
+          resume,
+          surprise,
+          copyLinks,
+          linkStatus,
+        ),
         chips,
         grid,
         empty,

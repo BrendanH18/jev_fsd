@@ -285,6 +285,24 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
   assert.equal(rules.decisions, null);
   assert.equal(rules.totals.hard_brakes_per_km, null);
   assert.equal(rules.failures.length, 0);
+  // The driver before and after, round the ends and past drivers with no run; and the runs as CSV.
+  const three = { ...clean, drivers: { idle: {}, ...clean.drivers } };
+  const ids = Object.keys(clean.drivers).filter((id) => clean.rows.some((row) => row.driver === id));
+  assert.deepEqual(
+    ids.map((id) => driver.neighbourDriver(three, id, 1)),
+    [...ids.slice(1), ids[0]],
+  );
+  assert.equal(driver.neighbourDriver(three, ids[0], -1), ids.at(-1));
+  assert.equal(driver.neighbourDriver(three, "idle", 1), null);
+  const csv = driver.driverRunsCsv(card);
+  assert.equal(csv.headers.length, csv.rows[0].length);
+  assert.deepEqual(
+    csv.rows.map((run) => ["suite", "map", "passed", "total"].map((key) => run[csv.headers.indexOf(key)])),
+    [
+      ["challenges", null, 1, 2],
+      ["city", "kits", 10, 12],
+    ],
+  );
   // The card a link names.
   assert.equal(driver.readDriverParam(new URLSearchParams("driver=jev"), clean), "jev");
   assert.equal(driver.readDriverParam(new URLSearchParams("driver=ghost"), clean), null);

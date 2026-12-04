@@ -11,6 +11,7 @@ import {
   clockText,
   driveRecord,
   driveRecordText,
+  drivenText,
   filterByPractice,
   incidentCsvRows,
   incidentTally,
@@ -40,7 +41,9 @@ import {
 } from "../lab/practice.js";
 import { examinerSheet, roadTestNote } from "./road-test.js";
 import { debriefSection } from "./debrief.js";
+import { attemptPicker, noteEditor } from "./report-extras.js";
 import { comparisonExtras } from "./versus.js";
+import { nextReason, roadTestWarmUps } from "../lab/practice-stats.js";
 import { deltaWords, publishedDrive, runNote, versusModel } from "../lab/versus.js";
 import { decidedByText } from "../bench/metrics.js";
 import {
@@ -590,7 +593,11 @@ export class DriveReport {
         decidedByText(report) ? h("p", { class: "muted report-decided" }, `Decisions: ${decidedByText(report)}`) : null,
         roadTest
           ? examinerSheet(challenge, report, (incident) => this.incidentRow(report, incident), {
-              history: readHistory(),
+              history,
+              warmUps: roadTestWarmUps(challenge, CHALLENGES, records).map((c) => ({
+                title: c.title,
+                href: driveLink({ ...challengeConfig(c), drive: "manual" }),
+              })),
             })
           : challenge
             ? this.debrief(challenge, report)
@@ -624,6 +631,9 @@ export class DriveReport {
         ((text) => (text ? h("p", { class: "muted report-previous" }, text) : null))(previousAttemptText(earlier)),
         ...besides.map((text) => h("p", { class: "muted report-besides" }, text)),
         h("div", { class: "report-categories" }, this.categoryBars(report)),
+        // (beside any other saved drive of this one, and your own note on it)
+        attemptPicker(report, history, verdictOf),
+        challenge ? noteEditor(challenge) : null,
         h("h3", {}, "For your next drive"),
         h(
           "ul",
@@ -731,7 +741,11 @@ export class DriveReport {
           next
             ? h(
                 "a",
-                { class: "toggle", href: driveLink({ ...challengeConfig(next), drive: "manual" }) },
+                {
+                  class: "toggle",
+                  href: driveLink({ ...challengeConfig(next), drive: "manual" }),
+                  title: nextReason(next, challenge, records),
+                },
                 `Practise next: ${next.title}`,
               )
             : null,
@@ -783,8 +797,13 @@ export class DriveReport {
     const listWrap = h("div", { class: "history-list" });
     const statusEl = h("p", { class: "muted", role: "status", "aria-live": "polite" });
 
-    const cities = [...new Set(history.map((r) => r.map).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const drivers = [...new Set(history.map((r) => r.driver).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    // (the cities and drivers saved: an import or an undo can bring a new one)
+    const fillOptions = (select, key, all) => {
+      const values = [...new Set(history.map((r) => r[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      const chosen = select.value;
+      select.replaceChildren(h("option", { value: "" }, all), ...values.map((value) => h("option", { value }, value)));
+      select.value = values.includes(chosen) ? chosen : "";
+    };
 
     const searchInput = h("input", {
       type: "search",
@@ -905,6 +924,8 @@ export class DriveReport {
           const merged = mergeHistory(readHistory(), incoming, readable, HISTORY_LIMIT);
           if (merged.added && !writeHistory(merged.reports)) throw new Error("browser storage is unavailable");
           history = readHistory();
+          fillOptions(citySelect, "map", "All cities");
+          fillOptions(driverSelect, "driver", "All drivers");
           statusEl.textContent = mergeHistoryText(merged);
           renderList();
         } catch (error) {
@@ -912,30 +933,22 @@ export class DriveReport {
         }
       },
     });
-    const citySelect = h(
-      "select",
-      {
-        "aria-label": "Filter by city",
-        onchange: () => {
-          state.city = citySelect.value;
-          renderList();
-        },
+    const citySelect = h("select", {
+      "aria-label": "Filter by city",
+      onchange: () => {
+        state.city = citySelect.value;
+        renderList();
       },
-      h("option", { value: "" }, "All cities"),
-      ...cities.map((c) => h("option", { value: c }, c)),
-    );
-    const driverSelect = h(
-      "select",
-      {
-        "aria-label": "Filter by driver",
-        onchange: () => {
-          state.driver = driverSelect.value;
-          renderList();
-        },
+    });
+    fillOptions(citySelect, "map", "All cities");
+    const driverSelect = h("select", {
+      "aria-label": "Filter by driver",
+      onchange: () => {
+        state.driver = driverSelect.value;
+        renderList();
       },
-      h("option", { value: "" }, "All drivers"),
-      ...drivers.map((d) => h("option", { value: d }, d)),
-    );
+    });
+    fillOptions(driverSelect, "driver", "All drivers");
 
     // (every filter off at once; the sort order stays)
     const clearFiltersBtn = h(
@@ -990,6 +1003,22 @@ export class DriveReport {
       "Clear history",
     );
 
+    const toolbar = h(
+      "div",
+      { class: "history-filters" },
+      searchInput,
+      typeSelect,
+      citySelect,
+      driverSelect,
+      verdictSelect,
+      whenSelect,
+      practiceSelect,
+      sortSelect,
+      clearFiltersBtn,
+      exportCsv,
+      exportJson,
+      clearBtn,
+    );
     const renderList = () => {
       const filtered = shownHistory();
       const bests = personalBests(history);
@@ -1005,6 +1034,7 @@ export class DriveReport {
         h("span", {}, "Average score: ", h("strong", {}, avg !== null ? `${avg}/100` : "—")),
         h("span", {}, "Best score: ", h("strong", {}, best !== null ? `${best}/100` : "—")),
         h("span", {}, "Event-free: ", h("strong", {}, String(incidentFree(filtered)))),
+        h("span", { class: "history-driven" }, "Driven: ", h("strong", {}, drivenText(filtered))),
         h(
           "span",
           { class: "history-verdicts" },
@@ -1032,6 +1062,7 @@ export class DriveReport {
             : null)(scoreTrend(filtered)),
       );
       clearBtn.disabled = !history.length;
+      toolbar.hidden = !history.length;
       capacity.textContent = capacityText(history.length, HISTORY_LIMIT);
       const inUse = activeHistoryFilters(state);
       clearFiltersBtn.disabled = !inUse;
@@ -1177,24 +1208,7 @@ export class DriveReport {
       h("h2", {}, "Every drive, a little better."),
       capacity,
       trendEl,
-      history.length
-        ? h(
-            "div",
-            { class: "history-filters" },
-            searchInput,
-            typeSelect,
-            citySelect,
-            driverSelect,
-            verdictSelect,
-            whenSelect,
-            practiceSelect,
-            sortSelect,
-            clearFiltersBtn,
-            exportCsv,
-            exportJson,
-            clearBtn,
-          )
-        : null,
+      toolbar,
       h("label", { class: "chip-button practice-import-label history-import" }, "Import JSON", importInput),
       statusEl,
       listWrap,

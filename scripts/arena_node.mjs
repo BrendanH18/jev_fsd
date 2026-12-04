@@ -1111,13 +1111,14 @@ if (baseline) {
   baselineNote = `Baseline ${args.baseline.split(/[\\/]/).pop()}: ${results.length - moved.length} of ${results.length} drives identical${moved.length ? ` (${moved.join(", ")} differ)` : ""}${missing.length ? `; ${missing.length} baseline drives not driven (${missing.join(", ")})` : ""}`;
   console.error(baselineNote);
 }
+// (a resumed run's check covers the drives its checkpoint finished too)
 const failed =
   args.check && !["0", "baseline"].includes(args.check) && !checkReplay
-    ? [...new Set([...results.filter((r) => !r.pass).map((r) => r.challenge), ...drifted])]
+    ? [...new Set([...[...carried, ...results].filter((r) => !r.pass).map((r) => r.challenge), ...drifted])]
     : [];
 if (failed.length)
   console.error(
-    `${failed.length} of ${results.length} drives failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
+    `${failed.length} of ${carried.length + results.length} drives failed${drifted.length ? " or did not replay as recorded" : ""}: ${failed.join(", ")}`,
   );
 const failedReplay = checkReplay && drifted.length > 0;
 if (args.summary) {

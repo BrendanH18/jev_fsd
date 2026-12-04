@@ -707,7 +707,7 @@ export function progressCsvRows(challenges, records = {}, tests = [], testRecord
     const status = practiceStatus(c, records);
     const r = status === "untried" ? null : records[c.id];
     return [
-      c.compound ? "compound" : "challenge",
+      "challenge",
       c.id,
       c.title,
       challengeCity(c),

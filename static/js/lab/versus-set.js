@@ -13,7 +13,11 @@ export function publishedVerdicts(data, version = defaultSuite(data)) {
   const out = new Map();
   for (const row of matrix.rows) {
     const cells = row.cells
-      .map((cell, i) => (typeof cell?.pass === "boolean" ? { ...labels[i], pass: cell.pass } : null))
+      .map((cell, i) =>
+        typeof cell?.pass === "boolean"
+          ? { ...labels[i], pass: cell.pass, time_s: Number.isFinite(cell.time_s) ? cell.time_s : null }
+          : null,
+      )
       .filter(Boolean);
     if (cells.length) out.set(row.id, cells);
   }
@@ -36,6 +40,14 @@ export const failedByText = (cells) => {
   const failed = (cells ?? []).filter((c) => !c.pass).map((c) => c.label);
   return failed.length ? `Failed by ${failed.join(", ")}` : null;
 };
+
+// The time to beat: the quickest published pass of a challenge.
+export function timeToBeatText(cells) {
+  const timed = (cells ?? []).filter((c) => c.pass && Number.isFinite(c.time_s));
+  if (!timed.length) return null;
+  const best = timed.reduce((a, b) => (b.time_s < a.time_s ? b : a));
+  return `Time to beat: ${best.time_s.toFixed(1)} s (${best.label})`;
+}
 
 // Library order "Hardest for published drivers": fewest published passes first, unmeasured last.
 export function sortByPublishedPasses(challenges, verdicts) {

@@ -1,5 +1,5 @@
 // Third-thousand batch, leaderboard and demo: the public demo's bundled-data loader
-// (static/js/demo/api.js: retries, the download time limit, progress, the leaderboard and pack caches,
+// (static/js/demo/api.js: retries, the stall limit, progress, the leaderboard and pack caches, damaged copies,
 // clearer errors) and its browser router (static/js/demo/routing.js: the heap frontier finds the
 // routes the frontier scan found, and the summary counts one turn as one).
 import assert from "./safe_assert.mjs";
@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { browserRoute, routeFromLanes } from "../static/js/demo/routing.js";
 import { MapData, projectPoint } from "../static/js/map/mapdata.js";
 import { turnBanned } from "../static/js/sim/turn-restrictions.js";
-import { demoApi, demoCacheState, onDemoDownload, setDemoDownloadLimits } from "../static/js/demo/api.js";
+import { demoApi, onDemoDownload, setDemoDownloadLimits } from "../static/js/demo/api.js";
 
 const pack = JSON.parse(readFileSync(new URL("../data/maps/623b012bc8b5.v6.pack.json", import.meta.url), "utf8"));
 const catalog = ["kitsilano", "calgary", "ottawa", "toronto", "victoria"].map((id, index) => ({
@@ -20,10 +20,22 @@ const catalog = ["kitsilano", "calgary", "ottawa", "toronto", "victoria"].map((i
 pack.utc_offset = -7;
 const packFor = (id) => ({ ...pack, routing_bbox: catalog.find((item) => item.id === id).bbox });
 
+const row = {
+  driver: "a",
+  label: "Challenges",
+  suite: "challenges",
+  total: 1,
+  passed: 1,
+  sources: ["data/runs/a.json"],
+  drives: [],
+};
+const results = (rows) => ({ format: "jev-results/1", maps: {}, drivers: { a: {} }, rows });
 const requests = [];
+const caches = [];
 let respond;
 globalThis.fetch = (url, options) => {
   requests.push(url.pathname.split("/").at(-1));
+  caches.push(options.cache);
   return respond(url, options);
 };
 const answer = (body) => Promise.resolve(Response.json(body));
@@ -33,15 +45,10 @@ const count = async (run) => {
   return requests.length - before;
 };
 
-// The limits can be read, changed and restored; bad values are refused.
-assert.deepEqual(
-  ((state) => [state.timeoutMs, state.retries, state.retryDelayMs, state.pack_limit, state.results])(demoCacheState()),
-  [60_000, 0, 400, 3, false],
-);
+// The limits can be changed and restored; bad values are refused.
 assert.throws(() => setDemoDownloadLimits({ retries: -1 }), /retries must be a number of 0 or more/);
-assert.throws(() => setDemoDownloadLimits({ timeoutMs: "soon" }), RangeError);
-const restore = setDemoDownloadLimits({ retryDelayMs: 1, timeoutMs: 2000, retries: 1 });
-assert.equal(demoCacheState().retryDelayMs, 1);
+assert.throws(() => setDemoDownloadLimits({ stallMs: "soon" }), RangeError);
+const restore = setDemoDownloadLimits({ retryDelayMs: 1, stallMs: 2000, retries: 1 });
 
 // With a retry allowed (the leaderboard page allows one), a download that fails with no answer, or with
 // a server error, is tried once more.
@@ -62,53 +69,56 @@ assert.equal(demoCacheState().retryDelayMs, 1);
   const once = setDemoDownloadLimits({ retries: 0 });
   assert.equal(await count(() => assert.rejects(demoApi("/api/results"), { status: 502 })), 1);
   once();
-  // A caller that gives up during the wait before the second try gets its own reason back at once.
-  // The download is shared with other callers, so it runs on to its own end.
-  const slow = setDemoDownloadLimits({ retryDelayMs: 150 });
-  const controller = new AbortController();
-  const reason = new Error("left the page");
-  respond = () => Promise.reject(new TypeError("offline"));
-  const started = performance.now();
-  const pending = demoApi("/api/results", undefined, { signal: controller.signal });
-  setTimeout(() => controller.abort(reason), 20);
-  await assert.rejects(pending, (error) => error === reason);
-  assert.ok(performance.now() - started < 140, "the caller does not wait for the retry");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(demoCacheState().results, false);
-  slow();
 }
 
-// A download that never finishes is stopped and reported as slow.
+// A download is stopped when nothing arrives for the limit, not when it takes long: a slow connection
+// that keeps delivering finishes.
 {
-  const quick = setDemoDownloadLimits({ timeoutMs: 40, retries: 0 });
+  const quick = setDemoDownloadLimits({ stallMs: 80, retries: 0 });
   respond = (_url, options) =>
     new Promise((_, reject) => {
       options.signal.addEventListener("abort", () => reject(options.signal.reason));
     });
-  await assert.rejects(demoApi("/api/results"), /results\.json took longer than 0\.04 s to download/);
+  await assert.rejects(demoApi("/api/results"), /results\.json stalled: nothing arrived for 0\.08 s/);
+  const slowBody = (pieces, options, finish) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ ...results([row]), format: "nope" }));
+    const size = Math.ceil(bytes.length / pieces);
+    return new ReadableStream({
+      async start(stream) {
+        options.signal.addEventListener("abort", () => stream.error(options.signal.reason));
+        for (let at = 0; at < bytes.length; at += size) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          stream.enqueue(bytes.slice(at, at + size));
+        }
+        if (finish) stream.close();
+      },
+    });
+  };
+  respond = async (_url, options) => new Response(slowBody(10, options, true));
+  const started = performance.now();
+  await assert.rejects(demoApi("/api/results"), /unsupported leaderboard format/);
+  assert.ok(performance.now() - started > 160, "the whole download took longer than the limit");
+  respond = async (_url, options) => new Response(slowBody(3, options, false));
+  await assert.rejects(demoApi("/api/results"), /results\.json stalled/);
   quick();
-  assert.equal(demoCacheState().timeoutMs, 2000);
 }
 
-// A damaged leaderboard says which row is wrong.
+// A file the page would refuse is not kept: the next try downloads it again, past the browser's cache.
 for (const [rows, reason] of [
-  [[{ driver: "a", suite: "city" }, null], /invalid leaderboard row 2\./],
-  [[{ driver: "a", suite: "city" }, { suite: "city" }], /leaderboard row 2 has no driver or suite/],
-  [[{ driver: "a" }], /leaderboard row 1 has no driver or suite/],
+  [[row, null], /invalid leaderboard row 2\./],
+  [[row, { ...row, driver: undefined }], /Invalid bundled demo data results\.json: [^\n]*[^.]\.$/],
+  [[{ ...row, total: "one" }], /Invalid bundled demo data results\.json/],
 ]) {
-  respond = () => answer({ format: "jev-results/1", maps: {}, drivers: {}, rows });
-  await assert.rejects(demoApi("/api/results"), reason);
+  respond = () => answer(results(rows));
+  assert.equal(await count(() => assert.rejects(demoApi("/api/results"), reason)), 1);
 }
-assert.equal(demoCacheState().results, false);
+assert.equal(caches.at(-1), "reload");
+respond = () => Promise.resolve(new Response('{"format": "jev-res'));
+assert.equal(await count(() => assert.rejects(demoApi("/api/results"), /as JSON/)), 1);
 
 // Progress while the leaderboard downloads, then one download for every caller.
 {
-  const body = JSON.stringify({
-    format: "jev-results/1",
-    maps: {},
-    drivers: { a: {} },
-    rows: [{ driver: "a", suite: "city" }],
-  });
+  const body = JSON.stringify(results([row]));
   const bytes = new TextEncoder().encode(body);
   const half = bytes.length >> 1;
   respond = () =>
@@ -138,7 +148,7 @@ assert.equal(demoCacheState().results, false);
   ]);
   assert.equal(stop(), true);
   failing();
-  assert.equal(demoCacheState().results, true);
+  assert.equal(caches.at(-1), "reload");
   // (every caller gets its own copy of the one download)
   respond = () => assert.fail("the leaderboard is downloaded once");
   first.rows.length = 0;
@@ -150,17 +160,19 @@ assert.equal(demoCacheState().results, false);
 
 // The packs kept in memory are the three used most recently.
 {
-  const kept = () => demoCacheState().packs;
   respond = (url) => {
     const name = url.pathname.split("/").at(-1);
     return answer(name === "catalog.json" ? catalog : packFor(name.replace(".json", "")));
   };
-  for (const id of ["kitsilano", "calgary", "ottawa", "toronto"]) await demoApi(`/api/status?map=${id}`);
-  assert.deepEqual(kept(), ["calgary", "ottawa", "toronto"]);
-  assert.equal(await count(() => demoApi("/api/status?map=calgary")), 0);
-  assert.deepEqual(kept(), ["ottawa", "toronto", "calgary"]);
-  assert.equal(await count(() => demoApi("/api/status?map=kitsilano")), 1);
-  assert.deepEqual(kept(), ["toronto", "calgary", "kitsilano"]);
+  const downloads = (id) => count(() => demoApi(`/api/status?map=${id}`));
+  for (const id of ["kitsilano", "calgary", "ottawa", "toronto"]) await downloads(id);
+  assert.equal(caches.at(-1), "default");
+  assert.equal(await downloads("calgary"), 0);
+  // (Kitsilano was dropped for Toronto; taking it back drops Ottawa, the least recently used)
+  assert.equal(await downloads("kitsilano"), 1);
+  assert.equal(await downloads("toronto"), 0);
+  assert.equal(await downloads("calgary"), 0);
+  assert.equal(await downloads("ottawa"), 1);
   assert.equal(requests.filter((name) => name === "catalog.json").length, 1);
 }
 
@@ -176,7 +188,6 @@ await assert.rejects(demoApi("/api/llm/check", {}), (error) => {
   return true;
 });
 restore();
-assert.deepEqual(((state) => [state.timeoutMs, state.retries, state.retryDelayMs])(demoCacheState()), [60_000, 0, 400]);
 
 // The heap frontier finds exactly the routes the frontier scan found. `scanRoute` is the
 // router as it was: the nearest pending edge found by scanning the pending set in insertion order.

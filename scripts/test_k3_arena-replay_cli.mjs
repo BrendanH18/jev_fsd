@@ -4,7 +4,7 @@
 // export, traces, shards, order, repeat, checkpoint and resume, stop limits and the dry run.
 // node --experimental-default-type=module scripts/test_k3_arena-replay_cli.mjs
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -480,9 +480,17 @@ try {
     );
   });
 
-  await test("--resume keeps a checkpoint's finished drives and drives the rest", async () => {
-    const [resumed, refused, other] = await Promise.all([
+  await test("--resume keeps a checkpoint's finished drives, drives the rest and checks them all", async () => {
+    // (the same checkpoint, with its finished drive failed: --check 1 counts it)
+    const checkpoint = JSON.parse(readFileSync(out("checkpoint.json"), "utf8"));
+    const [drive] = checkpoint.results;
+    writeFileSync(
+      out("failed.json"),
+      JSON.stringify({ ...checkpoint, results: [{ ...drive, pass: false, failures: ["red light"] }] }),
+    );
+    const [resumed, failed, refused, other] = await Promise.all([
       cli("--resume", out("checkpoint.json"), "--port", port, "--quiet", "--json", out("resumed.json")),
+      cli("--resume", out("failed.json"), "--check", "1", "--port", port, "--quiet"),
       cli("--resume", out("checkpoint.json"), "--only", "four-way-stop", "--port", port),
       cli("--resume", out("checkpoint.json"), "--brain", "cautious", "--port", port),
     ]);
@@ -494,11 +502,14 @@ try {
       report.results.map((drive) => drive.challenge),
       lastTwo,
     );
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stderr.includes(`1 of 2 drives failed: ${lastTwo[0]}`), true, failed.stderr);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /--resume continues a checkpoint in set order/);
     assert.equal(other.status, 1);
     assert.match(other.stderr, /this run differs in brain/);
   });
+
   await test("Ctrl-C stops the run, keeps the finished drives in the report and exits with status 1", async () => {
     const child = spawn(
       process.execPath,

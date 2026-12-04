@@ -16,12 +16,12 @@ const {
   filterChallenges,
   importPracticeBackup,
   previewPracticeBackup,
-  progressCsvRows,
 } = await import("../static/js/lab/practice.js");
 const stats = await import("../static/js/lab/practice-stats.js");
 const set = await import("../static/js/lab/versus-set.js");
 const { goalCandidates, goalShare, makeGoal, suggestGoal } = await import("../static/js/lab/practice-goals.js");
-const { practiceSummary } = await import("../static/js/ui/practice-summary.js");
+const notes = await import("../static/js/lab/practice-notes.js");
+const { dayLine, practiceSummary } = await import("../static/js/ui/practice-summary.js");
 
 const [first, second, third, fourth] = CHALLENGES;
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -278,14 +278,59 @@ test("The wrong file is named when restoring, and a restore shows its effect on 
   );
 });
 
-test("The progress CSV marks compound drives apart from challenges", () => {
-  const rows = progressCsvRows([first, ...COMPOUND_DRIVES], records);
-  assert.equal(rows[0][0], "challenge");
-  assert.equal(COMPOUND_DRIVES.length > 0, true);
+test("Today's drives are the same all day, marked when driven, and every challenge comes round", () => {
+  const ids = (now, saved = {}) => stats.drivesOfTheDay(CHALLENGES, saved, now).map((d) => d.challenge.id);
+  const midday = new Date(2026, 11, 3, 12).getTime();
+  const today = ids(midday);
+  assert.equal(new Set(today).size, 3);
+  assert.deepEqual(ids(new Date(2026, 11, 3, 23, 30).getTime()), today);
+  const seen = new Set();
+  for (let day = 0; day < CHALLENGES.length / 3; day++) for (const id of ids(midday + day * 86_400_000)) seen.add(id);
+  assert.equal(seen.size, CHALLENGES.length);
+  const chosen = CHALLENGES.find((c) => c.id === today[1]);
+  const driven = (last_at) =>
+    stats.drivesOfTheDay(CHALLENGES, rec(chosen, false, 1, last_at), midday).map((d) => d.driven);
+  assert.deepEqual(driven(new Date(midday).toISOString()), [false, true, false]);
+  assert.deepEqual(driven(new Date(midday - 86_400_000).toISOString()), [false, false, false]);
+  const line = dayLine({
+    challenges: CHALLENGES,
+    records: rec(chosen, false, 1, new Date(midday).toISOString()),
+    link: (c) => `/?challenge=${c.id}`,
+    now: midday,
+  });
   assert.deepEqual(
-    rows.slice(1).map((row) => row[0]),
-    COMPOUND_DRIVES.map(() => "compound"),
+    line.every("practice-summary-link").map((a) => a.attributes.href),
+    today.map((id) => `/?challenge=${id}`),
   );
+  assert.equal(line.textContent.includes(`${chosen.title} (driven today)`), true);
+  assert.deepEqual(stats.drivesOfTheDay([], {}, midday), []);
+});
+
+test("The challenges shown copy as one titled link per line", () => {
+  assert.equal(
+    stats.challengeLinks([first, second], (c) => `https://example.test/?challenge=${c.id}`),
+    [first, second].map((c) => `${c.title}: https://example.test/?challenge=${c.id}`).join("\n"),
+  );
+});
+
+test("A note on a challenge is kept, trimmed, replaced and removed, apart from practice progress", () => {
+  const store = storage({ [PRACTICE_KEY]: "untouched" });
+  assert.deepEqual(notes.readNotes(store), {});
+  assert.equal(notes.saveNote(first.id, "  Cover the brake\n past the vans. ", store), true);
+  assert.equal(notes.saveNote(second.id, "x".repeat(notes.NOTE_LIMIT + 50), store), true);
+  assert.equal(notes.readNotes(store)[first.id], "Cover the brake past the vans.");
+  assert.equal(notes.readNotes(store)[second.id].length, notes.NOTE_LIMIT);
+  notes.saveNote(first.id, " ", store);
+  assert.deepEqual(Object.keys(notes.readNotes(store)), [second.id]);
+  assert.equal(store.getItem(PRACTICE_KEY), "untouched");
+  assert.deepEqual(notes.readNotes(storage({ [notes.NOTES_KEY]: "{broken" })), {});
+  const full = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+  };
+  assert.equal(notes.saveNote(first.id, "text", full), false);
 });
 
 // ---- Your set against the published drivers ----
@@ -319,13 +364,23 @@ test("Published verdicts come from the guarded challenge run of the leaderboard'
   const map = set.publishedVerdicts(data);
   assert.equal(map.size, 3);
   assert.deepEqual(map.get(second.id), [
-    { id: "rules", label: "Rules", pass: true },
-    { id: "jev", label: "Jev", pass: false },
+    { id: "rules", label: "Rules", pass: true, time_s: null },
+    { id: "jev", label: "Jev", pass: false, time_s: null },
   ]);
   assert.deepEqual(set.versusSetDrivers(map), [
     { id: "rules", label: "Rules" },
     { id: "jev", label: "Jev" },
   ]);
+});
+
+test("The time to beat is the quickest published pass", () => {
+  const timed = (label, pass, time_s) => ({ id: label.toLowerCase(), label, pass, time_s });
+  assert.equal(
+    set.timeToBeatText([timed("Rules", true, 61.72), timed("Jev", false, 40), timed("Haiku", true, 58.4)]),
+    "Time to beat: 58.4 s (Haiku)",
+  );
+  assert.equal(set.timeToBeatText([timed("Jev", false, 40), timed("Rules", true, null)]), null);
+  assert.equal(set.timeToBeatText(undefined), null);
 });
 
 test("A card's published tally, and the order hardest for published drivers first", () => {

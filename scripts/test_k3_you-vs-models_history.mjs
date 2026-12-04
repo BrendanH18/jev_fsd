@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "./safe_assert.mjs";
-import { parseArgs, versusCsv, versusReport, versusTable } from "./practice_versus.mjs";
+import { parseArgs, versusCsv, versusMarkdown, versusReport, versusTable } from "./practice_versus.mjs";
 import { CHALLENGES } from "../static/js/lab/challenges.js";
 import { HISTORY_SORTS, personalBests, previousAttempt, sortHistory } from "../static/js/lab/drive-history.js";
 import * as tools from "../static/js/lab/history-tools.js";
@@ -246,6 +246,46 @@ test("The score card carries the challenge verdict", () => {
   assert.equal(cardCaption(current, null), null);
 });
 
+test("A report lists every other saved drive of the same one and compares measurement by measurement", () => {
+  // (the report just driven is in the history as a saved copy of itself)
+  const saved = history.map((r) => ({ ...r }));
+  const others = tools.otherAttempts(saved, current);
+  assert.deepEqual(
+    others.map((r) => r.started_at),
+    [robot, branch, second, first].map((r) => r.started_at),
+  );
+  assert.deepEqual(tools.driveRecord(saved, current, verdictOf), { tries: 3, passed: 2, best: 85 });
+  assert.match(tools.attemptLabel(robot), / · rules$/);
+  assert.match(tools.attemptLabel(branch), / · you · replay branch$/);
+  assert.match(tools.attemptLabel({ driver: "manual" }), /^Undated · you$/);
+  const rows = tools.attemptRows(
+    { ...current, max_kmh: 48, incidents: [{}], categories: { safety: 90 } },
+    { ...second, max_kmh: 52, incidents: [{}], categories: { safety: 78 } },
+    verdictOf,
+  );
+  const row = (label) => {
+    const found = rows.find((r) => r.label === label);
+    return [found.mine, found.theirs, found.change];
+  };
+  assert.deepEqual(row("Challenge"), ["Passed", "Failed", ""]);
+  assert.deepEqual(row("Score"), ["80", "85", "−5"]);
+  assert.deepEqual(row("Time (s)"), ["80.0", "90.0", "−10.0"]);
+  assert.deepEqual(row("Peak speed (km/h)"), ["48", "52", "−4"]);
+  assert.deepEqual(row("Events"), ["1", "1", "same"]);
+  assert.deepEqual(row("Safety"), ["90", "78", "+12"]);
+  assert.deepEqual(row("Control"), ["—", "—", ""]);
+});
+
+test("The drives listed add up to a distance and a time", () => {
+  const driven = (distance_m, elapsed_s) => ({ distance_m, elapsed_s });
+  assert.equal(
+    tools.drivenText([driven(8200, 2400), driven(4100, 1320), driven(Number.NaN, null)]),
+    "12.3 km in 1 h 2 min",
+  );
+  assert.equal(tools.drivenText([driven(500, 90)]), "0.5 km in 2 min");
+  assert.equal(tools.drivenText([]), "—");
+});
+
 // ---- scripts/practice_versus.mjs ----
 
 const [c1, c2] = CHALLENGES;
@@ -337,6 +377,22 @@ test("The offline comparison lists every challenge with your status and each dri
   );
 });
 
+test("The comparison prints as a Markdown table with its summary as a list", () => {
+  const report = versusReport(backup, results, { only: "tried" });
+  const lines = versusMarkdown({
+    ...report,
+    rows: [{ ...report.rows[0], title: "Left | right" }, ...report.rows.slice(1)],
+  }).split("\n");
+  assert.deepEqual(lines.slice(0, 3), [
+    "| Challenge | You | Rules | Jev |",
+    "| --- | --- | --- | --- |",
+    "| Left \\| right | clean (2) | pass | fail |",
+  ]);
+  assert.equal(lines[4], "");
+  assert.match(lines[5], /^- 2 of \d+ challenges shown; you have completed 1 cleanly\.$/);
+  assert.equal(parseArgs(["b.json", "--markdown"]).format, "markdown");
+});
+
 test("The script's options are checked before anything is read", () => {
   assert.equal(parseArgs(["b.json", "--only", "tried", "--csv", "--driver", "jev"]).format, "csv");
   assert.deepEqual(parseArgs(["b.json", "--driver", "jev", "--driver", "rules"]).drivers, ["jev", "rules"]);
@@ -346,7 +402,7 @@ test("The script's options are checked before anything is read", () => {
     () => parseArgs(["a.json", "--only", "sometimes"]),
     /--only takes one of tried, untried, ahead, behind/,
   );
-  assert.throws(() => parseArgs(["a.json", "--json", "--csv"]), /choose one of --json and --csv/);
+  assert.throws(() => parseArgs(["a.json", "--json", "--csv"]), /choose one of --json, --csv and --markdown/);
   assert.throws(() => parseArgs(["a.json", "--driver"]), /--driver needs a value/);
   assert.throws(() => parseArgs(["a.json", "--loud"]), /unknown option --loud/);
 });

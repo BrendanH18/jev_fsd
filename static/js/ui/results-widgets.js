@@ -3,7 +3,7 @@
 // with its data checks, and the page footer. Each takes plain data from lab/results-*.js and builds DOM.
 
 import { h, copyText } from "../common.js";
-import { downloadBlob } from "./export.js";
+import { downloadBlob, downloadCsv, downloadJson } from "./export.js";
 import {
   consensus,
   durationText,
@@ -21,7 +21,7 @@ import {
   uniqueOutcomes,
 } from "../lab/results-stats.js";
 import { SOURCE_KINDS, digestText, resultWarnings, resultsDigest, sourceUsage } from "../lab/results-audit.js";
-import { decisionsText, driverCard } from "../lab/results-driver.js";
+import { decisionsText, driverCard, driverRunsCsv, neighbourDriver } from "../lab/results-driver.js";
 import { nextToTry, youVersus, youVersusText } from "../lab/results-you.js";
 import { queryMatches } from "../lab/results-filters.js";
 
@@ -402,11 +402,28 @@ export function compactToggle(target = document.body) {
 // address; closing takes it out again.
 export function driverDialog(data, { name, mapName, source, suiteLabel }) {
   const content = h("div", { class: "driver-card-body" });
+  let shown = null;
+  // (they stay in place while the card changes, so the keyboard does too)
+  const steps = [
+    [-1, "← Previous driver"],
+    [1, "Next driver →"],
+  ].map(([step, label]) =>
+    h(
+      "button",
+      { type: "button", class: "chip-button", onclick: () => open(neighbourDriver(data, shown, step)) },
+      label,
+    ),
+  );
   const dialog = h(
     "dialog",
     { class: "panel driver-card", "aria-labelledby": "driver-card-title" },
     content,
-    h("form", { method: "dialog" }, h("button", { class: "chip-button", value: "close" }, "Close")),
+    h(
+      "form",
+      { method: "dialog", class: "driver-card-steps" },
+      steps,
+      h("button", { class: "chip-button", value: "close" }, "Close"),
+    ),
   );
   const setParam = (id) => {
     const url = new URL(location.href);
@@ -424,6 +441,8 @@ export function driverDialog(data, { name, mapName, source, suiteLabel }) {
   function open(id) {
     const card = driverCard(data, id);
     if (!card) return false;
+    shown = id;
+    for (const button of steps) button.disabled = !neighbourDriver(data, id, 1);
     const { totals } = card;
     const decisions = decisionsText(card.decisions);
     content.replaceChildren(
@@ -517,6 +536,18 @@ export function driverDialog(data, { name, mapName, source, suiteLabel }) {
         "p",
         { class: "results-card-actions" },
         ...copyButton("Copy link to this card", () => location.href, "Link copied."),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "chip-button",
+            onclick: () => {
+              const { headers, rows } = driverRunsCsv(card);
+              downloadCsv(`jev-driver-${id.replace(/[^\w-]+/g, "-")}-runs.csv`, headers, rows);
+            },
+          },
+          "Export runs CSV",
+        ),
       ),
     );
     setParam(id);
@@ -574,6 +605,12 @@ export function sourcesPanel(data, source) {
         .join("\n")}\n`,
     "Paths copied.",
   );
+  // (the file as published, for scripts/practice_versus.mjs --results or an analysis of your own)
+  const whole = h(
+    "button",
+    { type: "button", class: "chip-button", onclick: () => downloadJson("results.json", data) },
+    "Download the results file",
+  );
   return h(
     "div",
     {},
@@ -594,7 +631,7 @@ export function sourcesPanel(data, source) {
           { class: "results-note results-data-checks" },
           `Data checks: ${data.rows.length} runs checked against their drive lists, no inconsistency found.`,
         ),
-    h("div", { class: "results-toolbar" }, search, kind, count, copy, copyStatus),
+    h("div", { class: "results-toolbar" }, search, kind, count, copy, copyStatus, whole),
     copyFallback,
     items,
   );

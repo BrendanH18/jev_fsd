@@ -98,10 +98,12 @@ clock, track and drives in a link that sets the evaluation up again.
 
 Run details add how fast the attempt was computed, what its decisions chose most, who answered,
 where it first chose differently from another agent on the same drive, the baseline attempt side by
-side, a strip of events along the drive, and CSV downloads of decisions and events.
+side, a strip of events along the drive, and CSV downloads of decisions and events. **Set up this
+attempt again** selects that agent and drive on the same clock and track.
 
 Before a run, the page estimates the time from saved wall times and asks for a second press when
-20 or more attempts would call a paid model.
+20 or more attempts would call a paid model. With **Notify me when an evaluation finishes in a
+background tab** ticked, the browser shows a notification when a run ends while the tab is hidden.
 
 ## The replay player
 
@@ -114,6 +116,7 @@ The published replay player (`static/js/ui/published-replay.js`, readings in
 - a line that follows the cursor: the next event and the vehicles within 30 m;
 - how long each logged decision was held, and a search over the log;
 - Go to time, which accepts `83.5`, `1:23` or `40%`;
+- Skip stops, which passes over the time the car stands still (not in a paired review);
 - Loop around here, which replays the six seconds around the cursor;
 - Describe this moment, which puts the frame into words;
 - Copy decision, Download path CSV and Download events CSV;

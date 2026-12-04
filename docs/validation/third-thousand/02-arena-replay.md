@@ -25,15 +25,15 @@ The arena gains ways to run, stop, resume and report an evaluation from the comm
 21. `--list --list-format count` prints the number of selected drives. Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
 22. `--list --list-format csv` prints the selection as CSV with the columns of the JSON list. Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
 23. A mistyped drive ID in `--only`, `--skip`, `--start-at` or `--explain` is answered with the nearest known IDs (`suggestIds`). Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
-24. Ctrl-C stops the run and still writes every report for the drives already finished: at once when the driver is waiting on a model, otherwise before the next drive. A drive cut short is left out. Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
+24. Ctrl-C stops the run and still writes every report for the drives already finished: at once when the driver is waiting on a model, otherwise before the next drive. A drive cut short is left out. It stops the drive under way through the `signal` option of `evaluateChallenge`. Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
 25. `--tape-info --tape-drives` adds each recorded drive's verdict, requests, answers, timeouts, errors and cost, without replaying (`tapeDriveRows`). Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
 26. The `--progress` line of each drive after the first says how many drives have passed so far. Validated by: `scripts/test_k3_arena-replay_cli.mjs`.
 27. `evaluateChallenge` (`static/js/lab/evaluation.js`) refuses an unknown driver by name. Before, the default driver drove and the result carried the unknown driver's name. Validated by: `scripts/test_k3_arena-replay_evaluation.mjs`.
-28. `evaluateChallenge` takes a `signal` option: an aborted `AbortSignal` stops the drive as `shouldStop` does, and both work together. Validated by: `scripts/test_k3_arena-replay_evaluation.mjs`.
-29. `evaluateChallenge` takes an `onProgress` option that hears the drive's simulated time and limit about twice a simulated second; the result hash is the same with and without it. Validated by: `scripts/test_k3_arena-replay_evaluation.mjs`.
+28. The outcome cell of an attempt that ran out of time says "Did not arrive within the N s limit" (`static/js/lab/arena.js`). Validated by: `scripts/test_500_lab_arena_browser.py`.
+29. "Notify me when an evaluation finishes in a background tab" shows a browser notification with how it ended and what passed (`finishNotice` in `static/js/lab/arena-insights.js`). Validated by: `scripts/test_k3_arena-replay_view.mjs` and `scripts/test_500_lab_arena_browser.py`.
 30. `evaluateChallenge` says when it lacks a loaded map or a challenge definition, instead of failing inside the simulation. Validated by: `scripts/test_k3_arena-replay_evaluation.mjs`.
-31. A saved evaluation can carry a name: `validateEvaluation` (`static/js/lab/history.js`) keeps a `label` of one line and at most 80 characters, and the history list shows it. Validated by: `scripts/test_k3_arena-replay_history.mjs`.
-32. Both history stores have `rename(run, label)`, which names a saved run in place or removes its name, and the arena page has a name field for the run shown. Validated by: `scripts/test_k3_arena-replay_history.mjs`.
+31. "Skip stops" in the replay player passes over the time the car stands still (`pastStop` in `static/js/ui/replay-tools.js`). Validated by: `scripts/test_k3_arena-replay_player.mjs` and `scripts/k3_leaderboard_demo_browser.py`.
+32. Both history stores have `rename(run, label)`, which names a saved run in place or removes its name, and the arena page has a name field for the run shown. The name is one line of at most 80 characters, shown in the history list. Validated by: `scripts/test_k3_arena-replay_history.mjs`.
 33. Both history stores have `clear()`, and the arena page has Delete all saved runs, which needs a second press within five seconds. Validated by: `scripts/test_k3_arena-replay_history.mjs`.
 34. Both history stores have `usage()`, and the arena page shows how many runs and bytes are saved against the limits and in which store. Validated by: `scripts/test_k3_arena-replay_history.mjs`.
 35. An import with an invalid result now names the attempt number and the first bad field (`resultProblem`). Validated by: `scripts/test_k3_arena-replay_history.mjs`.
@@ -101,7 +101,7 @@ The arena gains ways to run, stop, resume and report an evaluation from the comm
 97. A paired review says how much earlier one car reached the point the other is at (`timeGapAtDistance`). Validated by: `scripts/test_k3_arena-replay_player.mjs`.
 98. Prev frame and Next frame buttons, and the `<` and `>` keys, step one recorded frame. Validated by: `scripts/test_k3_arena-replay_player.mjs`.
 99. With the player focused, `e` and `f` go to the next event and flag (Shift for the previous), `l` turns looping on or off and `g` moves to the Go to time field. Validated by: `scripts/test_k3_arena-replay_player.mjs`.
-100. A new reference page, `docs/reference/arena-cli.md`, documents the command-line options, the saved-run tools and the replay player additions, and is linked from the reference index. Validated by: `tests/test_doc_links.py`.
+100. "Set up this attempt again" in the run details selects that agent and drive on the same clock and track, ready to run (`static/js/lab/arena.js`). Validated by: `scripts/test_500_lab_arena_browser.py`.
 
 ## Check times
 
@@ -109,9 +109,9 @@ Measured on Boat (`default` sandbox, Node 22), one at a time.
 
 | Check | Seconds |
 |---|---|
-| `scripts/test_k3_arena-replay_cli.mjs` | 10.9 |
-| `scripts/test_k3_arena-replay_evaluation.mjs` | 3.0 |
-| `scripts/test_k3_arena-replay_history.mjs` | 0.2 |
+| `scripts/test_k3_arena-replay_cli.mjs` | 20.4 |
+| `scripts/test_k3_arena-replay_evaluation.mjs` | 5.6 |
+| `scripts/test_k3_arena-replay_history.mjs` | 0.3 |
 | `scripts/test_k3_arena-replay_player.mjs` | 0.1 |
 | `scripts/test_k3_arena-replay_view.mjs` | 0.1 |
 
@@ -121,3 +121,5 @@ Measured on Boat (`default` sandbox, Node 22), one at a time.
 
 - `docs/reference/README.md`: one added line linking the new reference page.
 - `static/css/results.css`: rules appended for the replay player's new parts; no existing rule changed.
+- `scripts/test_500_lab_arena_browser.py`: one browser check of the arena page (`check_k3_arena`).
+- `scripts/k3_leaderboard_demo_browser.py` (leaderboard area): one browser check of the replay player (`check_replay`).

@@ -56,6 +56,15 @@ export function writeHiddenColumns(hidden, storage) {
   }
 }
 
+// The notification shown when an evaluation ends while its tab is in the background.
+export const ARENA_NOTIFY_KEY = "jev-fsd-arena-notify-v1";
+export function finishNotice(run) {
+  const total = run.plan?.attempts?.length ?? run.results.length;
+  const title = { complete: "Evaluation complete", error: "Evaluation failed" }[run.status] ?? "Evaluation stopped";
+  const done = run.results.length < total ? ` · ${run.results.length} of ${total} attempts driven` : "";
+  return { title, body: `${run.results.filter((r) => r.pass).length}/${run.results.length} passes${done}` };
+}
+
 // The rows shown as a Markdown table, for an issue or a pull request.
 export function arenaMarkdown(headers, rows) {
   const cell = (value) =>

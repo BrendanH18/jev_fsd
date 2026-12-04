@@ -93,8 +93,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The examiner's sheet for a road test report. `incidentRow(incident)` is the drive report's row, with
 // its rewind link where the event is still in the recording.
-// `history` is the saved drive reports, for your earlier attempts at this test.
-export function examinerSheet(test, report, incidentRow, { history = [] } = {}) {
+// `history` is the saved drive reports, for your earlier attempts at this test; `warmUps` are links to
+// challenges on its streets, offered under a failed sheet.
+export function examinerSheet(test, report, incidentRow, { history = [], warmUps = [] } = {}) {
   const sheet = examine(test, report);
   if (!sheet.available)
     return h(
@@ -234,6 +235,14 @@ export function examinerSheet(test, report, incidentRow, { history = [] } = {}) 
       : null,
     h("h3", {}, "The examiner's advice"),
     h("p", { class: "challenge-lesson" }, test.lesson),
+    !sheet.pass && warmUps.length
+      ? h(
+          "p",
+          { class: "examiner-warm-ups" },
+          "Warm up on the same streets before you retake it: ",
+          warmUps.flatMap(({ title, href }, i) => [i ? ", " : "", h("a", { href }, title)]),
+        )
+      : null,
     h(
       "div",
       { class: "examiner-actions" },

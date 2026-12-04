@@ -164,6 +164,7 @@
 .driver-card { width: min(92vw, 860px); max-height: 88vh; overflow: auto; padding: 22px; color: var(--text); }
 .driver-card::backdrop { background: var(--backdrop); }
 .driver-card h2 { margin: 0 0 6px; font-size: 20px; }
+.driver-card-steps { display: flex; flex-wrap: wrap; gap: 8px; }
 .driver-card h3 { margin: 18px 0 6px; font-size: 14px; }
 .driver-card .results-note, .driver-card .source-uses { color: var(--lab-text); font-size: 12px; line-height: 1.7; }
 .driver-card form { position: sticky; bottom: 0; display: flex; justify-content: flex-end; margin-top: 14px; }

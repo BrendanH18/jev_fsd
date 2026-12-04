@@ -49,6 +49,9 @@ export function stopIntervals(frames, minimum = 1) {
   return stops;
 }
 
+// Where playback that skips the stops goes on from: the end of the stop `time` is in, or `time` itself.
+export const pastStop = (stops, time) => stops.find((stop) => time >= stop.from && time < stop.to)?.to ?? time;
+
 // The drive in numbers: distance, mean and top speed, time standing, and the hardest braking
 // between two frames (km/h lost per second), each with the time it happened.
 export function driveStats(frames) {

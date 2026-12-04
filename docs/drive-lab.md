@@ -158,8 +158,9 @@ to share the selected suite.
 Above the challenges, a progress bar and line count your clean completions and attempts, the road
 tests you have passed, the challenges a published model failed that you have since completed, and
 a practice streak (days in a row, ending today or yesterday, with a manual challenge drive; a
-multi-day streak ending yesterday prompts you to drive today to keep it). Expand **Your practice
-at a glance** for totals, your next milestone, today's drives, a seven-day activity chart, longest
+multi-day streak ending yesterday prompts you to drive today to keep it). **Today's drives** names
+three challenges, the same for everyone that day, and marks the ones you have driven. Expand **Your practice
+at a glance** for totals, your next milestone, a summary of today's driving, a seven-day activity chart, longest
 streak, completed cities, coaching grade counts, road-test summaries, breakdowns by skill, weather
 and time of day, challenges with the most uncompleted attempts, completed drives due for a
 refresher, and your head-to-head record against each published driver with catch-up links,
@@ -170,11 +171,11 @@ published model failed, or only those you then beat. Search supports excluding a
 leading minus (such as `snow -night`), `/` focuses the search field from outside an input, and an
 empty result offers buttons to remove individual filters that restore matches. **Recently tried**
 sorts by your last attempt, **Hardest for published drivers** orders by fewest published passes,
-each card shows how many published drivers passed (with failing drivers in its tooltip) and flags
-records saved on an earlier authored version, **Resume** links to your most recently attempted
+each card shows how many published drivers passed (with failing drivers in its tooltip), the time to
+beat (the quickest published pass) and your own note, and flags records saved on an earlier authored version, **Resume** links to your most recently attempted
 unfinished challenge, and road-test cards show your warm-up count on that city's challenges. The
 filters in use appear as chips that remove one filter each; **Clear filters** is off when there
-are none. **Your practice goal** shows a progress meter, suggests a goal from your progress
+are none. **Copy links** copies a link to each challenge shown. **Your practice goal** shows a progress meter, suggests a goal from your progress
 (**Suggest a goal**) and links to the next drives that advance it. Clearing progress offers
 **Undo** for the current visit, the restore preview totals clean completions, passed road tests
 and attempts before and after restoring, wrong JSON files (such as exported history or a single
@@ -194,20 +195,23 @@ CSV**; drives that do not qualify as an unchanged manual attempt explain why and
 challenge on the leaderboard. On a road test, the examiner banner counts down the remaining route
 distance, and the examiner's sheet adds the category to work on first, per-category advice,
 unmarked repeats past the three-mark cap, a chronological timeline of timed marks, your recent
-saved attempts and recurring marks, and **Export CSV**.
+saved attempts and recurring marks, and **Export CSV**. A failed sheet links challenges on the same
+map to warm up on.
 
 In **History ↗**, each challenge drive shows its verdict from the challenge's own audit (the same
 `challengeFailures` as practice and the debrief), the best score of an unchanged authored drive
 saved more than once is marked **Personal best**, and replay takeovers and modified setups are
 labelled and kept apart from authored comparisons. The list shows how many of the 20 saved places
 are in use, falls under day headings when sorted by date, adds passed and failed challenge counts,
-the event-free count and a trend of the qualified scores shown (with a spoken direction for screen
+the event-free count, the distance and time driven and a trend of the qualified scores shown (with a spoken direction for screen
 readers), filters by verdict, by **Today**, **Last 7 days** or **Last 30 days**, and by whether a
 drive counts as practice, sorts by shortest time, drive name, lowest score or most events too, and
 clears all filters at once while keeping the sort order. **Retry** opens a challenge drive again
 with its authored setup, a deleted drive can be restored with **Undo**, **Export JSON** saves the
 filtered reports and **Import JSON** merges exported reports without duplicating saved drives or
-changing practice progress. A report shows when it started, compares with your latest earlier try
+changing practice progress. A report compares with any other saved drive of the same one, yours or an
+AI's, and has a note for next time that its library card then shows. Notes stay in this browser and
+are not part of the progress backup. A report shows when it started, compares with your latest earlier try
 (including per-category changes), your best score, your quickest clean arrival and your saved
 record on that drive, tallies recorded events by kind with **Export events CSV**, puts the
 challenge verdict on saved score cards, steps to the previous and next drive of the list it was
@@ -248,11 +252,12 @@ node --experimental-default-type=module scripts/practice_versus.mjs practice.jso
 node --experimental-default-type=module scripts/practice_versus.mjs practice.json --driver rules --driver jev --only ahead
 node --experimental-default-type=module scripts/practice_versus.mjs practice.json --only tried --json
 node --experimental-default-type=module scripts/practice_versus.mjs practice.json --csv
+node --experimental-default-type=module scripts/practice_versus.mjs practice.json --only tried --markdown
 ```
 
 Pass `--results FILE` to read a different results file, `--driver ID` (repeatable) to narrow the
 columns, `--only tried|untried|ahead|behind` to filter challenges by your standing against the
-listed drivers, and `--json` or `--csv` instead of the text table. The text report prints every
+listed drivers, and `--json`, `--csv` or `--markdown` instead of the text table. The text report prints every
 matching challenge with your status and each driver's guarded verdict, followed by your
 head-to-head record against each driver and any challenges nobody has passed. Bad flags, unreadable
 files or JSON that is not a practice backup exit with status 2 and a usage message.

@@ -32,7 +32,8 @@ search box.
   share a rank. A pass rate's title gives its 95% Wilson interval. The cost column adds the cost per
   passed drive. With saved practice, a "You" row counts your completed drives.
 - A driver's name opens a card with every published run of that driver, totals, decision shares and
-  each failed drive.
+  each failed drive. The card steps to the previous and next driver and exports its runs as CSV.
+- A line under the heading names the runs published since this browser last opened the page.
 - **Columns** hides driver columns. Totals, breakdowns and exports follow the columns shown.
 - Under the challenge and open-track tables: breakdowns of the rows shown (agreement between
   drivers, drives only one driver passed or failed, failure reasons, simulated time, passes by map
@@ -53,7 +54,7 @@ the port the page is served on.
 ## Sources and data checks
 
 The source list labels each file as a run, a published result, a recording or a submission, counts
-the runs that cite it, filters by type and copies the paths shown. Above it the page states what the
+the runs that cite it, filters by type and copies the paths shown. **Download the results file** saves the whole file. Above it the page states what the
 results file holds and runs consistency checks on it: unknown drivers or maps, pass and drive counts
 that disagree with the drive list, failed drives that are missing, passed or unexplained, dates in
 the future, decision shares that do not add up and recordings of an unexpected type. The checks
