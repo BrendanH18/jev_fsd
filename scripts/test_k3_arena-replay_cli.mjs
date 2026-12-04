@@ -474,6 +474,7 @@ try {
     assert.match(stopped.stderr, new RegExp(`stopped before ${lastTwo[1]}: \\d+ s of wall time used`));
     const checkpoint = JSON.parse(readFileSync(out("checkpoint.json"), "utf8"));
     assert.equal(checkpoint.summary.next, lastTwo[1]);
+    assert.deepEqual(checkpoint.summary.remaining, [lastTwo[1]]);
     assert.deepEqual(
       checkpoint.results.map((drive) => drive.challenge),
       [lastTwo[0]],
@@ -488,12 +489,17 @@ try {
       out("failed.json"),
       JSON.stringify({ ...checkpoint, results: [{ ...drive, pass: false, failures: ["red light"] }] }),
     );
-    const [resumed, failed, refused, other] = await Promise.all([
+    // (a checkpoint of a selection resumes that selection, not the rest of the set)
+    const selected = { ...checkpoint.summary, next: "four-way-stop", remaining: ["four-way-stop"] };
+    writeFileSync(out("selected.json"), JSON.stringify({ ...checkpoint, summary: selected }));
+    const [narrowed, resumed, failed, refused, other] = await Promise.all([
+      cli("--resume", out("selected.json"), "--port", port, "--quiet"),
       cli("--resume", out("checkpoint.json"), "--port", port, "--quiet", "--json", out("resumed.json")),
       cli("--resume", out("failed.json"), "--check", "1", "--port", port, "--quiet"),
       cli("--resume", out("checkpoint.json"), "--only", "four-way-stop", "--port", port),
       cli("--resume", out("checkpoint.json"), "--brain", "cautious", "--port", port),
     ]);
+    assert.equal(json(narrowed.stdout).drives, 2, narrowed.stderr);
     assert.match(resumed.stderr, new RegExp(`--resume: keeping 1 finished drives, starting at ${lastTwo[1]}`));
     const summary = json(resumed.stdout);
     assert.deepEqual([summary.drives, summary.resumed], [2, 1]);

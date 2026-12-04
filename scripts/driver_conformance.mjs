@@ -355,7 +355,8 @@ export const CHECKS = [
     about: "each decision is answered within the driver's deadline",
     run: async (context) => {
       const outcomes = await askAll(context);
-      const late = outcomes.filter((o) => o.late);
+      // (a driver that blocks keeps the timer from firing, so its measured time counts too)
+      const late = outcomes.filter((o) => o.late || o.ms > context.deadline);
       const slowest = Math.max(0, ...outcomes.map((o) => o.ms));
       if (late.length)
         return fail(

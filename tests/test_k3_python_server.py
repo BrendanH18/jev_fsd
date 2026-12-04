@@ -77,15 +77,17 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             env = Path(root) / ".env"
             env.write_text("TYPESAFE_API_KEY=ts-top-secret\nJEV_FSD_NPCS=15\nJEV_FSD_BBOX=victoria\n")
-            code, out, _ = run_main("--config", "--env", environ={"JEV_FSD_PRELOAD": "toronto"}, env_file=env)
+            environ = {"JEV_FSD_PRELOAD": "toronto", "TYPESAFE_DEFAULT_MODEL": "jev-2 #test"}
+            code, out, _ = run_main("--config", "--env", environ=environ, env_file=env)
             full = run_main("--config", "--json", env_file=env)[1]
             again = Path(root) / "copy.env"
             again.write_text(out)
-            copied, first = Settings({}, again), Settings({"JEV_FSD_PRELOAD": "toronto"}, env)
+            copied, first = Settings({}, again), Settings(environ, env)
         self.assertEqual(code, 0)
         self.assertNotIn("ts-top-secret", out + full)
         self.assertIn("# TYPESAFE_API_KEY is set (never shown)", out)
         self.assertEqual((copied.npcs, copied.bbox, copied.preload), (first.npcs, first.bbox, first.preload))
+        self.assertEqual(copied.model, "jev-2 #test")
         self.assertIsNone(copied.api_key)
 
     def test_config_says_when_the_key_file_is_exposed(self):

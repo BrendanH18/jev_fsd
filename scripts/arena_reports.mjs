@@ -308,7 +308,7 @@ export function resumeState(checkpoint, { brain, set, track }) {
     throw new Error("The checkpoint finished its last drive: there is nothing to resume.");
   if (checkpoint.results.some((drive) => typeof drive?.challenge !== "string" || typeof drive.pass !== "boolean"))
     throw new Error("The checkpoint has a drive without an ID or a verdict.");
-  return { next: summary.next, carried: checkpoint.results };
+  return { next: summary.next, remaining: summary.remaining ?? null, carried: checkpoint.results };
 }
 
 // Why a run should start no further drive: too many failures, the wall-time limit or the cost cap.

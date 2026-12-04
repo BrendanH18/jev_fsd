@@ -1063,7 +1063,7 @@ export async function boot() {
     audio,
     minimap,
     map,
-    mapKey: mapQuery || "default",
+    mapKey: map.routingBbox.join(","),
     worldName: () => $("#settings-subtitle")?.textContent.trim() || $("#current-city")?.textContent.trim() || "",
     setDestination: (pt) => setDestination(pt),
     togglePause,

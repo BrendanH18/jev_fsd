@@ -155,6 +155,12 @@ assert.equal(lateReport.deadline_ms, 20);
 assert.equal(lateReport.checks[0].status, "fail");
 assert.match(lateReport.checks[0].detail, /2 decisions had no answer after 20 ms/);
 await expectStatus(never, "deadline", /after 5 ms/, { deadline: 5, offers: offers.slice(0, 1) });
+// (one that blocks the thread past its deadline keeps the timer from firing)
+const blocking = driver(() => {
+  for (const until = performance.now() + 30; performance.now() < until; );
+  return { motion: "drive" };
+});
+await expectStatus(blocking, "deadline", /after 5 ms/, { deadline: 5, offers: offers.slice(0, 1) });
 await expectStatus(good, "deadline", /^pass: slowest answer .* of 1500 ms allowed/);
 // abort: a driver that sleeps through a cancelled decision
 await expectStatus(

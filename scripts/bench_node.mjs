@@ -671,16 +671,15 @@ const routeLine = (r) => {
   return `${r.id} ${r.pass ? "PASS" : "FAIL"} arrived=${r.arrived} t=${r.time_s} coll=${r.collisions}/${r.at_fault} off=${r.off_road_s} dl=${r.deadlocks} safety=${r.safety_brakes} lc=${r.lane_changes ?? "-"} ${hits}${r.pass ? "" : ` failures=${r.failures.join(",")}`}${r.simulation_error ? ` error=${JSON.stringify(r.simulation_error)}` : ""}${r.model_recording ? ` model=${JSON.stringify(r.model_recording)}` : ""} score=${driveScores(r).score}`;
 };
 // --jobs: each route in a fresh bench_node process under the same conditions with --only, up to `jobs`
-// at a time, longest route first so the processes finish together. Each drive starts from a fresh
+// at a time, longest route first (or in --order's order) so the processes finish together. Each drive starts from a fresh
 // world either way, so a route's result is the one a single run gives; they come back in suite order.
 async function driveInProcesses(routes) {
   const directory = await mkdtemp(join(tmpdir(), "jev-bench-jobs-"));
   const shared = [...SUITE_OPTIONS, "diagnostics"]
     .filter((name) => args[name] !== undefined)
     .map((name) => `--${name}=${args[name]}`);
-  const queue = routes
-    .map((sc, index) => ({ sc, index }))
-    .sort((a, b) => (b.sc.tags?.length_m ?? 0) - (a.sc.tags?.length_m ?? 0) || a.index - b.index);
+  const queue = routes.map((sc, index) => ({ sc, index }));
+  if (!args.order) queue.sort((a, b) => (b.sc.tags?.length_m ?? 0) - (a.sc.tags?.length_m ?? 0) || a.index - b.index);
   const driven = new Array(routes.length);
   let started = 0,
     finished = 0,

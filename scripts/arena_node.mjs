@@ -531,10 +531,11 @@ if (args["only-failed"]) {
   console.error(`--only-failed: rerunning ${only.join(", ")}`);
 }
 // (a checkpoint's finished drives are kept, and the run goes on from the drive it names)
-let carried = [];
+let carried = [],
+  remaining = null;
 if (args.resume) {
   try {
-    ({ next: startAt, carried } = resumeState(readJson(args.resume), { brain, set, track }));
+    ({ next: startAt, remaining, carried } = resumeState(readJson(args.resume), { brain, set, track }));
   } catch (error) {
     fail(error.message);
   }
@@ -579,8 +580,9 @@ drives = drives
       filters.every(([name, values]) => values.includes(fieldOf(drive, name))),
   )
   .slice(0, limit);
-// (a resumed run never drives a drive its checkpoint finished)
+// (a resumed run never drives a drive its checkpoint finished, or one its selection left out)
 if (carried.length) drives = drives.filter((drive) => !carried.some((done) => done.challenge === drive.id));
+if (remaining) drives = drives.filter((drive) => remaining.includes(drive.id));
 if (shard) drives = shardSelection(drives, shard);
 drives = orderDrives(drives, order);
 if (expected !== undefined && drives.length !== expected)
@@ -939,6 +941,7 @@ for (const [index, challenge] of drives.entries()) {
             passed: [...carried, ...done].filter((result) => result.pass).length,
             planned: carried.length + drives.length,
             next: drives[index + 1]?.id ?? null,
+            remaining: drives.slice(index + 1).map((drive) => drive.id),
             engine: `node ${process.version}`,
           },
           results: [...carried, ...results.map(arenaReportDrive)],

@@ -243,6 +243,8 @@ class Settings:
             elif name in outside:
                 lines.append(f"# {name} is a file outside the project (its path is not shown)")
                 continue
+            if isinstance(value, str) and "#" in value:
+                value = f'"{value}"'  # (an unquoted " #" starts a comment)
             lines.append(f"{name}={value}")
         return "\n".join(lines)
 
