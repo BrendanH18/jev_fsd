@@ -109,11 +109,11 @@ Measured on Boat (`default`, Node 22), one at a time.
 
 | Check | Seconds |
 |---|---:|
-| `scripts/test_k3_sim-brain_map.mjs` | TBD |
-| `scripts/test_k3_sim-brain_drivelog.mjs` | TBD |
-| `scripts/test_k3_sim-brain_flags.mjs` | TBD |
-| `scripts/test_k3_sim-brain_features.mjs` | TBD |
-| `scripts/test_k3_sim-brain_guards.mjs` | TBD |
+| `scripts/test_k3_sim-brain_map.mjs` | 0.5 |
+| `scripts/test_k3_sim-brain_drivelog.mjs` | 6.1 |
+| `scripts/test_k3_sim-brain_flags.mjs` | 4.8 |
+| `scripts/test_k3_sim-brain_features.mjs` | 5.7 |
+| `scripts/test_k3_sim-brain_guards.mjs` | 1.0 |
 
 ## Shared files touched
 

@@ -87,7 +87,12 @@ export class DriveLog {
       }
     this.#last = { ...now };
     for (const event of world.events ?? [])
-      this.#events.push({ t: world.t, tick: world.tick, type: String(event?.type ?? "unknown"), ...plainFields(event) });
+      this.#events.push({
+        t: world.t,
+        tick: world.tick,
+        type: String(event?.type ?? "unknown"),
+        ...plainFields(event),
+      });
     if (this.#rows.length > this.#capacity + TRIM) {
       const cut = this.#rows.length - this.#capacity;
       this.#rows.splice(0, cut);
@@ -333,7 +338,8 @@ export class DriveLog {
   // The samples as CSV, one line each under DRIVE_LOG_COLUMNS, numbers printed in full.
   toCSV() {
     const lines = [DRIVE_LOG_COLUMNS.join(",")];
-    for (const row of this.#rows) lines.push(DRIVE_LOG_COLUMNS.map((c) => (row[c] === null ? "" : String(row[c]))).join(","));
+    for (const row of this.#rows)
+      lines.push(DRIVE_LOG_COLUMNS.map((c) => (row[c] === null ? "" : String(row[c]))).join(","));
     return `${lines.join("\n")}\n`;
   }
 
@@ -353,7 +359,9 @@ export class DriveLog {
     if (!data || typeof data !== "object" || data.format !== DRIVE_LOG_FORMAT)
       throw new TypeError(`Not a drive log export (its format is not "${DRIVE_LOG_FORMAT}")`);
     if (data.version !== DRIVE_LOG_VERSION)
-      throw new RangeError(`Drive log version ${String(data.version)} is not supported (this reads ${DRIVE_LOG_VERSION})`);
+      throw new RangeError(
+        `Drive log version ${String(data.version)} is not supported (this reads ${DRIVE_LOG_VERSION})`,
+      );
     if (!Array.isArray(data.rows) || !Array.isArray(data.counters) || !Array.isArray(data.events))
       throw new TypeError("A drive log export needs its rows, counters and events lists");
     if (!Array.isArray(data.columns) || data.columns.join() !== DRIVE_LOG_COLUMNS.join())

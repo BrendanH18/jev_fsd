@@ -23,7 +23,10 @@ const ctx = drive(),
 
 await test("World.stepManual says it needs the controls", () => {
   const { world } = drive({ city: false, npcs: 0 });
-  assert.throws(() => world.stepManual(1 / 60), /World\.stepManual needs the controls: \{ throttle, brake, left, right \}/);
+  assert.throws(
+    () => world.stepManual(1 / 60),
+    /World\.stepManual needs the controls: \{ throttle, brake, left, right \}/,
+  );
   assert.throws(() => world.stepManual(1 / 60, null), TypeError);
   assert.throws(() => world.stepManual(1 / 60, "throttle"), TypeError);
   const before = world.ego.v;
@@ -67,7 +70,10 @@ await test("an Autopilot refuses to be built without a World, and lists the driv
 });
 
 await test("freeDriveOptions says it takes a URLSearchParams", () => {
-  assert.throws(() => freeDriveOptions({ potholes: "0" }), /freeDriveOptions takes a URLSearchParams \(or anything with get\(name\)\), not a plain object/);
+  assert.throws(
+    () => freeDriveOptions({ potholes: "0" }),
+    /freeDriveOptions takes a URLSearchParams \(or anything with get\(name\)\), not a plain object/,
+  );
   assert.throws(() => freeDriveOptions(null), TypeError);
   const all = freeDriveOptions(),
     without = freeDriveOptions(new URLSearchParams("potholes=0"));

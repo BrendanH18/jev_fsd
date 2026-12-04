@@ -36,7 +36,8 @@ function scaffoldRecord({ key, metric, failure, label }) {
 // Why these names cannot make a feature, or null: the record must pass the registry's schema and must not
 // take an option, query flag, World field, metric or failure text a registered feature already has.
 export function scaffoldProblem(spec) {
-  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return "a scaffold takes { key, title, metric, failure }";
+  if (!spec || typeof spec !== "object" || Array.isArray(spec))
+    return "a scaffold takes { key, title, metric, failure }";
   for (const field of ["key", "title", "metric", "failure"])
     if (!text(spec[field])) return `a scaffold needs a ${field}`;
   if (!/^[a-z][A-Za-z0-9]*$/.test(spec.key)) return "key must be a camelCase option name, such as fallenBranches";

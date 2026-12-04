@@ -696,6 +696,49 @@ fails when it is out of date and rewrites it with `--write`. A number is how man
 feature has at that stage.
 
 <!-- stage-table:start -->
+| Feature | step | sensing | signals | candidates | wording | drivers | traffic | routing | audit | coach | display | other |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `highBeams` |  | 2 |  |  | 3 | 1 |  |  | 2 | 1 | 1 |  |
+| `guards` | 2 | 4 |  | 3 | 6 | 4 | 1 |  | 2 | 1 | 6 |  |
+| `pxo` |  | 2 |  |  | 3 | 2 |  |  | 2 | 1 | 1 |  |
+| `restrictions` | 1 | 2 |  | 1 | 3 | 4 | 2 | 2 | 2 | 1 | 1 |  |
+| `calming` |  | 3 |  |  | 3 |  | 1 |  | 2 | 1 | 3 |  |
+| `sunGlare` |  | 2 |  |  | 3 |  | 1 |  | 2 | 1 | 2 |  |
+| `contraflow` | 2 | 7 |  | 4 | 6 | 3 | 2 |  | 2 | 1 | 6 |  |
+| `redRunners` | 1 | 3 |  | 3 | 7 | 4 | 3 |  | 2 | 1 | 5 |  |
+| `driveways` | 2 | 6 |  | 3 | 5 | 4 | 1 |  | 2 | 1 | 5 |  |
+| `balls` | 2 | 4 |  | 3 | 4 | 2 | 1 |  | 2 | 1 | 6 |  |
+| `potholes` | 1 | 4 |  | 5 | 5 | 2 | 1 |  | 2 | 1 | 5 |  |
+| `geese` | 2 | 6 |  | 3 | 5 | 4 | 1 |  | 2 | 1 | 6 |  |
+| `officers` | 1 | 3 | 3 | 1 | 3 | 5 | 2 |  | 2 | 1 | 5 |  |
+| `tailgaters` |  | 3 |  | 6 | 5 | 2 | 2 |  | 2 | 1 | 6 |  |
+| `ice` | 2 | 4 |  | 4 | 4 | 2 | 1 |  | 2 | 1 | 5 |  |
+| `snowbanks` | 4 | 6 |  | 7 | 5 | 4 | 2 |  | 2 | 1 | 5 |  |
+| `puddles` | 1 | 4 |  | 4 | 5 | 2 | 1 |  | 2 | 1 | 5 |  |
+| `parkers` |  | 3 |  | 3 | 5 | 4 | 6 |  | 2 | 1 | 6 |  |
+| `emergency` | 2 | 4 |  | 6 | 10 | 5 | 7 |  | 1 |  | 3 |  |
+| `roadClosures` | 1 | 5 |  | 3 | 5 | 4 | 3 | 2 | 2 | 1 | 4 |  |
+| `buses` | 1 | 5 |  | 3 | 7 | 2 | 8 |  | 1 |  | 2 |  |
+| `schoolBuses` | 2 | 5 |  | 3 | 6 | 2 | 4 |  | 1 |  | 2 |  |
+| `streetcars` | 2 | 5 |  | 3 | 6 | 2 | 5 |  | 1 |  | 2 |  |
+| `trains` | 2 | 5 |  | 4 | 6 | 2 | 3 |  | 1 |  | 3 |  |
+| `collection` | 1 | 1 |  |  | 1 |  | 3 |  | 2 | 1 | 1 |  |
+| `vans` | 2 | 7 |  | 4 | 6 | 3 | 4 |  | 1 | 1 | 5 |  |
+| `roadside` | 2 | 5 |  | 2 | 6 | 1 | 1 |  |  | 1 | 4 |  |
+| `followingDistance` |  | 2 |  | 1 | 3 |  | 2 |  |  | 1 | 2 |  |
+| `redTurnSigns` |  |  | 2 |  | 2 |  |  | 1 |  |  |  |  |
+| `scrambles` | 1 |  | 2 |  | 4 |  |  |  | 1 | 1 | 2 |  |
+| `workZones` | 3 | 6 |  | 5 | 7 | 3 | 3 |  | 1 | 4 | 3 |  |
+| `outages` | 2 | 1 | 3 |  | 3 |  | 1 |  | 1 | 1 | 2 |  |
+| `plows` | 2 | 5 |  | 4 | 5 |  | 5 |  | 2 | 1 | 2 |  |
+| `closures` | 3 | 6 |  | 5 | 7 | 3 | 3 |  | 2 | 2 | 3 |  |
+| `passCyclists` | 1 | 6 |  | 5 | 10 | 3 | 1 |  | 2 | 1 | 1 |  |
+| `nightFlash` | 1 |  | 6 |  | 3 |  | 1 |  | 1 |  | 1 |  |
+| `leftOnRed` |  | 1 | 1 |  | 2 |  | 1 |  | 2 |  | 1 |  |
+| `amberLights` |  | 1 | 1 | 4 | 5 | 2 | 2 |  | 3 | 1 |  |  |
+| `busLanes` |  | 1 |  | 2 | 4 | 2 | 6 | 2 | 2 | 1 | 1 |  |
+| `park` | 1 | 4 |  | 9 | 8 | 4 | 1 |  | 2 | 4 | 1 |  |
+| `hazards` | 2 | 7 |  |  | 3 |  | 1 |  |  | 1 | 3 |  |
 <!-- stage-table:end -->
 
 ## The proof

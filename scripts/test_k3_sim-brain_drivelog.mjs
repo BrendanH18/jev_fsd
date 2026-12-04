@@ -5,7 +5,9 @@
 import { performance } from "node:perf_hooks";
 import assert from "./safe_assert.mjs";
 const { drive, run, state, started } = await import("./k2_sim_brain_fixture.mjs");
-const { DriveLog, compareDriveLogs, DRIVE_LOG_COLUMNS, DRIVE_LOG_FORMAT } = await import("../static/js/sim/drive-log.js");
+const { DriveLog, compareDriveLogs, DRIVE_LOG_COLUMNS, DRIVE_LOG_FORMAT } = await import(
+  "../static/js/sim/drive-log.js"
+);
 const d = await import("../static/js/sim/digest-log.js");
 const { worldDigest } = await import("../static/js/sim/determinism.js");
 
@@ -104,7 +106,11 @@ await test("stops lists where the car stood still, for how long", () => {
 
 await test("hardBrakes finds braking over a threshold with its peak and the speed it took off", () => {
   // 10 m/s, then 6 m/s^2 for one second, then steady at 4 m/s
-  const speeds = [...Array(10).fill(10), ...Array.from({ length: 10 }, (_, i) => 10 - 0.6 * (i + 1)), ...Array(10).fill(4)];
+  const speeds = [
+    ...Array(10).fill(10),
+    ...Array.from({ length: 10 }, (_, i) => 10 - 0.6 * (i + 1)),
+    ...Array(10).fill(4),
+  ];
   const c = crafted(speeds);
   const brakes = c.hardBrakes({ decel: 3.5 });
   assert.equal(brakes.length, 1);
@@ -139,7 +145,12 @@ await test("reversing, speeding and offRoad find their stretches", () => {
 await test("counterTimeline says which counter changed when, and eventLog keeps each step's events", () => {
   const c = new DriveLog();
   c.sample(fake(0, 0, 5));
-  c.sample(fake(0.1, 1, 5, { violations: { collisions: 0, red_lights_run: 1 }, events: [{ type: "red_light", id: "sig3", lane: { big: true } }] }));
+  c.sample(
+    fake(0.1, 1, 5, {
+      violations: { collisions: 0, red_lights_run: 1 },
+      events: [{ type: "red_light", id: "sig3", lane: { big: true } }],
+    }),
+  );
   c.sample(fake(0.2, 2, 5, { violations: { collisions: 1, red_lights_run: 1, off_road_s: 0.1 } }));
   const all = c.counterTimeline();
   assert.deepEqual(
@@ -197,7 +208,10 @@ await test("the log exports to CSV and JSON and reads back the same", () => {
   assert.throws(() => DriveLog.fromExport({ format: "something else" }), /Not a drive log export/);
   assert.throws(() => DriveLog.fromExport({ ...saved, version: 99 }), /version 99 is not supported/);
   assert.throws(() => DriveLog.fromExport({ ...saved, rows: [[0, 0, 0]] }), /row 0 does not have 8 values/);
-  assert.throws(() => DriveLog.fromExport({ ...saved, rows: [saved.rows[5], saved.rows[4]] }), /earlier than the row before/);
+  assert.throws(
+    () => DriveLog.fromExport({ ...saved, rows: [saved.rows[5], saved.rows[4]] }),
+    /earlier than the row before/,
+  );
 });
 
 await test("compareDriveLogs finds the first sample at which two logs part", () => {

@@ -46,7 +46,10 @@ test("roadClassCensus and speedLimitCensus cover every edge once", () => {
   const limits = m.speedLimitCensus(map);
   assert.equal(sum(limits, "edges"), map.edges.size);
   for (let i = 1; i < limits.length; i++) assert.ok(limits[i - 1].limit_kmh < limits[i].limit_kmh);
-  assert.ok(limits.some((row) => row.limit_kmh === 50 || row.limit_kmh === 30), JSON.stringify(limits));
+  assert.ok(
+    limits.some((row) => row.limit_kmh === 50 || row.limit_kmh === 30),
+    JSON.stringify(limits),
+  );
 });
 
 test("controlCensus files every edge under how it ends", () => {

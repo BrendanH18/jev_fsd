@@ -50,7 +50,11 @@ await test("featureActivity has one row per registered feature, on in a city dri
     if (row.metric) assert.equal(row.count, city.world.violations[row.metric] ?? null);
   }
   const off = a.featureActivity(bare.world, bare.fleet);
-  assert.equal(off.filter((row) => row.on).length, 0, JSON.stringify(off.filter((row) => row.on).map((row) => row.key)));
+  assert.equal(
+    off.filter((row) => row.on).length,
+    0,
+    JSON.stringify(off.filter((row) => row.on).map((row) => row.key)),
+  );
   assert.throws(() => a.featureActivity({}), /requires a World/);
   console.log(`  on in the city drive: ${on} of ${rows.length}`);
 });
@@ -103,14 +107,22 @@ await test("activityDifference names the features two drives differ in", () => {
 await test("FeatureWatch records when each feature first met the car", () => {
   const report = watch.report();
   const seen = a.activeFeatures(city.world, city.fleet).seen;
-  assert.deepEqual(report.filter((x) => x.seenAtS !== null).map((x) => x.key).sort(), [...seen].sort());
+  assert.deepEqual(
+    report
+      .filter((x) => x.seenAtS !== null)
+      .map((x) => x.key)
+      .sort(),
+    [...seen].sort(),
+  );
   for (const row of report) {
     const at = row.seenAtS ?? row.countedAtS;
     assert.ok(at > 0 && at <= city.world.t);
   }
   for (let i = 1; i < report.length; i++)
     assert.ok((report[i - 1].seenAtS ?? report[i - 1].countedAtS) <= (report[i].seenAtS ?? report[i].countedAtS));
-  console.log(`  met in 20 s: ${report.map((x) => `${x.key} at ${(x.seenAtS ?? x.countedAtS).toFixed(1)} s`).join(", ") || "none"}`);
+  console.log(
+    `  met in 20 s: ${report.map((x) => `${x.key} at ${(x.seenAtS ?? x.countedAtS).toFixed(1)} s`).join(", ") || "none"}`,
+  );
 });
 
 await test("worldOptionIssues and fleetOptionIssues find the options a World or fleet would silently ignore", () => {
@@ -135,7 +147,8 @@ await test("worldOptionIssues and fleetOptionIssues find the options a World or 
 });
 
 await test("worldOptionIssues reports a weather the World would drive dry", () => {
-  for (const weather of ["dry", "rain", "fog", "snow", " Snow "]) assert.deepEqual(a.worldOptionIssues({ weather }), []);
+  for (const weather of ["dry", "rain", "fog", "snow", " Snow "])
+    assert.deepEqual(a.worldOptionIssues({ weather }), []);
   const [issue] = a.worldOptionIssues({ weather: "fogg" });
   assert.equal(issue.option, "weather");
   assert.equal(issue.suggestion, "fog");
@@ -158,7 +171,21 @@ await test("stepPlan lists a step's stages and feature hooks in the order they r
   );
   assert.equal(hooks.length, declared);
   assert.ok(hooks.every((x) => FEATURES.some((f) => f.key === x.feature)));
-  const order = ["first", "challenge", "driver", "parked", "afterParked", "afterMerge", "afterOutages", "stepOuts", "beforeTraffic", "traffic", "afterTraffic", "crowd", "audit"];
+  const order = [
+    "first",
+    "challenge",
+    "driver",
+    "parked",
+    "afterParked",
+    "afterMerge",
+    "afterOutages",
+    "stepOuts",
+    "beforeTraffic",
+    "traffic",
+    "afterTraffic",
+    "crowd",
+    "audit",
+  ];
   for (let i = 1; i < plan.length; i++) assert.ok(order.indexOf(plan[i].stage) >= order.indexOf(plan[i - 1].stage));
   // (the profiler names the same stages: a profiled drive's stages are all in the plan, the driver's by its name)
   const profiler = new StepProfiler();
@@ -188,7 +215,10 @@ await test("featureStageMatrix and featuresAtStage say who takes part where", ()
   for (const row of matrix) {
     assert.deepEqual(Object.keys(row), ["key", ...s.FEATURE_STAGES]);
     assert.equal(row.other, 0, `${row.key} has a hook filed under "other"`);
-    assert.ok(s.FEATURE_STAGES.some((stage) => row[stage] > 0), row.key);
+    assert.ok(
+      s.FEATURE_STAGES.some((stage) => row[stage] > 0),
+      row.key,
+    );
   }
   const audit = s.featuresAtStage("audit");
   assert.ok(audit.length >= 25);
@@ -213,7 +243,12 @@ await test("the stage table in docs/feature-interface.md is the one the records 
 });
 
 await test("featureScaffold writes a record that loads and passes the registry's rules", async () => {
-  const spec = { key: "fallenBranches", title: "Fallen branches", metric: "branch_hits", failure: "drove over a fallen branch" };
+  const spec = {
+    key: "fallenBranches",
+    title: "Fallen branches",
+    metric: "branch_hits",
+    failure: "drove over a fallen branch",
+  };
   assert.equal(scaffoldProblem(spec), null);
   const scaffold = featureScaffold(spec);
   const [path] = Object.keys(scaffold.files);
@@ -236,14 +271,23 @@ await test("featureScaffold writes a record that loads and passes the registry's
 
 await test("featureScaffold refuses names that cannot make a feature", () => {
   assert.equal(scaffoldProblem({ key: "x" }), "a scaffold needs a title");
-  assert.match(scaffoldProblem({ key: "Fallen-Branches", title: "t", metric: "m", failure: "f" }), /camelCase option name/);
+  assert.match(
+    scaffoldProblem({ key: "Fallen-Branches", title: "t", metric: "m", failure: "f" }),
+    /camelCase option name/,
+  );
   // (an option a registered feature already has, and a metric one already reports)
-  assert.match(scaffoldProblem({ key: "potholes", title: "Potholes again", metric: "new_hits", failure: "new failure" }), /already belongs to potholes/);
+  assert.match(
+    scaffoldProblem({ key: "potholes", title: "Potholes again", metric: "new_hits", failure: "new failure" }),
+    /already belongs to potholes/,
+  );
   assert.match(
     scaffoldProblem({ key: "sinkholes", title: "Sinkholes", metric: "pothole_hits", failure: "fell in a sinkhole" }),
     /metric "pothole_hits" already belongs to potholes/,
   );
-  assert.throws(() => featureScaffold({ key: "potholes", title: "t", metric: "m", failure: "f" }), /^Error: featureScaffold: /);
+  assert.throws(
+    () => featureScaffold({ key: "potholes", title: "t", metric: "m", failure: "f" }),
+    /^Error: featureScaffold: /,
+  );
   assert.equal(scaffoldProblem(null), "a scaffold takes { key, title, metric, failure }");
 });
 

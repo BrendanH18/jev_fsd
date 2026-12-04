@@ -230,10 +230,7 @@ export const STAGE_TABLE_END = "<!-- stage-table:end -->";
 
 // The matrix as the Markdown table docs/feature-interface.md carries between the markers above.
 export function stageTableMarkdown() {
-  const lines = [
-    `| Feature | ${FEATURE_STAGES.join(" | ")} |`,
-    `|---|${FEATURE_STAGES.map(() => "---:").join("|")}|`,
-  ];
+  const lines = [`| Feature | ${FEATURE_STAGES.join(" | ")} |`, `|---|${FEATURE_STAGES.map(() => "---:").join("|")}|`];
   for (const row of featureStageMatrix())
     lines.push(`| \`${row.key}\` | ${FEATURE_STAGES.map((stage) => row[stage] || "").join(" | ")} |`);
   return lines.join("\n");

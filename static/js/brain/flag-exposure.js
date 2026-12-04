@@ -260,7 +260,8 @@ export function flagReportMarkdown(entries, watched = null) {
   const rates = flagRates(entries);
   const became = new Map();
   if (watched) {
-    if (!Array.isArray(watched.spells)) throw new TypeError("flagReportMarkdown takes a FlagWatch report (watch.report())");
+    if (!Array.isArray(watched.spells))
+      throw new TypeError("flagReportMarkdown takes a FlagWatch report (watch.report())");
     for (const spell of watched.spells)
       if (spell.counters.length) became.set(spell.check, (became.get(spell.check) ?? 0) + 1);
   }
@@ -274,7 +275,8 @@ export function flagReportMarkdown(entries, watched = null) {
     lines.push(
       `| ${r.check} | ${r.offered} | ${r.chosen} | ${(r.rate * 100).toFixed(1)}% | ${(r.heldMs / 1000).toFixed(2)} | ${(r.longestMs / 1000).toFixed(2)} |${watched ? ` ${became.get(r.check) ?? 0} |` : ""}`,
     );
-  if (!rates.checks.length) lines.push(`| (no flagged manoeuvre was on offer) | 0 | 0 | 0.0% | 0.00 | 0.00 |${watched ? " 0 |" : ""}`);
+  if (!rates.checks.length)
+    lines.push(`| (no flagged manoeuvre was on offer) | 0 | 0 | 0.0% | 0.00 | 0.00 |${watched ? " 0 |" : ""}`);
   return `${lines.join("\n")}\n`;
 }
 

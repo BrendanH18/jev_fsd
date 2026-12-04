@@ -303,7 +303,12 @@ export function shortEdges(map, underM = 8) {
 export function describeEdge(map, edgeId) {
   const e = requireEdge(map, edgeId, "describeEdge");
   const control = e.control
-    ? { type: e.control.type, id: e.control.id ?? null, s_line_m: round(e.control.s_line, 2), all_way: !!e.control.all_way }
+    ? {
+        type: e.control.type,
+        id: e.control.id ?? null,
+        s_line_m: round(e.control.s_line, 2),
+        all_way: !!e.control.all_way,
+      }
     : null;
   const priority = map.priorityOf(e.id);
   return {
@@ -365,8 +370,7 @@ export function describeJunction(map, nodeId) {
 export function locate(map, x, y, heading = null) {
   requireMap(map, "locate");
   if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("locate takes a point in finite metres");
-  if (heading !== null && !Number.isFinite(heading))
-    throw new TypeError("locate takes a heading in radians, or none");
+  if (heading !== null && !Number.isFinite(heading)) throw new TypeError("locate takes a heading in radians, or none");
   const near = map.nearestLane(x, y, heading, 60);
   const road = map.roadDistance(x, y);
   let junction = null;
@@ -407,7 +411,9 @@ export function locateWords(map, x, y, heading = null) {
     side,
   ];
   if (at.heading_error_deg !== null && Math.abs(at.heading_error_deg) >= 1)
-    parts.push(`heading ${Math.abs(at.heading_error_deg)} degrees ${at.heading_error_deg > 0 ? "left" : "right"} of it`);
+    parts.push(
+      `heading ${Math.abs(at.heading_error_deg)} degrees ${at.heading_error_deg > 0 ? "left" : "right"} of it`,
+    );
   if (at.junction) parts.push(`${at.junction.distance_m.toFixed(1)} m from junction ${at.junction.node}`);
   return parts.join(", ");
 }

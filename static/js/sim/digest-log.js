@@ -74,7 +74,10 @@ const PART_VALUES = {
   ],
   parked: (w) => [
     ["parked.count", (w.parked?.list ?? []).length],
-    ...(w.parked?.list ?? []).flatMap((c, i) => [[`parked[${i}].id`, String(c.id)], ...pose(`parked[${i}:${c.id}]`, c)]),
+    ...(w.parked?.list ?? []).flatMap((c, i) => [
+      [`parked[${i}].id`, String(c.id)],
+      ...pose(`parked[${i}:${c.id}]`, c),
+    ]),
   ],
   doors: (w) => [
     ["doors.count", (w.parked?.activeDoors ?? []).length],
@@ -206,7 +209,9 @@ function logEntries(log) {
   if (!data || typeof data !== "object" || data.format !== DIGEST_LOG_FORMAT)
     throw new TypeError(`Not a digest log (its format is not "${DIGEST_LOG_FORMAT}")`);
   if (data.version !== DIGEST_LOG_VERSION)
-    throw new RangeError(`Digest log version ${String(data.version)} is not supported (this reads ${DIGEST_LOG_VERSION})`);
+    throw new RangeError(
+      `Digest log version ${String(data.version)} is not supported (this reads ${DIGEST_LOG_VERSION})`,
+    );
   if (!Array.isArray(data.entries) || !Number.isInteger(data.every))
     throw new TypeError("A digest log needs its cadence and its entries");
   return data;
@@ -244,5 +249,10 @@ export function digestLogOverlap(a, b) {
   const la = logEntries(a),
     lb = logEntries(b);
   const n = Math.min(la.entries.length, lb.entries.length);
-  return { entries: n, step: n ? la.entries[n - 1].step : 0, first_only: la.entries.length - n, second_only: lb.entries.length - n };
+  return {
+    entries: n,
+    step: n ? la.entries[n - 1].step : 0,
+    first_only: la.entries.length - n,
+    second_only: lb.entries.length - n,
+  };
 }

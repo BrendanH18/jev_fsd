@@ -258,10 +258,7 @@ await test("decidedByShare and fallbackRuns say who decided and when Rules stood
   assert.deepEqual(who.reasons, { timeout: 2 });
   const runs = r.fallbackRuns(REVIEW);
   assert.equal(runs.length, 1);
-  assert.deepEqual(
-    [runs[0].fromSequence, runs[0].toSequence, runs[0].decisions, runs[0].ms],
-    [2, 3, 2, 650],
-  );
+  assert.deepEqual([runs[0].fromSequence, runs[0].toSequence, runs[0].decisions, runs[0].ms], [2, 3, 2, 650]);
   assert.deepEqual(runs[0].reasons, { timeout: 2 });
   assert.throws(() => r.decidedByShare(null), /takes a decision trace's entries/);
 });
@@ -280,10 +277,7 @@ await test("decisionCadence measures the time between decisions and lists the la
 await test("stallSpans finds the car stopped with a way on, and hardBrakeChoices the braking with no hazard", () => {
   const stalls = r.stallSpans(REVIEW);
   assert.equal(stalls.length, 1);
-  assert.deepEqual(
-    [stalls[0].fromSequence, stalls[0].toSequence, stalls[0].decisions, stalls[0].ms],
-    [4, 6, 3, 3950],
-  );
+  assert.deepEqual([stalls[0].fromSequence, stalls[0].toSequence, stalls[0].decisions, stalls[0].ms], [4, 6, 3, 3950]);
   assert.deepEqual(stalls[0].wayOn, { id: "keep", progressM: 15 });
   assert.deepEqual(stalls[0].by, { model: 3 });
   assert.equal(r.stallSpans(REVIEW, { minMs: 5000 }).length, 0);
@@ -373,7 +367,12 @@ await test("reviewMarkdown writes the review as a report", () => {
 
 await test("lawWords says a manoeuvre's law, and candidateDiff what changed in the offer", () => {
   const before = [
-    { id: "keep", law: { kind: "lane", vTarget: 10 }, eligible: true, sim: { progress_m: 30, end_speed: 10, min_gap_m: 12 } },
+    {
+      id: "keep",
+      law: { kind: "lane", vTarget: 10 },
+      eligible: true,
+      sim: { progress_m: 30, end_speed: 10, min_gap_m: 12 },
+    },
     {
       id: "slow",
       law: { kind: "lane", vTarget: 5, stopAtRoute: 120.04, offset: -1.5, slowTo: [{}] },
@@ -406,9 +405,14 @@ await test("lawWords says a manoeuvre's law, and candidateDiff what changed in t
 });
 
 await test("offerLatitude measures the room an offer leaves, and stateBudget where a state's bytes go", () => {
-  const one = [{ id: "keep", law: { kind: "lane" }, eligible: true, sim: { progress_m: 30, end_speed: 10, min_gap_m: 12 } }];
+  const one = [
+    { id: "keep", law: { kind: "lane" }, eligible: true, sim: { progress_m: 30, end_speed: 10, min_gap_m: 12 } },
+  ];
   assert.equal(o.offerLatitude(one).choice, false);
-  const two = [...one, { id: "slow", law: { kind: "lane" }, eligible: true, sim: { progress_m: 12, end_speed: 4, min_clearance_m: 0.8 } }];
+  const two = [
+    ...one,
+    { id: "slow", law: { kind: "lane" }, eligible: true, sim: { progress_m: 12, end_speed: 4, min_clearance_m: 0.8 } },
+  ];
   const room = o.offerLatitude(two);
   assert.equal(room.choice, true);
   assert.equal(room.clear, 2);
@@ -453,7 +457,9 @@ await test("Rules on the open track takes no flagged manoeuvre and drives as on 
   assert.deepEqual(open.autopilot.flaggedChoices, {});
   assert.equal(watch.report().total, 0);
   assert.equal(f.flagCost(entries).cost, 0);
-  console.log(`  ${rates.offering} of ${rates.decisions} decisions offered a flagged manoeuvre: ${JSON.stringify(rates.checks.map((c) => [c.check, c.offered]))}`);
+  console.log(
+    `  ${rates.offering} of ${rates.decisions} decisions offered a flagged manoeuvre: ${JSON.stringify(rates.checks.map((c) => [c.check, c.offered]))}`,
+  );
 });
 
 await test("the review and the offer report read a live drive's trace and decision", () => {
@@ -476,7 +482,9 @@ await test("the review and the offer report read a live drive's trace and decisi
   const budget = o.stateBudget(decision.state);
   assert.ok(budget.bytes > 200 && !budget.over, `${budget.bytes} bytes`);
   for (let i = 1; i < budget.fields.length; i++) assert.ok(budget.fields[i - 1].bytes >= budget.fields[i].bytes);
-  console.log(`  state ${budget.bytes} bytes (${(budget.share * 100).toFixed(1)}% of the limit), largest: ${budget.fields[0].field}`);
+  console.log(
+    `  state ${budget.bytes} bytes (${(budget.share * 100).toFixed(1)}% of the limit), largest: ${budget.fields[0].field}`,
+  );
 });
 
 console.log(`${checks} checks passed in ${((performance.now() - started) / 1000).toFixed(1)} s`);

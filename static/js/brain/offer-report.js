@@ -15,7 +15,8 @@ const round = (value, places = 2) => {
 };
 
 function requireCandidates(candidates, what) {
-  if (!Array.isArray(candidates)) throw new TypeError(`${what} takes a decision's candidates (autopilot.lastDecision.candidates)`);
+  if (!Array.isArray(candidates))
+    throw new TypeError(`${what} takes a decision's candidates (autopilot.lastDecision.candidates)`);
   for (const [i, c] of candidates.entries())
     if (!c || typeof c !== "object" || typeof c.id !== "string" || !c.law)
       throw new TypeError(`${what}: candidate ${i} has no id or law`);
