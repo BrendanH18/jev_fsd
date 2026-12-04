@@ -18,7 +18,7 @@ import { setMultiDraw } from "./batching.js";
 import { CinematicCamera } from "./cinematic-camera.js";
 import { ChaseCamera } from "./chase-camera.js";
 import { ViewRigs } from "./view-rigs.js";
-import { clipPlanes, describeCamera, finitePose, fovForAspect, photoLens } from "./camera-lens.js";
+import { clipPlanes, describeCamera, finitePose, fovForAspect } from "./camera-lens.js";
 import { groundFootprint, screenToGround, worldToScreen } from "./screen-space.js";
 import { inspectScene } from "./scene-inspection.js";
 import { sceneCensus } from "./scene-census.js";
@@ -198,6 +198,15 @@ export const EXTRA_CAMERA_MODES = Object.freeze(["rear", "wheel"]);
 // Three.js coordinates back to sim coordinates (the inverse of toThree), as [x, y, z].
 export const fromThree = (v) => [v.x, -v.z, v.y];
 
+// The base plane, `size` metres square, in cells of at most GRASS_CELL_M. As a single quad, kilometres
+// across, a software renderer's depth error on it was more than the colour layers' bias and hid whole
+// roads near the camera.
+const GRASS_CELL_M = 120;
+export function grassGeometry(size) {
+  const cells = Math.ceil(size / GRASS_CELL_M);
+  return new THREE.PlaneGeometry(size, size, cells, cells);
+}
+
 // Only the base plane writes depth. Color layers use a small raster depth bias to pass the test
 // against that plane, retaining depth tests against other geometry without stacking depth errors.
 export function groundLayer(mesh, order) {
@@ -282,6 +291,8 @@ export function skyMaterial() {
         }
         return sum;
       }
+      // a point of light at a direction, r radians across
+      float lamp(vec3 d, vec3 at, float r) { return 1.0 - smoothstep(r * 0.35, r, length(d - at)); }
       float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
       // Relative air mass along a direction (Kasten and Young), 1 at the zenith, about 38 at the horizon.
       float airMass(float c) {
@@ -368,6 +379,41 @@ export function skyMaterial() {
           float polluted = clamp(luma(cityGlow) * 25.0, 0.0, 1.0) * (1.0 - smoothstep(0.08, 0.5, h));
           float seen = mix(1.0, step(2.0, bright) * 0.6, polluted);
           col += starTone * step(0.9986, r) * tw * bright * seen * stars * smoothstep(0.0, 0.3, h) * 0.55;
+          // The Milky Way: a pale band of unresolved stars across the dark part of the sky, mottled, with
+          // a dark rift along its middle. City light hides it near the horizon.
+          const vec3 pole = vec3(0.5393, 0.4903, -0.6849);
+          vec3 bandA = normalize(cross(pole, vec3(0.0, 1.0, 0.0))), bandB = cross(pole, bandA);
+          float across = dot(d, pole);
+          vec2 along = vec2(dot(d, bandA), dot(d, bandB));
+          float mottle = vnoise(along * 6.0 + across * 7.0) * 0.6 + vnoise(along * 15.0 - across * 13.0 + 5.0) * 0.4;
+          float rift = smoothstep(0.35, 0.8, vnoise(along * 5.0 + vec2(across * 9.0, 9.0))) * exp(-across * across * 260.0);
+          float band = exp(-across * across * 34.0) * (0.35 + 0.9 * mottle) * (1.0 - 0.7 * rift);
+          col += vec3(0.66, 0.72, 0.9) * band * stars * (1.0 - 0.8 * polluted) * smoothstep(0.05, 0.4, h) * 0.05;
+          // A shooting star now and then: a streak that runs down the sky for under a second.
+          float slot = floor(cloudTime / 20.0), mt = (cloudTime - slot * 20.0) / 0.8;
+          if (mt < 1.0 && hash2(vec2(slot, 3.0)) < 0.6) {
+            float az = 6.2832 * hash2(vec2(slot, 5.0));
+            vec3 from = normalize(vec3(cos(az), 0.45 + 0.5 * hash2(vec2(slot, 7.0)), sin(az)));
+            vec3 way = vec3(hash2(vec2(slot, 11.0)) - 0.5, -0.45, hash2(vec2(slot, 13.0)) - 0.5);
+            way = normalize(way - from * dot(way, from));
+            vec3 rel = d - normalize(from + way * mt * 0.4);
+            float behind = -dot(rel, way);
+            float streak = step(0.0, behind) * (1.0 - smoothstep(0.0, 0.15, behind)) * (1.0 - smoothstep(0.0006, 0.002, length(rel + way * behind)));
+            col += vec3(0.9, 0.95, 1.0) * streak * sin(mt * 3.1416) * stars * 1.6;
+          }
+          // An airliner on its way over: red and green wingtips and a double white flash.
+          float flight = floor(cloudTime / 95.0), ft = cloudTime - flight * 95.0;
+          float course = 6.2832 * hash2(vec2(flight, 17.0)), abeam = hash2(vec2(flight, 19.0)) - 0.5;
+          vec3 ahead = vec3(cos(course), 0.0, sin(course)), starboard = vec3(-ahead.z, 0.0, ahead.x);
+          vec3 plane = ahead * (ft / 95.0 - 0.5) * 4.0 + starboard * abeam * 1.4 + vec3(0.0, 0.6, 0.0);
+          if (dot(d, normalize(plane)) > 0.9998) {
+            float beat = fract(ft / 1.3);
+            float flash = step(beat, 0.05) + step(0.12, beat) * step(beat, 0.17);
+            vec3 lights = vec3(1.0, 0.12, 0.08) * lamp(d, normalize(plane - starboard * 0.0026), 0.0016)
+              + vec3(0.1, 1.0, 0.3) * lamp(d, normalize(plane + starboard * 0.0026), 0.0016)
+              + vec3(1.0) * flash * 3.0 * lamp(d, normalize(plane - ahead * 0.0012), 0.0024);
+            col += lights * stars * 0.9 * smoothstep(0.03, 0.12, h);
+          }
           // The moon, lit on the side that faces the sun (so it shows its phase), with darker maria,
           // the faint earthshine on its dark side and a soft corona through haze.
           float m = dot(d, moonDir);
@@ -474,11 +520,10 @@ export function setSkyUniforms(u, a) {
   }
 }
 
-// The graphics preset a name asks for: "Ultra" and " high " name their presets too, and anything
-// else (a mistyped ?quality=) is High.
-export function qualityName(name) {
+// The graphics preset a name asks for, whatever its case and spacing ("Ultra"), or null for no preset.
+export function presetName(name) {
   const key = typeof name === "string" ? name.trim().toLowerCase() : "";
-  return Object.hasOwn(QUALITY, key) ? key : "high";
+  return Object.hasOwn(QUALITY, key) ? key : null;
 }
 
 export class SceneView {
@@ -565,7 +610,7 @@ export class SceneView {
       withMacroVariation(new THREE.MeshStandardMaterial({ map: grassMap, roughness: 0.95, metalness: 0 }), 0.06, 0.3),
       "grass",
     );
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), grassMat);
+    const ground = new THREE.Mesh(grassGeometry(size), grassMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set((x0 + x1) / 2, 0, -(y0 + y1) / 2);
     grassMap.repeat.set(size / 14, size / 14);
@@ -578,36 +623,11 @@ export class SceneView {
     this.reflection = new GroundReflection(renderer, this.scene, this.camera);
     this.setQuality(quality);
     this.setAtmosphere(atmosphereFor(15.5, "dry"));
-    this.onResize = () => this.resize();
-    window.addEventListener("resize", this.onResize);
-  }
-
-  // Let go of everything the view holds: the window's resize listener, the post-processing and
-  // mirror targets, the prefiltered sky, the shadow maps and the renderer. A page that builds a
-  // second view (a test, an embedded preview) calls this on the first; before it, every view ever
-  // built kept resizing with the window and kept its render targets. False if already disposed.
-  dispose() {
-    if (this.disposed) return false;
-    this.disposed = true;
-    if (this.onResize) globalThis.removeEventListener?.("resize", this.onResize);
-    this.onResize = null;
-    this.post?.dispose();
-    this.post = null;
-    this.reflection?.dispose?.();
-    this.environmentTarget?.dispose();
-    this.environmentTarget = null;
-    this.environmentGenerator?.dispose?.();
-    for (const light of this.shadowLights()) {
-      light.shadow?.dispose?.();
-      if (light.shadow) light.shadow.map = null;
-    }
-    this.sceneryLODs?.clear();
-    this.renderer?.dispose?.();
-    return true;
+    window.addEventListener("resize", () => this.resize());
   }
 
   setQuality(name) {
-    this.quality = qualityName(name);
+    this.quality = presetName(name) ?? "high";
     const q = QUALITY[this.quality];
     const dpr = window.devicePixelRatio;
     const pixelRatio = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, q.pixelRatio) : 1;
@@ -812,7 +832,6 @@ export class SceneView {
   }
 
   resize() {
-    if (this.disposed) return;
     const w = Math.max(1, this.viewport?.width ?? window.innerWidth),
       h = Math.max(1, this.viewport?.height ?? window.innerHeight);
     const current = this.renderer.getSize(this.rendererSize);
@@ -877,7 +896,8 @@ export class SceneView {
     const look = (this.cameraAim ??= new THREE.Vector3());
     const up = (this.cameraUp ??= new THREE.Vector3()).set(0, 1, 0);
     let lerp = 1 - 0.002 ** dt;
-    let fov = this.mode === "hood" ? 64 : 58;
+    let fov = this.mode === "hood" ? 64 : 58,
+      roof = 0; // the tallest tower under the overhead camera
     const rigs = (this.rigs ??= new ViewRigs()),
       motion = this.cameraMotion !== false;
     // A car that was placed somewhere else (a replay seek, a restart) is cut to, not flown to: the
@@ -904,7 +924,9 @@ export class SceneView {
       look.set(pose.look[0], pose.look[2], -pose.look[1]);
       lerp = 1; // Direct manipulation: no spring lag while dragging, still follows the car.
     } else if (this.mode === "top") {
-      place(rigs.top(ego, dt, motion));
+      const pose = rigs.top(ego, dt, motion, this.roofAt);
+      place(pose);
+      roof = pose.roof;
       // north up, or with `topHeadingUp` set the way the car is going (view-rigs.js topUp)
       const [ux, uy] = rigs.topUp(ego, dt, this.topHeadingUp === true, motion);
       up.set(ux, 0, -uy);
@@ -967,9 +989,9 @@ export class SceneView {
     this.camera.lookAt(this.camLook);
     // photo mode's field of view (ui/photo-mode.js) is taken as chosen; any other lens widens in a
     // portrait window so the view across stays wide enough to drive by (camera-lens.js)
-    if (this.photoFov > 0) fov = photoLens(this.photoFov);
+    if (this.photoFov > 0) fov = this.photoFov;
     else fov = fovForAspect(fov, this.camera.aspect);
-    const clip = clipPlanes(this.mode);
+    const clip = clipPlanes(this.mode, this.camPos.y - roof - 2);
     if (this.camera.fov !== fov || this.camera.near !== clip.near || this.camera.far !== clip.far) {
       this.camera.fov = fov;
       this.camera.near = clip.near;
@@ -1100,7 +1122,6 @@ export class SceneView {
   }
 
   render(dt = 0, photoMode = false) {
-    if (this.disposed) return;
     if (Number.isFinite(dt) && dt > 0) {
       lighting.time.value += dt;
       this.adaptExposure(dt);

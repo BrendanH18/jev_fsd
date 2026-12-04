@@ -20,26 +20,6 @@ export const ADAPTIVE = {
   log: 20, // how many of the latest changes are kept (snapshot)
 };
 
-// Options a caller passed, brought to values the stepping can work with: a step and a floor inside
-// (0, 1], the slow threshold above the fast one, positive waits. Anything else falls back to ADAPTIVE.
-export function adaptiveOptions(options = {}) {
-  const o = { ...ADAPTIVE };
-  const positive = (key) => {
-    if (Number.isFinite(options[key]) && options[key] > 0) o[key] = options[key];
-  };
-  for (const key of ["slowMs", "fastMs", "slowS", "fastS", "retryS", "maxFastS"]) positive(key);
-  if (options.step > 0 && options.step <= 1) o.step = options.step;
-  if (options.floor > 0 && options.floor <= 1) o.floor = options.floor;
-  if (options.smoothing > 0 && options.smoothing <= 1) o.smoothing = options.smoothing;
-  if (Number.isInteger(options.log) && options.log >= 0) o.log = options.log;
-  if (!(o.fastMs < o.slowMs)) {
-    o.slowMs = ADAPTIVE.slowMs;
-    o.fastMs = ADAPTIVE.fastMs;
-  }
-  o.maxFastS = Math.max(o.maxFastS, o.fastS);
-  return o;
-}
-
 // The pixel ratio a preset asks for on this display (as SceneView.setQuality sets it).
 export function presetPixelRatio(quality, dpr = globalThis.devicePixelRatio) {
   const q = QUALITY[quality] ?? QUALITY.high;
@@ -49,7 +29,7 @@ export function presetPixelRatio(quality, dpr = globalThis.devicePixelRatio) {
 export class AdaptiveResolution {
   constructor(view, options = {}) {
     this.view = view;
-    this.options = adaptiveOptions(options);
+    this.options = { ...ADAPTIVE, ...options };
     this.scale = 1;
     this.clock = 0; // seconds of frames seen
     this.wait = this.options.fastS; // seconds of quick frames the next step up needs
@@ -109,17 +89,6 @@ export class AdaptiveResolution {
       step_up_wait_s: this.wait,
       changes: this.changes.map((change) => ({ ...change })),
     };
-  }
-
-  // Stop adapting: put the preset's own pixel ratio back if this had lowered it.
-  dispose() {
-    if (this.scale !== 1 && this.applied !== null && this.view.renderer.getPixelRatio() === this.applied) {
-      this.view.renderer.setPixelRatio(presetPixelRatio(this.view.quality));
-      this.view.resolutionScale = 1;
-      this.view.resize();
-    }
-    this.reset();
-    if (this.view.adaptive === this) delete this.view.adaptive;
   }
 
   set(scale) {

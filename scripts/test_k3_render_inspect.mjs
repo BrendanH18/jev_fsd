@@ -1,10 +1,11 @@
 // node --experimental-default-type=module scripts/test_k3_render_inspect.mjs
 // Third-thousand render checks: the scene inspection (render/scene-inspection.js) on scenes with
 // one planted fault each, and on Kitsilano's real roads, buildings, parks and street furniture.
+// Also the scenery the area added: what it is, and that it stands clear of everything else.
 // Asserts on counts, codes and names only.
 import assert from "./safe_assert.mjs";
 import { test } from "node:test";
-import { THREE, loadMap, KITSILANO } from "./k2_render_world_env.mjs";
+import { THREE, loadMap, KITSILANO, SASKATOON, meshes } from "./k2_render_world_env.mjs";
 
 const { inspectScene, formatInspection, objectPath, ISSUE_CODES, INSPECT, GROUND_ORDERS } = await import(
   "../static/js/render/scene-inspection.js"
@@ -379,4 +380,166 @@ test("19: many lit point and spot lights are noted", () => {
   assert.match(many.issues.find((issue) => issue.code === "many_lights").detail, /9 point and spot lights are lit/);
   assert.equal(many.clean, true);
   assert.equal(inspectScene(lit(20, 0)).counts.many_lights, undefined, "lights that are off cost nothing");
+});
+
+const kitsilano = loadMap(KITSILANO),
+  saskatoon = loadMap(SASKATOON);
+const furniture = await import("../static/js/render/furniture.js");
+const parks = await import("../static/js/render/parks.js");
+const { waterBodies, inWater } = await import("../static/js/render/water.js");
+const items = furniture.streetFurniture(kitsilano);
+
+test("20: each signalled junction has one controller cabinet at a corner, off the road", () => {
+  const cabinets = items.filter((item) => item.kind === "cabinet");
+  const junctions = kitsilano.intersections.size;
+  assert.ok(cabinets.length > junctions * 0.6 && cabinets.length <= junctions, `${cabinets.length} of ${junctions}`);
+  assert.equal(new Set(cabinets.map((item) => item.key)).size, cabinets.length);
+  for (const { x, y } of cabinets) assert.ok(kitsilano.roadDistance(x, y).distance > 0.5);
+});
+
+test("21: some residential blocks have a little free library", () => {
+  const libraries = items.filter((item) => item.kind === "library");
+  assert.ok(libraries.length >= 5, `${libraries.length} libraries`);
+  for (const { x, y, edge } of libraries) {
+    assert.ok(["residential", "unclassified", "living_street"].includes(kitsilano.edges.get(edge).cls));
+    assert.ok(kitsilano.roadDistance(x, y).distance > 0.5);
+  }
+});
+
+test("22: crows sit on the overhead wires", () => {
+  const spans = furniture.wireSpans(items);
+  const crows = furniture.wireBirds(spans);
+  assert.ok(crows.length >= 20, `${crows.length} crows`);
+  for (const { x, y, z } of crows) {
+    assert.ok(z < furniture.POLE_H && z > furniture.POLE_H - 1.6, `${z} m up`);
+    const near = spans.some(({ a, b, len }) => Math.hypot(a.x - x, a.y - y) + Math.hypot(b.x - x, b.y - y) < len + 1);
+    assert.ok(near, "between two poles");
+  }
+  assert.equal(furniture.buildStreetFurniture(kitsilano).userData.counts.crow, crows.length);
+});
+
+test("23: parks have playgrounds and picnic tables where there is room", () => {
+  for (const map of [kitsilano, saskatoon]) {
+    const areas = parks.parkAreas(map),
+      water = waterBodies(map);
+    const grounds = parks.parkGrounds(map, areas, water);
+    for (const g of grounds) {
+      for (const [i, j] of [
+        [-1, -1],
+        [-1, 1],
+        [1, 1],
+        [1, -1],
+        [0, 0],
+      ]) {
+        const x = g.x + g.ux * g.hl * i - g.uy * g.hw * j,
+          y = g.y + g.uy * g.hl * i + g.ux * g.hw * j;
+        assert.ok(
+          areas.some((area) => parks.inPark(area, x, y)),
+          `${g.key} is inside its park`,
+        );
+        assert.ok(!inWater(water, x, y) && map.roadDistance(x, y).distance > 2);
+        const [x0, y0, x1, y1] = map.extent;
+        assert.ok(x >= x0 && x <= x1 && y >= y0 && y <= y1, `${g.key} is clear of the filler city`);
+      }
+    }
+    for (const [i, a] of grounds.entries())
+      for (const b of grounds.slice(i + 1))
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > Math.min(a.hl + b.hl, a.hw + b.hw), `${a.key} and ${b.key}`);
+  }
+  const counts = parks.buildParks(saskatoon).userData.counts;
+  assert.ok(counts.playgrounds >= 3 && counts.tables >= 8, JSON.stringify(counts));
+  assert.ok(parks.buildParks(kitsilano).userData.counts.playgrounds >= 1);
+});
+
+test("24: reeds grow along the banks of mapped water, in the wet strip and not on the water", () => {
+  const water = waterBodies(saskatoon),
+    open = parks.openBank(saskatoon),
+    reeds = parks.reedBeds(water, open);
+  assert.ok(reeds.length > 200 && reeds.length <= parks.REEDS_MAX, `${reeds.length} clumps`);
+  const wet = reeds.filter(([x, y]) => inWater(water, x, y)).length;
+  assert.ok(wet < reeds.length * 0.02, `${wet} stand in the water`);
+  // and they reach all along the bank, not only where the outline starts
+  const xs = reeds.map(([x]) => x);
+  const bank = water[0].outer.map(([x]) => x);
+  assert.ok(Math.max(...xs) - Math.min(...xs) > 0.6 * (Math.max(...bank) - Math.min(...bank)));
+  assert.equal(parks.reedBeds([]).length, 0);
+  // none through a bridge's deck
+  assert.ok(parks.reedBeds(water).some(([x, y]) => !open(x, y)));
+  assert.ok(reeds.every(([x, y]) => open(x, y)));
+});
+
+test("25: ducks paddle on mapped water and gulls wheel over the coastal cities", async () => {
+  const birds = await import("../static/js/render/birds.js");
+  const { CITY_STYLES } = await import("../static/js/render/city-identity.js");
+  const water = waterBodies(saskatoon),
+    ducks = birds.duckCircles(water, parks.openBank(saskatoon));
+  assert.ok(ducks.length >= 4, `${ducks.length} ducks`);
+  for (const { x, y, r } of ducks)
+    for (let a = 0; a < 6.28; a += 0.4) assert.ok(inWater(water, x + Math.cos(a) * r, y + Math.sin(a) * r));
+  assert.equal(birds.buildBirds(saskatoon).userData.counts.gulls, 0, "no gulls on the prairie");
+  const coast = Object.keys(CITY_STYLES).filter((id) => CITY_STYLES[id].coast);
+  assert.deepEqual(coast.sort(), ["halifax", "kitsilano", "mount_pleasant", "victoria"]);
+  const group = birds.buildBirds(kitsilano, { gulls: true });
+  assert.ok(group.userData.counts.gulls > 10);
+  const [mesh] = meshes(group);
+  assert.equal(meshes(group).length, 1, "a map's birds are one draw");
+  // culled by where they fly, not by where they are modelled
+  assert.ok(mesh.geometry.boundingSphere.radius > 300);
+  assert.equal(inspectScene(sceneWith(group)).errors, 0);
+});
+
+test("26: Maple Leaf flags fly from some rooftops", async () => {
+  const { buildFlags, flagPoles } = await import("../static/js/render/flags.js");
+  const poles = flagPoles(kitsilano);
+  assert.ok(poles.length >= 4, `${poles.length} flags`);
+  for (const { z } of poles) assert.ok(z >= 8 && z <= 60);
+  const [mesh] = meshes(buildFlags(kitsilano));
+  const cloth = mesh.geometry.getAttribute("aCloth"),
+    color = mesh.geometry.getAttribute("color");
+  let red = 0,
+    white = 0,
+    still = 0;
+  for (let i = 0; i < cloth.count; i++) {
+    if (cloth.getX(i) === 0) still++;
+    else if (color.getY(i) < 0.1) red++;
+    else white++;
+  }
+  assert.ok(red > 0 && white > 0 && still > 0, "red and white cloth, and a pole that stands still");
+});
+
+test("27: chimneys smoke while it snows, and in no other weather", async () => {
+  const { buildBuildings } = await import("../static/js/render/buildings.js");
+  const { buildChimneySmoke, tintChimneySmoke, PUFFS } = await import("../static/js/render/chimney-smoke.js");
+  const { atmosphereFor } = await import("../static/js/render/atmosphere.js");
+  const buildings = buildBuildings(kitsilano);
+  const { chimneys, counts } = buildings.userData;
+  assert.ok(chimneys.length > 100 && chimneys.every((c) => c.length === 3 && c.every(Number.isFinite)));
+  const smoke = buildChimneySmoke(chimneys);
+  const { plumes } = smoke.userData.counts;
+  assert.ok(plumes > chimneys.length * 0.2 && plumes < chimneys.length * 0.5, `${plumes} of ${chimneys.length}`);
+  assert.equal(smoke.children[0].geometry.index.count, plumes * PUFFS * 6);
+  assert.equal(smoke.visible, false);
+  for (const weather of ["snow", "dry", "rain", "fog"]) {
+    tintChimneySmoke(smoke, atmosphereFor(12, weather));
+    assert.equal(smoke.visible, weather === "snow", weather);
+  }
+  const none = buildChimneySmoke([]);
+  tintChimneySmoke(none, atmosphereFor(12, "snow"));
+  assert.equal(none.visible, false);
+  // (the same build: skylights on the lower flat roofs)
+  assert.ok(counts.skylights > 50, `${counts.skylights} skylights`);
+});
+
+test("28: ships lie at anchor in English Bay, afloat and clear of one another", async () => {
+  const { anchoredShips, buildSurroundings, isWater } = await import("../static/js/render/surroundings.js");
+  const { ships, boxes, lights } = anchoredShips((x, y) => [x, y]);
+  assert.ok(ships >= 4, `${ships} ships`);
+  for (const { x, y } of boxes) assert.ok(isWater(x, y));
+  const hulls = boxes.filter((b) => b.sy === 8);
+  assert.equal(hulls.length, ships);
+  for (const [i, a] of hulls.entries())
+    for (const b of hulls.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.sx / 2 + b.sx / 2 + 50);
+  assert.equal(lights.length, ships * 5);
+  assert.equal(buildSurroundings(kitsilano).userData.counts.ships, ships);
+  assert.equal(buildSurroundings(saskatoon).userData.counts.ships, 0, "none on the prairie");
 });

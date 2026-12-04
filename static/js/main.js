@@ -6,7 +6,8 @@ import { Route } from "./map/route.js";
 import { World } from "./sim/world.js";
 import { actorTime } from "./render/actor-motion.js";
 import { retireActor } from "./render/actor-resources.js";
-import { SceneView } from "./render/scene.js";
+import { SceneView, presetName } from "./render/scene.js";
+import { tallRoofs } from "./render/camera-lens.js";
 import { mountActorViews, mountFeatureScenery, mountFeatureViews, replayActorPose } from "./render/feature-views.js";
 import {
   FEATURE_SOUNDS,
@@ -95,6 +96,9 @@ import { reportIncidentTarget } from "./lab/playback.js";
 import { DriveLab } from "./ui/lab.js";
 import { PerceptionView } from "./render/perception.js";
 import { setupChallenge } from "./lab/evaluation.js";
+import { buildBirds } from "./render/birds.js";
+import { buildFlags } from "./render/flags.js";
+import { buildChimneySmoke, tintChimneySmoke } from "./render/chimney-smoke.js";
 import { CITY_STYLES, buildCityIdentity } from "./render/city-identity.js";
 import { buildSnapshot, drivenMetricSnapshot } from "./brain/sensors.js";
 import { sampleCandidates, simulateAll } from "./brain/candidates.js";
@@ -153,10 +157,7 @@ export async function boot() {
     legacy: true,
     valid: (value) => [...hud.el.quality.options].some((o) => o.value === value),
   });
-  const requestedQuality = params.get("quality");
-  const quality = [...hud.el.quality.options].some((o) => o.value === requestedQuality)
-    ? requestedQuality
-    : qualitySetting.read();
+  const quality = presetName(params.get("quality")) ?? qualitySetting.read();
   let hour = replay?.hour ?? parseHour(params.get("time"));
   const clock = new WorldClock(hour, options.clockRate, challenge ? 0 : Number(params.get("weekday") || 0));
   loadingText.textContent = "Starting 3D graphics…";
@@ -181,6 +182,7 @@ export async function boot() {
   );
   document.body.append(graphicsNotice);
   hud.setQuality(view.quality);
+  view.roofAt = tallRoofs(pack.buildings); // (the overhead view climbs over towers)
   const cityStyle = Object.hasOwn(CITY_STYLES, status.map.id) ? CITY_STYLES[status.map.id] : undefined;
   const roads = buildRoads(map, { stopText: cityStyle?.stopText });
   // (one multi-draw per road surface and building material where the browser has multi-draw)
@@ -199,6 +201,8 @@ export async function boot() {
   view.scene.add(batchStaticMeshes(buildStreetFurniture(map)), buildBridges(map));
   view.scene.add(buildSurroundings(map));
   view.scene.add(buildCityIdentity(map, status.map.id));
+  const chimneySmoke = buildChimneySmoke(buildings.userData.chimneys);
+  view.scene.add(buildBirds(map, { gulls: !!cityStyle?.coast }), buildFlags(map), chimneySmoke);
   view.backdrop.visible = inVancouver(pack.origin); // the North Shore mountains
   let egoMesh = createCarMesh(parseInt(garage.paint, 16), "ego", garage.vehicle.id);
   view.vehicleCamera = egoMesh.userData.hoodCamera;
@@ -319,6 +323,7 @@ export async function boot() {
     });
     view.setAtmosphere(a);
     tintSurroundings(a);
+    tintChimneySmoke(chimneySmoke, a);
     if (preview) return;
     world.visibility.setNight(a.night);
     syncClock();

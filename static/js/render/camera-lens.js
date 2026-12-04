@@ -7,7 +7,8 @@
 // window keeps its lens exactly.
 //
 // The overhead camera sits more than a hundred metres up, where a 0.3 m near plane spends almost
-// all of the depth buffer on empty air. `clipPlanes` moves the near plane out for the high cameras.
+// all of the depth buffer on empty air. `clipPlanes` moves the near plane out for the high cameras,
+// and `tallRoofs` says how high the towers under the overhead one are.
 
 export const MIN_HFOV = 50; // degrees across that every view keeps
 export const MAX_VFOV = 85; // the widest vertical lens a portrait window is given
@@ -29,28 +30,46 @@ export function fovForAspect(fov, aspect) {
   return Math.max(fov, Math.min(MAX_VFOV, wanted));
 }
 
-// Photo mode's lens, kept to what a projection can draw: 5 to 120 degrees. A lens of 180 degrees or
-// more (a mistyped number) used to turn the whole frame inside out.
-export const PHOTO_FOV = Object.freeze({ min: 5, max: 120 });
-export function photoLens(fov) {
-  return Math.max(PHOTO_FOV.min, Math.min(PHOTO_FOV.max, fov));
-}
-
 export const CLIP = Object.freeze({
   near: 0.3,
   far: 6000,
-  // the overhead camera looks straight down from TOP.height (130 m) or more: nothing it should show
-  // is within 20 m of it
+  // the overhead camera looks straight down from TOP.height (130 m) or more, and above any tower
   top: Object.freeze({ near: 20, far: 6000 }),
   // the far camera is 17 m up and 28 m back
   far_view: Object.freeze({ near: 1, far: 6000 }),
 });
 
-// The near and far planes for a camera mode.
-export function clipPlanes(mode) {
-  if (mode === "top") return CLIP.top;
+// The near and far planes for a camera mode. In the overhead view `room` is how far the camera is
+// above the tallest roof under it: while it is still climbing over a tower (view-rigs.js top) the near
+// plane moves in, so the tower is not cut open.
+export function clipPlanes(mode, room = Infinity) {
   if (mode === "far") return CLIP.far_view;
-  return CLIP;
+  if (mode !== "top") return CLIP;
+  if (room >= CLIP.top.near) return CLIP.top;
+  return { near: Math.max(CLIP.near, room), far: CLIP.top.far };
+}
+
+// The roofs the overhead camera has to clear: a function giving the height of the tallest building
+// of at least `min` metres within `reach` metres of a place (0 for none).
+export function tallRoofs(buildings, { min = 100, reach = 35 } = {}) {
+  const towers = [];
+  for (const b of buildings ?? []) {
+    if (!(b?.h >= min) || !Array.isArray(b.pts) || !b.pts.length) continue;
+    const xs = b.pts.map((p) => p[0]),
+      ys = b.pts.map((p) => p[1]);
+    towers.push({
+      h: b.h,
+      x0: Math.min(...xs) - reach,
+      x1: Math.max(...xs) + reach,
+      y0: Math.min(...ys) - reach,
+      y1: Math.max(...ys) + reach,
+    });
+  }
+  return (x, y) => {
+    let top = 0;
+    for (const t of towers) if (t.h > top && x >= t.x0 && x <= t.x1 && y >= t.y0 && y <= t.y1) top = t.h;
+    return top;
+  };
 }
 
 // How finely a depth buffer of `bits` tells two surfaces apart at `distance` metres, in metres.

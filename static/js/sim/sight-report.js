@@ -36,7 +36,12 @@ export function explainSight(world, target, observer = world?.ego) {
   if (seen) return { ...out, text: `Seen, ${what}.` };
   if (distance > range) {
     const by = limitedBy(visibility, observer, x, y);
-    return { ...out, reason: "range", limited_by: by, text: `Not seen, ${what}: ${by} limits sight to ${round(range)} m.` };
+    return {
+      ...out,
+      reason: "range",
+      limited_by: by,
+      text: `Not seen, ${what}: ${by} limits sight to ${round(range)} m.`,
+    };
   }
   const from = [observer.x, observer.y];
   if (visibility.occluded(from, [x, y])) {

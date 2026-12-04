@@ -2,7 +2,8 @@
 // layers over the base grass: mown park lawns with mowing stripes and a rougher unmown fringe,
 // planted garden beds, ponds and rivers (water.js) inside a band of wet shore, worn footpaths
 // across the larger parks with trodden edges, benches and litter bins beside the paths, and
-// lanterns along them that glow after dark.
+// lanterns along them that glow after dark. The larger parks have a playground
+// and picnic tables where there is room, and ponds have reeds along their banks.
 //
 // Everything here is render-only scenery: nothing is added to the driving geometry (map/scenery.js),
 // so placement draws on its own hashes and keeps clear of the trees, signs and buildings the
@@ -17,7 +18,7 @@ import { LAYER, groundLayer } from "./scene.js";
 import { concreteTexture, grassTexture, withMacroVariation } from "./textures.js";
 import { glowsAtNight, lighting } from "./atmosphere.js";
 import { snowable } from "./weather.js";
-import { waterBodies, waterGeometry, waterMaterial } from "./water.js";
+import { inWater, waterBodies, waterGeometry, waterMaterial } from "./water.js";
 
 // Ground order (scene.js LAYER): grass < lawn < garden < shore < water < path < sidewalk.
 export const PARK_LAYER = {
@@ -399,6 +400,197 @@ function furnitureInto(b, f) {
   }
 }
 
+// What stands out on the grass, each kept inside its park and clear of trees, buildings, water, paths
+// and one another: { kind, x, y, ux, uy, hl, hw, key }, hl and hw the half length and width it takes up.
+const GROUNDS = [
+  { kind: "playground", min: 3500, hl: 7, hw: 5 },
+  { kind: "picnic", min: 2500, hl: 1.4, hw: 1.3 },
+  { kind: "picnic", min: 2500, hl: 1.4, hw: 1.3 },
+  { kind: "picnic", min: 6000, hl: 1.4, hw: 1.3 },
+];
+export const GROUND_MARGIN_M = 1.2;
+export function parkGrounds(
+  map,
+  parks = parkAreas(map),
+  water = waterBodies(map),
+  paths = parkPaths(map, parks, water),
+) {
+  const clear = clearance(map);
+  // (beyond the map's extent the filler city stands on the grass)
+  const [x0, y0, x1, y1] = map.extent ?? [-Infinity, -Infinity, Infinity, Infinity];
+  const out = [];
+  const offPath = (x, y, r) =>
+    paths.every(({ pts: [p, q], ux, uy }) => {
+      const along = (x - p[0]) * ux + (y - p[1]) * uy,
+        len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const t = Math.max(0, Math.min(len, along));
+      return Math.hypot(x - p[0] - ux * t, y - p[1] - uy * t) > PATH_M / 2 + r;
+    });
+  for (const park of parks) {
+    if (park.kind !== "lawn" || !park.rect) continue;
+    const { cx, cy, ux, uy, hl: parkL, hw: parkW } = park.rect;
+    const own = [];
+    GROUNDS.forEach((g, n) => {
+      if (park.area < g.min) return;
+      const { hl, hw } = g;
+      const fits = (x, y) => {
+        // (a grid over its footprint, close enough to catch a tree standing on it)
+        const na = Math.max(1, Math.ceil(hl / 2)),
+          nc = Math.max(1, Math.ceil(hw / 2));
+        for (let i = -na; i <= na; i++)
+          for (let j = -nc; j <= nc; j++) {
+            const a = (i / na) * (hl + GROUND_MARGIN_M),
+              c = (j / nc) * (hw + GROUND_MARGIN_M);
+            const px = x + ux * a - uy * c,
+              py = y + uy * a + ux * c;
+            if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+            if (!inPark(park, px, py) || inWater(water, px, py)) return false;
+            if (!clear(px, py, 0.8) || !offPath(px, py, 0.4)) return false;
+          }
+        return own.every((o) => Math.hypot(o.x - x, o.y - y) > Math.hypot(o.hl, o.hw) + Math.hypot(hl, hw) + 1);
+      };
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const key = `${park.id}:${g.kind}:${n}`;
+        const a = (hash01(key, attempt * 2 + 1) * 2 - 1) * Math.max(0, parkL - hl),
+          c = (hash01(key, attempt * 2 + 2) * 2 - 1) * Math.max(0, parkW - hw);
+        const x = cx + ux * a - uy * c,
+          y = cy + uy * a + ux * c;
+        if (!fits(x, y)) continue;
+        own.push({ kind: g.kind, x, y, ux, uy, hl, hw, key });
+        break;
+      }
+    });
+    out.push(...own);
+  }
+  return out;
+}
+
+// Reeds in patches along the banks of ponds and slow rivers, at the water's edge: [x, y, height, key].
+// `open(x, y)`: the place is clear of bridges and the streets beside the water (openBank).
+export const REEDS_MAX = 900;
+export const openBank = (map) => (x, y) => (map.roadDistance?.(x, y)?.distance ?? 99) > BRIDGE_EDGE_M;
+const BRIDGE_EDGE_M = 5; // the sidewalk and parapet beyond a bridge's asphalt
+export function reedBeds(bodies, open = () => true) {
+  const out = [];
+  const length = (ring) =>
+    ring.reduce((sum, p, i) => sum + Math.hypot(p[0] - ring.at(i - 1)[0], p[1] - ring.at(i - 1)[1]), 0);
+  // patches some 14 m long on about a third of the bank, fewer along a long river
+  const bank = bodies.reduce((sum, body) => sum + length(body.outer), 0);
+  const share = Math.min(0.33, (0.7 * REEDS_MAX) / Math.max(1, bank));
+  for (const [n, body] of bodies.entries()) {
+    const ring = body.outer,
+      ccw = signedArea(ring) > 0 ? 1 : -1;
+    let run = 0;
+    for (let i = 0; i < ring.length && out.length < REEDS_MAX; i++) {
+      const [x0, y0] = ring[i],
+        [x1, y1] = ring[(i + 1) % ring.length];
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      for (let s = 0; s < len && out.length < REEDS_MAX; s += 0.7, run += 0.7) {
+        const key = `${n}:${Math.round(run * 10)}`;
+        if (hash01(`${n}:${Math.floor(run / 14)}`, 1) > share || hash01(key, 2) < 0.25) continue;
+        const ux = (x1 - x0) / len,
+          uy = (y1 - y0) / len,
+          off = (0.1 + 0.8 * hash01(key, 3)) * ccw; // outward: right of a counter-clockwise ring
+        const x = x0 + ux * s + uy * off,
+          y = y0 + uy * s - ux * off;
+        if (open(x, y)) out.push([x, y, 0.9 + 0.8 * hash01(key, 4), key]);
+      }
+    }
+  }
+  return out;
+}
+
+const CHIPS = new THREE.Color(0x9a7650),
+  REED = [0x6f7d3a, 0x86863f, 0x5f7034].map((c) => new THREE.Color(c)),
+  CATTAIL = new THREE.Color(0x4d3423),
+  SLIDE = new THREE.Color(0xd8a51e),
+  PLAY = [0xc0392b, 0x2a6f97].map((c) => new THREE.Color(c));
+// A line painted on the grass, or a pad laid on it, from (a0, c0) to (a1, c1) in a piece's own axes.
+function groundRect(b, at, a0, c0, a1, c1, color) {
+  const P = (a, c) => [...at(a, c), 0];
+  const corners = [P(a0, c0), P(a1, c0), P(a1, c1), P(a0, c1)];
+  b.quad(
+    ...corners,
+    corners.map(([x, y]) => [x / 1.5, y / 1.5]),
+    color,
+    [0, 0, 1],
+  );
+}
+// `ground`: the flat builder for what lies on the grass; `b`: what stands on it.
+function groundsInto(b, ground, g) {
+  const { x, y, ux, uy, hl, hw } = g;
+  const at = (a, c) => [x + ux * a - uy * c, y + uy * a + ux * c];
+  const box = (a, c, la, lc, z0, z1, color) => b.box(...at(a, c), ux, uy, la, lc, z0, z1, color, { bottom: true });
+  // a leg leaning from (a0, c0) on the ground to (a1, c1) at height z
+  const leg = (a0, c0, a1, c1, z, color, r = 0.04) => {
+    for (const [da, dc] of [
+      [r, 0],
+      [0, r],
+    ]) {
+      const P = (a, c, h) => [...at(a, c), h];
+      const ring = [P(a0 - da, c0 - dc, 0), P(a0 + da, c0 + dc, 0), P(a1 + da, c1 + dc, z), P(a1 - da, c1 - dc, z)];
+      b.quad(...ring, null, color);
+      b.quad(...ring.toReversed(), null, color);
+    }
+  };
+  if (g.kind === "playground") {
+    groundRect(ground, at, -hl, -hw, hl, hw, CHIPS);
+    for (const c of [-hw, hw]) box(0, c, hl, 0.07, 0, 0.2, WOOD);
+    for (const a of [-hl, hl]) box(a, 0, 0.07, hw, 0, 0.2, WOOD);
+    const paint = PLAY[Math.floor(hash01(g.key, 900) * PLAY.length)];
+    // the swings: two A-frames, a beam, and three seats on their chains
+    for (const a of [-5.6, -0.8]) for (const c of [-1.1, 1.1]) leg(a, c - 1.2, a, -1.2, 2.4, paint, 0.05);
+    box(-3.2, -1.2, 2.45, 0.05, 2.35, 2.45, paint);
+    for (const a of [-4.7, -3.2, -1.7]) {
+      for (const d of [-0.22, 0.22]) box(a + d, -1.2, 0.012, 0.012, 0.5, 2.35, FRAME);
+      box(a, -1.2, 0.25, 0.09, 0.46, 0.5, FRAME);
+    }
+    // the slide: a platform on posts under a little roof, a ladder up and a chute down
+    for (const a of [3.1, 4.5]) for (const c of [-0.6, 0.6]) box(a, c, 0.05, 0.05, 0, 2.6, paint);
+    box(3.8, 0, 0.75, 0.65, 1.4, 1.48, WOOD);
+    box(3.8, 0, 0.85, 0.75, 2.6, 2.68, SLIDE);
+    for (const z of [0.3, 0.65, 1]) box(4.75, 0, 0.03, 0.35, z, z + 0.05, FRAME);
+    const chute = (c, z) => [...at(3.05, c), z],
+      foot = (c, z) => [...at(0.7, c), z];
+    b.quad(chute(-0.3, 1.45), chute(0.3, 1.45), foot(0.3, 0.2), foot(-0.3, 0.2), null, SLIDE, [0, 0, 1]);
+    for (const c of [-0.3, 0.3]) {
+      const side = [chute(c, 1.45), chute(c, 1.7), foot(c, 0.45), foot(c, 0.2)];
+      b.quad(...side, null, SLIDE);
+      b.quad(...side.toReversed(), null, SLIDE);
+    }
+  } else {
+    // a picnic table with a bench on each side
+    box(0, 0, 0.95, 0.38, 0.7, 0.75, WOOD);
+    for (const c of [-0.72, 0.72]) box(0, c, 0.95, 0.14, 0.42, 0.46, WOOD);
+    for (const a of [-0.65, 0.65]) {
+      box(a, 0, 0.04, 0.8, 0.36, 0.42, FRAME);
+      for (const c of [-0.6, 0.6]) leg(a, c, a, c * 0.4, 0.7, FRAME, 0.035);
+    }
+  }
+}
+function reedInto(b, [x, y, h, key]) {
+  const color = REED[Math.floor(hash01(key, 5) * REED.length)];
+  for (let i = 0; i < 4; i++) {
+    const a = hash01(key, 10 + i) * Math.PI * 2,
+      lean = 0.1 + 0.25 * hash01(key, 20 + i),
+      top = h * (0.7 + 0.3 * hash01(key, 30 + i));
+    const c = Math.cos(a),
+      s = Math.sin(a);
+    const root = [x + c * 0.06, y + s * 0.06],
+      w = 0.022;
+    const p = [root[0] - s * w, root[1] + c * w, 0],
+      q = [root[0] + s * w, root[1] - c * w, 0],
+      tip = [root[0] + c * lean * h, root[1] + s * lean * h, top];
+    b.tri(p, q, tip, null, color);
+    b.tri(q, p, tip, null, color);
+  }
+  // some carry a brown cattail
+  if (hash01(key, 6) < 0.4) {
+    b.box(x, y, 1, 0, 0.008, 0.008, 0, h * 1.05, color);
+    b.box(x, y, 1, 0, 0.025, 0.025, h * 0.85, h * 1.02, CATTAIL);
+  }
+}
+
 export function buildParks(map) {
   const group = new THREE.Group();
   group.name = "Parks and water";
@@ -443,6 +635,10 @@ export function buildParks(map) {
   }
   const items = parkFurniture(map, paths);
   for (const f of items) furnitureInto(furniture, f);
+  const grounds = parkGrounds(map, parks, bodies, paths);
+  for (const g of grounds) groundsInto(furniture, path, g);
+  const reeds = reedBeds(bodies, openBank(map));
+  for (const reed of reeds) reedInto(furniture, reed);
   const lamps = pathLamps(map, paths);
   const heads = new GeoBuilder();
   for (const { x, y } of lamps) {
@@ -507,6 +703,9 @@ export function buildParks(map) {
     benches: items.filter((f) => f.kind === "bench").length,
     bins: items.filter((f) => f.kind === "bin").length,
     lamps: lamps.length,
+    playgrounds: grounds.filter((g) => g.kind === "playground").length,
+    tables: grounds.filter((g) => g.kind === "picnic").length,
+    reeds: reeds.length,
   };
   return group;
 }

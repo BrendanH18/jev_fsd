@@ -21,16 +21,10 @@ const FORMAT_CHANNELS = {
   1033: 4,
 };
 
-// Packed types hold a whole texel in one word, whatever the format's channel count: 4444, 5551 and
-// 565 in 16 bits, 5999 and 10F_11F_11F in 32. (They were counted a channel at a time: 4 bytes for a
-// 16-bit texel, 3 for a 32-bit one.)
-const PACKED_BYTES = { 1017: 2, 1018: 2, 33635: 2, 35902: 4, 35899: 4 };
-
 export function texelBytes(texture) {
-  // (depth-stencil is one 32-bit word a texel)
-  if (texture.isDepthTexture) return 4;
-  if (PACKED_BYTES[texture.type]) return PACKED_BYTES[texture.type];
   const type = TYPE_BYTES[texture.type] ?? 1;
+  // (depth-stencil and packed types are one 32-bit word a texel)
+  if (texture.isDepthTexture) return 4;
   return type * (FORMAT_CHANNELS[texture.format] ?? 4);
 }
 
@@ -42,12 +36,6 @@ function imageSize(texture) {
 }
 
 export function textureBytes(texture) {
-  // A compressed texture is as big as the data of its mip levels, not its texel count.
-  if (texture.isCompressedTexture) {
-    let bytes = 0;
-    for (const level of texture.mipmaps ?? []) bytes += level?.data?.byteLength ?? 0;
-    if (bytes > 0) return bytes;
-  }
   const [w, h, layers] = imageSize(texture);
   const mipmapped = texture.generateMipmaps || (texture.mipmaps?.length ?? 0) > 1;
   return Math.round(w * h * layers * texelBytes(texture) * (mipmapped ? MIP_CHAIN : 1));

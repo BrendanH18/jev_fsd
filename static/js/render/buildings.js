@@ -391,11 +391,12 @@ const CAP_STONE = new THREE.Color(0x9c978d),
   BEACON = new THREE.Color(0xff2a1a);
 export const ANTENNA_SHARE = 0.12;
 const ANTENNA = new THREE.Color(0x8a8f94),
-  LOBBY = new THREE.Color(0xf6ead2);
+  LOBBY = new THREE.Color(0xf6ead2),
+  SKYLIGHT = new THREE.Color(0xb9c9cf);
 export const BEACON_MIN_H = 45; // flat roofs this tall carry red aircraft-warning lamps at their corners
 
 // The details of a house with a street in front: porch, chimney, hedge.
-function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes) {
+function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes, chimneys) {
   if (chunk && hash01(key, 41) < 0.45) {
     // a chimney up through the roof near one gable end
     const end = hash01(key, 42) < 0.5 ? -1 : 1;
@@ -417,6 +418,7 @@ function houseDetails(chunk, r, wallH, roofTop, key, roofCol, boxes) {
       cy = r.cy + r.uy * a + r.ux * c;
     chunk.detail.box(cx, cy, r.ux, r.uy, 0.41, 0.36, roofTop + 0.7, roofTop + 0.78, CAP_STONE);
     chunk.detail.box(cx, cy, r.ux, r.uy, 0.1, 0.1, roofTop + 0.78, roofTop + 1.02, FLUE);
+    chimneys?.push([cx, cy, roofTop + 1.02]);
   }
   if (chunk && hash01(key, 150) < ANTENNA_SHARE) {
     // an old rooftop TV antenna on the ridge: a mast with its elements across the top
@@ -624,6 +626,7 @@ function flatRoof(chunk, pts, h, key, wallCol) {
   return roofZ;
 }
 
+export const SKYLIGHT_SHARE = 0.4;
 // What stands on a flat roof: on larger roofs a stair penthouse, then one to three air handlers
 // and a few vent stacks, each kept clear of the parapet and inside the footprint.
 export function rooftopUnits(pts, key, height) {
@@ -675,6 +678,9 @@ export function rooftopUnits(pts, key, height) {
     );
   for (let n = 0; n < 3; n++)
     if (hash01(key, 90 + n) < 0.7) place("vent", 100 + n * 12, 0.09, 0.09, 0.7 + 0.5 * hash01(key, 93 + n));
+  // skylights over the top floor of some lower blocks
+  if (height < 20 && r.area > 90 && hash01(key, 160) < SKYLIGHT_SHARE)
+    for (let n = 0; n < 2 + Math.floor(hash01(key, 161) * 3); n++) place("skylight", 170 + n * 12, 0.9, 0.6, 0.35);
   return units;
 }
 
@@ -875,10 +881,21 @@ function awning(detail, a, col, striped = false) {
 export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = BLOCK_COLORS } = {}) {
   const group = new THREE.Group();
   const chunks = new Map();
-  const footprints = [];
+  const footprints = [],
+    chimneys = []; // the top of each flue, for the smoke (chimney-smoke.js)
   const wallColors = houseColors?.length ? houseColors : HOUSE_COLORS;
   const towerColors = blockColors?.length ? blockColors : BLOCK_COLORS;
-  const counts = { styles: {}, rooftop: 0, awnings: 0, signs: 0, balconies: 0, beacons: 0, solar: 0, lobbies: 0 };
+  const counts = {
+    styles: {},
+    rooftop: 0,
+    awnings: 0,
+    signs: 0,
+    balconies: 0,
+    beacons: 0,
+    solar: 0,
+    lobbies: 0,
+    skylights: 0,
+  };
   buildingShapes(map).forEach(({ pts, i, h, kind, r, pitched, cx, cy, boxes }) => {
     footprints.push(pts);
     const key = `${Math.floor(cx / CHUNK)},${Math.floor(cy / CHUNK)}`;
@@ -905,11 +922,29 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
       const roofCol = color(ROOF_COLORS, i, 21, 0.12);
       const top = pitchedRoof(chunk, builder, r, wallH, i, wallCol, roofCol);
       if (!(hash01(i, 5) < 0.4) && solarSlope(r, i)) counts.solar++;
-      if (kind === "house") houseDetails(chunk, r, wallH, top, i, roofCol, boxes);
+      if (kind === "house") houseDetails(chunk, r, wallH, top, i, roofCol, boxes, chimneys);
     } else {
       walls(builder, pts, h, wallCol);
       const roofZ = flatRoof(chunk, pts, h, i, wallCol);
       for (const u of rooftopUnits(pts, i, h)) {
+        if (u.part === "skylight") {
+          // a curb with a pane on it, lit from below after dark in some
+          chunk.detail.box(u.x, u.y, u.ux, u.uy, u.hl, u.hw, roofZ, roofZ + u.tall, METAL);
+          const lit = hash01(`${i}:${counts.skylights}`, 1) < 0.6;
+          (lit ? chunk.glow : chunk.detail).box(
+            u.x,
+            u.y,
+            u.ux,
+            u.uy,
+            u.hl - 0.08,
+            u.hw - 0.08,
+            roofZ + u.tall,
+            roofZ + u.tall + 0.06,
+            SKYLIGHT,
+          );
+          counts.skylights++;
+          continue;
+        }
         const tint =
           u.part === "penthouse" ? wallCol.clone().multiplyScalar(0.9) : u.part === "vent" ? DARK_METAL : METAL;
         chunk.detail.box(u.x, u.y, u.ux, u.uy, u.hl, u.hw, roofZ, roofZ + u.tall, tint);
@@ -1027,6 +1062,7 @@ export function buildBuildings(map, { houseColors = HOUSE_COLORS, blockColors = 
   }
   group.userData.index = new FootprintIndex(footprints);
   group.userData.counts = counts;
+  group.userData.chimneys = chimneys;
   return group;
 }
 

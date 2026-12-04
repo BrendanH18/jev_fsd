@@ -370,7 +370,10 @@ test("signalTimetable lists what each light of a junction shows and every change
     const own = rows.filter((row) => row.approach === edge);
     assert.equal(own[0].in_s, 0);
     assert.equal(own[0].t, 5);
-    assert.ok(["green", "yellow", "red"].every((shows) => own.some((row) => row.shows === shows)), `${edge}`);
+    assert.ok(
+      ["green", "yellow", "red"].every((shows) => own.some((row) => row.shows === shows)),
+      `${edge}`,
+    );
     for (let i = 1; i < own.length; i++) assert.notEqual(own[i].shows, own[i - 1].shows);
     // Each change is there in the simulation's own phases, and not a tenth of a second sooner.
     for (const row of own.slice(1)) {

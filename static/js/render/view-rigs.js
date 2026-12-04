@@ -12,7 +12,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ease = (dt, rate) => (dt > 0 ? 1 - Math.exp(-rate * dt) : 1);
 
 export const HOOD = Object.freeze({ ahead: 30, maxLook: 4, rate: 4 });
-export const TOP = Object.freeze({ height: 130, rise: 1.6, maxRise: 45, lead: 2.2, maxLead: 40, rate: 1.5 });
+export const TOP = Object.freeze({ height: 130, rise: 1.6, maxRise: 45, lead: 2.2, maxLead: 40, rate: 1.5, clear: 25 });
 export const FAR = Object.freeze({ back: 28, up: 17, ahead: 12, headingRate: 2.5, perMetre: 1.5, maxExtra: 30 });
 // Rear: at the back window, looking back down the road the car came along (the view for backing up).
 // Wheel: low beside the front wheel on the driver's side, looking ahead along the car's flank.
@@ -28,6 +28,7 @@ export class ViewRigs {
     this.hoodLook = 0;
     this.topLead = null;
     this.topRise = 0;
+    this.topClimb = null;
     this.farHeading = null;
     this.topHeading = null;
     this.last = null;
@@ -77,7 +78,9 @@ export class ViewRigs {
     };
   }
 
-  top(ego, dt, motion = true) {
+  // `roofAt(x, y)`: the tallest tower by a place (camera-lens.js tallRoofs). The camera keeps TOP.clear
+  // metres above it, so the street beside a tower is in view and not the inside of the tower.
+  top(ego, dt, motion = true, roofAt = null) {
     const x = finite(ego.x),
       y = finite(ego.y),
       v = finite(ego.v);
@@ -95,7 +98,10 @@ export class ViewRigs {
     this.topRise = motion ? this.topRise + (rise - this.topRise) * k : 0;
     const cx = x + this.topLead[0],
       cy = y + this.topLead[1];
-    return { position: [cx, cy, TOP.height + this.topRise], look: [cx, cy, 0] };
+    const roof = roofAt?.(cx, cy) ?? 0;
+    const climb = Math.max(TOP.height, roof > 0 ? roof + TOP.clear : 0);
+    this.topClimb = this.topClimb === null || !motion ? climb : this.topClimb + (climb - this.topClimb) * k;
+    return { position: [cx, cy, Math.max(TOP.height + this.topRise, this.topClimb)], look: [cx, cy, 0], roof };
   }
 
   // The rear-window view. `height`: the vehicle's height.

@@ -53,6 +53,8 @@ const BUILDERS = [
   ["Street furniture", "furniture.js", (m, map) => m.buildStreetFurniture(map)],
   ["Bridges", "bridges.js", (m, map) => m.buildBridges(map)],
   ["Surroundings", "surroundings.js", (m, map) => m.buildSurroundings(map)],
+  ["Birds", "birds.js", (m, map) => m.buildBirds(map, { gulls: true })],
+  ["Flags", "flags.js", (m, map) => m.buildFlags(map)],
 ];
 
 // Build the scenery of a map into a scene, each part under its name, registering scenery chunks as
