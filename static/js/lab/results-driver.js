@@ -14,6 +14,20 @@ export const SUITE_NAMES = {
   pilot: "Pilot",
 };
 
+// The drivers with a published run, in the file's order, and the one before or after `id`, round the ends.
+export function neighbourDriver(data, id, step) {
+  const ids = Object.keys(data.drivers).filter((driver) => data.rows.some((row) => row.driver === driver));
+  const at = ids.indexOf(id);
+  return at < 0 || ids.length < 2 ? null : ids[(at + step + ids.length) % ids.length];
+}
+
+// A driver's published runs as CSV, one row per run.
+export function driverRunsCsv(card) {
+  const columns = ["suite_version", "suite", "track", "label", "map", "weather", "passed", "total", "date"];
+  const all = [...columns, "model", "cost_usd", "source", "recording"];
+  return { headers: all, rows: card.runs.map((run) => all.map((key) => run[key])) };
+}
+
 export function driverCard(data, id) {
   if (!Object.hasOwn(data.drivers, id)) return null;
   const rows = data.rows.filter((row) => row.driver === id);

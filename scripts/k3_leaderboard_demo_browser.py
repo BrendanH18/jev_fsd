@@ -105,6 +105,19 @@ def check_summary(page, url):
     expect(card.locator(".driver-card-runs caption")).to_have_text("Every published run")
     driver = query(page).get("driver")
     assert driver and len(driver) == 1, driver
+    # The next driver's card opens in place, with the keyboard still on the button; its runs export as CSV.
+    onward = card.get_by_role("button", name="Next driver →")
+    onward.press("Enter")
+    expect(card.locator("h2")).not_to_have_text(name)
+    expect(onward).to_be_focused()
+    assert query(page)["driver"] != driver
+    with page.expect_download() as download:
+        card.get_by_role("button", name="Export runs CSV").click()
+    runs = download.value.path().read_text(encoding="utf-8-sig").splitlines()
+    assert runs[0].startswith("suite_version,suite,track,"), runs[0]
+    assert len(runs) == 1 + card.locator(".driver-card-runs tbody tr, .driver-card-runs > tr").count(), len(runs)
+    card.get_by_role("button", name="← Previous driver").click()
+    expect(card.locator("h2")).to_have_text(name)
     card.get_by_role("button", name="Copy link to this card").click()
     expect(card.locator(".results-action-status")).not_to_have_text("")
     card.get_by_role("button", name="Close").click()
@@ -264,6 +277,9 @@ def check_tables(page, url):
         if folded:
             break
     assert folded, "no suite has a city cell with failed routes"
+    # A city cell links the recording its run can be replayed from.
+    recording = city.get_by_role("link", name="Recording").first
+    assert "/data/recordings/" in recording.get_attribute("href")
     for index in range(folded):
         assert not city.locator("details.city-failures").nth(index).evaluate("node => node.open")
     assert city.locator("details.city-failures summary").first.inner_text().strip()
@@ -321,7 +337,57 @@ def check_lists(page, url):
     expect(sources.locator(".source-uses").first).to_contain_text(re.compile(r"\d+ runs?"))
     sources.get_by_role("button", name="Copy the paths shown").click()
     expect(sources.locator(".results-action-status")).to_have_text(re.compile("Paths copied|Copy the selected text"))
+    # The whole results file downloads as the page read it.
+    with page.expect_download() as download:
+        sources.get_by_role("button", name="Download the results file").click()
+    saved = json.loads(download.value.path().read_text(encoding="utf-8"))
+    assert saved == page.evaluate("async () => (await fetch('/api/results')).json()")
+    # Runs published since the last visit are named once.
+    page.evaluate(
+        """() => { const key = 'jev-results-seen-v1';
+      localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).slice(1))); }"""
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator(".results-new")).to_contain_text("new since your last visit:")
+    page.reload()
+    ready(page)
+    expect(page.locator(".results-new")).to_have_count(0)
     print("✓ k3 results: replay port, filters in the address, replay script, source kinds and data checks", flush=True)
+
+
+def check_replay(page, url):
+    # Playback with Skip stops on passes over the time the car stands still.
+    page.goto(url + "/results?replay=jev-flagger&at=0#replay-heading")
+    skip = page.get_by_role("checkbox", name="Skip stops")
+    expect(skip).to_be_visible(timeout=60_000)
+    stop = page.evaluate(
+        """async () => {
+      const { stopIntervals } = await import('/js/ui/replay-tools.js');
+      const replay = await (await fetch('/replays/jev-flagger.json')).json();
+      return stopIntervals(replay.frames).sort((a, b) => b.seconds - a.seconds)[0];
+    }"""
+    )
+    assert stop["seconds"] > 3, stop
+    skip.check()
+    page.goto(f"{url}/results?replay=jev-flagger&at={stop['from'] + 0.2:.2f}#replay-heading")
+    skip = page.get_by_role("checkbox", name="Skip stops")
+    expect(skip).to_be_visible(timeout=60_000)
+    skip.check()
+    page.get_by_role("button", name="Play replay").click()
+    page.wait_for_function(
+        "to => Number(document.querySelector('.published-replay-track input').value) >= to",
+        arg=stop["to"],
+        timeout=2000,
+    )
+    # A paired review gives the speed difference in the unit chosen.
+    page.goto(url + "/results?replay=jev-flagger&at=8.7#replay-heading")
+    page.get_by_role("link", name=re.compile("^Compare: Claude Haiku")).click()
+    cursor = page.locator(".published-comparison-cursor")
+    expect(cursor).to_contain_text("Claude Haiku is 5.4 km/h faster", timeout=60_000)
+    page.get_by_role("combobox", name="Speed unit").select_option("mph")
+    expect(cursor).to_contain_text("Claude Haiku is 3.4 mph faster")
+    print("✓ k3 results: skipped stops and the paired speed difference in mph", flush=True)
 
 
 def check_failed_load(page, url):
@@ -330,6 +396,11 @@ def check_failed_load(page, url):
     retry = page.get_by_role("button", name="Retry results")
     expect(retry).to_be_visible(timeout=TIMEOUT_MS)
     expect(page.locator(".results-load-advice")).not_to_have_text("")
+    expect(page.locator("main")).to_have_attribute("aria-busy", "false")
+    expect(retry).to_be_focused()
+    # (a retry that fails as well leaves the keyboard on the new Retry button)
+    with page.expect_response("**/api/results"):
+        retry.press("Enter")
     expect(page.locator("main")).to_have_attribute("aria-busy", "false")
     expect(retry).to_be_focused()
     page.unroute("**/api/results")
@@ -372,6 +443,7 @@ CHECKS = (
     check_summary,
     check_tables,
     check_lists,
+    check_replay,
     check_failed_load,
 )
 

@@ -19,6 +19,7 @@ import {
   nearbyTraffic,
   nextEvent,
   parseReplayTime,
+  pastStop,
   pathCsv,
   readReplayPrefs,
   replayEventsCsv,
@@ -81,6 +82,12 @@ test("each decision's held time runs to the next decision or the end of the driv
 test("stops are the stretches the car stood for at least a second", () => {
   assert.deepEqual(stopIntervals(frames), [{ from: 4.5, to: 7, seconds: 2.5 }]);
   assert.deepEqual(stopIntervals(frames, 3), []);
+  // (playback that skips the stops goes on from the end of the one it is in)
+  const stops = stopIntervals(frames);
+  assert.deepEqual(
+    [4.4, 4.5, 6, 7, 9].map((t) => pastStop(stops, t)),
+    [4.4, 7, 7, 7, 9],
+  );
   const ending = frames.slice(0, 15);
   assert.deepEqual(stopIntervals(ending), [{ from: 4.5, to: 7, seconds: 2.5 }]);
 });

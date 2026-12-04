@@ -70,7 +70,7 @@ import {
 import { exportEnvelope, markdownExport, replayPort, replayScript } from "../lab/results-text.js";
 import { loadErrorAdvice, suiteRunCounts } from "../lab/results-audit.js";
 import { readDriverParam } from "../lab/results-driver.js";
-import { beatModel, youVersus } from "../lab/results-you.js";
+import { beatModel, newRuns, newRunsText, youVersus } from "../lab/results-you.js";
 import {
   cityInsights,
   columnsControl,
@@ -1818,8 +1818,6 @@ async function main() {
             )
           : summaryTable(data, summary(data, version), version),
       );
-      if (custom && !rows.length)
-        $("#results-summary").replaceChildren(h("p", { class: "muted" }, "No custom run has been published."));
       if (!custom) {
         const guarded = challengeMatrix(data, "challenges", version);
         $("#results-challenges").replaceChildren(
@@ -1874,6 +1872,8 @@ async function main() {
           );
         });
     }
+    const news = newRunsText(newRuns(data), (id) => driverDisplayName(data, id));
+    if (news) status.after(h("p", { class: "results-note results-new" }, news));
     // (a card link opens on the driver it names)
     const cardDriver = readDriverParam(new URL(location.href).searchParams, data);
     if (cardDriver) showDriver(cardDriver);

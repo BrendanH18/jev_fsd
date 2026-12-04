@@ -3,6 +3,25 @@
 // challenge matrix and a status per row ("completed", "passed", "attempted", "untried" or null, from
 // lab/practice.js); checked in Node (scripts/test_k3_leaderboard-demo_stats.mjs).
 
+// The runs published since this browser last opened the leaderboard. A run is known by its report file;
+// a first visit, or a browser that keeps nothing, has none.
+export const SEEN_RUNS_KEY = "jev-results-seen-v1";
+export function newRuns(data, storage) {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    const seen = JSON.parse(store.getItem(SEEN_RUNS_KEY) ?? "null");
+    store.setItem(SEEN_RUNS_KEY, JSON.stringify([...new Set(data.rows.map((row) => row.sources[0]))]));
+    return Array.isArray(seen) ? data.rows.filter((row) => !seen.includes(row.sources[0])) : [];
+  } catch {
+    return [];
+  }
+}
+export function newRunsText(rows, name) {
+  if (!rows.length) return null;
+  const drivers = [...new Set(rows.map((row) => name(row.driver)))];
+  return `${rows.length} run${rows.length === 1 ? " is" : "s are"} new since your last visit: ${drivers.join(", ")}.`;
+}
+
 const done = (status) => status === "completed" || status === "passed";
 
 // `status(row)` gives your status; `isModel(index)` says which driver columns are models.

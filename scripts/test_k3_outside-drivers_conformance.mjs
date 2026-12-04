@@ -313,6 +313,10 @@ try {
   const [secret] = sourceFindings(`const KEY = "${key}";`);
   assert.equal(`${secret.kind}:${secret.level}`, "secret:fail");
   assert.equal(secret.message.includes(key), false);
+  // (a key left in a commented-out line is still in the file; a commented import is not an import)
+  assert.equal(kinds(`// const KEY = "${key}";`), "secret:fail:1");
+  assert.equal(kinds(`/*\n * const KEY = "${key}";\n */`), "secret:fail:2");
+  assert.equal(kinds('// import fs from "node:fs";'), "");
   assert.match(secret.message, /looks like an API key \(sk-a1B…\): keep keys behind a server endpoint/);
   assert.equal(kinds('headers: { authorization: "Bearer abcdefghijklmnopqrstuvwxyz012345" }'), "secret:fail:1");
 

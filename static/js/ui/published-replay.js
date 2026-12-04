@@ -24,6 +24,7 @@ import {
   sceneText,
   speedIn,
   statsText,
+  pastStop,
   stopIntervals,
   timeGapAtDistance,
   writeReplayPrefs,
@@ -919,6 +920,7 @@ export function showDrive(
   const stats = detailed ? driveStats(frames) : null;
   const statsLine = stats ? h("span", {}, statsText(stats, prefs.unit)) : null;
   const stops = detailed ? stopIntervals(frames) : [];
+  const skipStops = detailed && !other && stops.length ? h("input", { type: "checkbox" }) : null;
   const flagged = flagCounts(replay.choices);
   const context = detailed ? h("p", { class: "published-replay-context results-note" }) : null;
   const loopHere = h(
@@ -1043,6 +1045,11 @@ export function showDrive(
     play.textContent = time >= duration ? "Play again" : "Play replay";
   }
   function advance(now) {
+    // (a paired review plays both cars, and the other one may be moving)
+    if (skipStops?.checked && !loopSpan) {
+      const at = ((now - startedAt) / 1000) * speedRate;
+      startedAt -= ((pastStop(stops, at) - at) * 1000) / speedRate;
+    }
     if (!root.contains(primary.canvas) || !root.isConnected || document.hidden) pause();
     else if (loopSpan && ((now - startedAt) / 1000) * speedRate >= loopSpan.to) {
       // (a loop window plays its few seconds again and again)
@@ -1270,6 +1277,7 @@ export function showDrive(
           { class: "published-replay-bar" },
           other ? sharedReadout : primary.readout,
           h("label", { class: "published-replay-loop" }, loop, "Loop"),
+          skipStops ? h("label", { class: "published-replay-loop" }, skipStops, "Skip stops") : null,
           detailed ? h("button", { class: "chip-button", type: "button", onclick: saveFrame }, "Save frame") : null,
           detailed && document.fullscreenEnabled
             ? h("button", { class: "chip-button", type: "button", onclick: fullscreen }, "Full screen")

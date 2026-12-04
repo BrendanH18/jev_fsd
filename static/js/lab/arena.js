@@ -76,6 +76,7 @@ import {
   estimatePlanSeconds,
   failuresHelp,
   findAttempt,
+  finishNotice,
   matchDrives,
   needsPaidConfirmation,
   readArenaSetup,
@@ -84,6 +85,7 @@ import {
   tableTotalsExtra,
   writeArenaSetup,
   writeHiddenColumns,
+  ARENA_NOTIFY_KEY,
   ARENA_SETUP_KEYS,
 } from "./arena-insights.js";
 import { columnsMenu, detailsReadings, matrixTable, outcomeChips, trendPanel } from "./arena-panels.js";
@@ -882,6 +884,18 @@ function detailsLinks(result) {
     drive
       ? [
           " ",
+          // (this agent on this drive, on the same clock and track, ready to run)
+          h(
+            "button",
+            {
+              type: "button",
+              class: "toggle",
+              onclick: () =>
+                applySetup(makeArenaPlan([result.challenge], [result.brain], result.mode, result.track ?? "guarded")),
+            },
+            "Set up this attempt again",
+          ),
+          " ",
           h("a", { href: driveLink({ ...challengeConfig(drive), drive: "manual" }) }, "Drive it yourself"),
           " · ",
           h("a", { href: driveLink({ ...challengeConfig(drive), drive: "rules" }) }, "Watch Rules drive it"),
@@ -1308,6 +1322,41 @@ function disarmPaid({ keepStatus = false } = {}) {
   if (!running) $("#arena-run").textContent = "Run evaluation";
   if (!keepStatus) $("#arena-status").textContent = "The paid evaluation was not started.";
 }
+// A browser notification when an evaluation ends in a background tab, for whoever asked for one.
+function notifyFinished(finished) {
+  if (!$("#arena-notify").checked) return;
+  const { title, body } = finishNotice(finished);
+  try {
+    const notice = new Notification(title, { body, tag: "jev-arena" });
+    notice.onclick = () => {
+      window.focus();
+      notice.close();
+    };
+  } catch {
+    // Some mobile browsers allow notifications only from a service worker; the tab title still says it.
+  }
+}
+function setUpNotifications() {
+  const box = $("#arena-notify");
+  if (!("Notification" in window)) return;
+  box.parentElement.hidden = false;
+  try {
+    box.checked = localStorage.getItem(ARENA_NOTIFY_KEY) === "1" && Notification.permission === "granted";
+  } catch {
+    // Storage is unavailable: the choice lasts until the page closes.
+  }
+  box.addEventListener("change", async () => {
+    if (box.checked && (await Notification.requestPermission()) !== "granted") {
+      box.checked = false;
+      $("#arena-status").textContent = "The browser does not allow notifications from this page.";
+    }
+    try {
+      localStorage.setItem(ARENA_NOTIFY_KEY, box.checked ? "1" : "0");
+    } catch {
+      // As above.
+    }
+  });
+}
 async function run() {
   if (editingHistory || loadingAgent) return;
   if (running) {
@@ -1442,6 +1491,7 @@ async function run() {
       };
       document.addEventListener("visibilitychange", back);
     }
+    if (document.hidden) notifyFinished(current);
     render();
     updatePlan();
   }
@@ -1524,6 +1574,7 @@ async function boot() {
   historyControls();
   showUsage();
   $("#arena-run").addEventListener("click", run);
+  setUpNotifications();
   const subset = $("#arena-subset");
   for (const map of new Set(CHALLENGES.map((challenge) => challenge.map)))
     subset.append(h("option", { value: map }, `${subsetLabel(map, CHALLENGES, placeName)} challenges`));

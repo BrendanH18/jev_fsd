@@ -13,6 +13,7 @@ import sys
 import stat
 import tempfile
 from html.parser import HTMLParser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -900,6 +901,59 @@ def report(output: Path, max_total_bytes: int | None = None) -> dict:
     }
 
 
+def demo_server(output: Path, port: int) -> ThreadingHTTPServer:
+    """A preview of a built demo as GitHub Pages serves it: under the project path, with its 404 page."""
+    base = urlsplit(DEMO_URL).path
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(output), **kwargs)
+
+        def send_head(self):
+            path = urlsplit(self.path).path
+            if path in ("/", base.rstrip("/")):
+                self.send_response(302)
+                self.send_header("Location", base)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            if not path.startswith(base):
+                self.send_error(404)
+                return None
+            return super().send_head()
+
+        def translate_path(self, path):
+            return super().translate_path("/" + path[len(base) :])
+
+        def list_directory(self, path):
+            self.send_error(404)
+
+        def send_error(self, code, message=None, explain=None):
+            if code != 404:
+                return super().send_error(code, message, explain)
+            body = (output / "404.html").read_bytes()
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def serve(output: Path, port: int) -> None:
+    with demo_server(output, port) as server:
+        print(f"Serving {output} at http://localhost:{server.server_port}{urlsplit(DEMO_URL).path}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("Stopped")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".demo-site")
@@ -913,6 +967,14 @@ def main(argv=None):
         type=Path,
         metavar="PATH",
         help="check repository Markdown links (all docs by default)",
+    )
+    mode.add_argument(
+        "--serve",
+        nargs="?",
+        type=int,
+        const=8323,
+        metavar="PORT",
+        help="verify an existing demo and preview it on this machine as GitHub Pages serves it (default port 8323)",
     )
     parser.add_argument("--format", choices=("text", "json", "github"), help="output format for --check-docs")
     parser.add_argument(
@@ -929,7 +991,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.max_total_bytes is not None and args.max_total_bytes <= 0:
         parser.error("--max-total-bytes takes a positive number of bytes")
-    if args.commit is not None and (args.check or args.report or args.list_maps or args.check_docs is not None):
+    if args.commit is not None and (
+        args.check or args.report or args.list_maps or args.check_docs is not None or args.serve is not None
+    ):
         parser.error("--commit applies to a build only")
     try:
         environment = os.environ.get("GITHUB_SHA", "")
@@ -952,6 +1016,9 @@ def main(argv=None):
             check_budget(args.output, args.max_total_bytes)
             count, size = site_size(args.output)
             print(f"Verified demo in {args.output} ({count} files, {megabytes(size)})")
+        elif args.serve is not None:
+            verify(args.output)
+            serve(args.output, args.serve)
         elif args.report:
             print(json.dumps(report(args.output, args.max_total_bytes), indent=2))
         else:

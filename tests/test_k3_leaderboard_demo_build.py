@@ -6,7 +6,10 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
+from urllib.error import HTTPError
+from urllib.request import urlopen
 from pathlib import Path
 from unittest.mock import patch
 
@@ -150,6 +153,27 @@ class BuiltDemoTests(unittest.TestCase):
         self.broken(
             lambda site: (site / "404.html").write_text("<p>gone</p>"), "Missing or changed generated file: 404.html"
         )
+
+    def test_the_preview_serves_the_site_at_its_project_path(self):
+        server = build_demo.demo_server(self.site, 0)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        root = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(f"{root}/", timeout=10) as response:
+            self.assertEqual(response.url, f"{root}/OpenStreetDrive/")
+            self.assertEqual(response.read(), (self.site / "index.html").read_bytes())
+        with urlopen(f"{root}/OpenStreetDrive/demo-data/results.json?x=1", timeout=10) as response:
+            self.assertEqual(response.read(), (self.site / "demo-data/results.json").read_bytes())
+        # (a missing file, a directory without a page, an address outside the project path and a way out of it)
+        for path in ("OpenStreetDrive/nope", "OpenStreetDrive/js/", "results.html", "OpenStreetDrive/../../site"):
+            with self.subTest(path=path), self.assertRaises(HTTPError) as refused:
+                urlopen(f"{root}/{path}", timeout=10)
+            self.assertEqual(refused.exception.code, 404)
+            self.assertEqual(refused.exception.read(), (self.site / "404.html").read_bytes())
+            refused.exception.close()
+        code, _, err = run(["--serve", "--output", str(self.root / "nothing")])
+        self.assertEqual(code, 1, err)
 
     def test_size_limits(self):
         with patch.object(build_demo, "MAX_FILE_BYTES", 1000):

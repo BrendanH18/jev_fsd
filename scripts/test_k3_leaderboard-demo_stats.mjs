@@ -313,4 +313,22 @@ for (const bad of ["a~a", "a~c", "a~b~c", "a", null]) assert.equal(stats.readPai
   assert.ok(weather.some((group) => group.key === "dry"));
 }
 
+// The runs published since this browser last opened the page.
+{
+  const kept = new Map();
+  const store = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+  const run = (driver, file) => ({ driver, sources: [`data/runs/${file}.json`] });
+  const before = { rows: [run("jev", "a"), run("rules", "b")] };
+  const after = { rows: [...before.rows, run("jev", "c"), run("haiku", "d")] };
+  assert.equal(you.newRuns(before, store).length, 0);
+  assert.equal(you.newRuns(before, store).length, 0);
+  const fresh = you.newRuns(after, store);
+  assert.equal(
+    you.newRunsText(fresh, (id) => id.toUpperCase()),
+    "2 runs are new since your last visit: JEV, HAIKU.",
+  );
+  assert.equal(you.newRunsText(you.newRuns(after, store), String), null);
+  assert.equal(you.newRuns(after, { getItem: () => "{broken" }).length, 0);
+}
+
 console.log("k3 leaderboard-demo stats: ok");

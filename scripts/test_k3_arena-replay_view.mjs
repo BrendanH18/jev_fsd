@@ -24,6 +24,7 @@ import {
   failureHelp,
   failuresHelp,
   findAttempt,
+  finishNotice,
   firstDivergence,
   matchDrives,
   needsPaidConfirmation,
@@ -71,6 +72,20 @@ const storage = () => {
   const values = new Map();
   return { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), values };
 };
+
+test("The notification of a finished evaluation says how it ended and what passed", () => {
+  const plan = { attempts: [["a"], ["b"], ["c"]] };
+  const results = [{ pass: true }, { pass: false }];
+  assert.deepEqual(finishNotice({ status: "complete", plan: { attempts: plan.attempts.slice(1) }, results }), {
+    title: "Evaluation complete",
+    body: "1/2 passes",
+  });
+  assert.deepEqual(finishNotice({ status: "stopped", plan, results }), {
+    title: "Evaluation stopped",
+    body: "1/2 passes · 2 of 3 attempts driven",
+  });
+  assert.equal(finishNotice({ status: "error", plan, results: [] }).title, "Evaluation failed");
+});
 
 test("outcome counts tell passes, failures, stopped attempts and simulation errors apart", () => {
   assert.deepEqual(outcomeCounts(results), { pass: 2, fail: 1, stopped: 1, error: 1 });
