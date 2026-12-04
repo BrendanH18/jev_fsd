@@ -13,6 +13,7 @@ import {
   marginReasons,
   marginText,
   pairsMarkdown,
+  perDriveMarkdown,
 } from "./driver_margin.mjs";
 import {
   describeReport,
@@ -27,6 +28,7 @@ import {
   stopReason,
 } from "./run_groups.mjs";
 import {
+  driveHistory,
   main as spreadMain,
   repeatSpread,
   SPREAD_FORMAT,
@@ -244,7 +246,6 @@ try {
   assert.ok(spreadText(spread).includes("varied s1-3"));
   assert.ok(spreadMarkdown(spread).includes("## Repeat spread: jev"));
   assert.equal(spreadIssues(spread, { check: true }).length, 1);
-  assert.equal(spreadIssues(spread, { minRepeats: 4 }).length, 1);
   assert.equal(spreadIssues(spread, { maxScoreRange: 0.1 }).length, 1);
 
   // Held-out aggregate-only enforcement in run_spread
@@ -277,6 +278,13 @@ try {
   assert.equal(JSON.parse(readFileSync(spreadJsonOut, "utf8")).all_identical, true);
   assert.ok(readFileSync(spreadSummaryOut, "utf8").includes("## Repeat spread: jev"));
   assert.equal(spreadMain(["--check", p1, p2]), 1);
+  assert.throws(() => spreadMain(["--min-repeats", "3", p1, p2]), /3 were declared/);
+  assert.deepEqual(
+    driveHistory(loaded, "s1-3").map((row) => row.pass),
+    [true, false, true],
+  );
+  assert.equal(spreadMain(["--drive", "s1-3", p1, p2]), 0);
+  assert.throws(() => driveHistory([describeReport(heldReport, "h.json")], "s101-1"), /aggregate only/);
 
   // bench_repeat: reservedOptions, repeatPlan, --dry-run, --resume, --json, --summary, heldout guard
   assert.deepEqual(reservedOptions(["--features", "city", "--json=x", "--check", "1"]), ["--json", "--check"]);
@@ -346,6 +354,32 @@ try {
   assert.equal(spawnedResume.length, 1);
   assert.ok(spawnedResume[0].endsWith("repeat-3.json"));
 
+  // --until-varied stops once a verdict has varied: the third repeat differs, the fourth is not driven
+  const untilDir = join(dir, "until");
+  const attempts = [r1, r1, r2, r1];
+  let driven = 0;
+  repeatMain(["--repeats", "4", "--dir", untilDir, "--until-varied", "--", "--features", "city"], {
+    spawn: (_cmd, argv) => {
+      writeFileSync(argv[argv.indexOf("--json") + 1], JSON.stringify(attempts[driven++]));
+      return { status: 0 };
+    },
+    out: () => {},
+  });
+  assert.equal(driven, 3);
+
+  // --max-cost: each repeat costs $0.36, so a third would pass $1.00
+  let paid = 0;
+  const spend = {
+    spawn: (_cmd, argv) => {
+      paid++;
+      writeFileSync(argv[argv.indexOf("--json") + 1], JSON.stringify(r1));
+      return { status: 0 };
+    },
+    out: () => {},
+  };
+  repeatMain(["--repeats", "4", "--dir", join(dir, "paid"), "--max-cost", "1", "--", "--brain", "jev"], spend);
+  assert.equal(paid, 2);
+
   // driver_margin: separation, overlap, reasons, all-pairs, --check-margin, --check-score-margin
   const rulesA = makeBenchReport({
     brain: "rules",
@@ -392,6 +426,9 @@ try {
   writeFileSync(join(mDir, "cautious-1.json"), JSON.stringify(cautiousA));
   writeFileSync(join(mDir, "cautious-2.json"), JSON.stringify(cautiousB));
 
+  const byDriver = join(dir, "by-driver.json");
+  assert.equal(spreadMain(["--by-driver", "--json", byDriver, mDir]), 0);
+  assert.equal(JSON.parse(readFileSync(byDriver, "utf8")).drivers.length, 3);
   const mGroups = groupByDriver(loadReports([mDir]));
   const marginRJ = driverMargin(mGroups.get("rules"), mGroups.get("jev"));
   assert.equal(marginRJ.format, MARGIN_FORMAT);
@@ -404,8 +441,17 @@ try {
   const reasons = marginReasons(marginRJ);
   assert.ok(reasons.some((line) => line.includes("red_light")));
   assert.ok(reasons.some((line) => line.includes("fallbacks")));
+  assert.equal(marginRJ.a.cost_per_pass, null);
+  assert.equal(marginRJ.b.cost_per_pass, 0.2467);
+  assert.ok(reasons.some((line) => line.startsWith("cost for each passed drive: jev $0.2")));
   assert.ok(marginText(marginRJ).includes("separated: rules passed at least 1 more"));
   assert.ok(marginMarkdown(marginRJ).includes("## rules against jev"));
+
+  assert.equal(marginRJ.drives_needed, null);
+  assert.ok(marginRJ.per_drive.length === 3 && marginRJ.per_drive[0].a.result === "PASS");
+  assert.ok(perDriveMarkdown(marginRJ).includes("| rules | rules score | jev | jev score |"));
+  // (one run each: no separation to claim, so the report says how many drives would show one)
+  assert.ok(driverMargin(mGroups.get("rules").slice(0, 1), mGroups.get("cautious").slice(0, 1)).drives_needed > 0);
 
   const all = allMargins(mGroups);
   assert.equal(all.length, 3);

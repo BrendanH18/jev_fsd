@@ -30,6 +30,7 @@ import {
   ROUTE_ORDERS,
   routeCoverage,
   routeRanges,
+  failureStop,
   routeSelectionSummary,
   SELECTION_OPTIONS,
   selectBenchRoutes,
@@ -87,6 +88,8 @@ const OPTIONS = [
   "only-failed",
   "list-format",
   "jobs",
+  "max-failures",
+  "max-minutes",
   ...SELECTION_OPTIONS,
 ];
 
@@ -124,6 +127,8 @@ const USAGE = [
   "  --skip <id,id>            exclude selected scenario IDs",
   "  --only-failed <path>      rerun only the routes a saved run under the same conditions failed",
   "  --fail-fast               stop after the first failed route (the report is marked stopped)",
+  "  --max-failures <N>        stop after N failed routes (the report is marked stopped)",
+  "  --max-minutes <N>         start no new route after N minutes of driving (the report is marked stopped)",
   "  --jobs <N>                drive up to N routes at once, each in its own process (default: 1)",
   "  --start-at <id>           start from this scenario, inclusive",
   "  --limit <N>              drive at most N selected scenarios",
@@ -194,7 +199,7 @@ const outputFiles = () => ({
   checkpoint: args.checkpoint,
   summary: args.summary,
 });
-let only, match, order, skip, limit, ranges, jobs, minScore;
+let only, match, order, skip, limit, ranges, jobs, minScore, maxFailures, maxMinutes;
 try {
   checkMode(args.check, ["0", "1", "replay", "baseline"]);
   only = commaList("only", args.only);
@@ -225,6 +230,14 @@ try {
     fail("--reserve needs a positive decimal dollar amount.");
   limit = integer("limit", Number.MAX_SAFE_INTEGER, 1);
   jobs = integer("jobs", 1, 1);
+  // (--fail-fast is a limit of one failure)
+  maxFailures = args["fail-fast"] ? 1 : integer("max-failures", Number.MAX_SAFE_INTEGER, 1);
+  if (
+    args["max-minutes"] !== undefined &&
+    !(/^\d+(?:\.\d+)?$/.test(args["max-minutes"]) && Number(args["max-minutes"]) > 0)
+  )
+    fail("--max-minutes needs a number of minutes above 0.");
+  maxMinutes = Number(args["max-minutes"] ?? Number.MAX_SAFE_INTEGER);
   for (const name of ["count", "seed", "npcs", "cover"])
     if (args[name] !== undefined) integer(name, 0, name === "count" ? 1 : 0);
   for (const name of ["park", "diagnostics", "heldout"])
@@ -265,7 +278,7 @@ if (
 
 if (args.record && args.replay) fail("Use --record or --replay, not both.");
 if (args["list-format"] !== undefined && (!args.list || !["json", "markdown", "csv"].includes(args["list-format"])))
-  fail("--list-format needs --list and json, markdown or csv.");
+  fail("--list-format needs --list and json or markdown or csv.");
 if (args.list && (args["min-score"] !== undefined || args["score-breakdown"]))
   fail("--list only plans the suite. Drop --min-score and --score-breakdown.");
 if (args["only-failed"] && (only || match || args.replay || args.trace || args["trace-from"]))
@@ -274,10 +287,23 @@ if (args["only-failed"] && (only || match || args.replay || args.trace || args["
 if (args["only-failed"] && args.heldout === "1") fail("--only-failed cannot rerun held-out routes.");
 if (args["fail-fast"] && (args.trace || args.list))
   fail("--fail-fast needs a suite to drive: drop --trace and --list.");
+if (args["fail-fast"] && args["max-failures"]) fail("Choose either --fail-fast or --max-failures.");
+if ((args["max-failures"] || args["max-minutes"]) && (args.trace || args.list))
+  fail("--max-failures and --max-minutes need a suite to drive: drop --trace and --list.");
 if (args["trace-from"] && !args.trace) fail("--trace-from needs --trace.");
 // (--jobs drives each route in a fresh bench_node process with --only; a recording, trace, checkpoint,
 // budget reserve or --fail-fast follows one drive after another, so those keep to one process)
-const serialOnly = ["record", "replay", "trace", "checkpoint", "reserve", "prompt-audit", "fail-fast"];
+const serialOnly = [
+  "record",
+  "replay",
+  "trace",
+  "checkpoint",
+  "reserve",
+  "prompt-audit",
+  "fail-fast",
+  "max-failures",
+  "max-minutes",
+];
 const serialGiven = serialOnly.filter((name) => args[name] !== undefined).map((name) => `--${name}`);
 if (jobs > 1 && !args.list && serialGiven.length)
   fail(`--jobs drives routes in separate processes: drop it or ${serialGiven.join(", ")}.`);
@@ -583,7 +609,8 @@ if (args.trace && selected.length !== 1) fail("--trace needs exactly one scenari
 const suiteMetadata = {
   kind: "bench",
   config,
-  ids: selected.map((sc) => sc.id),
+  // (in suite order, whatever order --order drives them in)
+  ids: suite.filter((sc) => selected.includes(sc)).map((sc) => sc.id),
   generated_ids: suite.map((sc) => sc.id),
   route_sha: manifestModule.benchRouteFingerprint(suite),
   ...(partial ? { only: true } : {}),
@@ -731,6 +758,11 @@ for (const [index, sc] of (parallel ? [] : selected).entries()) {
       break;
     }
   }
+  if (Date.now() - drivingSince >= maxMinutes * 60_000) {
+    budgetStop = `stopped before ${sc.id}: ${maxMinutes} minutes of driving were up (--max-minutes)`;
+    console.error(budgetStop);
+    break;
+  }
   if (args.progress)
     console.error(
       `[${index + 1}/${selected.length}] Starting ${sc.id} · ${progressText(index, selected.length, Date.now() - drivingSince)}`,
@@ -799,13 +831,22 @@ for (const [index, sc] of (parallel ? [] : selected).entries()) {
   if (args["progress-finish"])
     console.error(`[${index + 1}/${selected.length}] Finished ${r.id} (${r.pass ? "pass" : "fail"} in ${r.time_s}s)`);
   say(routeLine(r));
-  // (--fail-fast: the report keeps the drives so far and says why it stopped, as a budget stop does)
-  if (args["fail-fast"] && !r.pass && index < selected.length - 1) {
-    budgetStop = `stopped after ${r.id} failed (--fail-fast)`;
+  // (the report keeps the drives so far and says why it stopped, as a budget stop does)
+  const failed = failureStop(results, selected.length, { maxFailures, failFast: Boolean(args["fail-fast"]) });
+  if (failed) {
+    budgetStop = failed;
     console.error(budgetStop);
     break;
   }
 }
+// (--order sets the order of driving; the report keeps the suite's)
+const place = new Map(suite.map((sc, index) => [sc.id, index]));
+results.sort((a, b) => place.get(a.id) - place.get(b.id));
+const drivenS = results.reduce((total, r) => total + r.time_s, 0);
+const wallS = (Date.now() - drivingSince) / 1000;
+say(
+  `drove ${(drivenS / 60).toFixed(1)} simulated minutes in ${(wallS / 60).toFixed(1)} (${(drivenS / wallS).toFixed(1)} times real time)`,
+);
 const summary = aggregate(results);
 const coverage = args.coverage ? { coverage: routeCoverage(suite, selected, results) } : {};
 const replayProvenance = replaying?.header.manifest;

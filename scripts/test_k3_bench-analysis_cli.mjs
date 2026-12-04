@@ -5,16 +5,25 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describeBenchmarkConfig } from "../static/js/bench/options.js";
+import { COLUMN_HELP, COLUMN_VIEWS, COLUMNS } from "../static/js/bench/columns.js";
+import { costEstimateText, earlierRunsText } from "../static/js/bench/panels.js";
 import { savedRunMarkdown, scoreDistributionLine, weakestHabitLine } from "../static/js/bench/report.js";
-import { benchmarkDownloadName, comparisonDeltaSummary, routeMatches } from "../static/js/bench/view-options.js";
+import { routeKinds } from "../static/js/bench/score-display.js";
+import {
+  benchmarkDownloadName,
+  matchingRuns,
+  routeMatches,
+  settingsFromConfig,
+} from "../static/js/bench/view-options.js";
 import { baselinesMarkdown, listBaselines, main as baselineMain } from "./bench_baseline.mjs";
 import { archiveMarkdown, historyMarkdown } from "./bench_history.mjs";
-import { ROUTE_ORDERS, routeSelectionSummary, selectBenchRoutes } from "./bench_selection.mjs";
+import { failureStop, ROUTE_ORDERS, routeSelectionSummary, selectBenchRoutes } from "./bench_selection.mjs";
 import { compareReports, comparisonMarkdown, comparisonText } from "./compare_runs.mjs";
-import { formatTable, runTable, SCORE_PART_COLUMNS } from "./run_table.mjs";
+import { formatTable, runTable, SCORE_PART_COLUMNS, statsMarkdown, tableStats } from "./run_table.mjs";
 import assert from "./safe_assert.mjs";
 
+const COMPARE_RUNS = fileURLToPath(new URL("./compare_runs.mjs", import.meta.url));
+const RUN_TABLE = fileURLToPath(new URL("./run_table.mjs", import.meta.url));
 const BENCH_NODE = fileURLToPath(new URL("./bench_node.mjs", import.meta.url));
 
 const clean = {
@@ -85,6 +94,14 @@ assert.equal(pickedParts.rows[0][0], "s1-2");
 assert.equal(pickedParts.rows[0][1], "pace");
 assert.equal(pickedParts.rows[0][4], 40);
 assert.ok(formatTable(pickedParts, "markdown").includes("40.0"));
+const stats = tableStats(runTable(report, { columns: ["id", "score", "time_s"] }));
+assert.deepEqual(
+  stats.map((row) => row.column),
+  ["score", "time_s"],
+);
+assert.equal(stats[1].min, 72);
+assert.equal(stats[1].median, 108);
+assert.match(statsMarkdown(stats), /time.+\| 72/);
 
 // 62. report.js scoreDistributionLine, weakestHabitLine, savedRunMarkdown({ scoreBreakdown })
 assert.ok(scoreDistributionLine(report.results).startsWith("Score spread: scores 0 to 100:"));
@@ -103,8 +120,46 @@ const plainCmp = compareReports(report, reportAfter);
 assert.equal(plainCmp.drives[1].score_delta, undefined);
 const deltaCmp = compareReports(report, reportAfter, { scoreDeltas: true });
 assert.ok(deltaCmp.drives[1].score_delta.score > 0);
+assert.equal(deltaCmp.score_change.drives, 2);
+assert.equal(deltaCmp.score_change.largest, "pace");
+assert.equal(deltaCmp.score_change.max_drop, 0);
+assert.ok(comparisonText(deltaCmp).includes("mean score +"));
 assert.ok(comparisonText(deltaCmp).includes("score: +"));
 assert.ok(comparisonMarkdown([{ name: "city.json", comparison: deltaCmp }]).includes("score +"));
+
+// run_table.mjs --view and --stats
+const tableDir = mkdtempSync(join(tmpdir(), "jev-k3-table-"));
+try {
+  const path = join(tableDir, "run.json");
+  writeFileSync(path, JSON.stringify(report));
+  const table = (...argv) =>
+    spawnSync(process.execPath, ["--experimental-default-type=module", RUN_TABLE, ...argv, path], { encoding: "utf8" });
+  const header = table("--view", "safety", "--format", "csv").stdout.split("\n")[0];
+  assert.equal(header.trim(), ["id", "pass", ...COLUMN_VIEWS.safety].join(","));
+  assert.equal(JSON.parse(table("--stats", "--format", "json").stdout).find((row) => row.column === "time_s").max, 144);
+  assert.notEqual(table("--view", "nothing").status, 0);
+} finally {
+  rmSync(tableDir, { recursive: true, force: true });
+}
+
+// --fail-on-score-drop fails on one drive's drop, though both drives still pass.
+const dropDir = mkdtempSync(join(tmpdir(), "jev-k3-drop-"));
+try {
+  const [before, after] = [join(dropDir, "before.json"), join(dropDir, "after.json")];
+  writeFileSync(before, JSON.stringify(reportAfter));
+  writeFileSync(after, JSON.stringify(report));
+  const drop = (limit) =>
+    spawnSync(
+      process.execPath,
+      ["--experimental-default-type=module", COMPARE_RUNS, "--fail-on-score-drop", limit, before, after],
+      { encoding: "utf8" },
+    );
+  assert.match(drop("1").stderr, /a drive's score fell by/);
+  assert.equal(drop("1").status, 1);
+  assert.equal(drop("60").status, 0);
+} finally {
+  rmSync(dropDir, { recursive: true, force: true });
+}
 
 // 64. bench_baseline.mjs listBaselines, baselinesMarkdown, --list
 const dir = mkdtempSync(join(tmpdir(), "jev-k3-baselines-"));
@@ -157,6 +212,16 @@ assert.deepEqual(routeSelectionSummary(suite), {
   rights: 2,
 });
 
+const ran = [
+  { id: "a", pass: false },
+  { id: "b", pass: true },
+  { id: "c", pass: false },
+];
+assert.equal(failureStop(ran.slice(0, 1), 4, { maxFailures: 2 }), null);
+assert.equal(failureStop(ran, 4, { maxFailures: 2 }), "stopped after 2 failed routes (--max-failures)");
+assert.equal(failureStop(ran, 3, { maxFailures: 2 }), null);
+assert.equal(failureStop(ran.slice(0, 1), 4, { failFast: true }), "stopped after a failed (--fail-fast)");
+
 // 68-70 & 76. bench_node.mjs CLI option parsing and early validation (no server needed)
 const runNode = (...argv) =>
   spawnSync(process.execPath, ["--experimental-default-type=module", BENCH_NODE, ...argv], { encoding: "utf8" });
@@ -171,10 +236,12 @@ assert.match(runNode("--only", "s1-1", "--match", "s1-*").stderr, /either --only
 assert.equal(runNode("--min-score", "150").status, 1);
 assert.match(runNode("--min-score", "150").stderr, /0 to 100/);
 assert.equal(runNode("--list", "--list-format", "xml").status, 1);
-assert.match(runNode("--list", "--list-format", "xml").stderr, /json, markdown or csv/);
+assert.match(runNode("--list", "--list-format", "xml").stderr, /json or markdown or csv/);
 assert.equal(runNode("--list", "--min-score", "50").status, 1);
 assert.match(runNode("--list", "--min-score", "50").stderr, /Drop --min-score/);
 assert.equal(runNode("--list", "--score-breakdown").status, 1);
+assert.match(runNode("--fail-fast", "--max-failures", "2").stderr, /either --fail-fast or --max-failures/);
+assert.match(runNode("--list", "--max-minutes", "5").stderr, /need a suite to drive/);
 
 // 71. bench_history.mjs archiveMarkdown & historyMarkdown
 const archMd = archiveMarkdown({
@@ -217,38 +284,42 @@ assert.equal(routeMatches("score_loss>20", { id: "s1-2", tags: rough.tags }, rou
 assert.equal(routeMatches("moving_kmh<=40 stopped_share>0.3", { id: "s1-2", tags: rough.tags }, rough), true);
 assert.equal(routeMatches("score_loss>1", { id: "s1-1", tags: clean.tags }, clean), false);
 
-const deltaSum = comparisonDeltaSummary(reportAfter.results, report.results);
-assert.equal(deltaSum.matched, 2);
-assert.equal(deltaSum.pass_delta, 0);
-assert.ok(deltaSum.mean_score_delta > 0);
-assert.equal(deltaSum.largest, "pace");
+// The page's column sets name real columns, and its form takes a saved run's settings.
+for (const view of Object.values(COLUMN_VIEWS))
+  for (const key of view) assert.ok(COLUMNS.some(([column]) => column === key));
+for (const key of Object.keys(COLUMN_HELP)) assert.ok(COLUMNS.some(([column]) => column === key));
+const settings = settingsFromConfig({ ...report.config, without: ["ice", "geese"], park: true });
+assert.equal(settings.without, "ice,geese");
+assert.equal(settings.park, true);
+assert.equal(settings.track, "guarded");
 
-assert.deepEqual(describeBenchmarkConfig({ features: "city", without: ["ice", "geese", "ice"], park: true }), {
-  preset: "city",
-  track: "guarded",
-  weather: "dry",
-  park: true,
-  hour: 15.5,
-  cover: null,
-  without: ["geese", "ice"],
-  excluded_count: 2,
-  heldout: false,
+// Earlier runs: the saved runs of the same conditions only, oldest first in the line.
+const saved = (name, passRate, config = {}) => ({
+  name,
+  suite_version: "v2",
+  config: { ...report.config, ...config },
+  summary: { pass_rate: passRate },
 });
-assert.deepEqual(describeBenchmarkConfig({}), {
-  preset: "bare",
-  track: "guarded",
-  weather: "dry",
-  park: false,
-  hour: null,
-  cover: null,
-  without: [],
-  excluded_count: 0,
-  heldout: false,
-});
+const matching = matchingRuns(report, [saved("new", 1), saved("rain", 0, { weather: "rain" }), saved("old", 0.5)]);
+assert.deepEqual(
+  matching.map((run) => run.name),
+  ["new", "old"],
+);
+assert.ok(earlierRunsText(matching, "rules").endsWith("pass rate 50% to 100%"));
+assert.equal(earlierRunsText(matching.slice(1), "rules"), "");
+
+// The cost of a run to come, from the driver's newest saved run that recorded one
+const paidRun = { name: "paid", config: { brain: "jev" }, summary: { cost_usd: 1.2, scenarios: 12 } };
+assert.match(costEstimateText([...matching, paidRun], "jev", 5), /^About \$0\.50* for 5 routes \(paid cost/);
+assert.equal(costEstimateText([...matching, paidRun], "rules", 5), "");
+
+// Each kind of route names the search that finds its routes
+for (const row of routeKinds([clean, rough]))
+  assert.ok([clean, rough].some((result) => routeMatches(row.find, { id: result.id, tags: result.tags }, result)));
 
 assert.equal(
-  benchmarkDownloadName(report.config, "json", { partial: true, count: 3 }),
-  "jev-benchmark-kitsilano-rules-city-dry-s1-only-3.json",
+  benchmarkDownloadName(report.config, "json", { stopped: true, driven: 3 }),
+  "jev-benchmark-kitsilano-rules-city-dry-s1-first-3.json",
 );
 assert.equal(benchmarkDownloadName(report.config, "json"), "jev-benchmark-kitsilano-rules-city-dry-s1.json");
 

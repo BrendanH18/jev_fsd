@@ -6,6 +6,8 @@ from fnmatch import fnmatchcase
 import gzip
 import io
 import json
+import os
+import tempfile
 from html import escape as escape_html
 from math import isfinite
 from pathlib import Path
@@ -14,6 +16,7 @@ from zlib import error as GzipError
 
 if __package__:
     from .run_insights import (
+        breakdown,
         changes,
         comparison,
         decisions,
@@ -27,6 +30,7 @@ if __package__:
     )
 else:
     from run_insights import (
+        breakdown,
         changes,
         comparison,
         decisions,
@@ -593,9 +597,10 @@ def main(argv=None):
             raise RuntimeError("Duplicate report ID")
         catalog.update(module.REPORTS)
     analytics = {**scores.REPORTS, **safety.EXTENDED_REPORTS, **decisions.EXTENDED_REPORTS}
-    all_paired = {**profiles.PAIRED_RATES, **scores.PAIRED_METRICS, **changes.REPORTS}
+    all_paired = {**profiles.PAIRED_RATES, **scores.PAIRED_METRICS, **changes.REPORTS, **breakdown.PAIRED_REPORTS}
     diagnostics = {**outcomes.DIAGNOSTICS, **evidence.REPORTS}
-    available = {**catalog, **profiles.REPORTS, **analytics, **all_paired, **diagnostics}
+    available = {**catalog, **profiles.REPORTS, **analytics, **all_paired, **diagnostics, **breakdown.REPORTS}
+    breakdowns = {**breakdown.REPORTS, **breakdown.PAIRED_REPORTS}
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("run", nargs="?", type=Path, help="saved benchmark or arena JSON/.json.gz file, or - for stdin")
@@ -618,6 +623,7 @@ def main(argv=None):
         choices=("json", "table", "markdown", "csv"),
         help="output format (default: JSON for reports and table for catalogs)",
     )
+    parser.add_argument("--output", type=Path, help="write the result to this file instead of stdout (.gz to compress)")
     parser.add_argument("--top", type=int, help="limit ranked route lists and digest entries to top N")
     parser.add_argument("--only-failures", action="store_true", help="include only failed routes")
     parser.add_argument("--failure-reason", action="append", help="match a recorded failure reason (repeatable)")
@@ -687,6 +693,8 @@ def main(argv=None):
     mode.add_argument("--list-changes", action="store_true", help="list matched change reports")
     mode.add_argument("--changes", action="store_true", help="run all matched change reports with --compare")
     mode.add_argument("--list-repeats", action="store_true", help="list repeat spread and coverage reports")
+    mode.add_argument("--list-breakdown", action="store_true", help="list the score loss reports")
+    mode.add_argument("--breakdown", action="store_true", help="run all score loss reports")
     mode.add_argument("--list-cohorts", action="store_true", help="list recognized --cohort keys")
     mode.add_argument("--list-fields", action="store_true", help="list measured fields eligible for numeric filters")
     args = parser.parse_intermixed_args(argv)
@@ -701,6 +709,7 @@ def main(argv=None):
         (args.list_diagnostics, diagnostics, None),
         (args.list_changes, changes.REPORTS, None),
         (args.list_repeats, repeats.REPORTS, None),
+        (args.list_breakdown, breakdowns, None),
         (args.list_cohorts, profiles.COHORTS, None),
         (args.list_fields, {key: (unit, None) for key, unit in profiles.METRICS.items()}, None),
     )
@@ -727,6 +736,7 @@ def main(argv=None):
                 "expected_repeats",
                 "complete_coverage",
                 "require_selection",
+                "output",
             )
         ):
             parser.error("catalog listing does not take run selection or validation options")
@@ -762,11 +772,15 @@ def main(argv=None):
         parser.error(
             "provide a saved run or use --list, --list-profiles, --list-paired-rates, "
             "--list-scores, --list-analytics, --list-paired-metrics, --list-diagnostics, "
-            "--list-changes or --list-repeats"
+            "--list-changes, --list-repeats or --list-breakdown"
         )
     input_paths = [args.run, *([args.compare] if args.compare else args.repeat or ())]
     if input_paths.count(Path("-")) > 1:
         parser.error("standard input can supply only one saved report")
+    if args.output and any(path != Path("-") and path.resolve() == args.output.resolve() for path in input_paths):
+        parser.error("--output would overwrite a saved report")
+    if args.output and (args.output.is_dir() or not args.output.parent.is_dir()):
+        parser.error(f"--output must name a file in an existing directory: {args.output}")
     for field, flag in (
         ("route", "--route"),
         ("exclude_route", "--exclude-route"),
@@ -801,6 +815,7 @@ def main(argv=None):
         (args.analytics, "--analytics"),
         (args.paired_metrics, "--paired-metrics"),
         (args.changes, "--changes"),
+        (args.breakdown, "--breakdown"),
         (args.summary, "--summary"),
     ):
         if flag and args.reports:
@@ -878,6 +893,8 @@ def main(argv=None):
                 default = analytics
             elif args.changes:
                 default = changes.REPORTS
+            elif args.breakdown:
+                default = breakdowns if args.compare is not None else breakdown.REPORTS
             else:
                 default = catalog
             keys = args.reports or sorted(default)
@@ -911,8 +928,9 @@ def main(argv=None):
             for side, reason in regression["coverage"]["stopped"].items():
                 print(f"The {side} report stopped early: {reason}", file=sys.stderr)
     try:
-        print(
-            format_output(output, args.format or "json", is_summary=args.summary, is_compare=args.compare is not None)
+        _emit(
+            format_output(output, args.format or "json", is_summary=args.summary, is_compare=args.compare is not None),
+            args.output,
         )
     except ValueError as exc:
         parser.error(f"invalid numeric measurement: {exc}")
@@ -921,6 +939,23 @@ def main(argv=None):
     if regression and regression["coverage"]["incomplete"]:
         return 3
     return 0
+
+
+def _emit(text, path):
+    """Print the result, or put it in `path` whole: a reader never sees half a file."""
+    if path is None:
+        print(text)
+        return
+    data = f"{text}\n".encode()
+    handle, name = tempfile.mkstemp(prefix=".inspect-", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(gzip.compress(data) if path.suffix == ".gz" else data)
+        os.chmod(name, 0o644)
+        os.replace(name, path)
+    except OSError:
+        os.unlink(name)
+        raise
 
 
 def _repeat_output(paths, args, filters):
@@ -951,7 +986,7 @@ def _repeat_output(paths, args, filters):
         raise ValueError("no routes match across the saved attempts")
     if args.complete_coverage and (not output["routes"]["matched"] or output["routes"]["excluded"]):
         raise ValueError("incomplete repeat coverage; omit --complete-coverage to inspect excluded routes")
-    print(format_output(output, args.format or "json", is_repeat=True))
+    _emit(format_output(output, args.format or "json", is_repeat=True), args.output)
     return 0
 
 

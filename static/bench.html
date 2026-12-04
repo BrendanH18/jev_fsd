@@ -67,25 +67,49 @@
     <label>compare with <select id="compare" aria-describedby="compare-help"><option value="">none</option></select></label>
     <button id="bench-match" class="toggle" type="button" disabled aria-describedby="bench-match-help">Newest matching run</button>
     <label>view saved run <select id="saved-run" aria-describedby="saved-run-help"><option value="">choose a run</option></select></label>
+    <button id="bench-swap" class="toggle" type="button" disabled aria-describedby="bench-swap-help">Swap with compared</button>
+    <label>open a report file <input id="bench-file" type="file" accept=".json,application/json" aria-describedby="bench-file-help"></label>
     <button id="run" class="toggle on" disabled aria-controls="status benchmark-results">Run</button>
     <span id="status" class="muted" role="status"></span>
+    <span id="bench-cost" class="muted" role="status" hidden></span>
   </section>
 
   <section id="benchmark-results" aria-label="Benchmark results" tabindex="-1">
   <p id="bench-conditions" class="muted bench-conditions"></p>
   <p id="bench-heldout" class="bench-heldout" role="note" hidden>Held-out routes: no fix was tuned against them. Report these results apart from the tuned suites and never debug against them.</p>
+  <p id="bench-earlier" class="muted bench-conditions" hidden></p>
+  <div id="bench-strip" class="bench-strip" role="group" aria-label="Routes in suite order" hidden></div>
   <section id="summary" class="cards" aria-label="Run summary"></section>
   <p id="comparison-note" class="muted" role="status" hidden></p>
-  <div id="bench-score-dist" class="bench-score-dist muted" role="region" aria-label="Score distribution and habits" hidden></div>
+  <div id="bench-score-dist" class="bench-score-dist muted" hidden></div>
+  <details id="bench-kinds" class="bench-kinds" hidden>
+    <summary>Results by kind of route</summary>
+    <table aria-label="Results by kind of route">
+      <thead><tr><th>routes</th><th>passed</th><th>pass rate (95% interval)</th><th>mean score</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </details>
   <div class="bench-table-tools">
     <label>Find routes <input id="bench-search" type="search" placeholder="Route ID, failure, -word or score<50" aria-describedby="bench-search-help" aria-controls="results"></label>
     <label><input id="bench-failures" type="checkbox" aria-controls="results"> Failures only</label>
     <label><input id="bench-changed" type="checkbox" aria-controls="results" aria-describedby="bench-changed-help" disabled> Changed from compared run</label>
+    <label>Columns
+      <select id="bench-columns" aria-describedby="bench-columns-help" aria-controls="results">
+        <option value="">all</option>
+        <option value="scores">scores and pace</option>
+        <option value="safety">safety</option>
+        <option value="comfort">comfort</option>
+        <option value="decisions">decisions and cost</option>
+      </select>
+    </label>
     <button id="bench-clear-filters" class="toggle" type="button" disabled aria-describedby="bench-clear-filters-help" aria-controls="results">Clear filters</button>
     <button id="bench-csv" class="toggle" disabled aria-describedby="bench-csv-help">Export CSV</button>
     <button id="bench-json" class="toggle" disabled aria-describedby="bench-json-help">Export JSON</button>
     <button id="bench-markdown" class="toggle" disabled aria-describedby="bench-markdown-help">Export Markdown</button>
     <button id="bench-copy-md" class="toggle" type="button" disabled aria-describedby="bench-copy-md-help">Copy summary</button>
+    <button id="bench-copy-table" class="toggle" type="button" disabled aria-describedby="bench-copy-table-help">Copy table</button>
+    <button id="bench-settings" class="toggle" type="button" disabled aria-describedby="bench-settings-help">Use these settings</button>
+    <button id="bench-command" class="toggle" type="button" disabled aria-describedby="bench-command-help">Copy run command</button>
     <button id="bench-only" class="toggle" disabled aria-describedby="bench-only-help">Copy rerun command</button>
     <span id="bench-count" class="muted" role="status"></span>
   </div>
@@ -125,11 +149,17 @@
   <span id="bench-csv-help" hidden>Download the visible route results as CSV.</span>
   <span id="bench-json-help" hidden>Download the entire run, including rows hidden by filters.</span>
   <span id="bench-markdown-help" hidden>Download the run's Markdown summary, as the Node runners write it for a CI job.</span>
-  <span id="bench-copy-md-help" hidden>Copy the run's Markdown summary, including score distribution and costliest habit, to the clipboard.</span>
+  <span id="bench-copy-md-help" hidden>Copy the run's Markdown summary, with the score spread and weakest driving measure, to the clipboard.</span>
+  <span id="bench-copy-table-help" hidden>Copy the visible routes and columns as a tab-separated table, to paste into a spreadsheet.</span>
+  <span id="bench-settings-help" hidden>Fill the benchmark form with the shown run's conditions.</span>
+  <span id="bench-command-help" hidden>Copy the scripts/bench_node.mjs command that drives the shown run's whole suite under its conditions.</span>
+  <span id="bench-swap-help" hidden>Show the compared run and compare it with the one shown now.</span>
+  <span id="bench-file-help" hidden>Read a saved benchmark report from this device. The file stays on this device.</span>
+  <span id="bench-columns-help" hidden>Show every column of the route table or one group of them.</span>
   <span id="bench-clear-filters-help" hidden>Reset route search, failures-only and changed-only filters.</span>
   <span id="bench-only-help" hidden>Copy the scripts/bench_node.mjs command that reruns the visible failed routes under this run's conditions.</span>
   <span id="bench-match-help" hidden>Compare with the newest saved run made under the shown run's conditions.</span>
   <span id="bench-changed-help" hidden>Show only the routes whose verdict or score differs from the compared run.</span>
-  <span id="bench-search-help" hidden>Press / to search. Words match the route ID, verdict and failures; a word starting with a minus sign excludes them; comparisons such as score&lt;50, length&gt;800 or signals&gt;=2 test route tags and columns.</span>
+  <span id="bench-search-help" hidden>Press / to search, and n or p to go to the next or previous failed route. Words match the route ID, verdict and failures; a word starting with a minus sign excludes them; comparisons such as score&lt;50, length&gt;800 or signals&gt;=2 test route tags and columns. Also weakest:pace, score_loss&gt;30, stopped_share&gt;0.3 and moving_kmh&lt;25.</span>
 </body>
 </html>

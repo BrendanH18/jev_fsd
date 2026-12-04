@@ -1,76 +1,120 @@
-# Benchmark analysis: score display, repeat spread, driver margins and offline gates
+# Benchmark analysis: repeats, margins, scores and gates from saved runs
 
-This area adds statistical and score-attribution modules, offline tools for repeat spread, driver separation, held-out gap reporting and threshold gating, benchmark runner selection and display options, browser benchmark page score breakdowns and Python offline attribution reports without changing any drive or benchmark result. Seeded Rules benchmarks on Kitsilano (seed 1, dry, bare and city) match the base tree `b0508ba6` on every measured field except timings and provenance (`scripts/compare_runs.mjs --check`).
+These tools answer questions about saved benchmark and arena runs without driving again: how much a driver varies, whether one driver is better than another, where the score went, how results changed over time and whether a run is good enough. The benchmark page and `bench_node.mjs` gain options for choosing, stopping, comparing and sharing runs. No drive, saved result or score changes: the seeded Rules benchmark (Kitsilano, seed 1, dry, `bare` and `city`) is identical before (`b0508ba6`) and after on every measured field, timings aside (`scripts/compare_runs.mjs --check`). All of it is documented in [benchmarks](../../reference/benchmarks.md#analyse-saved-runs).
 
-1. `quantile(values, q)` (`static/js/bench/stats.js`) computes a linearly interpolated quantile over finite numbers and refuses `q` outside 0 to 1. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-2. `summaryStats(values)` (`static/js/bench/stats.js`) returns count, minimum, maximum, mean, median, range and sample standard deviation over finite values, leaving out non-finite inputs. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-3. `fiveNumber(values)` (`static/js/bench/stats.js`) computes the five-number summary (`min`, `q1`, `median`, `q3`, `max`) and interquartile range (`iqr`). Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-4. `wilsonInterval(passed, n, z)` (`static/js/bench/stats.js`) computes the Wilson score confidence interval for a pass rate with exact 0 and 1 bounds at the extremes and non-zero width at 0 of n or n of n. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-5. `passRateText(passed, n)` (`static/js/bench/stats.js`) formats a pass count and its 95% Wilson interval as plain text, or `"no drives"` when n is zero. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-6. `seededRandom(seed)` (`static/js/bench/stats.js`) provides a deterministic mulberry32 generator so resampled confidence intervals match across JavaScript engines. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-7. `bootstrapMeanInterval(values, { seed, resamples, level })` (`static/js/bench/stats.js`) computes a reproducible percentile bootstrap confidence interval for a mean. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-8. `signTest(wins, losses)` (`static/js/bench/stats.js`) computes the exact two-sided binomial sign test using cached log-factorials. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-9. `pairedDifference(a, b, { seed, resamples })` (`static/js/bench/stats.js`) returns the mean paired difference with a seeded bootstrap interval, win, loss and tie counts, and the exact sign-test p-value. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-10. `verdictDiscordance(pairs)` (`static/js/bench/stats.js`) builds the 2x2 verdict concordance table (`both_pass`, `both_fail`, `only_a`, `only_b`) with McNemar's exact sign-test p-value. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-11. `fisherExact(aPass, aTotal, bPass, bTotal)` (`static/js/bench/stats.js`) computes the exact two-sided Fisher test for two unpaired pass counts. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-12. `effectSize(a, b)` (`static/js/bench/stats.js`) computes Cohen's d standardised mean difference with the pooled standard deviation. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-13. `rangeGap(a, b)` (`static/js/bench/stats.js`) reports whether two `{ min, max }` ranges overlap and, when separated, which side is higher and the margin between them. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-14. `histogram(values, { min, max, bins })` (`static/js/bench/stats.js`) counts values into equal-width bins while clamping boundary values into the first or last bin. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-15. `sparkBar(counts)` (`static/js/bench/stats.js`) draws a one-line Unicode block sparkline (`▁` to `█`) with middle dots for empty bins. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-16. `spearman(x, y)` (`static/js/bench/stats.js`) computes Spearman's rank correlation with average ranks for ties to test whether two drivers find the same routes hard. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-17. `drivesNeeded(p1, p2, { zAlpha, zPower })` (`static/js/bench/stats.js`) estimates how many drives each driver needs to separate two pass rates at 5% significance and 80% power. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-18. `unroundedScores(r)` (`static/js/bench/scores.js`) exposes pre-rounding display score components without altering `driveScores`, `driverScores` or `SCORES_VERSION`. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-19. `scoreLoss(result)` (`static/js/bench/score-display.js`) decomposes `100 - score` additively into points lost to progress, pace, comfort and margin, plus weighted comfort and margin sub-parts with collisions taking the full margin share. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-20. `scoreLossText(result)` (`static/js/bench/score-display.js`) formats a drive's largest point losses in descending order or `"lost nothing"`. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-21. `weakestPart(result)` and `weakestPartText(result)` (`static/js/bench/score-display.js`) identify the score component that cost a drive the most points and its underlying driving measurement. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-22. `paceParts(result)` and `pacePartsText(result)` (`static/js/bench/score-display.js`) split pace into stopped-time share and moving speed in km/h from `stopped_s`, `time_s` and `distance_m`. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-23. `scoreSpread(results)` (`static/js/bench/score-display.js`) summarizes `score`, `pace`, `comfort` and `margin` across a run's completed drives. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-24. `scoreDistribution(results, { bins })` (`static/js/bench/score-display.js`) returns the binned score histogram, sparkline bar, five-number quartiles and one-line distribution summary. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-25. `partMeans(results)` (`static/js/bench/score-display.js`) ranks comfort and margin sub-measurements (`0` to `1`) from lowest to highest across a run to show which habit costs the driver most. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-26. `scoreDeltaParts(before, after)` and `scoreDeltaText(before, after)` (`static/js/bench/score-display.js`) attribute a drive's score change between two runs to progress, pace, comfort and margin and name the largest mover. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-27. `loadReports` and `describeReport` (`scripts/run_groups.mjs`) load saved benchmark and arena reports from `.json`, `.json.gz`, directories or plain/gzipped stdin (`-`), disambiguate duplicate filenames and compute timing-free canonical drive fingerprints. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-28. `isHeldout`, `stopReason`, `differingConditions`, `groupByDriver` and `matchedDrives` (`scripts/run_groups.mjs`) detect held-out and early-stopped runs, check condition parity and align common drives across report sets. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-29. `repeatSpread` (`scripts/run_spread.mjs`) reports per-repeat and aggregate pass-count and display-score spread plus pooled pass rate with a 95% Wilson interval across repeated reports of one driver. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-30. `run_spread.mjs` reports open-track `flags_per_decision`, `audited_violations`, `safety_brakes` and `fallbacks` as separate ranges alongside cost, tokens, wall time and decision shares. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-31. `run_spread.mjs` classifies matched drives into always-passed, always-failed and verdict-varied sets, lists the widest per-drive score ranges and tallies failure reasons by repeat recurrence (`every_repeat`). Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-32. `run_spread.mjs` detects byte-identical repeat pairs (`identical_repeats`, `all_identical`) and warns when given only one run. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-33. `run_spread.mjs` enforces condition parity (refusing mixed kinds, mixed drivers, early-stopped runs or differing conditions without `--any-conditions`) and enforces held-out aggregate-only reporting. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-34. `run_spread.mjs` supports `--markdown`, `--json <path|->` (`jev-run-spread/1`), `--summary <path>`, `--top N`, `--min-repeats N`, `--check` and `--max-score-range N`. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-35. `scripts/bench_repeat.mjs` wraps `bench_node.mjs` to drive a suite N times into `repeat-1.json` through `repeat-N.json`, routes runner logs to stderr and prints the offline spread report to stdout. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-36. `bench_repeat.mjs` refuses incompatible forwarded options (`RESERVED`) and requires `--resume` before repeating held-out routes so no held-out repeat is driven twice. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-37. `bench_repeat.mjs --resume` skips already-complete saved repeats (`completeRepeat`), and `--dry-run` prints the planned commands without driving. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-38. `bench_repeat.mjs --json <path|->` and `--summary <path>` save the `jev-run-spread/1` artifact and append the Markdown spread table directly after driving. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-39. `driverMargin` (`scripts/driver_margin.mjs`) groups saved reports by driver as repeats, aligns common drives and decides whether two drivers' pass-count ranges are separated (`separated`, non-overlapping `rangeGap` margin). Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-40. `driver_margin.mjs` reports score separation (`rangeGap`, Cohen's `effect_size`, seeded `pairedDifference` bootstrap interval and Spearman `rank_correlation`). Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-41. `driver_margin.mjs` partitions consistent drives into `both_pass`, `both_fail`, `only_a` and `only_b` (leaving repeat-varied drives as `unsettled`), computes the exact McNemar sign-test p-value and explains the gap in `marginReasons`. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-42. `driver_margin.mjs` supports `--drivers a,b`, `--all-pairs` (with overview `pairsMarkdown`), `--markdown`, `--json <path|->` (`jev-driver-margin/1`), `--summary`, `--seed`, `--any-conditions`, held-out aggregate-only hiding and `--check-margin N`. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-43. `driver_margin.mjs --check-score-margin <N>` gates on non-overlapping display-score separation between drivers over repeated runs. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
-44. `heldoutGap` and `heldoutPairs` (`scripts/heldout_report.mjs`) pair each driver's tuned and complete held-out benchmark runs, verifying completeness against `heldoutPlan(map)` and condition parity. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-45. `heldout_report.mjs` compares tuned and held-out pass rates with Wilson intervals, percentage-point gap, two-sided Fisher's exact test, score differences and route-mix tag averages without naming any held-out route. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-46. `usedSeeds` and `freshTunedSeed` (`scripts/heldout_report.mjs`) scan saved runs and recommend the next unused non-held-out seed for reproducing held-out failures. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-47. `heldout_report.mjs` supports `--markdown` (with multi-driver `gapsMarkdown`), `--json <path|->` (`jev-heldout-gap/1`), `--summary`, `--runs`, `--any-conditions` and `--max-gap <points>`. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-48. `heldout_report.mjs --max-score-drop <points>` exits 1 when a driver's held-out display score drops further than the allowed margin below its tuned run. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-49. `scripts/run_gate.mjs` checks saved benchmark and arena reports offline against numeric pass, score, comfort, margin, violation, emergency-brake, decision-share, cost and open-track thresholds, failing closed on unrecorded metrics or early stops unless `--allow-stopped` is given. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-50. `run_gate.mjs --gate FILE` loads JSON threshold policies with CLI overrides and supports plain text, `--markdown`, `--json <path|->` (`jev-run-gate/1`) and `--summary`. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-51. `run_gate.mjs` adds `--min-pace`, `--max-time-lost` and `--max-flags-per-decision` thresholds to gate pace, delay per kilometre and open-track flag rate offline. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-52. `filterReports` (`scripts/run_groups.mjs`) and `--driver`, `--map`, `--weather`, `--features`, `--track` and `--suite` in `scripts/run_gate.mjs` filter a shared directory of saved reports by run conditions before gating. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
-53. `scripts/score_report.mjs` prints a saved benchmark or arena report's display-score distribution (10-bin sparkbar, quartiles and spread of score, pace, comfort and margin) offline. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-54. `score_report.mjs` computes the run-wide mean point-loss budget across progress, pace, comfort and margin and ranks the driver's comfort and margin habits (`partMeans`) from lowest to highest. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-55. `score_report.mjs --top N` lists the drives with the largest point losses, showing each drive's weakest part (`weakestPartText`), loss breakdown (`scoreLossText`) and pace breakdown (`pacePartsText`). Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-56. `score_report.mjs --compare OTHER.json` attributes per-drive score changes between two reports into progress, pace, comfort and margin and lists the largest gains and drops. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-57. `score_report.mjs --only ID,ID` focuses score attribution on selected routes or challenges and refuses unknown IDs or held-out reports. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-58. `score_report.mjs` supports `--markdown`, `--json <path|->` (`jev-score-report/1`, `.gz` supported) and `--summary <path>`. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-59. `score_report.mjs --plan-size p1,p2` estimates drives needed per driver to separate two pass rates (5% two-sided, 80% power) and expresses the result in 12-route city suites and 62-drive arena suites. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-60. `score_report.mjs` enforces held-out aggregate-only output, suppressing per-drive loss lists and refusing `--only` or `--compare` on held-out runs. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
-61. `scripts/run_table.mjs --with-score-parts` (and `--columns`/`--sort` on `weakest_part`, `score_loss`, `stopped_share` and `moving_kmh`) exposes score-attribution and pace columns without changing default table headers. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
-62. `scoreDistributionLine` and `weakestHabitLine` (`static/js/bench/report.js`) and `scripts/run_summary.mjs --score-breakdown` add the score distribution sparkbar and costliest habit to offline summaries without changing default runner summaries. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
-63. `scripts/compare_runs.mjs --score-deltas` adds per-drive display-score attribution (`scoreDeltaParts`, `scoreDeltaText`) for changed drives in text, Markdown and JSON comparisons while leaving default output and `--check` unchanged. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
-64. `scripts/bench_baseline.mjs --list` lists all tracked committed baselines in `data/runs/` with map, driver, preset, weather, seed, pass count, display score, suite version and engine, and adds `--markdown` and `--json` output for both listing and offline baseline checks. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+1. `run_spread.mjs` reports how much one driver varies between repeats: the range of passes and mean scores, and the pooled pass rate with its 95% interval. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+2. `run_spread.mjs` gives audited violations, emergency brakes, fallbacks and flagged choices per decision a range each, never one combined number. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+3. `run_spread.mjs` lists the drives that failed every repeat and those whose verdict varied, with their failure reasons. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+4. `run_spread.mjs` lists the drives whose score ranged widest between repeats. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+5. `run_spread.mjs` says in how many repeats each failure reason occurred, so a recurring failure is told apart from one seen once. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+6. `run_spread.mjs` points out repeats whose drives played out identically, which is expected of Rules and means a copied file for a model. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+7. `run_spread.mjs` refuses reports made under other conditions, of another driver or stopped early, and names the condition or file. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+8. `run_spread.mjs --check` fails when a verdict varied between repeats, and `--max-score-range` when the mean scores range too widely. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+9. `run_spread.mjs --min-repeats` refuses a study with fewer repeats than were declared beforehand. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+10. `run_spread.mjs --by-driver` reports every driver in a directory of runs. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+11. `run_spread.mjs --drive ID` prints what each repeat did on one drive: its verdict, score, time and failures. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+12. `bench_repeat.mjs` drives the same benchmark several times, saves each repeat's report and prints their spread. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+13. `bench_repeat.mjs --resume` skips repeats already saved complete, so an interrupted paid study does not pay twice. Held-out routes are repeated only with it. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+14. `bench_repeat.mjs --dry-run` prints the commands without driving. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+15. `bench_repeat.mjs --until-varied` stops as soon as a verdict has changed between repeats. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+16. `bench_repeat.mjs --max-cost` starts no repeat that would take the total cost past an amount. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+17. `driver_margin.mjs` says whether two drivers are separated: only when the pass counts of their repeats do not overlap. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+18. `driver_margin.mjs` gives the paired score difference over the matched drives with a resampled 95% interval. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+19. `driver_margin.mjs` counts the drives only one driver passed, with a sign test, and leaves out drives a driver was not consistent on. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+20. `driver_margin.mjs` names the failure reasons and the driving measure behind the gap, and warns when Rules made many of a driver's decisions. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+21. `driver_margin.mjs` gives the size of the score gap relative to the repeats' own variation. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+22. `driver_margin.mjs` says whether the two drivers find the same drives hard. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+23. When two drivers are not separated, `driver_margin.mjs` says how many drives would be needed to tell their pass rates apart. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+24. `driver_margin.mjs` gives a paid driver's cost for each drive it passed. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+25. `driver_margin.mjs --all-pairs` compares every pair of drivers, with an overview table first. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+26. `driver_margin.mjs --per-drive` adds each driver's result and mean score on every drive. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+27. `driver_margin.mjs --check-margin` and `--check-score-margin` fail when a pair of drivers is closer than that. Validated by: `scripts/test_k3_bench-analysis_repeats.mjs`.
+28. `route_difficulty.mjs` ranks the drives by how far apart the drivers' results on them are, and lists the hardest. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+29. `route_difficulty.mjs` says how the score goes with a route's length, signals, stop signs and turns. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+30. `route_difficulty.mjs --slice N` prints the drives that tell drivers apart most as an `--only` option for the next run. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+31. `run_trend.mjs` groups dated runs by driver and conditions and shows the passes and scores from run to run. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+32. `run_trend.mjs --drive ID` says since which run, and which commit when recorded, a drive has passed or failed. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+33. `run_trend.mjs` lists the drives whose verdict changed most often over the runs. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+34. `run_trend.mjs --check` fails when the newest run passed fewer drives than the one before. Validated by: `scripts/test_k3_bench-analysis_history.mjs`.
+35. `heldout_report.mjs` sets a driver's tuned run beside its complete held-out run in aggregate, with both pass rates' intervals and a test of whether the gap could be chance. It names no held-out route. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+36. `heldout_report.mjs` compares the two sets' route mix and driving measures, which can explain a gap. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+37. `heldout_report.mjs` suggests a tuned seed no saved run has used yet, for reproducing a held-out failure. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+38. `heldout_report.mjs` refuses a held-out run that is not the map's complete held-out set, and two runs given in the wrong order. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+39. Given a directory with several drivers, `heldout_report.mjs` pairs each driver's two runs and adds an overview. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+40. `heldout_report.mjs --max-gap` and `--max-score-drop` fail on a wider gap. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+41. `run_gate.mjs` holds saved reports to 16 thresholds, such as passes, score, violations per kilometre, fallback share and cost, without driving again. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+42. `run_gate.mjs --gate FILE` reads the thresholds from a file, and options on the command line override it. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+43. A measure the report did not record fails the gate, and so does a run that stopped early unless `--allow-stopped` is given. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+44. `run_gate.mjs` chooses reports from a directory by driver, map, weather, feature preset, track or suite. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+45. `run_gate.mjs --require-pass` names drives that must pass. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+46. `run_gate.mjs --write-gate` writes thresholds that all the given reports meet. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+47. `run_gate.mjs --no-worse-than REPORT` holds a run to what a saved run reached. Validated by: `scripts/test_k3_bench-analysis_heldout_gate.mjs`.
+48. `score_report.mjs` and the benchmark page show how a run's scores are distributed, with the lowest, median and highest. Validated by: `scripts/test_k3_bench-analysis_stats.mjs` and `scripts/test_k2_bench_results_browser.py`.
+49. `score_report.mjs` gives the mean points a run lost to progress, pace, comfort and margin. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+50. `score_report.mjs` and the benchmark page rank the measures behind comfort and margin, weakest first. Validated by: `scripts/test_k3_bench-analysis_stats.mjs` and `scripts/test_k2_bench_results_browser.py`.
+51. `score_report.mjs` lists the drives that lost the most points, with the weakest part of each. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+52. `score_report.mjs --compare` and `compare_runs.mjs --score-deltas` say what moved each drive's score: progress, pace, comfort or margin. Validated by: `scripts/test_k3_bench-analysis_stats.mjs` and `scripts/test_k3_bench-analysis_cli.mjs`.
+53. `score_report.mjs --only` limits the report to some drives, and is refused for held-out runs. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+54. `score_report.mjs --plan-size` estimates how many drives per driver it takes to tell two pass rates apart. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+55. `score_report.mjs --cost-from` prices that plan in dollars and hours from a saved run of the driver. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+56. `score_report.mjs` and the benchmark page give passes and scores by kind of route: length, signals, stop signs and left turns. Validated by: `scripts/test_k3_bench-analysis_stats.mjs` and `scripts/test_k2_bench_results_browser.py`.
+57. `score_report.mjs` points out drives whose score lies far from the rest of the run. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+58. `score_report.mjs` gives the share of the run spent standing still and the speed while moving. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+59. `score_report.mjs` lists the drives that passed but came close to a collision or needed the emergency brake. Validated by: `scripts/test_k3_bench-analysis_stats.mjs`.
+60. `run_table.mjs --with-score-parts` adds each route's weakest part, points lost, stopped share and moving speed. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+61. `run_table.mjs --stats` prints each numeric column's lowest, median, mean, highest and spread instead of the rows. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+62. `run_table.mjs --view` and the benchmark page's **Columns** menu show one group of columns: scores, safety, comfort or decisions. Validated by: `scripts/test_k3_bench-analysis_cli.mjs` and `scripts/test_k2_bench_results_browser.py`.
+63. `bench_node.mjs` and `run_summary.mjs` take `--score-breakdown`, which adds the score spread and the weakest measures to their output. Validated by: `tests/test_k3_bench_analysis_runner.py` and `scripts/test_k3_bench-analysis_cli.mjs`.
+64. `compare_runs.mjs --score-deltas` and the benchmark page's comparison note give the mean score change with its 95% interval. Validated by: `scripts/test_k3_bench-analysis_cli.mjs` and `scripts/test_k2_bench_results_browser.py`.
+65. `compare_runs.mjs --fail-on-score-drop` fails when a drive's score fell by more than a number of points, even if it still passes. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+66. `bench_baseline.mjs --list` lists the committed baseline runs with their conditions, passes and score. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+67. `bench_baseline.mjs` and `bench_history.mjs` print their results as Markdown with `--markdown`. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+68. `bench_node.mjs --match` selects routes by pattern, such as `s1-[1-4]`. Validated by: `scripts/test_k3_bench-analysis_cli.mjs` and `tests/test_k3_bench_analysis_runner.py`.
+69. `bench_node.mjs --order longest` or `shortest` sets the order the routes are driven in. Validated by: `scripts/test_k3_bench-analysis_cli.mjs` and `tests/test_k3_bench_analysis_runner.py`.
+70. `bench_node.mjs --list-format csv` prints the planned routes and their tags for a spreadsheet. Validated by: `tests/test_k3_bench_analysis_runner.py`.
+71. `bench_node.mjs --list-format markdown` ends with the selection's total length, signals, stop signs and turns. Validated by: `tests/test_k3_bench_analysis_runner.py`.
+72. `bench_node.mjs --min-score` fails a run whose mean score is below a limit. Validated by: `tests/test_k3_bench_analysis_runner.py`.
+73. `bench_node.mjs --max-failures` stops a run after a number of failed routes and marks the report stopped. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+74. `bench_node.mjs --max-minutes` starts no new route once the time is up and marks the report stopped. Validated by: `tests/test_k3_bench_analysis_runner.py`.
+75. `bench_node.mjs` says how many simulated minutes it drove, in how much time. Validated by: `tests/test_k3_bench_analysis_runner.py`.
+76. `inspect_run.py --breakdown` reports where the points went on the selected drives, with the pass rate's 95% interval, so a cohort or a set of failures can be examined apart. Validated by: `tests/test_k3_bench_analysis_inspect.py`.
+77. `inspect_run.py --output` writes any result to a file, compressed for `.gz`, and never over a saved report. Validated by: `tests/test_k3_bench_analysis_inspect.py`.
+78. The benchmark page's pass-rate card gives the 95% interval on hover. Validated by: `scripts/test_k2_bench_results_browser.py`.
+79. A score's tooltip on the benchmark page says how many points went to which cause, how long the car stood still and how fast it moved. Validated by: `scripts/test_k2_bench_results_browser.py`.
+80. A compared route's tooltip on the benchmark page says what moved its score. Validated by: `scripts/test_k2_bench_results_browser.py`.
+81. The benchmark page's route search takes `weakest:pace` and the other parts of the score. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+82. The route search also takes comparisons on `score_loss`, `stopped_share` and `moving_kmh`. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
+83. **Clear filters** resets the search and both filters of the benchmark page. Validated by: `scripts/test_k2_bench_results_browser.py`.
+84. **Copy summary** puts the run's Markdown summary on the clipboard. Validated by: `scripts/test_k2_bench_results_browser.py`.
+85. **Copy table** puts the visible routes and columns on the clipboard for a spreadsheet. Validated by: `scripts/test_k2_bench_results_browser.py`.
+86. **Copy run command** copies the `bench_node.mjs` command that drives the shown run's whole suite. Validated by: `scripts/test_k2_bench_results_browser.py`.
+87. **Use these settings** fills the benchmark form with the shown run's conditions. Validated by: `scripts/test_k2_bench_results_browser.py`.
+88. **Swap with compared** exchanges the shown run and the compared one. Validated by: `scripts/test_k2_bench_results_browser.py`.
+89. **Open a report file**, or dropping the file on the page, shows a saved report from this device without uploading it. Validated by: `scripts/test_k2_bench_results_browser.py`.
+90. The page's address names the shown and the compared run, so a link or a reload opens both, even runs too old for the list. Validated by: `scripts/test_k2_bench_results_browser.py`.
+91. One square per route shows its verdict and leads to its row, clearing a filter that hides it. Validated by: `scripts/test_k2_bench_results_browser.py`.
+92. Choosing a kind of route on the benchmark page finds its routes in the table. Validated by: `scripts/test_k2_bench_results_browser.py`.
+93. `n` and `p` move to the next and previous failed route. Validated by: `scripts/test_k2_bench_results_browser.py`.
+94. Each measured column's header says what it measures on hover. Validated by: `scripts/test_k2_bench_results_browser.py`.
+95. The page shows the driver's earlier saved runs under the same conditions, with their pass rates over time. Validated by: `scripts/test_k2_bench_results_browser.py` and `scripts/test_k3_bench-analysis_cli.mjs`.
+96. With a paid driver chosen, the benchmark form says what the run would cost, from its newest saved run. Validated by: `scripts/test_k2_bench_results_browser.py` and `scripts/test_k3_bench-analysis_cli.mjs`.
+97. A running benchmark shows its progress in the tab's title. Validated by: `scripts/test_k2_bench_results_browser.py`.
+98. A benchmark that ends in a background tab leaves its result in the title until the tab is looked at. Validated by: `scripts/test_k2_bench_results_browser.py`.
+99. Closing the tab during a benchmark asks first. Validated by: `scripts/test_k2_bench_results_browser.py`.
+100. Files downloaded from a stopped run say how many routes they hold (`first-3`), so they are not mistaken for the whole suite. Validated by: `scripts/test_k3_bench-analysis_cli.mjs`.
 
 ## Check times
 
-(Measured on Boat at the end of the batch.)
+Seconds on a default Boat sandbox, one at a time.
+
+| File | Seconds |
+|---|---:|
+| `scripts/test_k3_bench-analysis_cli.mjs` | 2.1 |
+| `scripts/test_k3_bench-analysis_heldout_gate.mjs` | 0.2 |
+| `scripts/test_k3_bench-analysis_history.mjs` | 0.2 |
+| `scripts/test_k3_bench-analysis_repeats.mjs` | 0.3 |
+| `scripts/test_k3_bench-analysis_stats.mjs` | 0.2 |
 
 ## Shared files touched
 
-None.
+None outside this area's ownership. `scripts/bench_baseline.mjs`, `scripts/bench_history.mjs`, `scripts/bench_selection.mjs`, `scripts/run_summary.mjs`, `scripts/run_table.mjs` and `scripts/run_insights/` are analysis scripts, and `scripts/test_k2_bench_results_browser.py` is the benchmark page's browser check, extended here.

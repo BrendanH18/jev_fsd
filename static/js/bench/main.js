@@ -3,16 +3,17 @@
 // { record: true } or { replay: "<recording name>" } records or replays a model driver's answers
 // (brain/recording.js).
 
-import { api, $, h, appUrl } from "../common.js";
+import { api, $, h, appUrl, copyText } from "../common.js";
 import { downloadBlob, downloadCsv, downloadJson } from "../ui/export.js";
 import { MapData } from "../map/mapdata.js";
 import { buildSuite } from "./scenarios.js";
 import { runScenario, yieldNow, suiteOptions, benchmarkConfig } from "./runner.js";
 import { aggregate } from "./metrics.js";
 import { driveScores, driverScores, scorePartsText, scoresText } from "./scores.js";
-import { pacePartsText, partMeans, scoreDeltaText, scoreDistribution, scoreLossText } from "./score-display.js";
+import { meanScoreDelta, meanScoreDeltaText, pacePartsText, scoreDeltaText, scoreLossText } from "./score-display.js";
 import { passRateText } from "./stats.js";
-import { CARDS, COLUMNS, csvTable, fmt, routeLabel } from "./columns.js";
+import { CARDS, COLUMN_HELP, COLUMN_VIEWS, COLUMNS, csvTable, fmt, routeLabel } from "./columns.js";
+import { costEstimateText, earlierRunsText, renderKinds, renderScoreDist, renderStrip } from "./panels.js";
 import { failureCounts, savedRunMarkdown } from "./report.js";
 import { buildHeldoutSuite, heldoutPlan } from "./heldout.js";
 import { CUSTOM_SUITE, suiteVersion } from "./suite-version.js";
@@ -20,14 +21,15 @@ import { coveringArray } from "./features.js";
 import { WEATHER } from "../sim/weather.js";
 import {
   benchmarkDownloadName,
-  comparisonDeltaSummary,
   comparisonIssue,
+  matchingRuns,
   onlyOption,
   progressText,
   rerunCommand,
   routeChanges,
   routeMatches,
   runConditionsText,
+  settingsFromConfig,
   validateRunInputs,
 } from "./view-options.js";
 import { agentDefinitions, agentOptionLabel, agentAvailable } from "../brain/registry.js";
@@ -60,6 +62,7 @@ const pickScores = (results) => {
 const compareScores = new Map();
 const compareRequests = new Map();
 let tableSort = { key: "index", direction: 1 };
+const PAGE_TITLE = document.title;
 let savedRunRequest = 0;
 let runController = null;
 let compareError = null;
@@ -105,6 +108,71 @@ async function boot() {
     $("#bench-changed").checked = false;
     if (lastRun) render(lastRun);
   });
+  $("#bench-columns").addEventListener("change", () => lastRun && render(lastRun));
+  // (fills the form with the shown run's conditions, so the same suite can be driven again or changed)
+  $("#bench-settings").addEventListener("click", () => {
+    const { config } = lastRun;
+    // (a run saved by the Node runner names the map's id, one saved by this page its pack)
+    const here = [map.pack.name, status.map.name, status.map.id];
+    if (!here.includes(config.map)) {
+      $("#status").textContent = `This run drove ${config.map_label || config.map}: choose that map first.`;
+      return;
+    }
+    for (const [id, value] of Object.entries(settingsFromConfig(config))) {
+      const field = $(`#${id}`);
+      if (typeof value === "boolean") field.checked = value;
+      else field.value = String(value ?? "");
+    }
+    syncHeldout();
+    syncCity();
+    $("#status").textContent =
+      $("#brain").value === config.brain
+        ? "The form has this run's settings."
+        : `The form has this run's settings, but the driver ${config.brain} is not available here.`;
+    if ($("#brain").value !== config.brain) $("#brain").value = "rules";
+  });
+  // (the compared run becomes the shown one and the other way round)
+  $("#bench-swap").addEventListener("click", () => {
+    const shown = $("#saved-run").value;
+    $("#saved-run").value = $("#compare").value;
+    $("#compare").value = shown;
+    $("#compare").dispatchEvent(new Event("change"));
+    $("#saved-run").dispatchEvent(new Event("change"));
+  });
+  // (a report from another machine or from bench_node.mjs --json, read in the page and never uploaded)
+  const openFile = async (file) => {
+    if (!file || running) return;
+    try {
+      const data = JSON.parse(await file.text());
+      validateSavedRun(data);
+      savedRunRequest++;
+      $("#saved-run").value = "";
+      showRun(data);
+      $("#status").textContent = `Viewing ${file.name}`;
+    } catch (error) {
+      $("#status").textContent = `Could not open ${file.name}: ${error.message}`;
+    }
+  };
+  $("#bench-file").addEventListener("change", (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    return openFile(file);
+  });
+  // (a report dropped anywhere on the page opens too, instead of replacing the page)
+  document.body.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  });
+  document.body.addEventListener("drop", (event) => {
+    const file = event.dataTransfer?.files[0];
+    if (!file) return;
+    event.preventDefault();
+    openFile(file);
+  });
+  for (const id of ["#brain", "#count", "#heldout"]) $(id).addEventListener("change", showCostEstimate);
+  // (closing the tab would lose the routes driven so far)
+  globalThis.addEventListener?.("beforeunload", (event) => {
+    if (running) event.preventDefault();
+  });
   $("#bench-match").addEventListener("click", () => {
     const name = newestMatchingRun(lastRun);
     if (!name) {
@@ -123,7 +191,8 @@ async function boot() {
     } else if (event.key === "Escape" && event.target === $("#bench-search") && $("#bench-search").value) {
       $("#bench-search").value = "";
       if (lastRun) render(lastRun);
-    }
+    } else if (/^[np]$/.test(event.key) && !typing && !event.ctrlKey && !event.metaKey && !event.altKey)
+      stepFailure(event.key === "n" ? 1 : -1);
   });
   restoreView();
   $("#bench-csv").addEventListener("click", () => {
@@ -136,7 +205,7 @@ async function boot() {
     // (with a matching compared run, each route's verdict there and its score change as well)
     const compared = rows.some(({ change }) => change);
     downloadCsv(
-      benchmarkDownloadName(lastRun.config, "csv"),
+      downloadName(lastRun, "csv"),
       compared ? [...headers, "compared_verdict", "compared_change", "score_delta"] : headers,
       compared
         ? cells.map((cell, i) => [
@@ -168,19 +237,37 @@ async function boot() {
   };
   $("#bench-markdown").addEventListener("click", () => {
     const text = buildRunMarkdown(lastRun);
-    downloadBlob(
-      benchmarkDownloadName(lastRun.config, "md"),
-      new Blob([text], { type: "text/markdown;charset=utf-8" }),
-    );
+    downloadBlob(downloadName(lastRun, "md"), new Blob([text], { type: "text/markdown;charset=utf-8" }));
   });
-  $("#bench-copy-md").addEventListener("click", async () => {
-    const text = buildRunMarkdown(lastRun, { scoreBreakdown: true });
-    try {
-      await navigator.clipboard.writeText(text);
-      $("#status").textContent = "Copied Markdown summary to clipboard.";
-    } catch {
-      $("#status").textContent = "Clipboard unavailable: use Export Markdown instead.";
-    }
+  const copyOr = async (text, copied, otherwise) => {
+    $("#status").textContent = (await copyText(text)) ? copied : otherwise;
+  };
+  $("#bench-copy-md").addEventListener("click", () =>
+    copyOr(
+      buildRunMarkdown(lastRun, { scoreBreakdown: true }),
+      "Copied the run's summary.",
+      "Clipboard unavailable: use Export Markdown instead.",
+    ),
+  );
+  $("#bench-copy-table").addEventListener("click", () => {
+    const rows = tableRows(lastRun).filter(({ result }) => result);
+    const columns = shownColumns();
+    const cell = (value) => (value == null ? "" : String(value).replace(/\s+/g, " "));
+    const text = [
+      ["route", "result", ...columns.map(([key]) => key)],
+      ...rows.map(({ scenario, result, scored }) => [
+        scenario.id,
+        result.pass ? "PASS" : result.failures?.join(", ") || "FAIL",
+        ...columns.map(([key]) => scored[key]),
+      ]),
+    ]
+      .map((row) => row.map(cell).join("\t"))
+      .join("\n");
+    return copyOr(text, `Copied ${rows.length} routes as a table.`, "Clipboard unavailable: use Export CSV instead.");
+  });
+  $("#bench-command").addEventListener("click", () => {
+    const command = rerunCommand(lastRun.config, []);
+    return copyOr(command, `Copied: ${command}`, `Drive this suite with: ${command}`);
   });
   $("#bench-only").addEventListener("click", async () => {
     const ids = tableRows(lastRun)
@@ -198,7 +285,7 @@ async function boot() {
   $("#bench-json").addEventListener("click", () => {
     const { config, summary, results, suite_version } = lastRun;
     const stopped = lastRun.stopped || config.stopped;
-    downloadJson(benchmarkDownloadName(config, "json"), {
+    downloadJson(downloadName(lastRun, "json"), {
       config,
       summary,
       results,
@@ -219,8 +306,7 @@ async function boot() {
       const data = await api(`/api/bench/runs?name=${encodeURIComponent(name)}`);
       if (request !== savedRunRequest || running) return;
       validateSavedRun(data);
-      lastRun = { ...data, suite: data.results.map((r) => ({ id: r.id, tags: r.tags || {} })) };
-      render(lastRun);
+      showRun(data);
       $("#status").textContent = `Viewing saved run ${name}`;
     } catch (error) {
       if (request === savedRunRequest && !running) $("#status").textContent = error.message;
@@ -268,10 +354,28 @@ async function boot() {
   $("#run").disabled = false;
   try {
     await loadRuns();
+    openLinkedRuns();
   } catch (error) {
     if (!running && !lastRun) $("#status").textContent = `Could not list saved runs: ${error.message}`;
   }
 }
+
+function showRun(data) {
+  lastRun = { ...data, suite: data.results.map((r) => ({ id: r.id, tags: r.tags || {} })) };
+  render(lastRun);
+}
+
+const downloadName = (state, extension) =>
+  benchmarkDownloadName(state.config, extension, {
+    stopped: Boolean(state.stopped || state.config.stopped || state.complete === false),
+    driven: state.results.length,
+  });
+
+// The columns the table shows: all of them, or a named set from the column menu.
+const shownColumns = () => {
+  const view = COLUMN_VIEWS[$("#bench-columns").value];
+  return view ? COLUMNS.filter(([key]) => view.includes(key)) : COLUMNS;
+};
 
 // Configured decision models and LLM endpoints (agents decision:<name>, llm:<name>) join the brain
 // list, labelled with their status. Decision models sit with Jev, LLMs at the end.
@@ -315,6 +419,7 @@ async function loadRuns() {
     ...[...sel.options].slice(1).map((o) => o.cloneNode(true)),
   );
   if (runs.some((run) => run.name === previous)) saved.value = previous;
+  showCostEstimate();
 }
 
 async function runFromForm() {
@@ -375,6 +480,12 @@ export async function run(options) {
     for (const control of controls) control.disabled = false;
     $("#run").textContent = "Run";
     $("#run").disabled = false;
+    document.title = PAGE_TITLE;
+    // (a run that ended in a background tab says so in the tab bar until the tab is looked at)
+    if (document.visibilityState === "hidden" && lastRun?.results.length) {
+      document.title = `${lastRun.results.filter((r) => r.pass).length}/${lastRun.results.length} passed · ${PAGE_TITLE}`;
+      document.addEventListener("visibilitychange", () => running || (document.title = PAGE_TITLE), { once: true });
+    }
   }
 }
 
@@ -493,6 +604,8 @@ async function runBenchmark({
   const drivingSince = performance.now();
   for (let i = 0; i < suite.length && !stopRequested; i++) {
     state.current = i;
+    // (so a run in a background tab can be followed from the tab bar)
+    document.title = `${i + 1}/${suite.length} ${PAGE_TITLE}`;
     setStatus(
       `running ${i + 1} / ${suite.length}: ${suite[i].tags.length_m} m, ${suite[i].tags.signals} signals, ${suite[i].tags.stops} stops · ${progressText(i, suite.length, performance.now() - drivingSince)}`,
     );
@@ -647,26 +760,15 @@ function delta(cur, prev, better, f) {
   return h("span", { class: `delta ${cls}`, title: `compared run: ${fmt(prev, f)}` }, text);
 }
 
-// The newest saved run (other than the one shown) whose conditions match the shown run's, from the
-// run list's configs alone; the full comparison checks the routes once it loads.
+// The newest saved run (other than the one shown) made under the shown run's conditions.
 function newestMatchingRun(state) {
-  if (!state?.config) return null;
   const shown = $("#saved-run").value;
-  return (
-    ($("#compare")._runs || []).find(
-      (run) =>
-        run.name !== shown &&
-        run.config &&
-        !comparisonIssue(
-          { ...state, complete: true },
-          { config: run.config, suite_version: run.suite_version, results: state.results, stopped: run.stopped },
-        ),
-    )?.name ?? null
-  );
+  return matchingRuns(state, $("#compare")._runs || []).find((run) => run.name !== shown)?.name ?? null;
 }
 
 // The table's view (search, filters and sort) lives in the address's hash, so a reload or a shared link
-// shows the same rows: #find=collision&failures=1&sort=score:desc
+// shows the same rows: #find=collision&failures=1&sort=score:desc&columns=safety. The shown and the
+// compared saved run are named there too (run, compare).
 function viewHash() {
   const params = new URLSearchParams();
   const find = $("#bench-search").value.trim();
@@ -675,6 +777,12 @@ function viewHash() {
   if ($("#bench-changed").checked) params.set("changed", "1");
   if (tableSort.key !== "index" || tableSort.direction !== 1)
     params.set("sort", `${tableSort.key}:${tableSort.direction === 1 ? "asc" : "desc"}`);
+  if (Object.hasOwn(COLUMN_VIEWS, $("#bench-columns").value)) params.set("columns", $("#bench-columns").value);
+  for (const [name, select] of [
+    ["run", "#saved-run"],
+    ["compare", "#compare"],
+  ])
+    if ($(select).value) params.set(name, $(select).value);
   const text = params.toString();
   return text ? `#${text}` : "";
 }
@@ -684,9 +792,26 @@ function restoreView() {
   if (params.has("find")) $("#bench-search").value = params.get("find");
   $("#bench-failures").checked = params.get("failures") === "1";
   $("#bench-changed").checked = params.get("changed") === "1";
+  if (Object.hasOwn(COLUMN_VIEWS, params.get("columns") ?? "")) $("#bench-columns").value = params.get("columns");
+  linkedRuns = { run: params.get("run"), compare: params.get("compare") };
   const [key, order] = (params.get("sort") || "").split(":");
   const sortable = ["index", "route", "pass", "compared", ...COLUMNS.map(([name]) => name)];
   if (sortable.includes(key)) tableSort = { key, direction: order === "desc" ? -1 : 1 };
+}
+
+// The saved runs named in the address, opened once the run list has loaded.
+let linkedRuns = {};
+function openLinkedRuns() {
+  for (const [name, select] of [
+    [linkedRuns.compare, $("#compare")],
+    [linkedRuns.run, $("#saved-run")],
+  ]) {
+    if (!name || running || lastRun) continue;
+    // (the list holds the newest runs: an older one still opens by its name)
+    if (![...select.options].some((option) => option.value === name)) select.append(h("option", { value: name }, name));
+    select.value = name;
+    select.dispatchEvent(new Event("change"));
+  }
 }
 
 // The compared run's per-route verdicts and scores against the shown run, when the two compare
@@ -768,25 +893,31 @@ function renderReasons(state) {
   );
 }
 
-function renderScoreDist(state) {
-  const box = $("#bench-score-dist");
-  const finished = state.results.filter((result) => !result.stopped);
-  const dist = scoreDistribution(finished);
-  if (!dist.quartiles) {
-    box.hidden = true;
-    box.replaceChildren();
-    return;
-  }
-  const habits = partMeans(finished).slice(0, 3);
-  box.hidden = false;
-  box.replaceChildren(
-    h("span", {}, "Scores 0 to 100:"),
-    h("span", { class: "spark", title: dist.text }, dist.bar),
-    h("span", {}, `lowest ${dist.quartiles.min} · median ${dist.quartiles.median} · highest ${dist.quartiles.max}`),
-    ...(habits.length
-      ? [h("span", {}, `· habits: ${habits.map((row) => `${row.label} ${Math.round(row.mean * 100)}%`).join(", ")}`)]
-      : []),
-  );
+// Move to the next (1) or previous (-1) failed route among the rows shown, round the ends.
+function stepFailure(step) {
+  const failed = [...document.querySelectorAll("#results tbody tr.fail")];
+  if (!failed.length) return;
+  const at = failed.indexOf(document.activeElement);
+  const row = failed[at < 0 ? (step > 0 ? 0 : failed.length - 1) : (at + step + failed.length) % failed.length];
+  row.scrollIntoView({ block: "center" });
+  row.focus({ preventScroll: true });
+}
+
+// What the form's run would cost with a paid driver. Held-out routes supply their own count.
+function showCostEstimate() {
+  const text = $("#heldout").checked
+    ? ""
+    : costEstimateText($("#compare")._runs || [], $("#brain").value, $("#count").valueAsNumber);
+  $("#bench-cost").textContent = text;
+  $("#bench-cost").hidden = !text;
+}
+
+// Show a route's row, clearing the filters when they hide it.
+function goToRoute(id) {
+  const find = () => document.getElementById(`route-${id}`);
+  if (!find()) $("#bench-clear-filters").click();
+  find()?.scrollIntoView({ block: "center" });
+  find()?.focus({ preventScroll: true });
 }
 
 // "was FAIL · +3.2": the route's verdict in the compared run when it moved, and its score change.
@@ -825,12 +956,12 @@ function render(state) {
   const moved = changes
     ? [...changes.values()].filter((c) => c.status === "newly failing" || c.status === "newly passing")
     : [];
-  const deltaSummary = prev && baseline ? comparisonDeltaSummary(state.results, baseline.results) : null;
-  const signed = (x) => `${x > 0 ? "+" : ""}${x.toFixed(1)}`;
-  const scoreNote =
-    deltaSummary && deltaSummary.mean_score_delta !== null
-      ? ` · mean score ${signed(deltaSummary.mean_score_delta)}${deltaSummary.largest ? ` (${deltaSummary.largest} ${signed(deltaSummary.parts[deltaSummary.largest])})` : ""}`
-      : "";
+  const scoreDelta = baselineById
+    ? meanScoreDelta(
+        state.results.filter((result) => !result.stopped).map((result) => [baselineById.get(result.id), result]),
+      )
+    : null;
+  const scoreNote = scoreDelta ? ` · ${meanScoreDeltaText(scoreDelta)}` : "";
   const summaryNote = changes
     ? `Compared with ${before.name}: ${moved.length ? `${moved.filter((c) => c.status === "newly failing").length} routes newly failing, ${moved.filter((c) => c.status === "newly passing").length} newly passing` : "no verdict changed"}${scoreNote}.`
     : "";
@@ -845,7 +976,19 @@ function render(state) {
     history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
   renderConditions(state);
   renderReasons(state);
-  renderScoreDist(state);
+  renderStrip($("#bench-strip"), state, goToRoute);
+  renderScoreDist($("#bench-score-dist"), state.results);
+  renderKinds($("#bench-kinds"), state.results, (search) => {
+    $("#bench-search").value = search;
+    render(state);
+  });
+  const earlier = earlierRunsText(
+    matchingRuns(state, compare._runs || []).filter((run) => run.config.brain === state.config.brain),
+    state.config?.brain,
+  );
+  $("#bench-earlier").textContent = earlier;
+  $("#bench-earlier").hidden = !earlier;
+  const columns = shownColumns();
   const s = state.summary && { ...state.summary, ...pickScores(state.results) };
   const finishedCount = state.results.filter((r) => !r.stopped).length;
   const passedCount = state.results.filter((r) => !r.stopped && r.pass).length;
@@ -884,6 +1027,7 @@ function render(state) {
             $(`#results button[data-sort="${key}"]`).focus();
           },
           "data-sort": key,
+          title: COLUMN_HELP[key] ?? null,
         },
         label,
       ),
@@ -895,27 +1039,27 @@ function render(state) {
     sortHeader("route", "route", "left"),
     sortHeader("pass", "result", "left"),
     ...(changes ? [sortHeader("compared", "vs compared", "left")] : []),
-    ...COLUMNS.map(([key, label]) => sortHeader(key, label)),
+    ...columns.map(([key, label]) => sortHeader(key, label)),
     h("th", {}, ""),
   );
   $("#results thead").replaceChildren(head);
   const visible = tableRows(state, changes);
-  const width = COLUMNS.length + 4 + (changes ? 1 : 0);
+  const width = columns.length + 4 + (changes ? 1 : 0);
   const rows = visible.map(({ scenario: sc, index: i, result: r, scored, change }) => {
     const route = routeLabel(sc.id, sc.tags);
     if (!r) {
       return h(
         "tr",
-        { class: state.current === i ? "running" : "" },
+        { class: state.current === i ? "running" : "", id: `route-${sc.id}`, tabindex: "-1" },
         h("td", {}, i + 1),
         h("td", { class: "left" }, route),
         h("td", { class: "left muted" }, state.current === i ? "running…" : state.stopped ? "skipped" : "queued"),
         ...(changes ? [h("td", {}, "")] : []),
-        ...COLUMNS.map(() => h("td", {}, "")),
+        ...columns.map(() => h("td", {}, "")),
         h("td", {}, ""),
       );
     }
-    const cells = COLUMNS.map(([k, , f]) => {
+    const cells = columns.map(([k, , f]) => {
       const v = scored[k];
       const warn =
         (k === "min_ttc_s" && v !== null && v < 2) ||
@@ -933,7 +1077,7 @@ function render(state) {
     });
     return h(
       "tr",
-      { class: r.pass ? "" : "fail" },
+      { class: r.pass ? "" : "fail", id: `route-${sc.id}`, tabindex: "-1" },
       h("td", {}, i + 1),
       h("td", { class: "left" }, route),
       h(
@@ -973,6 +1117,11 @@ function render(state) {
   $("#bench-json").disabled = !state.results.length;
   $("#bench-markdown").disabled = !state.results.length;
   $("#bench-copy-md").disabled = !state.results.length;
+  $("#bench-copy-table").disabled = !driven;
+  $("#bench-settings").disabled = !state.config || running;
+  $("#bench-swap").disabled = running || !$("#saved-run").value || !compare.value;
+  // (held-out routes are not driven casually, and the Node runner has only the lockstep clock)
+  $("#bench-command").disabled = !state.config || Boolean(state.config.heldout) || state.config.mode === "realtime";
   // (never for a held-out run: its routes are not rerun to debug them)
   $("#bench-only").disabled = !visible.some(({ result }) => result && !result.pass) || Boolean(state.config?.heldout);
   const foot = s
@@ -983,7 +1132,7 @@ function render(state) {
         h("td", { class: "left" }, `${s.km} km`),
         h("td", { class: "left" }, `${Math.round(s.pass_rate * 100)}% pass`),
         ...(changes ? [h("td", {}, "")] : []),
-        ...COLUMNS.map(([k, , f]) => h("td", {}, s[k] !== undefined ? fmt(s[k], f) : "")),
+        ...columns.map(([k, , f]) => h("td", {}, s[k] !== undefined ? fmt(s[k], f) : "")),
         h("td", {}, ""),
       )
     : null;

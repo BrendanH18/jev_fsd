@@ -12,9 +12,11 @@ import {
   partMeans,
   scoreDeltaParts,
   scoreDeltaText,
+  routeKinds,
   scoreDistribution,
   scoreLoss,
   scoreLossText,
+  scoreOutliers,
   scoreSpread,
   weakestPart,
   weakestPartText,
@@ -52,6 +54,21 @@ export function planSizeText(plan) {
     `  12-route city suites per driver: ${plan.city_12_repeats}`,
     `  62-drive arena suites per driver: ${plan.arena_62_repeats}`,
   ].join("\n")}\n`;
+}
+
+// What the planned drives would cost and take, from a saved run of the driver: its mean cost and wall
+// time per drive times the drives needed.
+export function planCost(plan, entry) {
+  const drives = entry.report.results.filter((result) => !result.stopped);
+  if (plan.drives_per_driver === null || !drives.length) return null;
+  const total = drives.reduce((sum, result) => sum + (Number(result.cost_usd) || 0), 0);
+  return {
+    driver: entry.driver,
+    cost_usd: Math.round((total / drives.length) * plan.drives_per_driver * 100) / 100,
+    wall_hours: Number.isFinite(entry.wall_s)
+      ? round(((entry.wall_s / drives.length) * plan.drives_per_driver) / 3600)
+      : null,
+  };
 }
 
 // Build a score attribution report for one described report (run_groups.mjs). When `compare` is also
@@ -137,6 +154,7 @@ export function scoreReport(entry, { top = 10, only = null, compare = null } = {
     };
   }
 
+  const total = (field) => selected.reduce((sum, result) => sum + (Number(result[field]) || 0), 0);
   return {
     format: SCORE_REPORT_FORMAT,
     report: entry.name,
@@ -150,10 +168,43 @@ export function scoreReport(entry, { top = 10, only = null, compare = null } = {
     distribution: scoreDistribution(selected),
     mean_loss: meanLoss,
     habits: partMeans(selected),
+    pace: paceParts({ time_s: total("time_s"), stopped_s: total("stopped_s"), distance_m: total("distance_m") }),
+    route_kinds: routeKinds(selected),
+    // (held-out routes are never named)
+    outliers: entry.heldout ? null : scoreOutliers(selected, key),
+    close_calls: entry.heldout ? [] : closeCalls(selected, key).slice(0, top),
     top_losses: topLosses,
     ...(comparison ? { comparison } : {}),
   };
 }
+
+// The drives that passed although something nearly went wrong: the emergency brake took over, or a
+// collision was less than a second and a half away. The shortest time to a collision comes first.
+export function closeCalls(results, idOf) {
+  return results
+    .filter((result) => result.pass && !result.stopped)
+    .map((result) => ({
+      id: idOf(result),
+      min_ttc_s: result.min_ttc_s ?? null,
+      safety_brakes: result.safety_brakes || 0,
+    }))
+    .filter((row) => row.safety_brakes > 0 || (row.min_ttc_s !== null && row.min_ttc_s < 1.5))
+    .sort(
+      (a, b) =>
+        (a.min_ttc_s ?? Infinity) - (b.min_ttc_s ?? Infinity) ||
+        b.safety_brakes - a.safety_brakes ||
+        a.id.localeCompare(b.id),
+    );
+}
+const closeCallText = (row) =>
+  [
+    row.min_ttc_s === null ? null : `${row.min_ttc_s} s to a collision`,
+    row.safety_brakes ? `${row.safety_brakes} emergency brake${row.safety_brakes === 1 ? "" : "s"}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+const paceText = ({ stopped_share: stopped, moving_kmh: moving }) =>
+  stopped === null || moving === null ? null : `stopped ${pct(stopped)} of the time, ${moving} km/h while moving`;
 
 const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");
 
@@ -165,6 +216,14 @@ export function scoreReportText(r) {
   ];
   if (r.habits.length)
     lines.push(`  habits (lowest first): ${r.habits.map((h) => `${h.label} ${pct(h.mean)}`).join(", ")}`);
+  if (paceText(r.pace)) lines.push(`  ${paceText(r.pace)}`);
+  for (const row of r.close_calls) lines.push(`  close call ${row.id}: passed with ${closeCallText(row)}`);
+  for (const row of r.route_kinds)
+    lines.push(`  ${row.group}: ${row.passed} of ${row.n} passed · score ${row.score ?? "—"}`);
+  if (r.outliers?.drives.length)
+    lines.push(
+      `  unusual scores (outside ${r.outliers.low} to ${r.outliers.high}): ${r.outliers.drives.map((d) => `${d.id} ${d.score}`).join(", ")}`,
+    );
   for (const row of r.top_losses)
     lines.push(
       `  ${row.id} (${row.pass ? "PASS" : "FAIL"}) score ${row.score} · ${row.loss_text}${row.weakest_text ? ` · weakest ${row.weakest_text}` : ""}${row.pace_text ? ` · ${row.pace_text}` : ""}`,
@@ -199,6 +258,35 @@ export function scoreReportMarkdown(r) {
         r.habits.map((h) => [h.label, pct(h.mean)]),
         { numeric: ["Mean (0 to 100%)"] },
       ),
+    );
+  if (paceText(r.pace)) out.push(`Over the run: ${paceText(r.pace)}.`, "");
+  if (r.close_calls.length)
+    out.push(
+      "Passed, but close:",
+      "",
+      markdownTable(
+        [unit, "What nearly went wrong"],
+        r.close_calls.map((row) => [row.id, closeCallText(row)]),
+      ),
+    );
+  if (r.route_kinds.length)
+    out.push(
+      markdownTable(
+        ["Routes", "Passed", "Pass rate", "95% interval", "Score"],
+        r.route_kinds.map((row) => [
+          row.group,
+          `${row.passed} of ${row.n}`,
+          pct(row.rate),
+          `${pct(row.low)} to ${pct(row.high)}`,
+          row.score,
+        ]),
+        { numeric: ["Passed", "Pass rate", "Score"] },
+      ),
+    );
+  if (r.outliers?.drives.length)
+    out.push(
+      `Unusual scores (outside ${r.outliers.low} to ${r.outliers.high}): ${r.outliers.drives.map((d) => `${markdownCell(d.id)} ${d.score}`).join(", ")}.`,
+      "",
     );
   if (r.top_losses.length)
     out.push(
@@ -235,12 +323,13 @@ const USAGE = [
   "  --only <id,id>       focus on selected routes or challenges (refused for held-out reports)",
   "  --top <N>            list at most N largest point losses or score changes (default: 10)",
   "  --plan-size <p1,p2>  estimate drives per driver needed to separate pass rates p1 and p2 (0 to 1)",
+  "  --cost-from <report>  with --plan-size, price the plan from a saved run of the driver (cost and wall time)",
   "  --markdown           print Markdown instead of plain text",
   "  --json <path|->      save jev-score-report/1 (- for stdout, .gz to compress)",
   "  --summary <path>     append the Markdown to a file (for example GITHUB_STEP_SUMMARY)",
   "  --help, -h           show this help",
 ].join("\n");
-const VALUED = ["compare", "only", "top", "plan-size", "json", "summary"];
+const VALUED = ["compare", "only", "top", "plan-size", "cost-from", "json", "summary"];
 
 export function main(argv, { out = (text) => process.stdout.write(text) } = {}) {
   const { options, paths } = splitCli(argv, VALUED);
@@ -257,10 +346,18 @@ export function main(argv, { out = (text) => process.stdout.write(text) } = {}) 
     if (parts.length !== 2 || parts.some((s) => !/^\d+(?:\.\d+)?$/.test(s)))
       throw new Error("--plan-size expects two numbers from 0 to 1, such as 0.9,0.7.");
     const plan = planSampleSize(Number(parts[0]), Number(parts[1]));
-    if (args.json) writeJsonReport(args.json, plan);
-    if (args.json !== "-") out(planSizeText(plan));
+    const cost = args["cost-from"] ? planCost(plan, loadReports([args["cost-from"]])[0]) : null;
+    if (args.json) writeJsonReport(args.json, cost ? { ...plan, cost } : plan);
+    if (args.json !== "-")
+      out(
+        planSizeText(plan) +
+          (cost
+            ? `  at ${cost.driver}'s saved rate: $${cost.cost_usd.toFixed(2)}${cost.wall_hours === null ? "" : ` and ${cost.wall_hours} hours`} per driver\n`
+            : ""),
+      );
     return 0;
   }
+  if (args["cost-from"]) throw new Error("--cost-from prices a --plan-size.");
   if (paths.length !== 1) throw new Error("Name one saved report. Use --help for usage.");
   const top = wholeNumber("top", args.top, 10, { min: 1 });
   const only = commaList("only", args.only);

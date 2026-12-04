@@ -49,6 +49,7 @@ export function reservedOptions(forwarded) {
   ].map((name) => `--${name}`);
 }
 
+const repeatCost = (report) => report.results.reduce((sum, result) => sum + (Number(result.cost_usd) || 0), 0);
 export const repeatFile = (dir, index) => join(dir, `repeat-${index}.json`);
 
 // Whether `file` already holds a complete saved run (for --resume).
@@ -89,6 +90,8 @@ const USAGE = [
   "  --repeats <N>          how many times to drive the suite (2 to 20)",
   "  --dir <directory>      where each repeat's report goes (repeat-1.json, repeat-2.json, ...); created if absent",
   "  --resume               skip the repeats already saved complete in the directory",
+  "  --until-varied         stop as soon as a drive's verdict has varied between the repeats so far",
+  "  --max-cost <usd>       start no repeat that would take the repeats' total cost past this, at their mean so far",
   "  --dry-run              print the commands and stop",
   "  --markdown             print the spread as Markdown",
   "  --json <path|->        save the spread as jev-run-spread/1 (- for stdout, .gz to compress)",
@@ -108,8 +111,8 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
   const forwarded = split < 0 ? [] : argv.slice(split + 1);
   const parsed = parseOptions(
     own,
-    ["repeats", "dir", "max-score-range", "runner", "json", "summary"],
-    ["resume", "dry-run", "markdown", "check"],
+    ["repeats", "dir", "max-cost", "max-score-range", "runner", "json", "summary"],
+    ["resume", "until-varied", "dry-run", "markdown", "check"],
   );
   if (parsed.help) {
     console.log(USAGE);
@@ -126,6 +129,8 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
       throw new Error("--max-score-range needs a number of points.");
     maxScoreRange = Number(args["max-score-range"]);
   }
+  if (args["max-cost"] !== undefined && !/^\d+(?:\.\d+)?$/.test(args["max-cost"]))
+    throw new Error("--max-cost needs an amount in US dollars.");
   const plan = repeatPlan({
     repeats,
     dir: args.dir,
@@ -141,7 +146,26 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
     return 0;
   }
   mkdirSync(args.dir, { recursive: true });
+  const files = [];
   for (const step of plan) {
+    if (
+      args["until-varied"] &&
+      files.length > 1 &&
+      spreadIssues(repeatSpread(loadReports(files)), { check: true }).length
+    ) {
+      console.error(`[repeat ${step.index}/${repeats}] not needed: a verdict has already varied`);
+      break;
+    }
+    if (args["max-cost"] !== undefined && files.length && !step.skip) {
+      const spent = files.reduce((sum, file) => sum + repeatCost(readJson(file)), 0);
+      if (spent + spent / files.length > Number(args["max-cost"])) {
+        console.error(
+          `[repeat ${step.index}/${repeats}] not started: ${files.length} cost $${spent.toFixed(2)} and --max-cost is $${args["max-cost"]}`,
+        );
+        break;
+      }
+    }
+    files.push(step.file);
     if (step.skip) {
       console.error(`[repeat ${step.index}/${repeats}] already complete: ${step.file}`);
       continue;
@@ -156,7 +180,7 @@ export function main(argv, { spawn = spawnSync, out = (text) => process.stdout.w
       );
     if (!completeRepeat(step.file)) throw new Error(`Repeat ${step.index} left no complete report at ${step.file}.`);
   }
-  const spread = repeatSpread(loadReports(plan.map((step) => step.file)));
+  const spread = repeatSpread(loadReports(files));
   if (args.json) writeJsonReport(args.json, spread);
   if (args.summary) appendText(args.summary, spreadMarkdown(spread));
   if (args.json !== "-") out(args.markdown ? spreadMarkdown(spread) : spreadText(spread));

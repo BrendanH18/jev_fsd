@@ -2,8 +2,8 @@
 // most, how the scores of a run spread and what moved a score between two runs. Display only, like
 // the scores themselves: computed from a saved result when shown, never written into one, and the
 // formulas (SCORES_VERSION) are untouched.
-import { comfortParts, driveScores, marginParts, unroundedScores } from "./scores.js";
-import { fiveNumber, histogram, sparkBar, summaryStats } from "./stats.js";
+import { comfortParts, driverScores, driveScores, marginParts, unroundedScores } from "./scores.js";
+import { fiveNumber, histogram, pairedDifference, sparkBar, summaryStats, wilsonInterval } from "./stats.js";
 
 const round = (x, d = 1) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 
@@ -175,4 +175,93 @@ export function scoreDeltaText(before, after) {
     .sort((x, y) => Math.abs(delta[y]) - Math.abs(delta[x]))
     .map((key) => `${key} ${signed(delta[key])}`);
   return parts.length ? `${signed(delta.score)}: ${parts.join(", ")}` : "unchanged";
+}
+
+// The routes of a run by what they ask for, from the tags the suite gives each route: its length,
+// whether it has signals, stop signs and left turns.
+const ROUTE_KINDS = [
+  [
+    "length",
+    ["under 500 m", "500 to 899 m", "900 m or more"],
+    (tags) => (Number.isFinite(tags.length_m) ? (tags.length_m < 500 ? 0 : tags.length_m < 900 ? 1 : 2) : null),
+    ["length<500", "length>=500 length<900", "length>=900"],
+  ],
+  ...[
+    ["signals", "signals"],
+    ["stops", "stop signs"],
+    ["lefts", "left turns"],
+  ].map(([tag, name]) => [
+    name,
+    [`no ${name}`, `with ${name}`],
+    (tags) => (Number.isInteger(tags[tag]) ? Number(tags[tag] > 0) : null),
+    [`${tag}<1`, `${tag}>0`],
+  ]),
+];
+
+// The pass rate (with its interval) and mean score of a run's finished drives for each kind of route, with
+// the route search that finds them (bench/view-options.js routeMatches): where a driver is weak, not only how often it fails. Drives without route tags (arena reports) are
+// in no group, so the list is then empty.
+export function routeKinds(results) {
+  const tagged = results.filter((result) => !result.stopped && result.tags);
+  return ROUTE_KINDS.flatMap(([kind, groups, groupOf, finds]) =>
+    groups.flatMap((group, index) => {
+      const drives = tagged.filter((result) => groupOf(result.tags) === index);
+      if (!drives.length) return [];
+      const interval = wilsonInterval(drives.filter((result) => result.pass).length, drives.length);
+      return [{ kind, group, find: finds[index], ...interval, score: driverScores(drives).score }];
+    }),
+  );
+}
+
+// The drives whose display score lies far from the rest of its run: more than one and a half times
+// the interquartile range beyond the quartiles (Tukey's fences), lowest first. Null with fewer than
+// four scored drives, too few to say what is usual.
+export function scoreOutliers(results, idOf = (result) => result.id ?? result.challenge) {
+  const scored = results
+    .filter((result) => !result.stopped)
+    .map((result) => ({ id: idOf(result), score: driveScores(result).score }))
+    .filter((row) => Number.isFinite(row.score));
+  if (scored.length < 4) return null;
+  const { q1, q3, iqr } = fiveNumber(scored.map((row) => row.score));
+  const low = round(q1 - 1.5 * iqr);
+  const high = round(q3 + 1.5 * iqr);
+  return {
+    low,
+    high,
+    drives: scored
+      .filter((row) => row.score < low || row.score > high)
+      .sort((a, b) => a.score - b.score || String(a.id).localeCompare(String(b.id))),
+  };
+}
+
+// The mean score change over pairs of results of the same drive ([before, after]), what it came from
+// and its resampled 95% interval, with the largest drop of a single drive. Null without pairs.
+export function meanScoreDelta(pairs, { seed = 1 } = {}) {
+  if (!pairs.length) return null;
+  const deltas = pairs.map(([before, after]) => scoreDeltaParts(before, after));
+  const average = (key) => round(deltas.reduce((sum, delta) => sum + delta[key], 0) / deltas.length);
+  const parts = Object.fromEntries(LOSS_KEYS.map((key) => [key, average(key)]));
+  const [largest] = LOSS_KEYS.filter((key) => parts[key] !== 0).sort((a, b) => Math.abs(parts[b]) - Math.abs(parts[a]));
+  const { mean, low, high } = pairedDifference(
+    deltas.map((delta) => delta.score),
+    deltas.map(() => 0),
+    { seed },
+  );
+  return {
+    drives: pairs.length,
+    mean: round(mean),
+    low: round(low),
+    high: round(high),
+    parts,
+    largest: largest ?? null,
+    max_drop: Math.max(0, ...deltas.map((delta) => -delta.score)),
+  };
+}
+
+// "mean score +1.2 (95% interval -0.4 to +2.9), mostly pace +0.9"
+export function meanScoreDeltaText(delta) {
+  const signed = (x) => `${x > 0 ? "+" : ""}${x.toFixed(1)}`;
+  return `mean score ${signed(delta.mean)} (95% interval ${signed(delta.low)} to ${signed(delta.high)})${
+    delta.largest ? `, mostly ${delta.largest} ${signed(delta.parts[delta.largest])}` : ""
+  }`;
 }

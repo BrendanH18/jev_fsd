@@ -7,9 +7,10 @@
 //
 // Arena reports work too (one row per challenge, without route tags). Scores are computed when the
 // table is printed, as on the page (bench/scores.js); the report is only read.
-import { COLUMNS, CSV_EXTRA, CSV_FIXED, csvTable, fmt, ROUTE_TAGS } from "../static/js/bench/columns.js";
+import { COLUMN_VIEWS, COLUMNS, CSV_EXTRA, CSV_FIXED, csvTable, fmt, ROUTE_TAGS } from "../static/js/bench/columns.js";
 import { paceParts, scoreLoss, weakestPartText } from "../static/js/bench/score-display.js";
 import { driveScores } from "../static/js/bench/scores.js";
+import { fiveNumber, summaryStats } from "../static/js/bench/stats.js";
 import { routeChanges, routeMatches } from "../static/js/bench/view-options.js";
 import { csvText } from "../static/js/ui/export.js";
 import { commaList, isMain, parseOptions, readJson, wholeNumber } from "./cli_tools.mjs";
@@ -108,6 +109,29 @@ function shown(name, value) {
   return String(value);
 }
 
+// The smallest, median, mean and largest value of each numeric column, and the interquartile range.
+export function tableStats({ headers, rows }) {
+  return headers.flatMap((name, i) => {
+    const values = rows.map((row) => row[i]);
+    const stats = Object.hasOwn(FORMAT_OF, name) || ROUTE_TAGS.includes(name) ? summaryStats(values) : null;
+    if (!stats) return [];
+    const { n, min, median, mean, max } = stats;
+    return [{ column: name, n, min, median, mean, max, iqr: fiveNumber(values).iqr }];
+  });
+}
+
+export function statsMarkdown(rows) {
+  const keys = ["min", "median", "mean", "max", "iqr"];
+  return `${[
+    "| Column | Drives | Lowest | Median | Mean | Highest | Middle half spans |",
+    "|---|---:|---:|---:|---:|---:|---:|",
+    ...rows.map(
+      (row) =>
+        `| ${[row.column, row.n, ...keys.map((key) => shown(row.column, row[key]))].map(markdownCell).join(" | ")} |`,
+    ),
+  ].join("\n")}\n`;
+}
+
 export function formatTable({ headers, rows }, format) {
   // (one object per row, keyed by column, for a script to read)
   if (format === "json")
@@ -130,6 +154,8 @@ const USAGE = [
   "  --sort <column[:desc]>     sort by one column (default: suite order)",
   "  --failures                 only the failed routes or drives",
   "  --with-score-parts         add weakest_part, score_loss, stopped_share and moving_kmh columns",
+  `  --view <${Object.keys(COLUMN_VIEWS).join("|")}>  the page's named column sets, with the ID and verdict`,
+  "  --stats                    print each numeric column's lowest, median, mean, highest and spread instead of the rows",
   "  --compare <report>         add each route's verdict in another saved report and the score change",
   "  --top <N>                  only the first N rows (after --sort)",
   '  --find <query>             a /bench search: words, -word, or comparisons such as "score<50 signals>=2"',
@@ -137,7 +163,7 @@ const USAGE = [
 ].join("\n");
 
 function main(argv) {
-  const valued = ["format", "columns", "sort", "find", "compare", "top"];
+  const valued = ["format", "columns", "view", "sort", "find", "compare", "top"];
   const options = [];
   const paths = [];
   for (let i = 0; i < argv.length; i++) {
@@ -149,7 +175,7 @@ function main(argv) {
   }
   let parsed;
   try {
-    parsed = parseOptions(options, valued, ["failures", "with-score-parts"]);
+    parsed = parseOptions(options, valued, ["failures", "with-score-parts", "stats"]);
   } catch (error) {
     console.error(error.message);
     return 2;
@@ -169,8 +195,12 @@ function main(argv) {
     return 2;
   }
   try {
+    if (args.view && args.columns) throw new Error("Choose either --view or --columns.");
+    if (args.view && !Object.hasOwn(COLUMN_VIEWS, args.view))
+      throw new Error(`Unknown view "${args.view}": use ${Object.keys(COLUMN_VIEWS).join(", ")}.`);
+    if (args.stats && !["markdown", "json"].includes(format)) throw new Error("--stats prints markdown or json.");
     const table = runTable(readJson(paths[0]), {
-      columns: commaList("columns", args.columns),
+      columns: args.view ? ["id", "pass", ...COLUMN_VIEWS[args.view]] : commaList("columns", args.columns),
       sort: args.sort ?? null,
       failures: Boolean(args.failures),
       query: args.find ?? "",
@@ -178,7 +208,10 @@ function main(argv) {
       top: args.top === undefined ? null : wholeNumber("top", args.top, 0, { min: 1 }),
       withScoreParts: Boolean(args["with-score-parts"]),
     });
-    process.stdout.write(formatTable(table, format));
+    if (args.stats) {
+      const stats = tableStats(table);
+      process.stdout.write(format === "json" ? `${JSON.stringify(stats)}\n` : statsMarkdown(stats));
+    } else process.stdout.write(formatTable(table, format));
     return 0;
   } catch (error) {
     console.error(error.message);

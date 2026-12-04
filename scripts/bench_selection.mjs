@@ -94,3 +94,13 @@ export function routeCoverage(generated, selected, results) {
     failures: Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   };
 }
+
+// Why a run stops after its latest result (--fail-fast, --max-failures), or null while it goes on. The
+// last route has nothing left to stop.
+export function failureStop(results, planned, { maxFailures = Infinity, failFast = false } = {}) {
+  const last = results.at(-1);
+  if (!last || last.pass || results.length >= planned) return null;
+  const failures = results.filter((result) => !result.pass).length;
+  if (failFast) return `stopped after ${last.id} failed (--fail-fast)`;
+  return failures >= maxFailures ? `stopped after ${failures} failed routes (--max-failures)` : null;
+}

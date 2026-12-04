@@ -15,6 +15,7 @@ import { markdownCell, markdownTable } from "../static/js/bench/report.js";
 import { partMeans } from "../static/js/bench/score-display.js";
 import { driverScores, driveScores } from "../static/js/bench/scores.js";
 import {
+  drivesNeeded,
   effectSize,
   pairedDifference,
   rangeGap,
@@ -39,6 +40,13 @@ export const MARGIN_FORMAT = "jev-driver-margin/1";
 const round = (x, d = 1) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 
+// What a driver spent for each drive it passed (failed drives cost too), or null for a free driver.
+function costPerPass(results) {
+  const cost = results.reduce((sum, result) => sum + (Number(result.cost_usd) || 0), 0);
+  const passed = results.filter((result) => result.pass).length;
+  return cost > 0 && passed ? round(cost / passed, 4) : null;
+}
+
 // One driver's repeats over the matched drives: passes and score per repeat, each drive's verdicts
 // and mean score, the failure reasons and the measurements behind comfort and margin.
 function driverSide(driver, entries, ids) {
@@ -57,6 +65,7 @@ function driverSide(driver, entries, ids) {
     repeat_scores: perRepeat.map((results) => driverScores(results).score),
     model_share: shares?.model_share ?? null,
     fallback_share: shares?.fallback_share ?? null,
+    cost_per_pass: costPerPass(all),
     parts: partMeans(all),
     drives: new Map(
       ids.map((id) => {
@@ -171,6 +180,7 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
     score: side.score,
     model_share: side.model_share,
     fallback_share: side.fallback_share,
+    cost_per_pass: side.cost_per_pass,
   });
   return {
     format: MARGIN_FORMAT,
@@ -205,7 +215,27 @@ export function driverMargin(a, b, { anyConditions = false, seed = 1 } = {}) {
     only_b: heldout ? [] : onlyB,
     reasons: { a: sortedReasons(reasonsA), b: sortedReasons(reasonsB) },
     parts,
+    // (how many drives of each driver it would take to tell their pass rates apart, when they were not)
+    drives_needed:
+      repeated && !passGap.overlap ? null : drivesNeeded(left.passed.mean / ids.length, right.passed.mean / ids.length),
+    per_drive: heldout
+      ? []
+      : ids.map((id) => ({ id, a: driveCell(left.drives.get(id)), b: driveCell(right.drives.get(id)) })),
   };
+}
+
+const driveCell = ({ verdict, score }) => ({
+  result: verdict === null ? "varied" : verdict ? "PASS" : "FAIL",
+  score,
+});
+
+// Both drivers' result and mean score on every drive (--per-drive).
+export function perDriveMarkdown(m) {
+  return markdownTable(
+    ["Drive", m.a.driver, `${m.a.driver} score`, m.b.driver, `${m.b.driver} score`],
+    m.per_drive.map((row) => [row.id, row.a.result, row.a.score, row.b.result, row.b.score]),
+    { numeric: [`${m.a.driver} score`, `${m.b.driver} score`] },
+  );
 }
 
 // Every pair of `groups` (a Map of driver to described reports), in the order given.
@@ -246,12 +276,34 @@ export function marginReasons(m) {
       `the widest gap in driving measures is ${part.label}, which ${better} kept better (${pct(part.a)} against ${pct(part.b)})`,
     );
   }
+  if (m.drives_needed !== null)
+    out.push(
+      `telling their pass rates apart takes about ${m.drives_needed} drives of each driver, ${Math.ceil(m.drives_needed / m.drives)} repeats of this set`,
+    );
+  const priced = [m.a, m.b].filter((side) => side.cost_per_pass !== null);
+  if (priced.length)
+    out.push(
+      `cost for each passed drive: ${priced.map((side) => `${side.driver} $${side.cost_per_pass.toFixed(3)}`).join(", ")}`,
+    );
   for (const side of [m.a, m.b])
     if (Number.isFinite(side.fallback_share) && side.fallback_share >= 0.1)
       out.push(
         `Rules decided ${pct(side.fallback_share)} of ${side.driver}'s decisions as fallbacks, so its result is partly Rules' own`,
       );
   return out;
+}
+
+// "effect size of the repeats' scores 1.4 · they find the same drives hard (rank correlation 0.61)"
+function scoreStatistics(m) {
+  const { effect_size: effect, rank_correlation: rank } = m.score;
+  return [
+    effect === null ? null : `effect size of the repeats' scores ${effect}`,
+    rank === null
+      ? null
+      : `they find ${rank >= 0.5 ? "the same" : rank > 0.2 ? "some of the same" : "different"} drives hard (rank correlation ${rank})`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function marginText(m) {
@@ -264,6 +316,8 @@ export function marginText(m) {
       paired ? ` · per-drive difference ${paired.mean} (95% interval ${paired.low} to ${paired.high})` : ""
     }`,
   ];
+  const statistics = scoreStatistics(m);
+  if (statistics) lines.push(`  ${statistics}`);
   for (const reason of marginReasons(m)) lines.push(`  reason: ${reason}`);
   if (m.only_a.length) lines.push(`  only ${m.a.driver} passed: ${m.only_a.join(", ")}`);
   if (m.only_b.length) lines.push(`  only ${m.b.driver} passed: ${m.only_b.join(", ")}`);
@@ -295,6 +349,8 @@ export function marginMarkdown(m) {
       `Per-drive score difference: ${paired.mean} (95% interval ${paired.low} to ${paired.high}); ${markdownCell(m.a.driver)} higher on ${paired.a_higher}, ${markdownCell(m.b.driver)} on ${paired.b_higher}, ${paired.ties} tied.`,
       "",
     );
+  const statistics = scoreStatistics(m);
+  if (statistics) out.push(`${statistics[0].toUpperCase()}${statistics.slice(1)}.`, "");
   const reasons = marginReasons(m);
   if (reasons.length) out.push("Reasons:", "", ...reasons.map((reason) => `- ${markdownCell(reason)}.`), "");
   if (m.only_a.length || m.only_b.length)
@@ -332,6 +388,7 @@ const USAGE = [
   "                      each driver's reports are its repeats",
   "  --drivers <a,b>     the two drivers to compare, when the reports hold more",
   "  --all-pairs         compare every pair of drivers",
+  "  --per-drive         add each driver's result and mean score on every drive",
   "  --markdown          print Markdown instead of plain lines",
   "  --json <path|->     save the margins as jev-driver-margin/1 (- for stdout, .gz to compress)",
   "  --summary <path>    append the Markdown to a file (for example GITHUB_STEP_SUMMARY)",
@@ -345,7 +402,7 @@ const VALUED = ["drivers", "json", "summary", "check-margin", "check-score-margi
 
 export function main(argv) {
   const { options, paths } = splitCli(argv, VALUED);
-  const parsed = parseOptions(options, VALUED, ["all-pairs", "markdown", "any-conditions"]);
+  const parsed = parseOptions(options, VALUED, ["all-pairs", "markdown", "any-conditions", "per-drive"]);
   if (parsed.help) {
     console.log(USAGE);
     return 0;
@@ -377,11 +434,15 @@ export function main(argv) {
   if (groups.size > 2 && !args["all-pairs"])
     throw new Error(`The reports hold ${[...groups.keys()].join(", ")}: name two with --drivers or pass --all-pairs.`);
   const margins = allMargins(groups, { anyConditions: Boolean(args["any-conditions"]), seed });
-  const markdown = (margins.length > 1 ? `${pairsMarkdown(margins)}\n` : "") + margins.map(marginMarkdown).join("\n");
+  const table = (m) => (args["per-drive"] && m.per_drive.length ? `\n${perDriveMarkdown(m)}` : "");
+  const markdown =
+    (margins.length > 1 ? `${pairsMarkdown(margins)}\n` : "") +
+    margins.map((m) => marginMarkdown(m) + table(m)).join("\n");
   if (args.json)
     writeJsonReport(args.json, margins.length === 1 ? margins[0] : { format: MARGIN_FORMAT, pairs: margins });
   if (args.summary) appendText(args.summary, markdown);
-  if (args.json !== "-") process.stdout.write(args.markdown ? markdown : margins.map(marginText).join("\n"));
+  if (args.json !== "-")
+    process.stdout.write(args.markdown ? markdown : margins.map((m) => marginText(m) + table(m)).join("\n"));
   if (minMargin === null && minScoreMargin === null) return 0;
   let failed = false;
   if (minMargin !== null) {

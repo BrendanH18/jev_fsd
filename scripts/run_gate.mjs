@@ -13,7 +13,8 @@ import { decidedByTotals } from "../static/js/bench/metrics.js";
 import { markdownCell, markdownTable } from "../static/js/bench/report.js";
 import { driverScores } from "../static/js/bench/scores.js";
 import { wilsonInterval } from "../static/js/bench/stats.js";
-import { isMain, parseOptions, readJson } from "./cli_tools.mjs";
+import { commaList, isMain, parseOptions, readJson } from "./cli_tools.mjs";
+import { driveKey } from "./compare_runs.mjs";
 import { appendText, filterReports, loadReports, splitCli, writeJsonReport } from "./run_groups.mjs";
 
 export const GATE_FORMAT = "jev-run-gate/1";
@@ -101,7 +102,7 @@ export function gateThresholds(given) {
 
 // Hold one described report to `thresholds`. A stopped run fails unless `allowStopped`; a held-out
 // run is gated like any other (the gate reads aggregates only).
-export function gateReport(entry, thresholds, { allowStopped = false } = {}) {
+export function gateReport(entry, thresholds, { allowStopped = false, requirePass = [] } = {}) {
   const measures = gateMeasures(entry);
   const checks = THRESHOLDS.filter(([name]) => thresholds[name] !== undefined).map(([name, kind, , read]) => {
     const value = read(measures);
@@ -111,6 +112,17 @@ export function gateReport(entry, thresholds, { allowStopped = false } = {}) {
   });
   if (entry.stopped && !allowStopped)
     checks.unshift({ threshold: "complete", limit: null, value: entry.stopped, ok: false });
+  if (requirePass.length) {
+    if (entry.heldout) throw new Error("--require-pass names routes: a held-out run is gated on its totals only.");
+    const passed = new Set(entry.report.results.filter((result) => result.pass).map(driveKey(entry.kind)));
+    const missing = requirePass.filter((id) => !passed.has(id));
+    checks.push({
+      threshold: "require-pass",
+      limit: requirePass,
+      value: missing.length ? `${missing.join(", ")} did not pass` : "all passed",
+      ok: !missing.length,
+    });
+  }
   return {
     report: entry.name,
     driver: entry.driver,
@@ -122,12 +134,31 @@ export function gateReport(entry, thresholds, { allowStopped = false } = {}) {
   };
 }
 
+// The thresholds a written gate holds a later run to.
+const WRITTEN = ["min-passed", "min-score", "max-time-lost", "max-violations", "max-safety-brakes"];
+
+// Thresholds every one of `entries` meets: the worst value among them for each measure in WRITTEN, so
+// a later run has to do at least as well as the worst of these repeats.
+export function gateFrom(entries) {
+  const measures = entries.map(gateMeasures);
+  return Object.fromEntries(
+    THRESHOLDS.filter(([name]) => WRITTEN.includes(name))
+      .map(([name, kind, , read]) => {
+        const values = measures.map(read);
+        return [name.replaceAll("-", "_"), values.some((v) => v == null) ? null : Math[kind](...values)];
+      })
+      .filter(([, limit]) => limit !== null),
+  );
+}
+
 const value = (check) =>
   check.threshold === "complete" ? check.value : check.value === null ? "not recorded" : String(check.value);
 const limit = (check) =>
   check.threshold === "complete"
     ? "a complete run"
-    : `${check.threshold.startsWith("min") ? "at least" : "at most"} ${check.limit}`;
+    : check.threshold === "require-pass"
+      ? check.limit.join(", ")
+      : `${check.threshold.startsWith("min") ? "at least" : "at most"} ${check.limit}`;
 
 export function gateText(gates) {
   const lines = [];
@@ -161,6 +192,9 @@ const USAGE = [
   "  REPORT                saved bench_node.mjs or arena_node.mjs --json reports (.json or .json.gz) or a directory",
   ...THRESHOLDS.map(([name, , what]) => `  --${`${name} <N>`.padEnd(26)}${what}`),
   "  --gate <file>             a JSON object of thresholds (underscores for dashes); the command line overrides it",
+  "  --require-pass <id,id>    these routes or challenges must pass",
+  "  --no-worse-than <report>  also hold the reports to what this saved report reached",
+  "  --write-gate <file>       write a --gate file of thresholds the given reports all meet, and stop",
   "  --driver <id>             gate only reports of this driver",
   "  --map <id>                gate only reports on this map",
   "  --weather <name>          gate only reports in this weather",
@@ -174,7 +208,7 @@ const USAGE = [
   "  --help, -h            show this help",
 ].join("\n");
 const FILTERS = ["driver", "map", "weather", "features", "track", "suite"];
-const VALUED = [...NAMES, ...FILTERS, "gate", "json", "summary"];
+const VALUED = [...NAMES, ...FILTERS, "gate", "require-pass", "no-worse-than", "write-gate", "json", "summary"];
 
 export function main(argv) {
   const { options, paths } = splitCli(argv, VALUED);
@@ -192,13 +226,17 @@ export function main(argv) {
     if (!fromFile || typeof fromFile !== "object" || Array.isArray(fromFile))
       throw new Error(`${args.gate} must hold a JSON object of thresholds.`);
   }
+  const reference = args["no-worse-than"] ? loadReports([args["no-worse-than"]]) : [];
+  if (reference.some((entry) => entry.stopped)) throw new Error(`${reference[0].name} stopped early.`);
   const thresholds = {
+    ...(reference.length ? gateThresholds(gateFrom(reference)) : {}),
     ...gateThresholds(fromFile),
     ...gateThresholds(
       Object.fromEntries(NAMES.filter((name) => args[name] !== undefined).map((name) => [name, args[name]])),
     ),
   };
-  if (!Object.keys(thresholds).length)
+  const requirePass = commaList("require-pass", args["require-pass"]) ?? [];
+  if (!Object.keys(thresholds).length && !requirePass.length && !args["write-gate"])
     throw new Error(`Give at least one threshold: ${NAMES.map((name) => `--${name}`).join(", ")}.`);
   const loaded = loadReports(paths);
   const selected = filterReports(loaded, {
@@ -210,8 +248,16 @@ export function main(argv) {
     suite: args.suite,
   });
   if (!selected.length) throw new Error("No loaded report matches the requested filters.");
+  if (args["write-gate"]) {
+    const stopped = selected.filter((entry) => entry.stopped);
+    if (stopped.length) throw new Error(`${stopped.map((entry) => entry.name).join(", ")} stopped early.`);
+    const gate = gateFrom(selected);
+    writeJsonReport(args["write-gate"], gate);
+    console.error(`Wrote ${Object.keys(gate).length} thresholds from ${selected.length} reports.`);
+    return 0;
+  }
   const gates = selected.map((entry) =>
-    gateReport(entry, thresholds, { allowStopped: Boolean(args["allow-stopped"]) }),
+    gateReport(entry, thresholds, { allowStopped: Boolean(args["allow-stopped"]), requirePass }),
   );
   if (args.json)
     writeJsonReport(args.json, { format: GATE_FORMAT, thresholds, ok: gates.every((gate) => gate.ok), reports: gates });

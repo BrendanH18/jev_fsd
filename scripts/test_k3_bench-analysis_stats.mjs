@@ -4,14 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   PART_LABELS,
+  meanScoreDelta,
+  meanScoreDeltaText,
   paceParts,
   pacePartsText,
   partMeans,
+  routeKinds,
   scoreDeltaParts,
   scoreDeltaText,
   scoreDistribution,
   scoreLoss,
   scoreLossText,
+  scoreOutliers,
   scoreSpread,
   weakestPart,
   weakestPartText,
@@ -39,7 +43,9 @@ import {
 import { describeReport } from "./run_groups.mjs";
 import assert from "./safe_assert.mjs";
 import {
+  closeCalls,
   main as scoreReportMain,
+  planCost,
   planSampleSize,
   planSizeText,
   SCORE_REPORT_FORMAT,
@@ -274,6 +280,39 @@ assert.ok(Math.abs(delta.progress + delta.pace + delta.comfort + delta.margin - 
 assert.ok(scoreDeltaText(roughDrive, cleanDrive).startsWith(`+${delta.score.toFixed(1)}: `));
 assert.equal(scoreDeltaText(cleanDrive, cleanDrive), "unchanged");
 
+// The mean change over pairs, route kinds and unusual scores
+const change = meanScoreDelta([
+  [roughDrive, cleanDrive],
+  [cleanDrive, cleanDrive],
+]);
+assert.equal(change.mean, Math.round(delta.score * 5) / 10);
+assert.equal(change.largest, "pace");
+assert.equal(change.max_drop, 0);
+assert.ok(meanScoreDeltaText(change).startsWith("mean score +"));
+assert.equal(meanScoreDelta([]), null);
+
+const kinds = routeKinds([
+  { ...cleanDrive, pass: true, tags: { length_m: 400, signals: 0, stops: 1, lefts: 0 } },
+  { ...roughDrive, pass: false, tags: { length_m: 950, signals: 2, stops: 1, lefts: 0 } },
+]);
+assert.deepEqual(
+  kinds.map((row) => `${row.group} ${row.passed}/${row.n}`),
+  [
+    "under 500 m 1/1",
+    "900 m or more 0/1",
+    "no signals 1/1",
+    "with signals 0/1",
+    "with stop signs 1/2",
+    "no left turns 1/2",
+  ],
+);
+assert.equal(scoreOutliers([cleanDrive, roughDrive]), null);
+const usual = [1, 2, 3, 4, 5].map((i) => ({ ...cleanDrive, id: `s1-${i}`, time_s: 72 + i }));
+assert.deepEqual(
+  scoreOutliers([...usual, { ...roughDrive, id: "s1-9" }]).drives.map((row) => row.id),
+  ["s1-9"],
+);
+
 // 53-60. score_report.mjs: distribution, habits, top_losses, --compare, --only, --plan-size, held-out aggregate-only
 const plan = planSampleSize(0.9, 0.7);
 assert.equal(plan.difference_points, 20);
@@ -282,6 +321,15 @@ assert.equal(plan.city_12_repeats, Math.ceil(nNeeded / 12));
 assert.equal(plan.arena_62_repeats, Math.ceil(nNeeded / 62));
 assert.ok(planSizeText(plan).includes("12-route city suites per driver"));
 assert.ok(planSizeText(planSampleSize(0.8, 0.8)).includes("no sample size"));
+
+// (a plan priced from a saved run: its mean cost and time per drive)
+const priced = planCost(plan, {
+  driver: "jev",
+  wall_s: 120,
+  report: { results: [{ cost_usd: 0.1 }, { cost_usd: 0.3 }] },
+});
+assert.equal(priced.cost_usd, Math.round(plan.drives_per_driver * 20) / 100);
+assert.equal(priced.wall_hours, Math.round((plan.drives_per_driver / 60) * 10) / 10);
 
 const baseBench = {
   suite_version: "v2",
@@ -323,6 +371,19 @@ assert.ok(scoreReportText(sr).includes("habits (lowest first):"));
 assert.ok(scoreReportText(sr).includes("gain s1-2:"));
 assert.ok(scoreReportMarkdown(sr).includes("## Score attribution: rules (after.json)"));
 
+assert.ok(scoreReportText(sr).includes("stopped 25% of the time, 44.4 km/h while moving"));
+assert.deepEqual(
+  closeCalls(
+    [
+      { id: "a", pass: true, min_ttc_s: 1.2 },
+      { id: "b", pass: true, min_ttc_s: 4 },
+      { id: "c", pass: true, min_ttc_s: 0.8, safety_brakes: 2 },
+      { id: "d", pass: false, min_ttc_s: 0.1 },
+    ],
+    (result) => result.id,
+  ).map((row) => row.id),
+  ["c", "a"],
+);
 const srOnly = scoreReport(repAfter, { only: ["s1-1"] });
 assert.equal(srOnly.drives, 1);
 assert.throws(() => scoreReport(repAfter, { only: ["s1-99"] }), /Unknown drive ID/);

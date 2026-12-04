@@ -1,5 +1,5 @@
 import { scoredResult } from "./columns.js";
-import { paceParts, scoreDeltaParts, scoreLoss, weakestPart } from "./score-display.js";
+import { paceParts, scoreLoss, weakestPart } from "./score-display.js";
 import { driveScores } from "./scores.js";
 import { compatibleSuiteVersions, suiteVersion } from "./suite-version.js";
 
@@ -188,40 +188,6 @@ export function routeChanges(results, baseline) {
   );
 }
 
-// Aggregate pass-count and score-attribution summary across two matched result sets (current vs baseline).
-const DELTA_PARTS = ["progress", "pace", "comfort", "margin"];
-export function comparisonDeltaSummary(results, baseline) {
-  const beforeById = new Map((baseline || []).map((result) => [result.id, result]));
-  const matched = [];
-  const newlyFailing = [];
-  const newlyPassing = [];
-  for (const result of results || []) {
-    const prev = beforeById.get(result.id);
-    if (!prev) continue;
-    matched.push([prev, result]);
-    if (prev.pass === true && result.pass === false) newlyFailing.push(result.id);
-    else if (prev.pass === false && result.pass === true) newlyPassing.push(result.id);
-  }
-  const round = (x) => Math.round(x * 10) / 10;
-  const full = matched.filter(([prev]) => Number.isFinite(prev.distance_m) && Number.isFinite(prev.time_s));
-  const deltas = full.map(([prev, cur]) => scoreDeltaParts(prev, cur));
-  const meanOf = (key) => (deltas.length ? round(deltas.reduce((sum, d) => sum + d[key], 0) / deltas.length) : null);
-  const parts = Object.fromEntries(DELTA_PARTS.map((key) => [key, meanOf(key)]));
-  const [largest] = DELTA_PARTS.filter((key) => parts[key] !== null && parts[key] !== 0).sort(
-    (a, b) => Math.abs(parts[b]) - Math.abs(parts[a]) || DELTA_PARTS.indexOf(a) - DELTA_PARTS.indexOf(b),
-  );
-  return {
-    matched: matched.length,
-    pass_delta:
-      matched.filter(([, cur]) => cur.pass === true).length - matched.filter(([prev]) => prev.pass === true).length,
-    mean_score_delta: meanOf("score"),
-    parts,
-    largest: largest ?? null,
-    newly_failing: newlyFailing,
-    newly_passing: newlyPassing,
-  };
-}
-
 // The runner option that reruns these routes: `--only s1-2,s1-5`, or null for none.
 export function onlyOption(ids) {
   return ids.length ? `--only ${ids.join(",")}` : null;
@@ -283,15 +249,50 @@ export function runConditionsText(run) {
     .join(" · ");
 }
 
-export function benchmarkDownloadName(config, extension, { partial = false, count = null } = {}) {
-  const partialCount = partial || config.only ? (count ?? config.completed ?? config.count) : null;
+// The run form's fields for a saved run's conditions, to drive it again: select and input values by
+// element ID, with `true` and `false` for the checkboxes.
+export function settingsFromConfig(config) {
+  return {
+    brain: config.brain,
+    count: config.count,
+    npcs: config.npcs,
+    seed: config.seed,
+    weather: config.weather || "dry",
+    features: config.features || "bare",
+    track: config.track || "guarded",
+    mode: config.mode || "lockstep",
+    park: Boolean(config.park),
+    hour: config.hour ?? "",
+    without: (config.without || []).join(","),
+    cover: config.cover ?? "",
+    heldout: Boolean(config.heldout),
+  };
+}
+
+// The runs of a saved-run list (newest first) made under the shown run's conditions, from the list's
+// configs alone. The full comparison checks the routes once a run loads.
+export function matchingRuns(state, runs) {
+  if (!state?.config) return [];
+  return runs.filter(
+    (run) =>
+      run.config &&
+      !comparisonIssue(
+        { ...state, complete: true },
+        { config: run.config, suite_version: run.suite_version, results: state.results, stopped: run.stopped },
+      ),
+  );
+}
+
+// `stopped`: the run holds only the routes it drove before it stopped, so the name counts them and a
+// partial file is not mistaken for the whole suite.
+export function benchmarkDownloadName(config, extension, { stopped = false, driven = null } = {}) {
   const slug = [
     config.map,
     config.brain,
     config.features || "bare",
     config.weather || "dry",
     config.heldout ? "heldout" : `s${config.seed}`,
-    partialCount ? `only-${partialCount}` : null,
+    stopped && driven !== null ? `first-${driven}` : null,
     config.track === "open" ? "open" : null,
     config.park ? "park" : null,
     config.hour !== undefined ? `hour-${config.hour}` : null,

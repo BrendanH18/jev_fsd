@@ -20,6 +20,7 @@ import { driveKey } from "./compare_runs.mjs";
 import {
   appendText,
   differingConditions,
+  groupByDriver,
   loadReports,
   matchedDrives,
   rangeText,
@@ -226,6 +227,7 @@ export function spreadText(s) {
       `  varied ${drive.id}: passed ${drive.passed} of ${drive.of}${drive.failures ? ` · ${reasonsText(drive.failures)}` : ""}`,
     );
   for (const drive of s.always_failed) lines.push(`  always failed ${drive.id}: ${reasonsText(drive.failures)}`);
+  for (const drive of s.widest_scores) lines.push(`  score range ${drive.id}: ${drive.min} to ${drive.max}`);
   for (const row of s.reasons)
     lines.push(
       `  reason ${row.reason}: ${plural(row.repeats, "repeat")} of ${s.repeats}, ${plural(row.drives, "drive")}`,
@@ -302,11 +304,34 @@ export function spreadMarkdown(s) {
   return `${out.join("\n")}\n`;
 }
 
-// What --check, --max-score-range and --min-repeats find wrong with a spread (an empty list passes).
-export function spreadIssues(s, { check = false, maxScoreRange = null, minRepeats = null } = {}) {
+// What each repeat did on one drive: its verdict, score, time and failures. Refused for held-out runs,
+// whose routes are never looked at one by one (docs/rules-baseline.md).
+export function driveHistory(entries, id) {
+  if (entries.some((entry) => entry.heldout)) throw new Error("Held-out reports are aggregate only: drop --drive.");
+  return entries.map((entry) => {
+    const result = entry.report.results.find((row) => driveKey(entry.kind)(row) === id);
+    if (!result) throw new Error(`${entry.name} has no drive ${id}.`);
+    return {
+      name: entry.name,
+      pass: Boolean(result.pass),
+      score: driveScores(result).score,
+      time_s: result.time_s ?? null,
+      failures: result.failures ?? [],
+    };
+  });
+}
+
+export function driveHistoryMarkdown(id, rows) {
+  return `## ${markdownCell(id)} in each repeat\n\n${markdownTable(
+    ["Repeat", "Result", "Score", "Time s", "Failures"],
+    rows.map((row) => [row.name, row.pass ? "PASS" : "FAIL", row.score, row.time_s, row.failures.join(", ") || null]),
+    { numeric: ["Score", "Time s"] },
+  )}`;
+}
+
+// What --check and --max-score-range find wrong with a spread (an empty list passes).
+export function spreadIssues(s, { check = false, maxScoreRange = null } = {}) {
   const issues = [];
-  if (minRepeats !== null && s.repeats < minRepeats)
-    issues.push(`${plural(s.repeats, "repeat")} given: ${minRepeats} were declared`);
   if (check && s.drives.varied) issues.push(`${plural(s.drives.varied, "verdict")} varied between repeats`);
   if (maxScoreRange !== null && s.score && s.score.range > maxScoreRange)
     issues.push(`the score ranges over ${s.score.range} points: at most ${maxScoreRange} allowed`);
@@ -320,6 +345,8 @@ const USAGE = [
   "  --markdown             print Markdown instead of plain lines",
   "  --json <path|->        save the spread as jev-run-spread/1 (- for stdout, .gz to compress)",
   "  --summary <path>       append the Markdown to a file (for example GITHUB_STEP_SUMMARY)",
+  "  --by-driver            report every driver among the reports, one after another",
+  "  --drive <id>           print what each repeat did on this route or challenge instead",
   "  --top <N>              list at most N drives per section (default: 10)",
   "  --min-repeats <N>      exit 2 unless at least N repeats were given (the count declared beforehand)",
   "  --check                exit 1 when any drive's verdict varied between repeats",
@@ -327,11 +354,11 @@ const USAGE = [
   "  --any-conditions       read reports made under other conditions together anyway",
   "  --help, -h             show this help",
 ].join("\n");
-const VALUED = ["json", "summary", "top", "min-repeats", "max-score-range"];
+const VALUED = ["json", "summary", "top", "drive", "min-repeats", "max-score-range"];
 
 export function main(argv) {
   const { options, paths } = splitCli(argv, VALUED);
-  const parsed = parseOptions(options, VALUED, ["markdown", "check", "any-conditions"]);
+  const parsed = parseOptions(options, VALUED, ["markdown", "check", "any-conditions", "by-driver"]);
   if (parsed.help) {
     console.log(USAGE);
     return 0;
@@ -348,13 +375,22 @@ export function main(argv) {
     if (!/^\d+(?:\.\d+)?$/.test(args["max-score-range"]))
       throw new Error("--max-score-range needs a number of points.");
   }
-  const spread = repeatSpread(loadReports(paths), { anyConditions: Boolean(args["any-conditions"]), top });
-  if (minRepeats !== null && spread.repeats < minRepeats)
-    throw new Error(`${plural(spread.repeats, "repeat")} given: ${minRepeats} were declared.`);
-  if (args.json) writeJsonReport(args.json, spread);
-  if (args.summary) appendText(args.summary, spreadMarkdown(spread));
-  if (args.json !== "-") process.stdout.write(args.markdown ? spreadMarkdown(spread) : spreadText(spread));
-  const issues = spreadIssues(spread, { check: Boolean(args.check), maxScoreRange });
+  const entries = loadReports(paths);
+  if (args.drive) {
+    process.stdout.write(driveHistoryMarkdown(args.drive, driveHistory(entries, args.drive)));
+    return 0;
+  }
+  const groups = args["by-driver"] ? [...groupByDriver(entries).values()] : [entries];
+  const spreads = groups.map((group) => repeatSpread(group, { anyConditions: Boolean(args["any-conditions"]), top }));
+  for (const spread of spreads)
+    if (minRepeats !== null && spread.repeats < minRepeats)
+      throw new Error(`${plural(spread.repeats, "repeat")} of ${spread.driver} given: ${minRepeats} were declared.`);
+  if (args.json)
+    writeJsonReport(args.json, args["by-driver"] ? { format: SPREAD_FORMAT, drivers: spreads } : spreads[0]);
+  const markdown = spreads.map(spreadMarkdown).join("\n");
+  if (args.summary) appendText(args.summary, markdown);
+  if (args.json !== "-") process.stdout.write(args.markdown ? markdown : spreads.map(spreadText).join("\n"));
+  const issues = spreads.flatMap((spread) => spreadIssues(spread, { check: Boolean(args.check), maxScoreRange }));
   for (const issue of issues) console.error(`run_spread: ${issue}.`);
   return issues.length ? 1 : 0;
 }

@@ -16,6 +16,7 @@ import {
 } from "./heldout_report.mjs";
 import {
   GATE_FORMAT,
+  gateFrom,
   gateMarkdown,
   gateMeasures,
   gateReport,
@@ -233,6 +234,19 @@ try {
   const stoppedEntry = describeReport({ ...modelReport, stopped: "fail-fast" }, "stopped.json");
   assert.equal(gateReport(stoppedEntry, gateThresholds({ min_passed: 1 })).ok, false);
   assert.equal(gateReport(stoppedEntry, gateThresholds({ min_passed: 1 }), { allowStopped: true }).ok, true);
+
+  // --require-pass names drives; --write-gate thresholds are ones the report itself meets
+  assert.equal(gateReport(modelEntry, {}, { requirePass: ["s1-1", "s1-2"] }).ok, true);
+  assert.equal(gateReport(modelEntry, {}, { requirePass: ["s1-1", "s1-9"] }).ok, false);
+  assert.throws(() => gateReport(heldoutEntry, {}, { requirePass: ["x"] }), /totals only/);
+  const written = gateThresholds(gateFrom([modelEntry, tunedEntry]));
+  assert.ok(Object.keys(written).length >= 4);
+  for (const entry of [modelEntry, tunedEntry]) assert.equal(gateReport(entry, written).ok, true);
+
+  const reference = join(dir, "reference.json");
+  writeFileSync(reference, JSON.stringify(modelReport));
+  assert.equal(gateMain(["--no-worse-than", reference, reference]), 0);
+  assert.equal(gateMain(["--no-worse-than", reference, "--min-passed", "3", reference]), 1);
 
   // CLI: --gate FILE overridden by CLI, directory filtering (--driver, --track)
   const gateDir = join(dir, "gate-runs");

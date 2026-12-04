@@ -42,3 +42,13 @@ body.bench { overflow: auto; padding: 18px 22px 40px; height: auto; min-height: 
 .bench-reasons .reason { font-size: 12px; }
 .bench-score-dist { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .bench-score-dist .spark { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1px; color: var(--text); }
+.bench-strip { display: flex; flex-wrap: wrap; gap: 3px; margin: 8px 0; }
+.strip-route { width: 14px; height: 14px; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: transparent; cursor: pointer; }
+.strip-route.passed { background: var(--good); }
+.strip-route.failed { background: var(--bad); border-radius: 50%; }
+.strip-route.running { border-color: var(--accent); }
+.bench-kinds { margin: 6px 0; font-size: 12px; }
+.bench-kinds table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.bench-kinds :is(th, td) { padding: 3px 14px 3px 0; text-align: left; font-weight: 400; }
+#results tr:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bench input[type=file] { font-size: 12px; max-width: 220px; }
