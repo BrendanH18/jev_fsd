@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,33 +27,74 @@ import {
   verifyPublishedRows,
   verifySubmissionReport,
 } from "./submission_bundle.mjs";
+import {
+  auditSubmissions,
+  auditText,
+  bundleDiff,
+  bundleSizes,
+  checklist,
+  checklistText,
+  DEFAULT_SIZE_BUDGET_KIB,
+  decisionShares,
+  diffText,
+  failedDrives,
+  failureTally,
+  handleProblem,
+  nearestWord,
+  PUBLISHED_FORMAT,
+  sharesText,
+  sizeProblem,
+  sizeText,
+  submissionCard,
+  validHandle,
+} from "./submission_tools.mjs";
 
-const PUBLISHED_FORMAT = "jev-published-submission/1";
 const DEFAULT_TIMEOUT_MS = 360_000;
 const root = fileURLToPath(new URL("../", import.meta.url));
 const usage = [
   "Usage: node --experimental-default-type=module scripts/driver_submission.mjs",
   "  pack --recording tape.json.gz --report report.json --out submission.json.gz [--check]",
-  "  inspect --bundle submission.json[.gz] [--json] [--tape-info] [--drive IDS] [--expect-sha256 HASH]",
+  "  unpack --bundle submission.json[.gz] --recording tape.json.gz --report report.json",
+  "  inspect --bundle submission.json[.gz] [--json] [--tape-info] [--drive IDS] [--failures] [--shares] [--expect-sha256 HASH]",
+  "  checklist --bundle submission.json[.gz] [--checkout path] [--max-kib N] [--check] [--json]",
+  "  size --bundle submission.json[.gz] [--max-kib N] [--check] [--json]",
+  "  summary --bundle submission.json[.gz] [--submitter handle] [--max-kib N] [--out card.md]",
+  "  diff --bundle before.json[.gz] --against after.json[.gz] [--check] [--json]",
   "  preflight --bundle submission.json[.gz] [--checkout path] [--check] [--json] [--expect-sha256 HASH]",
   "  preflight --recording tape.json.gz --report report.json [--checkout path] [--check] [--json]",
   "  verify --bundle submission.json.gz [--checkout path] [--port 8322] [--timeout ms]",
-  "  publish --bundle submission.json.gz --submitter handle --out data/submissions/YYYY-MM-DD/name.json [--checkout path] [--port 8322] [--timeout ms]",
+  "  publish --bundle submission.json.gz --submitter handle --out data/submissions/YYYY-MM-DD/name.json [--checkout path] [--port 8322] [--timeout ms] [--dry-run]",
+  "  audit [--dir data/submissions] [--json]",
+  "  doctor [--checkout path] [--port 8322] [--json]",
+  "  help [command]",
 ].join("\n");
 const commandOptions = {
   pack: { required: ["recording", "report", "out"], optional: ["check"] },
-  inspect: { required: ["bundle"], optional: ["json", "expect-sha256", "tape-info", "drive"] },
+  inspect: { required: ["bundle"], optional: ["json", "expect-sha256", "tape-info", "drive", "failures", "shares"] },
+  unpack: { required: ["bundle", "recording", "report"], optional: [] },
+  checklist: { required: ["bundle"], optional: ["checkout", "max-kib", "check", "json"] },
+  size: { required: ["bundle"], optional: ["max-kib", "check", "json"] },
+  summary: { required: ["bundle"], optional: ["submitter", "max-kib", "out"] },
+  diff: { required: ["bundle", "against"], optional: ["check", "json"] },
+  audit: { required: [], optional: ["dir", "json"] },
+  doctor: { required: [], optional: ["checkout", "port", "json"] },
   preflight: {
     required: [],
     optional: ["bundle", "recording", "report", "checkout", "check", "json", "expect-sha256"],
   },
   verify: { required: ["bundle"], optional: ["checkout", "port", "timeout"] },
-  publish: { required: ["bundle", "submitter", "out"], optional: ["checkout", "port", "timeout"] },
+  publish: { required: ["bundle", "submitter", "out"], optional: ["checkout", "port", "timeout", "dry-run"] },
 };
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const read = readArtifactJson;
 const write = writeNewJson;
-const validHandle = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,38}$/.test(value);
+
+function sizeBudget(value) {
+  if (value === undefined) return DEFAULT_SIZE_BUDGET_KIB;
+  if (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value)))
+    throw new Error("--max-kib must be a whole number of KiB above 0.");
+  return Number(value);
+}
 
 function parseTimeout(value) {
   if (value === undefined) return DEFAULT_TIMEOUT_MS;
@@ -112,7 +153,15 @@ function inspectBundle(bundlePath, expectedSha) {
   return { bundle, format, submitter, fileSha256, tapeSha256, tapeVerified };
 }
 
-function inspect({ bundle: bundlePath, json, "tape-info": showTape, drive, "expect-sha256": expectedSha }) {
+function inspect({
+  bundle: bundlePath,
+  json,
+  "tape-info": showTape,
+  drive,
+  failures: showFailures,
+  shares: showShares,
+  "expect-sha256": expectedSha,
+}) {
   const { bundle, format, submitter, fileSha256, tapeSha256, tapeVerified } = inspectBundle(bundlePath, expectedSha);
   const { report } = bundle;
   const { manifest } = report;
@@ -151,6 +200,8 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, drive, "expe
     cost_usd: manifest.cost_usd,
     ...(showTape ? { tape: tapeCounts(tape) } : {}),
     ...(driveDetails ? { drive_details: driveDetails } : {}),
+    ...(showFailures ? { failed_drives: failedDrives(results), failure_tally: failureTally(results) } : {}),
+    ...(showShares ? { decision_shares: decisionShares(results) } : {}),
     manifest,
   };
   if (json) {
@@ -177,6 +228,18 @@ function inspect({ bundle: bundlePath, json, "tape-info": showTape, drive, "expe
       (drive) =>
         `Drive ${drive.challenge}: ${drive.pass ? "PASS" : `FAIL (${drive.failures.join(", ")})`} · ${drive.tape.answers} recorded answers`,
     ),
+    ...(showShares ? [sharesText(info.decision_shares)] : []),
+    ...(showFailures
+      ? [
+          ...info.failed_drives.map(
+            (failed) =>
+              `Failed ${failed.id}${failed.map ? ` (${failed.map})` : ""}: ${failed.failures.join(", ") || "no reason given"}`,
+          ),
+          info.failure_tally.length
+            ? `Failure reasons: ${info.failure_tally.map(({ reason, drives }) => `${reason} ×${drives}`).join(", ")}`
+            : "No drive failed.",
+        ]
+      : []),
     `Manifest: ${manifest.format} (prompt=${manifest.prompt_hash ?? "none"}, maps=${Object.keys(manifest.maps ?? {}).join(",") || "none"})`,
   ];
   console.log(lines.join("\n"));
@@ -305,10 +368,8 @@ async function verify(bundle, { checkout, port, timeout }) {
   }
 }
 
-async function publish({ bundle: bundlePath, submitter, out: requestedPath, checkout, port, timeout }) {
-  parseTimeout(timeout);
-  if (!validHandle(submitter))
-    throw new Error("Use a submitter handle with 1–39 lowercase letters, digits, hyphens or underscores.");
+// Where a publication goes: data/submissions/<a real date>/<name>.json and its tape beside it, both new.
+function publicationTarget(requestedPath) {
   const out = resolve(requestedPath);
   const dayDir = dirname(out);
   const submissions = join(realpathSync(root), "data", "submissions");
@@ -330,7 +391,38 @@ async function publish({ bundle: bundlePath, submitter, out: requestedPath, chec
   const tape = `${out}.gz`;
   if ([out, tape].some((path) => statSync(path, { throwIfNoEntry: false })))
     throw new Error("The publication report and tape must both be new files.");
+  return { out, tape, dayDir };
+}
+
+async function publish({
+  bundle: bundlePath,
+  submitter,
+  out: requestedPath,
+  checkout,
+  port,
+  timeout,
+  "dry-run": dryRun,
+}) {
+  parseTimeout(timeout);
+  const problem = handleProblem(submitter);
+  if (problem) throw new Error(problem);
+  const { out, tape, dayDir } = publicationTarget(requestedPath);
   const bundle = readSubmission(read(bundlePath));
+  if (dryRun) {
+    // Everything publish checks before the replay, and what it would write: no server, no files.
+    requireRecordedSource(bundle.report.manifest);
+    validateSubmission(bundle);
+    const sizes = bundleSizes(bundle, { submitter });
+    console.log(
+      [
+        `Dry run: nothing written and no replay run.`,
+        `Would write ${out} (${sizes.report_bytes} bytes)`,
+        `        and ${tape} (${sizes.tape_gz_bytes} bytes) for @${submitter}.`,
+        `Publish without --dry-run replays all ${bundle.report.results.length} drives first.`,
+      ].join("\n"),
+    );
+    return;
+  }
   await verify(bundle, { checkout, port, timeout });
   mkdirSync(dayDir, { recursive: true });
   if (realpathSync(dayDir) !== dayDir) throw new Error("The submission directory must be inside this checkout.");
@@ -362,6 +454,134 @@ async function publish({ bundle: bundlePath, submitter, out: requestedPath, chec
   console.log(`Published source files written to ${out} and ${tape}.`);
 }
 
+// Write a new file, saying plainly when it is already there.
+function writeNew(option, path, value, indent) {
+  try {
+    return write(path, value, indent);
+  } catch (error) {
+    if (error.code === "EEXIST")
+      throw new Error(`--${option} ${path} already exists (EEXIST): name a new file.`, { cause: error });
+    throw error;
+  }
+}
+
+function unpack({ bundle: bundlePath, recording, report }) {
+  if (resolve(recording) === resolve(report)) throw new Error("--recording and --report need different files.");
+  const { bundle } = inspectBundle(bundlePath);
+  if ([recording, report].some((path) => statSync(path, { throwIfNoEntry: false })))
+    throw new Error("unpack writes new files: --recording or --report already exists (EEXIST).");
+  writeNew("recording", recording, bundle.recording);
+  writeNew("report", report, bundle.report);
+  console.log(`Unpacked ${bundle.report.results.length} drives to ${recording} and ${report}.`);
+}
+
+function size({ bundle: bundlePath, "max-kib": maxKib, check, json }) {
+  const budget = sizeBudget(maxKib);
+  const sizes = bundleSizes(inspectBundle(bundlePath).bundle);
+  const problem = sizeProblem(sizes, budget);
+  if (json) console.log(JSON.stringify({ format: "jev-submission-size/1", budget_kib: budget, ...sizes }, null, 2));
+  else {
+    console.log(sizeText(sizes, { maxKib: budget }));
+    if (problem) console.log(problem);
+  }
+  if (check && problem) process.exitCode = 1;
+}
+
+function summary({ bundle: bundlePath, submitter, "max-kib": maxKib, out }) {
+  if (submitter !== undefined && handleProblem(submitter)) throw new Error(handleProblem(submitter));
+  const { bundle, fileSha256 } = inspectBundle(bundlePath);
+  const card = submissionCard(bundle, { fileSha256, submitter, maxKib: sizeBudget(maxKib) });
+  if (out === undefined) console.log(card);
+  else {
+    if (!out.endsWith(".md")) throw new Error("--out must end in .md.");
+    try {
+      writeFileSync(out, `${card}\n`, { flag: "wx" });
+    } catch (error) {
+      if (error.code === "EEXIST") throw new Error(`--out ${out} already exists (EEXIST): name a new file.`);
+      throw error;
+    }
+    console.log(`Summary written to ${out}.`);
+  }
+}
+
+function diff({ bundle: beforePath, against, check, json }) {
+  const result = bundleDiff(inspectBundle(beforePath).bundle, inspectBundle(against).bundle);
+  console.log(json ? JSON.stringify({ format: "jev-submission-diff/1", ...result }, null, 2) : diffText(result));
+  if (check && (result.regressions.length || result.removed.length)) process.exitCode = 1;
+}
+
+function runChecklist({ bundle: bundlePath, checkout, "max-kib": maxKib, check, json }) {
+  const { bundle } = inspectBundle(bundlePath);
+  const directory = resolve(checkout ?? root);
+  const current = { ...source(directory), engine: `node ${process.version}`, engine_version: process.versions.v8 };
+  const result = checklist(bundle, { current, maxKib: sizeBudget(maxKib) });
+  console.log(
+    json ? JSON.stringify({ format: "jev-submission-checklist/1", ...result }, null, 2) : checklistText(result),
+  );
+  if (check && !result.ready) process.exitCode = 1;
+}
+
+function audit({ dir, json }) {
+  const result = auditSubmissions(resolve(dir ?? join(root, "data", "submissions")));
+  console.log(json ? JSON.stringify({ format: "jev-submission-audit/1", ...result }, null, 2) : auditText(result));
+  if (result.findings.length) process.exitCode = 1;
+}
+
+// What a submitter's machine needs before recording or verifying, each item checked on its own.
+async function doctor({ checkout, port, json }) {
+  const directory = resolve(checkout ?? root);
+  const items = [];
+  const major = Number(process.versions.node.split(".")[0]);
+  items.push({
+    name: "node",
+    ok: major === 22,
+    detail:
+      major === 22
+        ? `Node ${process.versions.node} (V8 ${process.versions.v8})`
+        : `Node ${process.versions.node}: use Node 22, as CI does (Node 24 rejects --experimental-default-type)`,
+  });
+  const current = source(directory);
+  items.push({
+    name: "checkout",
+    ok: isCommit(current.source_commit) && !current.source_dirty,
+    detail: !isCommit(current.source_commit)
+      ? `${directory} is not the top of a git checkout`
+      : current.source_dirty
+        ? `${directory} has uncommitted or untracked files: a recording made here names a dirty source`
+        : `clean at ${current.source_commit.slice(0, 12)}`,
+  });
+  const arena = join(directory, "scripts", "arena_node.mjs");
+  const hasArena = Boolean(statSync(arena, { throwIfNoEntry: false })?.isFile());
+  items.push({ name: "runner", ok: hasArena, detail: hasArena ? arena : `no Arena runner at ${arena}` });
+  if (port !== undefined) {
+    try {
+      const { base } = await benchPage(loopbackPort(port), { timeoutMs: 3000 });
+      items.push({ name: "server", ok: true, detail: `answering at ${base}` });
+    } catch (error) {
+      items.push({ name: "server", ok: false, detail: error.message });
+    }
+  }
+  const ok = items.every((item) => item.ok);
+  if (json) console.log(JSON.stringify({ format: "jev-submission-doctor/1", ok, items }, null, 2));
+  else {
+    for (const item of items) console.log(`${item.ok ? "ok  " : "FIX "} ${item.name}: ${item.detail}`);
+    console.log(ok ? "Ready to record and verify." : "Fix the items marked FIX first.");
+  }
+  if (!ok) process.exitCode = 1;
+}
+
+// The usage lines for one command.
+const commandUsage = (command) =>
+  usage
+    .split("\n")
+    .filter((line, i) => i === 0 || line.startsWith(`  ${command} `) || line === `  ${command}`)
+    .join("\n");
+
+function unknownCommand(command, known) {
+  const near = nearestWord(command, known);
+  return `Unknown command "${command}"${near ? `: did you mean ${near}?` : "."}\n${usage}`;
+}
+
 try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -377,15 +597,27 @@ try {
       "expect-sha256": { type: "string" },
       json: { type: "boolean" },
       "tape-info": { type: "boolean" },
+      against: { type: "string" },
+      "max-kib": { type: "string" },
+      dir: { type: "string" },
+      failures: { type: "boolean" },
+      shares: { type: "boolean" },
+      "dry-run": { type: "boolean" },
       drive: { type: "string" },
       check: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
   const [command] = positionals;
-  if (values.help) console.log(usage);
-  else {
-    if (positionals.length !== 1 || !Object.hasOwn(commandOptions, command)) throw new Error(usage);
+  const known = Object.keys(commandOptions);
+  if (command === "help" || values.help) {
+    // (help, help <command>, <command> --help)
+    const topic = command === "help" ? positionals[1] : command;
+    if (topic !== undefined && !known.includes(topic)) throw new Error(unknownCommand(topic, known));
+    console.log(topic === undefined ? usage : commandUsage(topic));
+  } else {
+    if (positionals.length === 1 && !known.includes(command)) throw new Error(unknownCommand(command, known));
+    if (positionals.length !== 1) throw new Error(usage);
     const { required, optional } = commandOptions[command];
     for (const key of required) if (!values[key]?.trim()) throw new Error(`${command} needs --${key}.`);
     for (const key of Object.keys(values))
@@ -396,9 +628,18 @@ try {
         requireRecordedSource(bundle.report.manifest);
         validateSubmission(bundle);
       }
-      write(values.out, bundle);
+      const bytes = writeNew("out", values.out, bundle);
       console.log(`Packed ${bundle.report.results.length} drives to ${values.out}.`);
+      // (the checksum a submitter quotes, and a maintainer passes to --expect-sha256)
+      console.log(`SHA-256: ${sha256(bytes)} (${bytes.length} bytes)`);
     } else if (command === "inspect") inspect(values);
+    else if (command === "unpack") unpack(values);
+    else if (command === "size") size(values);
+    else if (command === "summary") summary(values);
+    else if (command === "diff") diff(values);
+    else if (command === "checklist") runChecklist(values);
+    else if (command === "audit") audit(values);
+    else if (command === "doctor") await doctor(values);
     else if (command === "preflight") preflight(values);
     else if (command === "verify") await verify(readSubmission(read(values.bundle)), values);
     else await publish(values);

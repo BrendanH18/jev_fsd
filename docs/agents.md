@@ -31,6 +31,53 @@ then open **Settings → Local agent module** and load
 The arena has the same loader. A loaded definition is scoped to that page; load it again in
 another tab. Modules are trusted JavaScript, not sandboxed plugins.
 
+### From a scaffold to a verified bundle
+
+One path takes a new driver from an empty file to a bundle a maintainer can replay. Every step but
+the two that drive runs without a server, and no step calls a model or needs a key. Use Node 22.
+
+```sh
+node=(node --experimental-default-type=module)
+"${node[@]}" scripts/driver_submission.mjs doctor                         # Node 22, a clean checkout, the runner
+"${node[@]}" scripts/check_driver.mjs --scaffold /tmp/my-agent.mjs --id my-driver --template scored
+"${node[@]}" scripts/check_driver.mjs --agent /tmp/my-agent.mjs --validate
+"${node[@]}" scripts/driver_conformance.mjs --agent /tmp/my-agent.mjs     # the contract, offline
+uv run server.py &                                                         # the two steps below drive
+"${node[@]}" scripts/check_driver.mjs --port 8322 --agent /tmp/my-agent.mjs --out /tmp/comparison.json.gz
+"${node[@]}" scripts/arena_node.mjs --port 8322 --set all --track open --agent /tmp/my-agent.mjs \
+  --record /tmp/drive-tape.json.gz --json /tmp/drive-report.json
+"${node[@]}" scripts/driver_submission.mjs pack --check \
+  --recording /tmp/drive-tape.json.gz --report /tmp/drive-report.json --out /tmp/drive-submission.json.gz
+"${node[@]}" scripts/driver_submission.mjs checklist --bundle /tmp/drive-submission.json.gz --check
+"${node[@]}" scripts/driver_submission.mjs verify --port 8322 --bundle /tmp/drive-submission.json.gz
+"${node[@]}" scripts/driver_submission.mjs summary --bundle /tmp/drive-submission.json.gz --out /tmp/card.md
+```
+
+Keep the agent and every output file outside the checkout, so the recording names a clean source
+commit. `pack` prints the bundle's SHA-256: send it with the bundle and the summary card. The
+sections below describe each step: [starter templates](#starter-templates), the
+[driver kit](#the-driver-kit), [offline conformance](#check-the-contract-offline), the
+[driver check](#check-a-local-driver-on-both-tracks) and the [submission tools](#submission-tools).
+
+### Starter templates
+
+`check_driver.mjs --scaffold FILE.mjs` writes a starter that imports nothing, so it runs from any
+folder. `--template NAME` picks one of five, and `--list-templates` prints them:
+
+| Template | What it does |
+|---|---|
+| `progress` | The default: the clear manoeuvre with the most predicted progress |
+| `scored` | Scores each clear manoeuvre on speed, lane position, clearance and progress, with weights to tune |
+| `stateful` | Remembers its last choice and keeps it while it stays close to the best; each run starts with fresh memory |
+| `question-driven` | Sets `questionDriven`, so it is asked only when a question needs an answer, as decision models are |
+| `remote` | Posts each decision to your own HTTP service, passes on the abort signal and reports `live_call`, latency and cost |
+
+The driver id comes from the file name unless you pass `--id`; when the file name is not a valid id
+the error names one that is (`--id my-driver-v2`). The label defaults to the id in words
+("My driver v2"). `--print` prints the starter instead of writing it. After writing, the command
+lists the three commands to run next. It refuses to overwrite a file and says when the folder does
+not exist.
+
 ```js
 export default {
   id: "my-driver",
@@ -72,6 +119,78 @@ private server or secret store. Return measured latency, token counts and cost i
 `live_call: true` for a remote request. An agent factory should return a fresh instance for
 each run. Stateful agent internals are not rewound by the simulator's replay recorder.
 
+### The driver kit
+
+`static/js/agents/kit.js` is a set of plain functions over what `decide` receives. It imports
+nothing, so copy it beside a driver that lives outside the checkout. Nothing in it changes a
+candidate or the snapshot.
+
+```js
+import { choice, defineDriver, mostProgress, unflagged } from "./kit.js";
+export default defineDriver({
+  id: "my-driver",
+  label: "My driver",
+  decide: (snap, eligible) => choice(mostProgress(unflagged(eligible))),
+});
+```
+
+| Function | What it gives you |
+|---|---|
+| `unflagged`, `flaggedChecks` | The manoeuvres that passed every road-rule check, and the open track's flagged ones with the check each failed |
+| `byId`, `brakeCandidate` | One candidate by id, and the emergency stop when it is offered |
+| `mostProgress`, `widestGap`, `nearestSpeed`, `gentlest` | The best candidate on one measure: progress, smallest gap, end speed against a target, or least braking and cornering. The first of equals wins |
+| `safeOnly` | The candidates whose prediction keeps a minimum gap, stays on the road and, if asked, in its lane |
+| `rank`, `weightedCost` | Every candidate with its cost, cheapest first, and a cost function from named weights (`speed_error`, `lane_error`, `clearance`, `progress`), the cautious starter's terms |
+| `choice`, `stopChoice`, `meta` | A decision the harness accepts for one candidate, a stop, and the measured fields (a negative or non-finite value throws) |
+| `checkChoice` | Why the harness would refuse a result, in one sentence, with the nearest offered id for a misspelt one; `null` when it would accept it |
+| `fallThrough`, `sticky` | Policies in order (the first that returns a candidate decides), and keeping the previous choice while it is within a margin of the best |
+| `timed`, `abortable` | A decide function that reports its own `latency_ms`, and a promise that gives up when the decision is cancelled |
+| `describeCandidate`, `offerTable`, `withLog` | A candidate as a line of text, the offer as rows for `console.table`, and the last decisions of a decide function on `decide.log` |
+| `situation`, `overTarget`, `questionOptions` | The snapshot's speed, limit and target, a candidate's end speed against the target, and the questions a question-driven driver is asked |
+| `seededRandom` | A repeatable random source. `Math.random` makes two runs of one driver differ |
+| `defineDriver` | A definition from a decide function: `create()` returns a fresh instance with its own `state` from `setup()` |
+
+### Check the contract offline
+
+`scripts/driver_conformance.mjs` asks a driver made-up decisions and checks the contract the harness
+relies on. It needs no server, map or drive, and never sends a request: the network is switched off
+while the driver decides. A pass says the driver keeps the contract, not that it drives well.
+
+```sh
+node --experimental-default-type=module scripts/driver_conformance.mjs --agent /tmp/my-agent.mjs
+node --experimental-default-type=module scripts/driver_conformance.mjs --list
+```
+
+| Check | A failure or warning means |
+|---|---|
+| `definition`, `fresh-instance` | The module does not load as the arena loads it, or `create()` returns the same object twice |
+| `valid-choice` | An answer names a manoeuvre that was not offered, or a motion other than drive, stop or reverse |
+| `chooses` | Warning: the driver never chose, so every drive would be Rules' driving |
+| `errors` | Warning: `decide()` threw; each throw is a Rules fallback in a drive |
+| `empty-offer` | The driver invented a manoeuvre when none was offered |
+| `flagged` | Warning: on the open track it took a flagged manoeuvre with a clear one on offer |
+| `no-mutation` | The driver wrote to the snapshot, the candidates or the request |
+| `serialisable` | Part of an answer would be lost in a recording (a function, `undefined`, `NaN` or a BigInt) |
+| `deterministic` | Warning: two fresh instances answered the same decisions differently |
+| `deadline` | A decision had no answer within the driver's `timeoutMs` (1.5 seconds by default) |
+| `abort` | Warning: the driver kept working after the decision was cancelled |
+| `meta` | A reported latency, token count or cost is negative or not a number, or `live_call` is not a boolean |
+| `randomness` | Warning: `decide()` draws from `Math.random` |
+| `network` | `decide()` called `fetch`; it fails when an answer after a call does not set `meta.live_call` |
+| `settings` | `timeoutMs` or `questionDriven` has an unusable value |
+
+The command also reads the module's source and reports an import only Node has (`node-import`), a
+package a browser cannot find (`bare-import`), an import fetched over the network (`remote-import`),
+a relative import that does not exist (`missing-import`) or that leaves the module's folder
+(`outside-import`), and anything that looks like a key or token (`secret`, which fails; the report
+shows only its first characters). `--no-source` skips this.
+
+`--only` and `--skip` take check names, `--strict` counts a warning as a failure, `--json` prints
+the report (`jev-driver-conformance/1`) and `--summary FILE` appends it as Markdown. `--deadline MS`
+holds the driver to a different deadline. `--seed` and `--count` change the made-up decisions, and
+`--fixtures FILE` asks your own instead: `{"offers": [{"snap": {}, "eligible": [{"id": "...", "sim": {}}], "request": {}}]}`.
+`check_driver.mjs --validate` runs the same checks and adds a `conformance` summary to its JSON.
+
 ### Check a local driver on both tracks
 
 Start `uv run server.py`, then run the local module over the authored challenges on the guarded and
@@ -98,6 +217,14 @@ per track (your verdicts, failure reasons, Rules' pass count and the regressions
 `$GITHUB_STEP_SUMMARY` in your own CI. `--json` prints the
 comparison as JSON and `--out comparison.json.gz` saves it to a new gzip file. The open-track
 comparison includes flagged choices, emergency brake interventions and fallbacks where measured.
+
+`scripts/driver_report.mjs --comparison comparison.json.gz` reads a saved comparison again without a
+server: per track, your pass count and where you are ahead of or behind Rules, the cautious starter
+and each published driver. `--markdown` prints one table per track and `--summary FILE` appends it;
+`--track` shows one track and `--json` prints the standing. `--against earlier.json.gz` lists what
+moved since an earlier comparison of the same driver (fixed, broken, added, removed).
+`--check-regressions` exits with status 1 when your driver fails a drive Rules passes, and
+`--check-broken` when a drive that passed in the earlier comparison fails now.
 
 To work on what failed, save an arena run with `--json` and rerun only its failed drives:
 `arena_node.mjs --agent static/js/agents/my-agent.js --set all --only-failed run.json` (the report
@@ -143,6 +270,33 @@ Provider identity and actual billing require independent evidence. `--timeout` s
 process limit in milliseconds (default 360,000). Start the server from the same checkout used by
 the verifier.
 
+### Submission tools
+
+These `driver_submission.mjs` commands read a bundle without replaying it, so none needs a server.
+`help` lists every command and `help COMMAND` (or `COMMAND --help`) one command's options; a
+mistyped command names the nearest one.
+
+| Command | What it does |
+|---|---|
+| `doctor` | Checks the machine before you record: Node 22, a clean checkout, the arena runner, and with `--port` a reachable server |
+| `checklist --bundle FILE` | Every item a maintainer looks at, each ticked, unticked or noted: a clean source commit, no stopped drive, lockstep, the suite and where the leaderboard will list the run, who made the decisions, the size, a privacy scan, and whether this checkout can replay it. `--check` exits with status 1 on an unticked item |
+| `size --bundle FILE` | What publishing adds to the repository: the gzipped tape and the report, and the largest drives. `--max-kib N --check` fails over a budget (1,024 KiB by default) |
+| `summary --bundle FILE` | A Markdown card for a pull request: driver, track, suite and leaderboard section, drives passed, who decided, cost, source commit, runtime, repository growth, the bundle's SHA-256 and each failed drive. `--out card.md` writes it |
+| `diff --bundle A --against B` | The manifest fields and drives that differ between two bundles. `--check` exits with status 1 when a drive that passed in A fails or is missing in B |
+| `unpack --bundle FILE --recording TAPE --report REPORT` | Splits a bundle back into its tape and report, as new files |
+| `inspect --bundle FILE --failures --shares` | Adds each failed drive with its reasons, a tally of the reasons, and the decision shares over the whole run |
+| `publish ... --dry-run` | For maintainers: checks the handle, the output path and the bundle as `publish` does and prints what it would write, without a replay or a file |
+| `audit` | For maintainers: checks every published submission in the repository (`--dir` for another folder) without replaying it: dated folders, file names, the format and handle, each tape's SHA-256, tapes without a report, and one driver published twice for a track and suite on one day |
+
+**How much a submission adds.** `size` states it before anything is committed. A verified 62-drive
+local-agent submission added about 220 KiB for its report and tape; the default budget of 1,024 KiB
+leaves room for a model tape of the same drives.
+
+**What should not be shared.** The checklist's privacy item scans every string in the bundle for an
+API key, a bearer or GitHub token, an AWS access key, a home folder path and an e-mail address, and
+names where each is. A recording holds what the driver returned, so a driver that copies a path or
+a key into its answers publishes it.
+
 ### Publish a verified submission
 
 For maintainers, check out the manifest's source commit from the project's trusted history, start
@@ -166,6 +320,23 @@ and where it sorts. `--driver ID` and `--suite-version V` (each repeatable) narr
 leaderboard marks the submitting handle and links to the report and recording. A full canonical
 suite appears alongside other entries for that suite. Subsets and drives made outside the pinned
 suite appear under **Custom runs**.
+
+### Troubleshooting a driver or a submission
+
+| Message | Cause and fix |
+|---|---|
+| `A local driver id needs` | The id (or the file name it came from) has capitals, spaces or a leading digit. Pass the `--id` the message suggests |
+| `is reserved for a built-in driver` | `rules`, `cautious` and `jev` are taken: choose another id |
+| `create() must return a fresh driver instance` | `create()` returns one shared object. Build the driver inside `create()` |
+| `was not offered` | The driver returned an id that is not in `eligible`. `checkChoice` in the kit names the nearest offered id |
+| `wrote to its inputs` | The driver changed the snapshot, a candidate or the request. Copy what you need to change |
+| `had no answer after` | A decision took longer than `timeoutMs`. Answer sooner, or set a longer `timeoutMs` on the instance |
+| `did not set meta.live_call` | The driver called `fetch` and returned an answer without `meta: { live_call: true }` |
+| `must name a clean source commit` | The run was recorded with uncommitted or untracked files in the checkout. Move the agent and outputs outside it and record again |
+| `already exists (EEXIST)` | `pack`, `unpack`, `summary --out` and the scaffold only write new files. Name another file or delete the old one |
+| `Use a submitter handle` | Handles are 1 to 39 lowercase letters, digits, hyphens or underscores; the message suggests one |
+| `differs from the replayed report` | The replay did not reproduce the report. Check out the manifest's commit, use its Node version, and run `preflight` |
+| `over the` | `size --check` or the checklist found the bundle above its KiB budget. The message names the largest drive |
 
 ## Decision models: Jev and others
 
