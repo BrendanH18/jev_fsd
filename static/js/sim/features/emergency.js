@@ -24,11 +24,12 @@ const EV_FROM = { behind: "behind", ahead: "ahead, the other way", left: "the le
 // when the siren comes, say: near the stop it is given, it has not pulled over yet.
 const PULL_ROOM_M = 1; // (`target` below has the car stand from here on)
 const PULLED_OVER_M = 0.2;
+const pulledOver = (snap) => snap.emergency.offset_m - (snap.routeProj.lateral - snap.lane.center) <= PULLED_OVER_M;
 const stillToPullOver = (snap) => {
   const e = snap.emergency;
   if (!e || e.lead || e.clearing) return false;
   const room = Math.min(e.bumper_to_stop_m, (snap.following?.gap_m ?? Infinity) - FOLLOWING_STANDSTILL_M);
-  return room >= PULL_ROOM_M && e.offset_m - (snap.routeProj.lateral - snap.lane.center) > PULLED_OVER_M;
+  return room >= PULL_ROOM_M && !pulledOver(snap);
 };
 
 // An emergency vehicle with its lights and siren on calling on the car to give way.
@@ -48,7 +49,7 @@ function emergencyClause(snap) {
   if (stillToPullOver(snap))
     return `${lead}. The car has not pulled over yet: pull over ${r1(e.offset_m)} m to the right and stop ${w} m ahead (\`pull_over\`), even from a stop at a red light or a stop sign: it stops again short of the junction.`;
   if (e.bumper_to_stop_m < 2)
-    return `${lead}. The car has pulled over: hold still at the side of the road until it has passed (\`pull_over\`).`;
+    return `${lead}. ${pulledOver(snap) ? "The car has pulled over: hold still at the side of the road" : "There is no room to pull over further: hold still here"} until it has passed (\`pull_over\`).`;
   return `${lead}. ${e.clearing ? "The car is too close to the junction ahead to stop short of it, or already in it: clear the junction, then " : ""}${e.clearing ? "pull" : "Pull"} over ${r1(e.offset_m)} m to the right and stop ${w} m ahead (\`pull_over\`).`;
 }
 

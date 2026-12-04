@@ -216,7 +216,7 @@ fails when it is out of date and rewrites it with `--write`.
 
 <!-- hook-table:start -->
 
-41 features; registry fingerprint `369af8bea0b3a367`; 0 declared slots have no feature (`idleSlots()`).
+41 features; registry fingerprint `e7b42e23c076adff`; 0 declared slots have no feature (`idleSlots()`).
 
 | Hook | Slot | Features, in run order |
 |---|---|---|
@@ -643,7 +643,7 @@ fails when it is out of date and rewrites it with `--write`.
 | `passClearance` | `end` | passCyclists |
 | `suppressFollowingClause` | `end` | passCyclists |
 | `driveCriterion` | `destination` | park |
-| `driveCriterion` | `end` | passCyclists |
+| `driveCriterion` | `end` | emergency, passCyclists |
 | `followingOmitted` | `end` | passCyclists |
 | `trafficLaneControl` | `end` | closures |
 | `trafficCorridor` | `end` | workZones |
