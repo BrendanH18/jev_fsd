@@ -40,6 +40,16 @@ export function duckGain(sirenLevel) {
   return 1 - 0.55 * level;
 }
 
+// How far the ambience drops while voice guidance speaks (ui/voice.js): to 40%, so the words carry
+// over the engine and the road.
+export const voiceDuck = (speaking) => (speaking ? 0.4 : 1);
+
+// The turn chime's two notes, a falling fourth, as [frequency, seconds, delay].
+export const TURN_CHIME = Object.freeze([
+  [784, 0.16, 0],
+  [587, 0.22, 0.13],
+]);
+
 // The reversing beeper: on while the car rolls backwards faster than 0.3 m/s.
 export const REVERSE_SPEED = 0.3;
 export const REVERSE_BEEP_S = 0.9;
@@ -358,7 +368,10 @@ export class DriveAudio {
     set(this.wind?.level.gain, windGain(speed) * cabin.wind);
     set(this.wind?.filter.frequency, (380 + speed * 14) * cabin.cutoff);
     set(this.hum?.level.gain, trafficHum(scene.traffic));
-    set(this.ambience?.gain, duckGain(this.sirenLevel) * perceivedGain(this.ambienceVolume));
+    set(
+      this.ambience?.gain,
+      duckGain(this.sirenLevel) * voiceDuck(this.voiceSpeaking) * perceivedGain(this.ambienceVolume),
+    );
     const interval = scene.rearGap === undefined || !reversing(ego) ? null : parkingInterval(scene.rearGap);
     this.sensorGap = interval == null ? null : scene.rearGap;
     this.setSensorTone(interval === 0);
@@ -492,6 +505,16 @@ export class DriveAudio {
   }
   horn() {
     this.beep([350, 440], 0.32, 0.14);
+  }
+  // Two soft falling notes: a turn is coming up (ui/hud-extras.js decides when).
+  turnChime() {
+    if (!this.activeGain || this.context?.state !== "running") return false;
+    for (const [frequency, duration, delay] of TURN_CHIME) this.beep([frequency], duration, 0.05, delay);
+    return true;
+  }
+  // Voice guidance started or stopped speaking: the ambience ducks under it.
+  setVoiceDuck(on) {
+    this.voiceSpeaking = !!on;
   }
   // A rising two-note chime: over the speed limit.
   chime() {

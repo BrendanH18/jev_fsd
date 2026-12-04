@@ -12,8 +12,12 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ease = (dt, rate) => (dt > 0 ? 1 - Math.exp(-rate * dt) : 1);
 
 export const HOOD = Object.freeze({ ahead: 30, maxLook: 4, rate: 4 });
-export const TOP = Object.freeze({ height: 130, rise: 1.6, maxRise: 45, lead: 2.2, maxLead: 40, rate: 1.5 });
-export const FAR = Object.freeze({ back: 28, up: 17, ahead: 12, headingRate: 2.5 });
+export const TOP = Object.freeze({ height: 130, rise: 1.6, maxRise: 45, lead: 2.2, maxLead: 40, rate: 1.5, clear: 25 });
+export const FAR = Object.freeze({ back: 28, up: 17, ahead: 12, headingRate: 2.5, perMetre: 1.5, maxExtra: 30 });
+// Rear: at the back window, looking back down the road the car came along (the view for backing up).
+// Wheel: low beside the front wheel on the driver's side, looking ahead along the car's flank.
+export const REAR = Object.freeze({ behind: 30, drop: 0.5, inset: 0.35 });
+export const WHEEL = Object.freeze({ out: 0.55, z: 0.5, ahead: 22, toward: 0.4, minZ: 0.3 });
 
 export class ViewRigs {
   constructor() {
@@ -24,8 +28,24 @@ export class ViewRigs {
     this.hoodLook = 0;
     this.topLead = null;
     this.topRise = 0;
+    this.topClimb = null;
     this.farHeading = null;
+    this.topHeading = null;
     this.last = null;
+  }
+
+  // Which way is up on screen in the overhead view, as a unit [x, y] in sim coordinates: north, or
+  // with `headingUp` the way the car is going, turning after it over a moment as the far camera does
+  // (at once with camera motion off).
+  topUp(ego, dt, headingUp = false, motion = true) {
+    if (!headingUp) {
+      this.topHeading = null;
+      return [0, 1];
+    }
+    const psi = finite(ego.psi);
+    if (this.topHeading === null || !motion) this.topHeading = psi;
+    else this.topHeading = wrap(this.topHeading + wrap(psi - this.topHeading) * ease(dt, FAR.headingRate));
+    return [Math.cos(this.topHeading), Math.sin(this.topHeading)];
   }
 
   // A seek or teleport (the car moved further than a car drives in a frame): start from rest.
@@ -58,7 +78,9 @@ export class ViewRigs {
     };
   }
 
-  top(ego, dt, motion = true) {
+  // `roofAt(x, y)`: the tallest tower by a place (camera-lens.js tallRoofs). The camera keeps TOP.clear
+  // metres above it, so the street beside a tower is in view and not the inside of the tower.
+  top(ego, dt, motion = true, roofAt = null) {
     const x = finite(ego.x),
       y = finite(ego.y),
       v = finite(ego.v);
@@ -76,11 +98,56 @@ export class ViewRigs {
     this.topRise = motion ? this.topRise + (rise - this.topRise) * k : 0;
     const cx = x + this.topLead[0],
       cy = y + this.topLead[1];
-    return { position: [cx, cy, TOP.height + this.topRise], look: [cx, cy, 0] };
+    const roof = roofAt?.(cx, cy) ?? 0;
+    const climb = Math.max(TOP.height, roof > 0 ? roof + TOP.clear : 0);
+    this.topClimb = this.topClimb === null || !motion ? climb : this.topClimb + (climb - this.topClimb) * k;
+    return { position: [cx, cy, Math.max(TOP.height + this.topRise, this.topClimb)], look: [cx, cy, 0], roof };
+  }
+
+  // The rear-window view. `height`: the vehicle's height.
+  rear(ego, height = 1.45) {
+    const psi = finite(ego.psi),
+      fx = Math.cos(psi),
+      fy = Math.sin(psi);
+    const x = finite(ego.x),
+      y = finite(ego.y);
+    const overhang = finite(ego.spec?.rearOverhang, 0.9),
+      z = Math.max(0.9, finite(height, 1.45) * 0.86);
+    // just inside the rear bumper, at the top of the back window
+    const back = Math.max(0, overhang - REAR.inset);
+    return {
+      position: [x - fx * back, y - fy * back, z],
+      look: [x - fx * (back + REAR.behind), y - fy * (back + REAR.behind), z - REAR.drop],
+    };
+  }
+
+  // The front-wheel view, on the left (the driver's side).
+  wheel(ego) {
+    const psi = finite(ego.psi),
+      fx = Math.cos(psi),
+      fy = Math.sin(psi),
+      lx = -fy,
+      ly = fx;
+    const x = finite(ego.x),
+      y = finite(ego.y);
+    const wheelbase = finite(ego.spec?.wheelbase, 2.7),
+      side = finite(ego.spec?.width, 1.9) / 2 + WHEEL.out;
+    // a little behind the front axle, so the wheel and the road ahead of it are both in the frame
+    const along = wheelbase - 1.6;
+    return {
+      position: [x + fx * along + lx * side, y + fy * along + ly * side, Math.max(WHEEL.minZ, WHEEL.z)],
+      look: [
+        x + fx * (wheelbase + WHEEL.ahead) + lx * (side - WHEEL.toward),
+        y + fy * (wheelbase + WHEEL.ahead) + ly * (side - WHEEL.toward),
+        WHEEL.z,
+      ],
+    };
   }
 
   far(ego, dt, motion = true) {
     const psi = finite(ego.psi);
+    // a vehicle longer than a car is watched from further back and higher, so all of it is in view
+    const extra = Math.min(FAR.maxExtra, Math.max(0, finite(ego.spec?.length, 4.5) - 4.5) * FAR.perMetre);
     if (this.farHeading === null || !motion) this.farHeading = psi;
     else this.farHeading = wrap(this.farHeading + wrap(psi - this.farHeading) * ease(dt, FAR.headingRate));
     const hx = Math.cos(this.farHeading),
@@ -88,7 +155,7 @@ export class ViewRigs {
     const x = finite(ego.x),
       y = finite(ego.y);
     return {
-      position: [x - hx * FAR.back, y - hy * FAR.back, FAR.up],
+      position: [x - hx * (FAR.back + extra), y - hy * (FAR.back + extra), FAR.up + extra * 0.6],
       look: [x + Math.cos(psi) * FAR.ahead, y + Math.sin(psi) * FAR.ahead, 0.5],
     };
   }

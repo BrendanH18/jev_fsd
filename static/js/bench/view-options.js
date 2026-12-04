@@ -1,4 +1,6 @@
 import { scoredResult } from "./columns.js";
+import { isHeldoutRoute, isHeldoutRun } from "./heldout.js";
+import { paceParts, scoreLoss, weakestPart } from "./score-display.js";
 import { driveScores } from "./scores.js";
 import { compatibleSuiteVersions, suiteVersion } from "./suite-version.js";
 
@@ -110,8 +112,10 @@ const COMPARE = {
 // Whether a route matches a search: every word must appear in its ID, verdict, parking outcome,
 // failures or error; a word starting with "-" must not; and a comparison (`score<50`, `length>800`,
 // `signals>=2`, `ttc<2`) must hold for the route's tags or its measured and display-score fields
-// (a route without the field does not match).
+// (a route without the field does not match). What a score lost and to what is never searched among
+// held-out routes: they are not diagnosed one by one (docs/rules-baseline.md).
 export function routeMatches(query, scenario, result) {
+  const explained = result && !isHeldoutRoute(scenario.id);
   const verdict = result ? (result.pass ? "verdict:pass" : "verdict:fail") : "verdict:pending";
   const parking = result?.no_space
     ? "parking:no-space"
@@ -120,12 +124,23 @@ export function routeMatches(query, scenario, result) {
       : result?.parked === false
         ? "parking:failed"
         : "";
-  const text = [scenario.id, verdict, parking, ...(result?.failures || []), result?.simulation_error || ""]
+  const weak = explained ? weakestPart(result) : null;
+  const weakestTag = weak ? `weakest:${weak.part}` : "";
+  const text = [scenario.id, verdict, parking, weakestTag, ...(result?.failures || []), result?.simulation_error || ""]
     .join(" ")
     .toLowerCase();
   let values = null;
   const fieldValue = (name) => {
-    values ??= { ...(scenario.tags || {}), ...(result ? scoredResult(result) : {}) };
+    if (!values) {
+      const loss = explained ? scoreLoss(result) : null;
+      const pace = explained ? paceParts(result) : null;
+      values = {
+        ...(scenario.tags || {}),
+        ...(result ? scoredResult(result) : {}),
+        ...(loss ? { score_loss: loss.lost } : {}),
+        ...(pace ? { stopped_share: pace.stopped_share, moving_kmh: pace.moving_kmh } : {}),
+      };
+    }
     const value = values[ALIASES[name] ?? name];
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   };
@@ -181,13 +196,24 @@ export function onlyOption(ids) {
   return ids.length ? `--only ${ids.join(",")}` : null;
 }
 
+// The `--map` value that loads the map a run drove, or null when the run does not say which. The page
+// saves a map by its pack's hash, which bench_node.mjs does not take: that is one of `maps` (the bundled
+// maps: `id`, `bbox` and, for the loaded one, its pack's `name`) or the run's own bounds.
+function mapOption({ map, bbox }, maps) {
+  const same = (box) => Array.isArray(bbox) && box?.every((value, i) => Math.abs(value - bbox[i]) < 1e-6);
+  const known = maps.find((entry) => entry.id === map || (entry.name && entry.name === map) || same(entry.bbox));
+  if (known) return known.id;
+  return /^[0-9a-f]{12}$/.test(map) ? (bbox?.join(",") ?? null) : map;
+}
+
 // The bench_node.mjs command that reruns `ids` under `config`'s conditions (the map, preset, weather,
-// seed, count, traffic, track and options a saved run was made with). Null for a held-out run: its
-// routes are never rerun to debug them (docs/rules-baseline.md).
-export function rerunCommand(config, ids) {
-  if (config.heldout) return null;
+// seed, count, traffic, track and options a saved run was made with). Null for a run whose map is not
+// known and for a held-out run: its routes are never rerun to debug them (docs/rules-baseline.md).
+export function rerunCommand(config, ids, maps = []) {
+  const map = mapOption(config, maps);
+  if (!map || isHeldoutRun({ config })) return null;
   const flags = [
-    ["--map", config.map],
+    ["--map", map],
     ["--brain", config.brain && config.brain !== "rules" ? config.brain : null],
     ["--features", config.features && config.features !== "bare" ? config.features : null],
     ["--weather", config.weather && config.weather !== "dry" ? config.weather : null],
@@ -237,13 +263,50 @@ export function runConditionsText(run) {
     .join(" · ");
 }
 
-export function benchmarkDownloadName(config, extension) {
+// The run form's fields for a saved run's conditions, to drive it again: select and input values by
+// element ID, with `true` and `false` for the checkboxes.
+export function settingsFromConfig(config) {
+  return {
+    brain: config.brain,
+    count: config.count,
+    npcs: config.npcs,
+    seed: config.seed,
+    weather: config.weather || "dry",
+    features: config.features || "bare",
+    track: config.track || "guarded",
+    mode: config.mode || "lockstep",
+    park: Boolean(config.park),
+    hour: config.hour ?? "",
+    without: (config.without || []).join(","),
+    cover: config.cover ?? "",
+    heldout: Boolean(config.heldout),
+  };
+}
+
+// The runs of a saved-run list (newest first) made under the shown run's conditions, from the list's
+// configs alone. The full comparison checks the routes once a run loads.
+export function matchingRuns(state, runs) {
+  if (!state?.config) return [];
+  return runs.filter(
+    (run) =>
+      run.config &&
+      !comparisonIssue(
+        { ...state, complete: true },
+        { config: run.config, suite_version: run.suite_version, results: state.results, stopped: run.stopped },
+      ),
+  );
+}
+
+// `stopped`: the run holds only the routes it drove before it stopped, so the name counts them and a
+// partial file is not mistaken for the whole suite.
+export function benchmarkDownloadName(config, extension, { stopped = false, driven = null } = {}) {
   const slug = [
     config.map,
     config.brain,
     config.features || "bare",
     config.weather || "dry",
     config.heldout ? "heldout" : `s${config.seed}`,
+    stopped && driven !== null ? `first-${driven}` : null,
     config.track === "open" ? "open" : null,
     config.park ? "park" : null,
     config.hour !== undefined ? `hour-${config.hour}` : null,

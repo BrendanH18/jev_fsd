@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-12-02 (offline driving evidence workflows). Prior audit at
+Last reviewed: 2026-12-04 (third thousand improvements). Prior audit at
 `3ca3178`, #99, [record](docs/validation/roadmap-audit-2026-11-20.md). This is the one place the
 plan lives. Update it when an item lands, when a priority changes, or when a decision under
 [Open decisions](#open-decisions) is made.
@@ -991,6 +991,8 @@ Exit: on a set built for it, Rules, Jev and Claude Haiku differ by a stated marg
 
 Exit: an outside driver goes from a scaffold to a verified submission bundle offline by one
 documented path, and adding it grows the repository by a stated, small amount.
+*4 December:* [the path is documented](docs/agents.md#from-a-scaffold-to-a-verified-bundle), with an
+offline check at each step. A full 62-drive bundle adds about 220 KiB (10.3).
 
 ---
 
@@ -1042,3 +1044,4 @@ documented path, and adding it grows the repository by a stated, small amount.
 | 1 Dec | 248 published decision summaries, 26 held-out evaluation improvements and 26 replay recovery improvements ([inventory](docs/validation/three-hundred/README.md)) |
 | 2 Dec | 5,000 offline decision, outcome, practice baseline and flag views ([catalogs](docs/validation/next-five-thousand/README.md)) |
 | 3 Dec | Two faults in what models are told (stop signs already passed, pulling over for a siren) fixed; Jev and Claude Haiku rerun on the city suite: 7/12 and 10/12 ([rerun](docs/validation/city-model-pilots.md#3-december-2026-the-rerun)) |
+| 4 Dec | A third 1000 improvements in 10 areas ([inventory](docs/validation/third-thousand/README.md)); one documented path for outside drivers (Phase 10's exit) |

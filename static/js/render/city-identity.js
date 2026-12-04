@@ -3,9 +3,20 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { glowsAtNight } from "./atmosphere.js";
 
 export const CITY_STYLES = {
-  kitsilano: { city: "Vancouver", accent: "#6ec7a1", houses: [0xc6d3c0, 0xddd2b7, 0xa6bdbe, 0xe5e1d1] },
-  mount_pleasant: { city: "Vancouver", accent: "#e0a778", houses: [0xcab39e, 0xa9b9ae, 0xd6ccc0, 0xb18f78] },
-  victoria: { city: "Victoria", accent: "#deb988", houses: [0xd9c9a9, 0xb7c1ad, 0xc6a591, 0xe0d8c7], skyline: "dome" },
+  kitsilano: { city: "Vancouver", coast: true, accent: "#6ec7a1", houses: [0xc6d3c0, 0xddd2b7, 0xa6bdbe, 0xe5e1d1] },
+  mount_pleasant: {
+    city: "Vancouver",
+    coast: true,
+    accent: "#e0a778",
+    houses: [0xcab39e, 0xa9b9ae, 0xd6ccc0, 0xb18f78],
+  },
+  victoria: {
+    city: "Victoria",
+    coast: true,
+    accent: "#deb988",
+    houses: [0xd9c9a9, 0xb7c1ad, 0xc6a591, 0xe0d8c7],
+    skyline: "dome",
+  },
   toronto: { city: "Toronto", accent: "#8cadde", houses: [0xad8270, 0xc3b1a1, 0xa69384, 0xd9c9b5], skyline: "needle" },
   montreal: {
     city: "Montréal",
@@ -23,7 +34,13 @@ export const CITY_STYLES = {
     skyline: "roofs",
     stopText: "ARRÊT",
   },
-  halifax: { city: "Halifax", accent: "#e3928a", houses: [0xc79a8e, 0xd8c79c, 0x9fb3bf, 0xe2dccd], skyline: "citadel" },
+  halifax: {
+    city: "Halifax",
+    coast: true,
+    accent: "#e3928a",
+    houses: [0xc79a8e, 0xd8c79c, 0x9fb3bf, 0xe2dccd],
+    skyline: "citadel",
+  },
   winnipeg: {
     city: "Winnipeg",
     accent: "#d6c26f",

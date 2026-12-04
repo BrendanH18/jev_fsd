@@ -16,6 +16,10 @@ twelve cases of the R1-R3 exit test), and --table writes the records as a Markdo
 pass, triangles, GPU memory from render/gpu-memory.js, WebGL errors). Each record also carries that
 memory estimate, and the comparison prints each pass's change and the memory's.
 
+--inspect adds the scene inspection's verdict to each record (an error fails the run), --cameras one
+frame's cost from every camera view, --csv writes the records as CSV, --fail-pass shadow=90 sets a
+draw budget for one pass and --fail-increase 5 fails a case that draws over 5% more than the first server.
+
 The JSON lists one record per server and case. A server that logs a WebGL error or a page error
 fails the run (exit 1), as does a case on the last server over --fail-above draw calls. Screenshots
 are PNGs of the canvas at --shot-size, drawn after profiling (JPEGs with --shot-format jpeg).
@@ -33,7 +37,7 @@ QUALITIES = ("low", "high", "ultra")
 WEATHERS = ("dry", "rain", "fog", "snow")
 
 # Load the profiling module from a blob, so the page's own static/tests copy does not matter.
-RUN_PROFILE = """async ([source, pose, frames, warmup]) => {
+RUN_PROFILE = """async ([source, pose, frames, warmup, extras]) => {
   const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   const m = await import(url);
   URL.revokeObjectURL(url);
@@ -43,11 +47,13 @@ RUN_PROFILE = """async ([source, pose, frames, warmup]) => {
   const breakdown = m.profileDrawCalls(app, { top: 60 });
   const census = m.profileScene ? m.profileScene(app) : null;
   const memory_estimate = m.profileMemory ? await m.profileMemory(app) : null;
+  const inspection = extras?.inspect && m.profileInspection ? await m.profileInspection(app) : null;
+  const cameras = extras?.cameras && m.profileCameras ? m.profileCameras(app) : null;
   const info = app.view.renderer.info;
   const gl = app.view.renderer.getContext();
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-  return { where, profile, breakdown, census, memory_estimate, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
+  return { where, profile, breakdown, census, memory_estimate, inspection, cameras, gpu, multi_draw: !!gl.getExtension('WEBGL_multi_draw'), memory: { ...info.memory, programs: info.programs?.length ?? null },
     gl_error: gl.getError() };
 }"""
 
@@ -103,7 +109,8 @@ def profile_case(browser, source, name, url, case, args, pose="spawn"):
         page.wait_for_function("!!window.__jev?.advance", polling=250, timeout=TIMEOUT_MS)
     except Exception as error:
         raise RuntimeError(f"{name} {quality}:{weather} never loaded: {page_errors or gl_messages}") from error
-    record = page.evaluate(RUN_PROFILE, [source, pose, args.frames, args.warmup])
+    extras = {"inspect": bool(getattr(args, "inspect", False)), "cameras": bool(getattr(args, "cameras", False))}
+    record = page.evaluate(RUN_PROFILE, [source, pose, args.frames, args.warmup, extras])
     record.update(server=name, quality=quality, weather=weather, pose=pose)
     if args.shots:
         width, height = args.shot_size
@@ -124,6 +131,113 @@ def profile_case(browser, source, name, url, case, args, pose="spawn"):
     record["page_errors"] = page_errors[:20]
     page.close()
     return record
+
+
+CSV_FIELDS = (
+    "server",
+    "quality",
+    "weather",
+    "pose",
+    "draw_calls",
+    "triangles",
+    "cpu_ms_p50",
+    "gpu_memory_mb",
+    "inspection_errors",
+    "inspection_warnings",
+    "errors",
+)
+
+
+def csv_rows(records):
+    """The records as CSV lines: a header, then one row a case with a column for each pass's draws."""
+    passes = sorted({p for record in records for p in record["breakdown"]["passes"]})
+    lines = [",".join(CSV_FIELDS + tuple(f"{p}_draws" for p in passes))]
+    for record in records:
+        profile = record["profile"]
+        mb = megabytes(record)
+        inspection = record.get("inspection") or {}
+        row = [
+            record["server"],
+            record["quality"],
+            record["weather"],
+            record.get("pose", ""),
+            profile["draw_calls"],
+            profile["triangles"],
+            f"{profile['cpu_ms']['p50']:.2f}",
+            "" if mb is None else f"{mb:.1f}",
+            inspection.get("errors", ""),
+            inspection.get("warnings", ""),
+            len(errors(record)),
+        ]
+        row += [record["breakdown"]["passes"].get(p, {}).get("draws", 0) for p in passes]
+        lines.append(",".join(str(v) for v in row))
+    return lines
+
+
+def parse_pass_budget(text):
+    """PASS=DRAWS, such as shadow=90."""
+    name, _, draws = text.partition("=")
+    if not name or not draws.isdigit():
+        raise argparse.ArgumentTypeError(f"pass budget {text!r}: use PASS=DRAWS, e.g. shadow=90")
+    return name, int(draws)
+
+
+def over_pass_budgets(records, server, budgets):
+    """A line for each case on `server` whose pass draws more than its budget (an unknown pass draws 0)."""
+    lines = []
+    for record in records:
+        if record["server"] != server:
+            continue
+        for name, budget in budgets:
+            draws = record["breakdown"]["passes"].get(name, {}).get("draws", 0)
+            if draws > budget:
+                lines.append(
+                    f"{server} {record['quality']}:{record['weather']} {name} pass submits {draws} draw calls, "
+                    f"over its budget of {budget}"
+                )
+    return lines
+
+
+def regressions(records, percent):
+    """A line for each case whose last server draws over `percent` percent more than its first server."""
+    first, lines = {}, []
+    for record in records:
+        case = (record["quality"], record["weather"], record.get("pose"))
+        base = first.setdefault(case, record)
+        if base is record or not base["profile"]["draw_calls"]:
+            continue
+        before, after = base["profile"]["draw_calls"], record["profile"]["draw_calls"]
+        change = (after - before) / before * 100
+        if change > percent + 1e-9:
+            lines.append(
+                f"{record['quality']}:{record['weather']} draw calls rose {change:.1f}% from {base['server']} "
+                f"({before}) to {record['server']} ({after}), over the {percent:g}% allowed"
+            )
+    return lines
+
+
+def inspection_lines(record, show=5):
+    """The scene inspection's verdict for a case, and its first issues; nothing without --inspect."""
+    inspection = record.get("inspection")
+    if not inspection:
+        return []
+    lines = [
+        f"    inspection: {inspection['errors']} errors, {inspection['warnings']} warnings, "
+        f"{inspection['notes']} notes in {inspection['meshes']} meshes"
+    ]
+    for issue in inspection.get("issues", [])[:show]:
+        if issue["level"] != "note":
+            where = f" {issue['object']}" if issue.get("object") else ""
+            lines.append(f"      {issue['level']} {issue['code']}{where}: {issue['detail']}")
+    return lines
+
+
+def camera_lines(record):
+    """Each camera's draw calls and triangles for a case, cheapest first; nothing without --cameras."""
+    rows = sorted(record.get("cameras") or [], key=lambda row: row["draw_calls"])
+    return [
+        f"    camera {row['mode']:<9} {row['draw_calls']:>5} draws {row['triangles']:>10,} triangles" for row in rows
+    ]
 
 
 def megabytes(record):
@@ -245,6 +359,28 @@ def main():
         metavar="MB",
         help="fail when a case on the last --url server holds more estimated GPU memory than this",
     )
+    parser.add_argument("--csv", help="also write the records as CSV here, a row a case with each pass's draws")
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="run the scene inspection (render/scene-inspection.js) in each case; an error fails the run",
+    )
+    parser.add_argument(
+        "--cameras", action="store_true", help="also measure one frame from every camera view in each case"
+    )
+    parser.add_argument(
+        "--fail-pass",
+        action="append",
+        type=parse_pass_budget,
+        metavar="PASS=DRAWS",
+        help="fail when a pass on the last --url server submits more draw calls than this (repeatable)",
+    )
+    parser.add_argument(
+        "--fail-increase",
+        type=float,
+        metavar="PERCENT",
+        help="fail when a case's draw calls on the last server exceed the first server's by more than this",
+    )
     parser.add_argument("--chromium")
     parser.add_argument(
         "--gpu", action="store_true", help="use the machine's GPU through ANGLE instead of software SwiftShader"
@@ -286,6 +422,10 @@ def main():
                     print("    largest textures: " + ", ".join(biggest), flush=True)
                 roots = record["breakdown"]["roots"][:10]
                 print("    roots: " + ", ".join(f"{r['root']} {r['draws']}" for r in roots), flush=True)
+                for line in inspection_lines(record) + camera_lines(record):
+                    print(line, flush=True)
+                if (record.get("inspection") or {}).get("errors"):
+                    ok = False
                 if args.out:  # written after every case, so a later failure keeps what was measured
                     Path(args.out).write_text(json.dumps(records, indent=1) + "\n")
                 if errors(record):
@@ -306,6 +446,14 @@ def main():
                 )
     if args.fail_memory_above is not None:
         ok &= within_memory(records, args.url[-1][0], args.fail_memory_above)
+    if args.csv:
+        Path(args.csv).write_text("\n".join(csv_rows(records)) + "\n")
+    failures = over_pass_budgets(records, args.url[-1][0], args.fail_pass or [])
+    if args.fail_increase is not None:
+        failures += regressions(records, args.fail_increase)
+    for line in failures:
+        ok = False
+        print(line)
     return 0 if ok else 1
 
 

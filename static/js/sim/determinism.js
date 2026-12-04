@@ -3,7 +3,7 @@
 // a piece of code reaches for an unseeded random number or the wall clock. All of them only read: no World
 // is stepped (but by `twinDivergence`, which steps the twins it builds), and no random stream is drawn from.
 //
-//   const url = "/static/js/sim/determinism.js";
+//   const url = new URL("js/sim/determinism.js", document.baseURI);
 //   const d = await import(url); d.worldDigest(window.__jev.world)
 
 import { FEATURES } from "./features/index.js";
@@ -24,6 +24,8 @@ export const DIGEST_PARTS = Object.freeze([
 
 // A 64-bit FNV-style hash of a string, as 16 hex digits.
 export function hashString(text) {
+  // (a number or an object has no length: every one of them would hash to the same digits)
+  if (typeof text !== "string") throw new TypeError("hashString takes a string");
   let a = 0x811c9dc5 ^ text.length,
     b = 0x9747b28c;
   for (let i = 0; i < text.length; i++) {

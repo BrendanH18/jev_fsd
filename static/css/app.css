@@ -455,7 +455,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .llm-key-saved { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 0; font-size: 12px; color: var(--muted); }
 .llm-key-saved[hidden] { display: none; }
 .llm-prices-details { margin: 14px 0 0; }
-.llm-prices-details > summary { cursor: pointer; font-size: 12px; }
+.llm-prices-details > summary { cursor: pointer; font-size: 12px; letter-spacing: normal; text-transform: none; }
 .llm-prices-details .llm-prices { margin-top: 8px; }
 .key-list { margin-top: 10px; }
 .key-row > span:first-child { flex: 0 1 34%; }
@@ -463,6 +463,21 @@ button:disabled { opacity: 0.4; cursor: default; }
 .key-row input { max-width: 220px; }
 .key-row .key-status { color: var(--muted); }
 .key-row .key-status.key-set { color: var(--accent); }
+.key-row small:not(.key-status) { white-space: normal; }
+.llm-setup .llm-warning { color: var(--warn); font-size: 11px; white-space: normal; }
+.llm-setup .llm-warning:empty { display: none; }
+.llm-setup input[aria-invalid="true"] { border-color: var(--bad-line); }
+.llm-saved-heading { display: flex; align-items: center; gap: 10px; margin: 18px 0 6px; }
+.llm-saved-heading h3 { margin: 0; }
+.llm-saved-heading small { flex: 1; }
+.llm-saved-row .llm-inline { flex-wrap: wrap; justify-content: flex-end; }
+.llm-prices input[type="text"] { width: 170px; }
+.llm-browse-filters { flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.llm-browse-filters input[type="number"] { flex: 0 1 110px !important; }
+.llm-browse-filters select { font: inherit; color: var(--text); background: var(--panel-solid); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+.llm-browse-list { max-height: 230px; overflow-y: auto; }
+.llm-browse-row { display: flex; flex-direction: column; width: 100%; font: inherit; font-size: 12px; text-align: left; color: var(--text); background: none; border: 0; border-top: 1px solid var(--border); padding: 7px 4px; cursor: pointer; }
+.llm-browse-row:hover, .llm-browse-row:focus-visible { background: var(--fill-strong); outline: none; }
 .history-list { display: grid; gap: 8px; margin-top: 24px; }
 .history-entry { display: flex; align-items: center; gap: 18px; padding: 16px; text-align: left; color: var(--text); background: var(--fill-faint); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
 .history-entry strong { min-width: 70px; color: var(--good); }

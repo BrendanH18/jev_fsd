@@ -208,6 +208,74 @@ class Settings:
             "private": envfile.permissions_ok(self.env_file) if exists else None,
         }
 
+    def diff_from_defaults(self) -> dict:
+        """Only the settings whose effective value differs from the built-in defaults, never showing keys."""
+        defaults = Settings(environ={}, env_file=self.env_file.parent / "__nonexistent_env__").describe()
+        current = self.describe()
+        return {
+            name: {**entry, "default": defaults[name]["value"]}
+            for name, entry in current.items()
+            if entry["value"] != defaults[name]["value"]
+        }
+
+    def export_safe_env(self) -> str:
+        """The settings that differ from their defaults as a .env file, with no key in it."""
+        paths = {
+            "JEV_FSD_LLM_ENDPOINTS": self.llm_endpoints_path,
+            "JEV_FSD_DECISION_ENDPOINTS": self.decision_endpoints_path,
+        }
+        outside = {name for name, path in paths.items() if not path.is_relative_to(PROJECT_ROOT)}
+        lines = []
+        for name, entry in sorted(self.diff_from_defaults().items()):
+            value = entry["value"]
+            if name == KEY_ENV:
+                lines.append(f"# {name} is {value} (never shown)")
+                continue
+            if name == "JEV_FSD_BBOX":
+                value = ",".join(map(str, value))
+            elif name == "JEV_FSD_PRELOAD":
+                value = "; ".join(",".join(map(str, box)) for box in value)
+            elif isinstance(value, bool):
+                value = int(value)
+            elif value is None:
+                lines.append(f"# {name} is not valid")
+                continue
+            elif name in outside:
+                lines.append(f"# {name} is a file outside the project (its path is not shown)")
+                continue
+            if isinstance(value, str) and "#" in value:
+                value = f'"{value}"'  # (an unquoted " #" starts a comment)
+            lines.append(f"{name}={value}")
+        return "\n".join(lines)
+
+    def preload_report(self) -> list[dict]:
+        """Status of every entry in JEV_FSD_PRELOAD (queued, skipped_startup, duplicate, invalid, capped)."""
+        raw = self.get("JEV_FSD_PRELOAD") or ""
+        out: list[dict] = []
+        queued: list[Tuple[float, float, float, float]] = []
+        for piece in raw.split(";"):
+            item = piece.strip()
+            if not item:
+                continue
+            bbox = parse_bbox(item)
+            if bbox is None:
+                entry = {"raw": item[:60], "status": "invalid", "bbox": None}
+                close = closest_preset(item)
+                if close:
+                    entry["suggestion"] = close
+                out.append(entry)
+                continue
+            if bbox == self.bbox:
+                out.append({"raw": item[:60], "status": "skipped_startup", "bbox": list(bbox)})
+            elif bbox in queued:
+                out.append({"raw": item[:60], "status": "duplicate", "bbox": list(bbox)})
+            elif len(queued) >= MAX_PRELOAD:
+                out.append({"raw": item[:60], "status": "capped", "bbox": list(bbox)})
+            else:
+                queued.append(bbox)
+                out.append({"raw": item[:60], "status": "queued", "bbox": list(bbox)})
+        return out
+
     @property
     def llm_endpoints_path(self) -> Path:
         return self._path("JEV_FSD_LLM_ENDPOINTS", LLM_ENDPOINTS_PATH)
@@ -382,6 +450,31 @@ def parse_bbox(value: Optional[str]) -> Optional[Tuple[float, float, float, floa
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         return None
     return (w, s, e, n)
+
+
+def bbox_problem(value: object) -> Optional[str]:
+    """Why a preset name or W,S,E,N box is refused, in words for the person who typed it, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return "the map is empty; give a preset or W,S,E,N in degrees"
+    if parse_bbox(value) is not None:
+        return None
+    parts = value.split(",")
+    if len(parts) == 1:
+        close = closest_preset(value)
+        return f"{value.strip()[:40]!r} is not a map preset" + (f" (did you mean {close}?)" if close else "")
+    if len(parts) != 4:
+        return f"a box needs four numbers, W,S,E,N, not {len(parts)}"
+    try:
+        west, south, east, north = (float(part) for part in parts)
+    except ValueError:
+        return "a box needs four numbers, W,S,E,N in degrees"
+    if not all(map(math.isfinite, (west, south, east, north))):
+        return "a box needs finite numbers, W,S,E,N in degrees"
+    if west >= east:
+        return f"west ({west:g}) must be less than east ({east:g}); the order is W,S,E,N"
+    if south >= north:
+        return f"south ({south:g}) must be less than north ({north:g}); the order is W,S,E,N"
+    return "longitudes run from -180 to 180 and latitudes from -90 to 90; the order is W,S,E,N"
 
 
 def _float(value: Optional[str], default: float) -> float:

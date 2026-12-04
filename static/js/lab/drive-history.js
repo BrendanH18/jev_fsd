@@ -20,6 +20,8 @@ export const HISTORY_SORTS = {
   lowest: "Lowest score",
   events: "Most events",
   distance: "Longest distance",
+  quickest: "Shortest time",
+  title: "Drive name",
 };
 
 const startedAt = (r) => {
@@ -53,7 +55,14 @@ export function sortHistory(history, sort = "newest") {
     lowest: (r) => (r.qualified && Number.isFinite(r.score) ? r.score : null),
     events: (r) => (Array.isArray(r.incidents) ? -r.incidents.length : null),
     distance: (r) => (Number.isFinite(r.distance_m) ? -r.distance_m : null),
+    quickest: (r) => (Number.isFinite(r.elapsed_s) ? r.elapsed_s : null),
   }[sort];
+  // (by name, then newest first within a drive, so repeats of one drive sit together)
+  if (sort === "title")
+    return history
+      .map((r, i) => [r, i])
+      .sort(([a, i], [b, j]) => String(a.title ?? "").localeCompare(String(b.title ?? "")) || i - j)
+      .map(([r]) => r);
   if (!key) return [...history];
   return history
     .map((r, i) => [r, key(r), i])
@@ -105,6 +114,13 @@ export function historyCsvRows(history, byId = () => null, verdictOf = () => nul
   ]);
 }
 
+// "A", "A and B", "A, B and C".
+export function listWords(items) {
+  const list = items.filter(Boolean);
+  if (list.length < 3) return list.join(" and ");
+  return `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
+
 // The headline above the same-drive comparison: your verdict and how many published drivers passed.
 export function comparisonHeadline(yours, theirs) {
   const measured = theirs.filter((t) => typeof t.pass === "boolean");
@@ -112,7 +128,7 @@ export function comparisonHeadline(yours, theirs) {
   const you = yours === null ? "Your verdict is unavailable" : yours ? "You passed" : "You did not pass";
   if (!measured.length) return `${you}. No published driver has this drive yet.`;
   const beat = yours === true ? measured.filter((t) => !t.pass).map((t) => t.label) : [];
-  return `${you}. ${passed} of ${measured.length} published driver${measured.length === 1 ? "" : "s"} passed${beat.length ? `; you passed where ${beat.join(" and ")} did not` : ""}.`;
+  return `${you}. ${passed} of ${measured.length} published driver${measured.length === 1 ? "" : "s"} passed${beat.length ? `; you passed where ${listWords(beat)} did not` : ""}.`;
 }
 
 // ---- Second-thousand batch (lab-arena): verdicts, personal bests, last tries, day groups and trends ----
@@ -141,8 +157,10 @@ export function filterByVerdict(history, verdict, verdictOf) {
 const driveOf = (r) => (r?.config?.challenge ? `challenge:${r.config.challenge}` : `free:${r?.map}|${r?.title}`);
 
 // The best qualified score of each drive, as the set of reports holding it (the earliest on a tie).
-export function personalBests(history) {
+export function personalBests(saved) {
   const best = new Map();
+  // (a replay takeover or a modified setup cannot hold the best of the drive as authored)
+  const history = saved.filter((r) => !r.branched && !r.modified);
   for (const r of history) {
     if (!r.qualified || !Number.isFinite(r.score)) continue;
     const key = driveOf(r),
@@ -161,8 +179,10 @@ export function previousAttempt(history, report) {
   const at = Date.parse(report?.started_at);
   if (!Number.isFinite(at)) return null;
   const key = driveOf(report);
+  // (a replay takeover or a modified setup is a different drive: like is compared with like)
+  const like = (r) => !!r.branched === !!report.branched && !!r.modified === !!report.modified;
   const earlier = history
-    .filter((r) => r !== report && driveOf(r) === key && r.driver === report.driver)
+    .filter((r) => r !== report && driveOf(r) === key && r.driver === report.driver && like(r))
     .filter((r) => Date.parse(r.started_at) < at)
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
   if (!earlier) return null;

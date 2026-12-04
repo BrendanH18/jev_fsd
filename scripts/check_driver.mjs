@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { driverScores, driveScores } from "../static/js/bench/scores.js";
@@ -10,15 +10,19 @@ import { driverDisplayName } from "../static/js/lab/results.js";
 import { benchPage, checkFiles, commaList, loopbackPort, wholeNumber } from "./cli_tools.mjs";
 import { appendSummary, runSummaryMarkdown } from "./run_summary.mjs";
 import { checkedLocalDefinition } from "./local_recording.mjs";
-import { scaffoldDriver } from "./driver_scaffold.mjs";
+import { nextSteps, scaffoldDriver, scaffoldText, suggestDriverId, TEMPLATES } from "./driver_scaffold.mjs";
+import { runConformance, sourceFindings } from "./driver_conformance.mjs";
 import { readArtifactJson, writeNewJson } from "./recording_artifacts.mjs";
 import { publishedDrives } from "./driver_comparison.mjs";
 
 const usage = [
   "Usage: node --experimental-default-type=module scripts/check_driver.mjs --agent path [options]",
-  "       check_driver.mjs --scaffold FILE.mjs [--id ID] [--label LABEL]",
+  "       check_driver.mjs --scaffold FILE.mjs [--id ID] [--label LABEL] [--template NAME] [--print]",
+  "       check_driver.mjs --list-templates",
   "       check_driver.mjs --agent FILE.mjs --validate",
   "  --agent <path>             local driver module path (required)",
+  "  --template <name>          the starter --scaffold writes (see --list-templates; default: progress)",
+  "  --print                    with --scaffold: print the starter instead of writing the file",
   "  --set <name>               challenges (default), road-tests, all, or compound",
   "  --only <id,id>             run only these drive ids",
   "  --skip <id,id>             leave out these drive ids",
@@ -46,6 +50,9 @@ try {
       scaffold: { type: "string" },
       id: { type: "string" },
       label: { type: "string" },
+      template: { type: "string" },
+      print: { type: "boolean" },
+      "list-templates": { type: "boolean" },
       validate: { type: "boolean" },
       out: { type: "string" },
       summary: { type: "string" },
@@ -81,13 +88,31 @@ if (values.help) {
   console.log(usage);
   process.exit(0);
 }
+if (values["list-templates"]) {
+  if (explicit.size !== 1) {
+    console.error("--list-templates takes no other option.");
+    process.exit(1);
+  }
+  for (const [name, { about }] of Object.entries(TEMPLATES)) console.log(`${name.padEnd(16)} ${about}`);
+  process.exit(0);
+}
 if (values.scaffold !== undefined || values.validate) {
   try {
     if (values.scaffold !== undefined) {
-      if ([...explicit].some((name) => !["scaffold", "id", "label"].includes(name)))
-        throw new Error("--scaffold uses only --id and --label.");
-      scaffoldDriver(values.scaffold, values.id, values.label);
-      console.log(`Created ${values.scaffold}`);
+      if ([...explicit].some((name) => !["scaffold", "id", "label", "template", "print"].includes(name)))
+        throw new Error("--scaffold uses only --id and --label, --template and --print.");
+      if (values.print) {
+        const id = values.id ?? suggestDriverId(basename(values.scaffold));
+        process.stdout.write(scaffoldText(values.template, id, values.label));
+      } else {
+        scaffoldDriver(values.scaffold, values.id, values.label, values.template);
+        console.log(`Created ${values.scaffold}`);
+        console.log(
+          `Next:\n${nextSteps(values.scaffold)
+            .map((step) => `  ${step}`)
+            .join("\n")}`,
+        );
+      }
     } else {
       if (!values.agent || [...explicit].some((name) => !["agent", "validate"].includes(name)))
         throw new Error("--validate requires only --agent.");
@@ -96,12 +121,22 @@ if (values.scaffold !== undefined || values.validate) {
       const first = checked.create();
       const second = checked.create();
       if (first === second) throw new Error("create() must return a fresh driver instance.");
+      // (the offline contract checks and what the source says about where the module can load)
+      const source = sourceFindings(readFileSync(values.agent, "utf8"), { path: values.agent });
+      const conformance = await runConformance(definition, { source });
       console.log(
         JSON.stringify({
           id: checked.id,
           label: checked.label,
           questionDriven: first.questionDriven ?? false,
           timeoutMs: first.timeoutMs ?? null,
+          conformance: {
+            passed: conformance.passed,
+            failed: conformance.failed,
+            warnings: conformance.warnings,
+            not_passed: conformance.checks.filter((c) => c.status !== "pass").map((c) => c.name),
+            source: source.map(({ kind, line }) => `${kind}:${line}`),
+          },
         }),
       );
     }
@@ -111,8 +146,8 @@ if (values.scaffold !== undefined || values.validate) {
   }
   process.exit(0);
 }
-if (values.id !== undefined || values.label !== undefined) {
-  console.error("--id and --label require --scaffold.");
+if (values.id !== undefined || values.label !== undefined || values.template !== undefined || values.print) {
+  console.error("--id and --label require --scaffold, as do --template and --print.");
   process.exit(1);
 }
 if (!values.agent?.trim()) {

@@ -114,6 +114,10 @@ function rawScores(r) {
   };
 }
 
+// The same numbers before rounding, for displays that split a score into its parts
+// (bench/score-display.js) and must add up exactly.
+export const unroundedScores = (r) => rawScores(r);
+
 export function driveScores(r) {
   const s = rawScores(r);
   return {

@@ -151,15 +151,76 @@ def compare(expected, actual):
         if before[path] != after[path]
     ]
     matching = len(before) - len(removed) - len(changed)
+    before_bytes = sum(entry["bytes"] for entry in before.values())
+    after_bytes = sum(entry["bytes"] for entry in after.values())
+    # Where the size went: every added, removed or resized file by the bytes it moved, largest first.
+    moved = (
+        [{"path": entry["path"], "bytes_delta": entry["bytes"]} for entry in added]
+        + [{"path": entry["path"], "bytes_delta": -entry["bytes"]} for entry in removed]
+        + [{"path": entry["path"], "bytes_delta": entry["bytes_delta"]} for entry in changed if entry["bytes_delta"]]
+    )
     return {
         "format": "jev-demo-file-comparison/1",
         "match": not (added or removed or changed),
         "matching_files": matching,
-        "before_bytes": sum(entry["bytes"] for entry in before.values()),
-        "after_bytes": sum(entry["bytes"] for entry in after.values()),
+        "before_bytes": before_bytes,
+        "after_bytes": after_bytes,
+        "bytes_delta": after_bytes - before_bytes,
+        "largest_changes": sorted(moved, key=lambda entry: (-abs(entry["bytes_delta"]), entry["path"]))[:10],
         "added": added,
         "removed": removed,
         "changed": changed,
+    }
+
+
+def signed(count):
+    return f"+{count}" if count > 0 else str(count)
+
+
+def comparison_text(result):
+    """A comparison as lines a person reads in a terminal or a pull request."""
+    if result["match"]:
+        return f"The packages match: {result['matching_files']} files, {result['after_bytes']} bytes.\n"
+    lines = [
+        f"The packages differ: {len(result['added'])} added, {len(result['removed'])} removed, "
+        f"{len(result['changed'])} changed, {result['matching_files']} unchanged.",
+        f"Size: {result['before_bytes']} to {result['after_bytes']} bytes ({signed(result['bytes_delta'])}).",
+    ]
+    for title, key, describe in (
+        ("Added", "added", lambda entry: f"{entry['path']} ({entry['bytes']} bytes)"),
+        ("Removed", "removed", lambda entry: f"{entry['path']} ({entry['bytes']} bytes)"),
+        ("Changed", "changed", lambda entry: f"{entry['path']} ({signed(entry['bytes_delta'])} bytes)"),
+    ):
+        if result[key]:
+            lines.append(f"{title}:")
+            lines.extend(f"  {describe(entry)}" for entry in result[key])
+    return "\n".join(lines) + "\n"
+
+
+def summarize(manifest):
+    """Files and bytes of a manifest by top-level directory and by file type, largest first."""
+    entries = index(manifest)
+
+    def grouped(key):
+        groups = {}
+        for path, entry in entries.items():
+            group = groups.setdefault(key(path), {"files": 0, "bytes": 0})
+            group["files"] += 1
+            group["bytes"] += entry["bytes"]
+        return dict(sorted(groups.items(), key=lambda item: (-item[1]["bytes"], item[0])))
+
+    def extension(path):
+        name = path.rsplit("/", 1)[-1]
+        return name.rsplit(".", 1)[-1].lower() if "." in name.lstrip(".") else "(none)"
+
+    largest = sorted(entries.items(), key=lambda item: (-item[1]["bytes"], item[0]))[:10]
+    return {
+        "format": "jev-demo-file-summary/1",
+        "files": len(entries),
+        "bytes": sum(entry["bytes"] for entry in entries.values()),
+        "by_directory": grouped(lambda path: path.split("/", 1)[0] if "/" in path else "(root)"),
+        "by_type": grouped(extension),
+        "largest_files": [{"path": path, "bytes": entry["bytes"]} for path, entry in largest],
     }
 
 
@@ -193,6 +254,12 @@ def main(argv=None):
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.add_argument("--check", action="store_true", help="exit 1 when the manifests differ")
+    for command in (verify, diff):
+        command.add_argument(
+            "--format", choices=("json", "text"), default="json", help="print the comparison as JSON or as plain lines"
+        )
+    summary = commands.add_parser("summary", help="print a manifest's size by directory and file type")
+    summary.add_argument("manifest", type=Path)
     args = parser.parse_args(argv)
     code = 0
     try:
@@ -201,13 +268,18 @@ def main(argv=None):
         elif args.mode == "verify":
             result = compare(load(args.manifest), inventory(args.package, args.archive_root))
             code = 0 if result["match"] else 1
+        elif args.mode == "summary":
+            result = summarize(load(args.manifest))
         else:
             result = compare(load(args.before), load(args.after))
             code = 1 if args.check and not result["match"] else 0
     except (BadZipFile, NotImplementedError, OSError, ValueError, zlib.error) as error:
         print(str(error), file=sys.stderr)
         return 2
-    print(json.dumps(result, indent=2))
+    if getattr(args, "format", "json") == "text":
+        sys.stdout.write(comparison_text(result))
+    else:
+        print(json.dumps(result, indent=2))
     return code
 
 

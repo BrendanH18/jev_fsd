@@ -302,7 +302,9 @@ export class World {
   }
 
   resetToLane() {
-    const near = this.map.nearestLane(this.ego.x, this.ego.y, this.ego.psi, 80);
+    const { x, y, psi } = this.ego;
+    // (a car driven right off the streets goes back to the nearest one, however far that is)
+    const near = this.map.nearestLane(x, y, psi, 80) ?? this.map.nearestLane(x, y, null, 1e6);
     if (near) {
       this.ego.x = near.point[0];
       this.ego.y = near.point[1];
@@ -444,6 +446,8 @@ export class World {
   }
 
   stepManual(dt, input) {
+    if (!input || typeof input !== "object")
+      throw new TypeError("World.stepManual needs the controls: { throttle, brake, left, right }, each true or 0 to 1");
     // A key gives all or nothing (true, or 1); a gamepad's stick and triggers or the touch controls
     // (ui/gamepad.js, ui/touch.js) give any amount from 0 to 1, which scales the same demand.
     const amount = (v) => Math.min(1, Math.max(0, Number(v) || 0));

@@ -13,8 +13,10 @@ jev/security.py so other websites cannot drive this server or spend your credits
 
 from __future__ import annotations
 
+import difflib
 import errno
 import gzip
+import http.client
 import json
 import math
 import mimetypes
@@ -29,6 +31,8 @@ import threading
 import time
 import traceback
 import unicodedata
+import urllib.request
+import webbrowser
 import zlib
 from email.utils import formatdate, parsedate_to_datetime
 from functools import lru_cache
@@ -37,7 +41,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from jev import VERSION, decide, decision, decision_setup, key_setup, llm, llm_setup, security, serving
+from jev import (
+    VERSION,
+    decide,
+    decision,
+    decision_setup,
+    envfile,
+    key_setup,
+    llm,
+    llm_setup,
+    security,
+    server_diag,
+    serving,
+)
 from jev.client import PRICE_PER_INPUT_TOKEN_USD, JevClient, JevError
 from jev.config import (
     DEFAULT_PORT,
@@ -48,6 +64,7 @@ from jev.config import (
     RUNS_DIR,
     SNAPSHOTS_DIR,
     Settings,
+    bbox_problem,
     closest_preset,
     parse_bbox,
 )
@@ -429,9 +446,14 @@ def _map_selector(value: str | None) -> str:
     bbox = parse_bbox(value)
     if bbox is None:
         close = closest_preset(value)
-        raise BadRequest(
-            "bbox must be a map preset or W,S,E,N in degrees" + (f" (did you mean {close}?)" if close else "")
+        why = (
+            f" (did you mean {close}?)"
+            if close
+            else f": {bbox_problem(value)}"
+            if isinstance(value, str) and "," in value
+            else ""
         )
+        raise BadRequest("bbox must be a map preset or W,S,E,N in degrees" + why)
     return value
 
 
@@ -538,6 +560,16 @@ def api_diagnostics(_body, _query):
             "decision": decision_registry.public(),
         },
         "spend": client.guard.snapshot(),
+        "server_health": {
+            "latency_percentiles": _request_stats.percentiles(),
+            "error_rate": _request_stats.error_rate(),
+            "top_slowest": _request_stats.top_slowest(5),
+            "endpoints": [
+                server_diag.endpoint_health(endpoint)
+                for registry in (llm_registry, decision_registry)
+                for endpoint in registry.endpoints.values()
+            ],
+        },
     }
 
 
@@ -608,6 +640,23 @@ def _routing_router(body):
     return load_map(selector)["router"]
 
 
+def _coordinate_problem(name, raw, fields=("x", "y")):
+    """Which coordinate of a refused point is at fault: "; to.y is missing"."""
+    if not isinstance(raw, dict):
+        return "; %s is %s" % (name, "missing" if raw is None else "not an object")
+    for field in fields:
+        value = raw.get(field)
+        if value is None:
+            return f"; {name}.{field} is missing"
+        try:
+            usable = not isinstance(value, bool) and math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            usable = False
+        if not usable:
+            return f"; {name}.{field} is not a finite number"
+    return ""
+
+
 def api_drives(body, _query):
     """Three suggested drives from the car's position: an easy cruise, junction practice, a long tour."""
     raw = body.get("from")
@@ -618,7 +667,10 @@ def api_drives(body, _query):
         if not all(math.isfinite(v) for v in start.values()):
             raise ValueError()
     except (KeyError, TypeError, ValueError, OverflowError):
-        raise BadRequest("from {x, y, heading} with finite coordinates is required")
+        raise BadRequest(
+            "from {x, y, heading} with finite coordinates is required"
+            + _coordinate_problem("from", raw, ("x", "y", "heading"))
+        )
     start["heading"] = _heading(start["heading"])
     router = _routing_router(body)
     tried = {}
@@ -682,8 +734,9 @@ def api_snap(body, _query):
 def api_route(body, _query):
     """Up to three routes between two points (`explain: true` adds how the search chose them)."""
     raw_start, raw_goal = body.get("from"), body.get("to")
+    wanted = "from {x, y, heading?} and to {x, y} with finite coordinates are required"
     if not isinstance(raw_start, dict) or not isinstance(raw_goal, dict):
-        raise BadRequest("from {x, y, heading?} and to {x, y} with finite coordinates are required")
+        raise BadRequest(wanted + _coordinate_problem("from", raw_start) + _coordinate_problem("to", raw_goal))
     try:
         sx, sy = raw_start["x"], raw_start["y"]
         sh = raw_start.get("heading")
@@ -702,7 +755,8 @@ def api_route(body, _query):
         if not all(math.isfinite(v) for v in coords):
             raise ValueError("coordinates must be finite")
     except (KeyError, TypeError, ValueError, OverflowError):
-        raise BadRequest("from {x, y, heading?} and to {x, y} with finite coordinates are required")
+        fields = ("x", "y") if raw_start.get("heading") is None else ("x", "y", "heading")
+        raise BadRequest(wanted + _coordinate_problem("from", raw_start, fields) + _coordinate_problem("to", raw_goal))
     raw_k = body.get("k")
     try:
         if isinstance(raw_k, bool) or (isinstance(raw_k, float) and not raw_k.is_integer()):
@@ -771,16 +825,42 @@ def api_route(body, _query):
         reply["note"] = "k is %d: at most three routes, and at least one, are offered" % k
     if explain:
         reply["explain"] = router.explain(start, goal, routes, **options)
+        unknown = [edge for edge in avoid if edge not in router.edges]
+        if unknown:
+            reply["explain"]["avoid_unknown"] = unknown
     return reply
 
 
 # Decisions
 
+BUDGET_WARNINGS = (1.0, 0.8, 0.5)
+_budget_warned = 0.0
+
+
+def _budget_note(reply):
+    """Log once when model calls have spent half, 80% and all of JEV_FSD_BUDGET_USD; returns `reply`."""
+    global _budget_warned
+    spend = client.guard.snapshot()
+    share = spend["spent_usd"] / spend["budget_usd"] if spend["budget_usd"] > 0 else 0.0
+    reached = next((mark for mark in BUDGET_WARNINGS if share >= mark), 0.0)
+    if reached > _budget_warned:
+        _budget_warned = reached
+        log(
+            "spend: $%.4f of the $%.2f budget is spent after %d live calls%s"
+            % (
+                spend["spent_usd"],
+                spend["budget_usd"],
+                spend["live_calls"],
+                "; further calls are refused until a restart" if reached == 1.0 else "",
+            )
+        )
+    return reply
+
 
 def api_decide(body, _query):
     """Jev's answer to a decision request (state and questions), with its trace."""
     try:
-        return decide.jev_decide(client, body)
+        return _budget_note(decide.jev_decide(client, body))
     except decide.InvalidRequest as err:
         raise BadRequest(str(err))
 
@@ -788,7 +868,7 @@ def api_decide(body, _query):
 def api_llm_decide(body, _query):
     """A configured LLM endpoint's answer to a decision prompt."""
     try:
-        return llm.llm_decide(llm_registry, body)
+        return _budget_note(llm.llm_decide(llm_registry, body))
     except llm.InvalidLlmRequest as err:
         raise BadRequest(str(err))
 
@@ -867,7 +947,7 @@ def api_keys_remove(body, _query):
 def api_decision_decide(body, _query):
     """A configured decision model's answer to a decision request."""
     try:
-        return decision.decision_decide(decision_registry, body)
+        return _budget_note(decision.decision_decide(decision_registry, body))
     except decision.InvalidDecisionRequest as err:
         raise BadRequest(str(err))
 
@@ -1086,7 +1166,8 @@ def api_bench_runs(_body, query):
             raise BadRequest("Invalid run name")
         path = RUNS_DIR / ("%s.json" % name)
         if _artifact_stat(path) is None:
-            raise NotFound("No run named %s" % name)
+            close = difflib.get_close_matches(name, [p.stem for p in RUNS_DIR.glob("*.json")], n=1, cutoff=0.6)
+            raise NotFound("No run named %s" % name + (". Did you mean %s?" % close[0] if close else ""))
         data = _load_saved_object(path, MAX_RUN_BYTES)
         if not _usable_run(data):
             raise BadRequest("Run %s could not be read" % name)
@@ -1333,6 +1414,17 @@ def _json_object(pairs):
     return obj
 
 
+def _json_problem(err):
+    """Where or why a request body is not JSON, without repeating any of it."""
+    if isinstance(err, json.JSONDecodeError):
+        return "%s at line %d, column %d" % (err.msg, err.lineno, err.colno)
+    if isinstance(err, UnicodeDecodeError):
+        return "byte %d is not UTF-8" % err.start
+    if isinstance(err, UnicodeEncodeError):
+        return "a string holds half of a surrogate pair"
+    return "nested too deeply" if isinstance(err, RecursionError) else str(err)
+
+
 def _valid_unicode(value):
     # JSON escape sequences can create lone surrogates even after UTF-8 decoding.
     pending = [value]
@@ -1549,7 +1641,8 @@ class Handler(BaseHTTPRequestHandler):
         route = ROUTES.get(("GET" if method == "HEAD" else method, path))
         if route is not None:
             if length > (MAX_RECORDING_BYTES if path == "/api/recordings/save" else MAX_BODY_BYTES):
-                raise BadRequest("Request body too large")
+                limit = MAX_RECORDING_BYTES if path == "/api/recordings/save" else MAX_BODY_BYTES
+                raise BadRequest("Request body too large: this endpoint accepts %d MiB" % (limit >> 20))
             try:
                 body = self._read_body(length)
             except TimeoutError:
@@ -1662,8 +1755,8 @@ class Handler(BaseHTTPRequestHandler):
                 object_pairs_hook=_json_object,
             )
             _valid_unicode(body)
-        except (ValueError, RecursionError):
-            raise BadRequest("Body must be valid UTF-8 JSON") from None
+        except (ValueError, RecursionError) as err:
+            raise BadRequest("Body must be valid UTF-8 JSON: " + _json_problem(err)) from None
         if not isinstance(body, dict):
             raise BadRequest("Body must be a JSON object")
         return body
@@ -1713,7 +1806,7 @@ def _arguments(argv):
 
     def area(text):
         if parse_bbox(text) is None:
-            raise argparse.ArgumentTypeError("must be a map preset or W,S,E,N in degrees")
+            raise argparse.ArgumentTypeError(bbox_problem(text))
         return text
 
     parser.add_argument("--port", type=port, help="listen port (default PORT or %d)" % DEFAULT_PORT)
@@ -1722,7 +1815,30 @@ def _arguments(argv):
     parser.add_argument(
         "--check", action="store_true", help="load the settings and the startup map, report problems, and exit"
     )
-    parser.add_argument("--json", action="store_true", help="with --check, print the report as JSON")
+    parser.add_argument(
+        "--all-maps",
+        action="store_true",
+        help="with --check, also audit every bundled preset's prepared files",
+    )
+    parser.add_argument(
+        "--fix-env-perms",
+        action="store_true",
+        help="with --check, tighten a group/world-readable .env file to chmod 600 before checking",
+    )
+    parser.add_argument(
+        "--routes", action="store_true", help="print every API endpoint and HTML page, then exit without listening"
+    )
+    parser.add_argument(
+        "--config",
+        action="store_true",
+        help="print effective settings, sources and .env audit (no keys), then exit without listening",
+    )
+    parser.add_argument("--env", action="store_true", help="with --config, print it as a .env file without any key")
+    parser.add_argument("--json", action="store_true", help="with --check, --routes or --config, print JSON")
+    parser.add_argument("--open", action="store_true", help="open the app in the default browser once it is running")
+    parser.add_argument(
+        "--free-port", action="store_true", help="when the port is in use, take the next free one (up to 20 higher)"
+    )
     parser.add_argument("--version", action="version", version="Jev FSD %s" % VERSION)
     return parser.parse_args(argv)
 
@@ -1788,9 +1904,17 @@ def _startup_audit():
     return out
 
 
-def _check(machine=False):
+def _check(machine=False, *, all_maps=False, fix_env_perms=False):
     """`server.py --check`: everything startup would report, without listening. 0 when nothing is wrong.
     With `machine`, one JSON object: ok, version, the map's label, edges and load time, and problems."""
+    if fix_env_perms and settings.env_file.exists():
+        try:
+            changed = envfile.fix_permissions(settings.env_file)
+            if changed and not machine:
+                print("  fixed permissions on %s (chmod 600)" % settings.env_file.name)
+        except (envfile.EnvFileError, OSError) as err:
+            if not machine:
+                print("  could not fix %s permissions: %s" % (settings.env_file.name, err))
     problems = settings.problems() + llm_registry.problems + decision_registry.problems
     try:
         entry = load_map()
@@ -1815,7 +1939,14 @@ def _check(machine=False):
     warning = _env_file_warning()
     if warning:
         problems.append(warning)
+    problems.extend(envfile.line_problems(settings.env_file))
     problems.extend(_startup_audit())
+    preset_audits = None
+    if all_maps:
+        preset_audits = server_diag.audit_all_presets(MAPS_DIR)
+        for item in preset_audits:
+            for problem in item["problems"]:
+                problems.append(f"preset {item['preset']}: {problem}")
     if machine:
         report = {
             "ok": not problems,
@@ -1829,6 +1960,7 @@ def _check(machine=False):
                 "synthetic": bool(entry["error"]),
             },
             "problems": problems,
+            **({"presets": preset_audits} if preset_audits is not None else {}),
         }
         sys.stdout.write(json.dumps(report) + "\n")
         return 1 if problems else 0
@@ -1840,12 +1972,45 @@ def _check(machine=False):
 
 def main(argv=None):
     args = _arguments([] if argv is None else argv)
-    if args.json and not args.check:
-        print("server.py: --json needs --check", file=sys.stderr)
+    modes = args.check + args.routes + args.config
+    if modes > 1:
+        print("server.py: choose one of --check, --routes and --config", file=sys.stderr)
+        return 2
+    if args.json and not modes:
+        print("server.py: --json needs --check, --routes or --config", file=sys.stderr)
+        return 2
+    if args.env and (args.json or not args.config):
+        print("server.py: --env needs --config, without --json", file=sys.stderr)
+        return 2
+    if (args.all_maps or args.fix_env_perms) and not args.check:
+        print("server.py: --all-maps and --fix-env-perms need --check", file=sys.stderr)
         return 2
     _apply_arguments(args)
+    if args.routes:
+        entries = server_diag.route_table(ROUTES, PAGES, REVALIDATED_GETS)
+        if args.json:
+            sys.stdout.write(json.dumps({"version": VERSION, "routes": entries}, indent=2) + "\n")
+        else:
+            print(server_diag.render_route_table(entries))
+        return 0
+    if args.env:
+        print(settings.export_safe_env())
+        return 0
+    if args.config:
+        jev_info = {
+            "configured": client.configured,
+            "key_source": client.key_source,
+            "model": client.model,
+            "backend": client.backend,
+        }
+        report = server_diag.config_report(settings, llm_registry.public(), decision_registry.public(), jev_info)
+        if args.json:
+            sys.stdout.write(json.dumps(report, indent=2) + "\n")
+        else:
+            print(server_diag.render_config_report(report))
+        return 0
     if args.check:
-        return _check(machine=args.json)
+        return _check(machine=args.json, all_maps=args.all_maps, fix_env_perms=args.fix_env_perms)
     port = settings.port
     for problem in settings.problems():
         log(f"settings: {problem}")
@@ -1853,20 +2018,46 @@ def main(argv=None):
     if warning:
         log(f"settings: {warning}")
     try:
-        httpd = LocalServer(("127.0.0.1", port), Handler)
+        httpd = _listen(port, free_port=args.free_port)
     except OSError as err:
         message = f"Could not listen on localhost:{port} ({err})."
         if err.errno == errno.EADDRINUSE:
-            message += " Close the other server or set PORT to an unused port."
+            running = _running_version(port)
+            if running:
+                message += " %s is already running there: open http://localhost:%d." % (running, port)
+            message += " Close the other server or set PORT to an unused port (--free-port picks one)."
         elif err.errno == errno.EACCES:
             message += " Set PORT to a port this account can bind."
         print(message, file=sys.stderr)
         return 1
     with httpd:
-        return _serve(httpd)
+        return _serve(httpd, open_browser=args.open)
 
 
-def _serve(httpd):
+def _listen(port, *, free_port=False):
+    """Bind localhost:port, or with `free_port` the first free port of the 20 above a busy one."""
+    last = min(port + 20, 65535) if free_port else port
+    for candidate in range(port, last + 1):
+        try:
+            return LocalServer(("127.0.0.1", candidate), Handler)
+        except OSError as err:
+            if err.errno != errno.EADDRINUSE or candidate == last:
+                raise
+
+
+def _running_version(port):
+    """ "Jev FSD <version>" when the program holding a local port is this server, or None."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open("http://127.0.0.1:%d/api/health" % port, timeout=1) as reply:
+            server_header = reply.headers.get("Server") or ""
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    match = re.match(r"JevFSD/([0-9A-Za-z.+-]{1,32})", server_header)
+    return "Jev FSD %s" % match[1] if match else None
+
+
+def _serve(httpd, *, open_browser=False):
     port = httpd.server_port
     try:
         entry = load_map()
@@ -1880,9 +2071,13 @@ def _serve(httpd):
     )
     print("\n  Jev FSD %s  ->  http://localhost:%d" % (VERSION, port))
     print("  model %s via %s . %s" % (client.model, client.backend, key_note))
+    budget = client.guard.budget_usd
     print(
-        "  spend guard $%.2f per run (JEV_FSD_BUDGET_USD) . map bbox %s"
-        % (client.guard.budget_usd, ",".join(str(v) for v in settings.bbox))
+        "  spend guard %s . map bbox %s"
+        % (
+            "$%.2f per run (JEV_FSD_BUDGET_USD)" % budget if budget > 0 else "OFF, no limit (JEV_FSD_BUDGET_USD=0)",
+            ",".join(str(v) for v in settings.bbox),
+        )
     )
     for e in llm_registry.public()["endpoints"]:
         print(
@@ -1910,6 +2105,10 @@ def _serve(httpd):
         )
     )
     _start_preload()
+    if open_browser:
+        # (the socket already listens; a slow or text browser must not hold up the server)
+        url = "http://localhost:%d" % port
+        threading.Thread(target=webbrowser.open, args=(url,), name="open-browser", daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

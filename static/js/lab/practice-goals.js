@@ -78,6 +78,50 @@ export function storeGoal(goal, expectedRaw, storage) {
   return locks ? locks.request(GOAL_KEY, write) : write();
 }
 
+// The share of a goal reached, from 0 to 1, for a meter; null while the count is unavailable.
+export const goalShare = (count, target) =>
+  count === null || !(target > 0) ? null : Math.max(0, Math.min(1, count / target));
+
+// A goal to suggest from the saved progress, for the form to offer (it is saved only when its owner
+// saves it): the next milestone of clean finishes, then a first pass of a road test not yet passed,
+// then ten more attempts. Null when the saved progress cannot be read.
+export function suggestGoal(drives, storage) {
+  const practice = readPractice(storage);
+  const tests = readRoadTests(storage);
+  if ([practice, tests].some((state) => !state.available || state.unreadable)) return null;
+  const clean = eligibleDrives(drives, "clean");
+  const done = clean.filter((d) => practiceStatus(d, practice.records) === "completed").length;
+  if (done < clean.length) {
+    const target = [1, 5, 10, 25, 50].find((m) => m > done && m < clean.length) ?? clean.length;
+    return makeGoal(drives, { objective: "clean", scope: "all", target });
+  }
+  const test = eligibleDrives(drives, "passes").find((d) => !roadTestRecord(d, tests.records)?.passes);
+  if (test) return makeGoal(drives, { objective: "passes", scope: test.id, target: 1 });
+  const attempts = goalCount({ objective: "attempts", scope: "all" }, drives, storage) ?? 0;
+  return makeGoal(drives, { objective: "attempts", scope: "all", target: attempts + 10 });
+}
+
+// The drives that would move an unreached goal over every drive: those not yet finished cleanly
+// (attempted ones first) or the road tests not yet passed, in the library's order.
+export function goalCandidates(goal, drives, storage, limit = 3) {
+  if (goal?.scope !== "all" || !["clean", "passes"].includes(goal.objective)) return [];
+  const scope = eligibleDrives(drives, goal.objective);
+  if (goal.objective === "passes") {
+    const tests = readRoadTests(storage);
+    if (!tests.available) return [];
+    return scope.filter((d) => !roadTestRecord(d, tests.records)?.passes).slice(0, limit);
+  }
+  const practice = readPractice(storage);
+  if (!practice.available) return [];
+  const rank = { attempted: 0, untried: 1 };
+  return scope
+    .filter((d) => practiceStatus(d, practice.records) !== "completed")
+    .map((d, i) => [d, rank[practiceStatus(d, practice.records)], i])
+    .sort(([, x, i], [, y, j]) => x - y || i - j)
+    .slice(0, limit)
+    .map(([d]) => d);
+}
+
 // null means the required evidence could not be read. Missing records and old authored versions earn zero.
 export function goalCount(goal, drives, storage) {
   const scope = eligibleDrives(drives, goal.objective).filter((d) => goal.scope === "all" || d.id === goal.scope);

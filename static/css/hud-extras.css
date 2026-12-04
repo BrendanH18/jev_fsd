@@ -1,0 +1,128 @@
+/* The driving HUD's third layer (the "third thousand" batch, area 09): the Trip tab and directions,
+   saved places, the minimap's zoom buttons and off-map pointer, the notice log's tools, the settings
+   search and backup, input bars, the cluster's clock and frame rate, the paused card, focus mode and
+   the display choices in Settings > Controls. Colours come from app.css's token layer only. */
+
+/* Six insights tabs share the drawer's width. */
+.insights-tabs [role="tab"] { padding-inline: 4px; font-size: 11px; }
+.insights-tabs { overflow-x: auto; scrollbar-width: none; }
+
+/* Trip tab: figures in two columns, then the directions. */
+.trip-rows { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 4px 0 8px; font-size: 11.5px; }
+.trip-rows dt { color: var(--muted); }
+.trip-rows dd { margin: 0; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.trip-line { margin: 2px 0 8px; font-size: 11px; }
+.directions-list { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.direction { display: grid; grid-template-columns: 1.4em 1fr auto; gap: 6px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius-sm); font-size: 11px; line-height: 1.4; color: var(--text-soft); border-left: 2px solid transparent; }
+.direction i { font-style: normal; color: var(--accent); text-align: center; }
+.direction b { font-weight: 600; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.direction.done { opacity: 0.5; text-decoration: line-through; }
+.direction[aria-current="step"] { color: var(--text); background: var(--fill-faint); border-left-color: var(--accent); font-weight: 600; }
+
+/* Notice log tools, and the count of notices waiting behind the one shown. */
+.notice-log-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.notice-log-tools .feature-filter { flex: 1; margin: 0; padding: 3px 8px; font-size: 11px; }
+.notice-log-tools .muted { font-size: 10px; white-space: nowrap; }
+.badge[data-waiting]::after { content: " " attr(data-waiting); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-soft); }
+.hud[data-notice-place="top"] .badge { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); align-self: auto; max-width: calc(100vw - 40px); }
+@media (min-width: 861px) {
+  .hud[data-notice-place="bottom"] .badge { position: static; transform: none; align-self: center; max-width: min(560px, 100%); }
+}
+
+/* Guidance: off the route. */
+.nav-card.off-route { border-color: var(--warn); }
+.nav-card.off-route .nav-arrow { color: var(--warn); }
+
+/* Minimap: zoom buttons, the pointer to a destination outside the view, and places in the full map. */
+.map-zoom { display: inline-flex; gap: 3px; }
+.map-zoom .chip-button { min-width: 24px; padding-inline: 6px; font-weight: 700; }
+.map-pointer { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; pointer-events: none; font-size: 9px; line-height: 1.1; color: var(--text); }
+.map-pointer i { font-style: normal; font-size: 11px; color: var(--accent); text-shadow: 0 0 3px var(--bg); }
+.map-pointer b { padding: 0 3px; border-radius: var(--radius-sm); font-weight: 600; background: var(--panel-solid); font-variant-numeric: tabular-nums; }
+.map-places { margin-top: 6px; }
+.map-places-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.map-places-head .label { margin-right: auto; }
+.map-places-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.map-places-list .place { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-places-list .place[data-pinned="true"] { color: var(--text); border-color: var(--accent-line); }
+.map-places-list small { color: var(--muted); }
+
+/* Settings: the search box and its results, the backup row and a found setting's highlight. */
+.settings-search { position: relative; flex: 1; min-width: 120px; max-width: 260px; margin-left: auto; }
+.settings-search .feature-filter { margin: 0; padding: 4px 9px; }
+.settings-search-results { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 3px; max-height: 260px; overflow-y: auto; background: var(--panel-solid); border: 1px solid var(--border-strong); border-radius: 10px; }
+.settings-search-results .chip-button { width: 100%; text-align: left; border-radius: 6px; color: var(--text); }
+.settings-search-results small { color: var(--muted); }
+.settings-search-results li.muted { font-size: 11px; padding: 2px 4px; }
+.setting-found { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.settings-backup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.garage-tools { margin-top: 6px; }
+.vehicle-details { margin-top: 6px; font-size: 11.5px; }
+.vehicle-details summary { cursor: pointer; color: var(--muted); }
+
+/* Shortcut help: the filter. */
+.keys-filter { margin-bottom: 6px; }
+
+/* Cluster: cruise control, input bars, the clock and the frame rate. */
+.cruise-speed { color: var(--good); }
+.input-bars { display: flex; align-items: flex-end; gap: 4px; height: 34px; }
+.input-steer { position: relative; align-self: center; width: 46px; height: 5px; border-radius: var(--radius-pill); background: var(--fill-faint); }
+.input-steer b { position: absolute; top: -2px; left: calc(50% + var(--steer, 0) * 50% - 3px); width: 6px; height: 9px; border-radius: 2px; background: var(--accent); }
+.input-pedal { position: relative; width: 6px; height: 100%; border-radius: var(--radius-pill); background: var(--fill-faint); overflow: hidden; }
+.input-pedal b { position: absolute; left: 0; right: 0; bottom: 0; height: var(--amount, 0%); background: var(--good); }
+.input-pedal.brake b { background: var(--bad); }
+.cluster-extra { display: flex; flex-direction: column; gap: 2px; font-size: 10px; letter-spacing: 0.06em; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Pilot tab: the latency trend. Incidents tab: the last incident and the rate. */
+.latency-trend { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 10px; }
+.latency-spark { width: 120px; height: 24px; }
+.latency-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.pilot-totals { margin: 4px 0 0; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+/* The paused card. */
+.pause-veil { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 22px; text-align: center; }
+.pause-veil strong { font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; }
+.pause-veil .muted { font-size: 11px; }
+
+/* Trip card tools. */
+.trip-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.last-device { font-size: 10px; }
+
+/* HUD opacity: the driving panels fade; Settings, the help and the inspector stay solid. */
+.hud :is(.hud-top-left, .hud-top-right, .insights, .cluster) { opacity: var(--hud-opacity, 1); }
+.hud :is(.hud-top-left, .hud-top-right, .insights, .cluster):is(:hover, :focus-within) { opacity: 1; }
+
+/* Focus mode: guidance, the instruments and notices stay. */
+.hud[data-focus="true"] :is(.hud-right, .world-heading, .current-city, .pilot-row, .toolbar, .orbit-toolbar, .camera-help, .street-line) { display: none; }
+.hud[data-focus="true"] .trip-more > :not(.trip-tools) { display: none; }
+.hud[data-focus="true"] .trip-more { display: block; }
+.hud[data-focus="true"] .trip-tools > :not(#focus-mode) { display: none; }
+.hud[data-focus="true"] .hud-top-left { width: fit-content; max-width: 300px; }
+
+/* Larger buttons and a stronger focus ring (Settings > Controls > Display). */
+body.large-targets .hud :is(button, select, [role="tab"], [role="switch"], input[type="checkbox"], summary) { min-height: 44px; min-width: 44px; }
+body.large-targets .hud input[type="checkbox"] { min-width: 24px; min-height: 24px; width: 24px; height: 24px; }
+body.large-targets .hud label.check { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+body.strong-focus :is(button, a, input, select, summary, canvas, [tabindex]):focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; box-shadow: 0 0 0 7px var(--bg); }
+
+/* Sound captions at the top. */
+body.captions-top .sound-captions { top: 64px; bottom: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .direction, .input-steer b { transition: none; }
+}
+@media (forced-colors: active) {
+  .direction[aria-current="step"], .setting-found { outline: 2px solid Highlight; }
+  .input-steer b, .input-pedal b { background: Highlight; }
+  .map-pointer i { color: Highlight; }
+}
+
+/* Caption size, and the limiter's lamp. */
+body.captions-large .sound-captions { font-size: 16px; }
+body.captions-larger .sound-captions { font-size: 20px; }
+.limiter-lamp { color: var(--warn); }
+
+/* Photo mode: the caption box, the size note and removing a photo from the strip. */
+.photo-caption { flex: 1 1 140px; min-width: 0; font: inherit; font-size: 11px; color: var(--text); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; }
+.photo-thumb-item { position: relative; flex: 0 0 auto; }
+.photo-thumb-remove { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; padding: 0; border-radius: var(--radius-pill); font-size: 12px; line-height: 16px; color: var(--text); background: var(--panel-solid); border: 1px solid var(--border-strong); cursor: pointer; }

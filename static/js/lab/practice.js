@@ -114,6 +114,9 @@ export function filterChallenges(challenges, filters = {}, records = {}, aiFailu
     )
       return false;
     if (!terms.length) return true;
+    // (a term with a leading minus leaves out the challenges that contain it: "snow -night")
+    const wanted = terms.filter((term) => !/^-./.test(term));
+    const unwanted = terms.filter((term) => /^-./.test(term)).map((term) => term.slice(1));
     const haystack = normalize(
       [
         c.id,
@@ -131,7 +134,7 @@ export function filterChallenges(challenges, filters = {}, records = {}, aiFailu
         c.time,
       ].join(" "),
     );
-    return terms.every((term) => haystack.includes(term));
+    return wanted.every((term) => haystack.includes(term)) && !unwanted.some((term) => haystack.includes(term));
   });
 }
 
@@ -392,10 +395,20 @@ export function exportPracticeBackup(storage) {
 }
 
 function validatePracticeBackup(data) {
+  // (the other files this app exports, named, so the wrong one is recognised)
+  if (Array.isArray(data) && data.some((entry) => entry && typeof entry === "object" && "started_at" in entry)) {
+    throw new Error("This is an exported drive history, not a practice backup. Import it from History instead.");
+  }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Backup file must be a JSON object.");
   }
   if (data.format !== PRACTICE_BACKUP_FORMAT) {
+    if (data.format === undefined && "started_at" in data && "categories" in data)
+      throw new Error("This is an exported drive report, not a practice backup.");
+    if (typeof data.format === "string" && data.format.startsWith("jev-practice-backup/"))
+      throw new Error(
+        `This backup uses ${data.format}, which this version cannot read (it reads ${PRACTICE_BACKUP_FORMAT}).`,
+      );
     throw new Error(`Unsupported backup format (expected ${PRACTICE_BACKUP_FORMAT}).`);
   }
   for (const field of ["practice", "road_tests"]) {

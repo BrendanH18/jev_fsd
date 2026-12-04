@@ -62,10 +62,14 @@ jobs:
         with:
           node-version: '22'
       - name: Node checks
+        # (the shard reaches the script through the environment, never pasted into it:
+        # scripts/check_repo.mjs --rule run-expressions)
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          files=$(node scripts/ci_shard.mjs --shards 6 --shard ${{ matrix.shard }})
+          files=$(node scripts/ci_shard.mjs --shards 6 --shard "$SHARD")
           if [[ -z "$files" ]]; then
-            echo "::error::shard ${{ matrix.shard }} has no Node checks"
+            echo "::error::shard $SHARD has no Node checks"
             exit 1
           fi
           mapfile -t checks <<< "$files"

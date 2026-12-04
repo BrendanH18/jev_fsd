@@ -76,6 +76,8 @@ export class Autopilot {
   #validateSnapshots = false;
 
   constructor(world, { onDecision = () => {}, onEvent = () => {} } = {}) {
+    // (without one, the first step would fail deep in sensing on a missing car)
+    if (!world || typeof world !== "object") throw new TypeError("Autopilot requires the World it drives in");
     this.world = world;
     this.brains = createAgents();
     this.brainName = "jev";

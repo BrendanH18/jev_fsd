@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Build a third 1000 improvements in 10 areas of 100, with no seeded result changed
+  ([inventory](docs/validation/third-thousand/README.md)):
+  - A drive report explains each failure, compares your drive with any saved or published one and
+    keeps a note for next time. The challenge library has a practice summary and three drives a day.
+  - The arena runs from the command line in shards, resumes from a checkpoint and writes CSV and JUnit.
+    Saved evaluations can be named, merged and compared, and the replay player skips stops.
+  - The leaderboard ranks drivers with the uncertainty of each pass rate and the cost per pass, opens a
+    driver's whole record and sets two drivers side by side.
+  - New benchmark tools say how much a driver varies, whether one is better than another, where the
+    score went and whether a run is good enough.
+  - A driver from outside has one path from a scaffold to a bundle a maintainer can replay, with a driver
+    kit and an offline conformance check. [Adding a driver](docs/agents.md#from-a-scaffold-to-a-verified-bundle)
+  - Connect a model checks keys and URLs as you type, searches a provider's models by price and edits
+    saved models. `scripts/models.py` does the same from a terminal, and `scripts/inspect_map.py`
+    answers questions about a map.
+  - A drive recorder, a decision review and map and route reports explain a drive after it ends.
+  - The scene gains rear-window and front-wheel views, better framing in portrait windows and tools that
+    measure and inspect a frame.
+  - The HUD gains display units, a trip computer, turn-by-turn directions, saved destinations, voice
+    guidance and a settings search and backup.
+  - More repository rules are checked, the weekly soak and benchmark failures are triaged with the command
+    that reruns each, and every script is listed. [Scripts](docs/reference/scripts.md)
 - Publish new Kitsilano city results: Jev passes 7 of 12 drives (2 before) and Claude Haiku 5.5 passes 10
   (3 before). The old runs stay, with a note about the bug in our instructions.
   [City results](docs/validation/city-model-pilots.md#3-december-2026-the-rerun)

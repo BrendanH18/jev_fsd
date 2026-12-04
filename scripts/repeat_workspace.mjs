@@ -1,3 +1,5 @@
+// Inventories the recording and report files beside a pinned Arena repeat plan, and with --verify
+// checks their provenance and coverage.
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalJson } from "../static/js/brain/recording.js";

@@ -3,6 +3,7 @@
 import { downloadCsv, downloadJson } from "../js/ui/export.js";
 import { Cockpit } from "../js/ui/cockpit.js";
 import { ModelSetup } from "../js/ui/model-setup.js";
+import { registerAgent, removeAgent } from "../js/brain/registry.js";
 import { DriveLab } from "../js/ui/lab.js";
 import { Hud } from "../js/ui/hud.js";
 import { TouchControls, STEER_RANGE_PX } from "../js/ui/touch.js";
@@ -363,6 +364,7 @@ export async function runUiTests() {
   }
 
   await checkModelSetup(check);
+  await checkConnectDialog(check);
   checkPhotoControls(check);
 
   // Touch driving controls (ui/touch.js): two fingers at once, one steering and one on a pedal, each
@@ -696,6 +698,7 @@ async function checkModelSetup(check) {
     onUse: (id) => used.push(id),
     onPause: () => {},
     request: (path, body, { signal } = {}) => new Promise((resolve) => requests.push({ path, body, signal, resolve })),
+    storage: { getItem: () => null, setItem: () => {} },
   });
   const provider = (id) => ({ id, label: id, key_set: true });
   setup.setStatus("decision", { providers: [provider("openrouter"), provider("custom")] });
@@ -1117,5 +1120,223 @@ export function checkQualityFallback(app) {
     app.view.setQuality(originalQuality);
     select.value = originalQuality;
     history.replaceState(history.state, "", originalUrl);
+  }
+}
+
+// What the Connect a model dialog adds around the form: the model list, saved models and keys.
+async function checkConnectDialog(check) {
+  const endpoint = (name, extra) => ({
+    id: `llm:${name}`,
+    name,
+    label: name.toUpperCase(),
+    model: `lab/${name}`,
+    endpoint: "https://router.example/v1",
+    api_key_env: "ROUTER_API_KEY",
+    price_per_mtok_input: 2,
+    ...extra,
+  });
+  const agents = [endpoint("k3one"), endpoint("k3two", { api_key_env: "OTHER_API_KEY" })];
+  for (const [i, llm] of agents.entries())
+    registerAgent({ id: llm.id, label: llm.label, create: () => ({}), available: i === 0, llm });
+  const models = [
+    { id: "lab/big", name: "Big model", price_per_mtok_input: 5, context_length: 200_000 },
+    { id: "lab/small", name: "Small model", price_per_mtok_input: 0.5 },
+    { id: "lab/free", name: "Free model", price_per_mtok_input: 0, price_per_mtok_output: 0 },
+  ];
+  const requests = [];
+  const replies = {
+    "/api/llm/models": { models },
+    "/api/llm/check": {
+      endpoints: [
+        { name: "k3one", status: "ready", latency_ms: 12 },
+        { name: "k3two", status: "unreachable", detail: "connection refused" },
+      ],
+    },
+    "/api/diagnostics": {
+      endpoints: {
+        llm: {
+          endpoints: [
+            { ...agents[0], calls: 3, errors: 1, latency_ms: { mean: 640 }, last_error: "slow reply" },
+            agents[1],
+          ],
+        },
+      },
+    },
+  };
+  const stored = new Map();
+  const options = {
+    onSaved: () => {},
+    onUse: () => {},
+    onPause: () => {},
+    storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+    request: async (path, body) => {
+      requests.push({ path, body });
+      return replies[path] ?? {};
+    },
+  };
+  const setup = new ModelSetup(options);
+  const keys = [
+    { id: "router", label: "Router", key_env: "ROUTER_API_KEY", used_by: ["llm"], key_set: true, in_file: true },
+    { id: "other", label: "Other Lab", key_env: "OTHER_API_KEY", used_by: ["llm"], key_set: false },
+  ];
+  const router = { id: "router", label: "Router", hint: "", base_url: "https://router.example/v1", key_set: true };
+  const providers = [
+    { ...router, needs_key: true, key_env: "ROUTER_API_KEY" },
+    { id: "custom", label: "Other", hint: "", base_url: "" },
+  ];
+  setup.setStatus("decision", { providers });
+  setup.setStatus("llm", { providers });
+  setup.setStatus("keys", keys);
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const type = (input, value, event = "input") => {
+    input.value = value;
+    input.dispatchEvent(new Event(event));
+  };
+  const rowButton = (name, text) =>
+    [...setup.dialog.querySelectorAll(".llm-saved-row")]
+      .find((row) => row.textContent.includes(name))
+      .querySelectorAll("button")
+      .values()
+      .find((button) => button.textContent === text);
+  try {
+    setup.open("llm");
+    await flush();
+    const tab = setup.dialog.querySelector('[data-kind="llm"]');
+    check("The tabs count your models", /\(\d+\)$/.test(tab.textContent));
+    check(
+      "A provider with a saved key is marked",
+      setup.dialog.querySelector('[data-provider="router"]').getAttribute("aria-label") === "Router, key saved",
+    );
+    check("The dialog says how many models need a key", /needs? a key/.test(setup.saved.textContent));
+
+    setup.browser.open = true;
+    setup.updateBrowser();
+    const listed = () => [...setup.browseList.querySelectorAll("strong")].map((name) => name.textContent).join();
+    check("The model list shows prices and context", setup.browseList.textContent.includes("$5 per M input · 200K"));
+    type(setup.browseQuery, "model sm");
+    check("Every word typed narrows the model list", listed() === "Small model");
+    type(setup.browseQuery, "");
+    type(setup.browseSort, "price", "change");
+    check("The model list sorts by price", listed() === "Free model,Small model,Big model");
+    type(setup.browseMax, "1");
+    check("The model list takes a highest price", listed() === "Free model,Small model");
+    type(setup.browseMax, "");
+    setup.browseFree.click();
+    check("The model list can show free models only", listed() === "Free model");
+    setup.browseFree.click();
+    const first = setup.browseList.querySelector("button");
+    first.focus();
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    check("Arrow keys move through the model list", document.activeElement === first.nextElementSibling);
+    document.activeElement.click();
+    check("Choosing a listed model fills the form", setup.model.value === "lab/small" && setup.priceIn.value === "0.5");
+    check(
+      "The price line gives the cost of 1,000 decisions",
+      /about \$[\d.]+ for 1,000/.test(setup.priceSummary.textContent),
+    );
+    type(setup.priceIn, "9");
+    setup.priceReset.click();
+    check("An edited price can go back to the list price", setup.priceIn.value === "0.5" && setup.priceReset.hidden);
+
+    type(setup.model, "lab/new");
+    check(
+      "A hosted model without a price says so",
+      setup.priceSummary.textContent.includes("Only a cost the provider"),
+    );
+    type(setup.model, "lab/smal", "change");
+    check("A mistyped model ID suggests the listed one", setup.modelNote.textContent.includes("Use lab/small"));
+    type(setup.model, "lab/k3one");
+    check("A model saved before is recognised", setup.modelNote.textContent.includes("Already saved as K3ONE"));
+    type(setup.driver, "Not valid");
+    await setup.save();
+    check(
+      "The field at fault is marked and focused",
+      setup.driver.getAttribute("aria-invalid") === "true" && document.activeElement === setup.driver,
+    );
+    await setup.loadModels(true);
+    check("Testing a connection says how long it took", /^Answered in [\d.]+ s\./.test(setup.modelStatus.textContent));
+
+    await setup.copyId(agents[0]);
+    check("Copying a driver ID says which one", setup.status.textContent.includes("llm:k3one"));
+
+    rowButton("K3ONE", "Edit").click();
+    check(
+      "Edit fills the form with the saved model",
+      setup.model.value === "lab/k3one" && setup.driver.value === "k3one" && setup.priceIn.value === "2",
+    );
+    await flush();
+    type(setup.model, "lab/small");
+    check(
+      "Another model chosen while editing gets its own price and name",
+      setup.priceIn.value === "0.5" && setup.labelInput.value === "",
+    );
+    type(setup.model, "lab/k3one");
+    check(
+      "Going back to the saved model restores its price and name",
+      setup.priceIn.value === "2" && setup.labelInput.value === "K3ONE",
+    );
+    type(setup.priceIn, "");
+    type(setup.labelInput, "My model");
+    setup.labelInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await flush();
+    const sent = requests.find((request) => request.path === "/api/llm/save")?.body;
+    check(
+      "Enter saves, with the name, the driver ID and a cleared price",
+      sent?.name === "k3one" && sent.label === "My model" && sent.price_per_mtok_input === "",
+    );
+
+    await setup.checkModels();
+    check(
+      "Check models shows which answer and what they have done",
+      setup.status.textContent === "1 of 2 did not answer." &&
+        setup.saved.textContent.includes("3 calls · 1 error · 640 ms average") &&
+        setup.saved.textContent.includes("Last error: slow reply") &&
+        setup.saved.textContent.includes("connection refused"),
+    );
+    const before = requests.length;
+    rowButton("K3ONE", "Remove").click();
+    check("Removing a model asks first", requests.length === before && setup.status.textContent.includes("K3ONE"));
+    rowButton("K3ONE", "Confirm?").click();
+    await flush();
+    check("The second press removes the model", requests[before]?.path === "/api/llm/remove");
+
+    setup.dialog.querySelector('[data-provider="custom"]').click();
+    type(setup.model, "lab/new");
+    type(setup.url, "https://lab.example/v1/chat/completions", "change");
+    check("A request path is trimmed off the server URL", setup.url.value === "https://lab.example/v1");
+    type(setup.url, "https://me:secret@lab.example/v1", "change");
+    const sentBefore = requests.length;
+    await setup.save();
+    check(
+      "A server URL that cannot work is refused before anything is sent",
+      requests.length === sentBefore && setup.url.getAttribute("aria-invalid") === "true",
+    );
+    setup.dialog.querySelector('[data-provider="router"]').click();
+
+    rowButton("K3TWO", "Add key").click();
+    check(
+      "Add key opens the key that model needs",
+      setup.kind === "keys" && document.activeElement.closest("[data-key]")?.dataset.key === "other",
+    );
+    const row = setup.dialog.querySelector('[data-key="router"]');
+    check("A key lists the models that use it", row.textContent.includes("Used by K3ONE"));
+    const input = row.querySelector("input");
+    type(input, 'export ROUTER_API_KEY="sk-ant-abc"');
+    check("A key pasted as a shell line is cleaned", input.value === "sk-ant-abc");
+    check("A key that looks like another provider's says so", row.textContent.includes("looks like an Anthropic key"));
+    row.querySelector("[aria-pressed]").click();
+    check("A typed key can be shown", input.type === "text");
+    row.querySelector('[aria-label="Remove the Router key"]').click();
+    check("Removing a key names the models that stop", setup.status.textContent.includes("K3ONE will stop working"));
+    setup.close();
+    check("Closing the dialog clears typed keys", input.value === "");
+    const again = new ModelSetup(options);
+    check("The dialog remembers its tab and provider", again.kind === "keys" && again.chosen.llm === "router");
+    check("Nothing typed as a key is remembered", ![...stored.values()].join().includes("sk-"));
+    again.dialog.remove();
+  } finally {
+    setup.close();
+    setup.dialog.remove();
+    for (const { id } of agents) removeAgent(id);
   }
 }

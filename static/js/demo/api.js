@@ -1,5 +1,6 @@
 import { MapData } from "../map/mapdata.js";
 import { CUSTOM_SUITE, LEGACY_SUITE } from "../bench/suite-version.js";
+import { checkResults } from "../lab/results.js";
 import { browserRoute, browserDrives } from "./routing.js";
 
 const root = new URL("../../demo-data/", import.meta.url);
@@ -159,37 +160,143 @@ async function waitForShared(promise, signal) {
   }
 }
 
-async function json(name, { signal, validate } = {}) {
+// Listeners told how a bundled download is going: { name, loaded, total, done }. `total` is null when
+// the server sends no length.
+const downloadListeners = new Set();
+export function onDemoDownload(listener) {
+  if (typeof listener !== "function") throw new TypeError("onDemoDownload requires a listener function.");
+  downloadListeners.add(listener);
+  return () => downloadListeners.delete(listener);
+}
+function reportDownload(progress) {
+  for (const listener of downloadListeners) {
+    try {
+      listener(progress);
+    } catch {
+      // A failing listener must not fail the download.
+    }
+  }
+}
+
+// The limits on one bundled download: how long it may go without receiving anything, and how a failed
+// one is tried again. Tests shorten them with setDemoDownloadLimits; the returned function restores the
+// previous ones. No retry by default: the app and the arena have their own Retry controls. The
+// leaderboard allows one.
+const downloadLimits = { stallMs: 60_000, retries: 0, retryDelayMs: 400 };
+export function setDemoDownloadLimits(limits = {}) {
+  const previous = { ...downloadLimits };
+  for (const key of Object.keys(downloadLimits)) {
+    if (limits[key] === undefined) continue;
+    if (!Number.isFinite(limits[key]) || limits[key] < 0) throw new RangeError(`${key} must be a number of 0 or more.`);
+    downloadLimits[key] = limits[key];
+  }
+  return () => Object.assign(downloadLimits, previous);
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// `received()` is called for every piece that arrives.
+async function readBody(response, name, received) {
+  if (!response.body?.getReader) return response.json();
+  const total = Number(response.headers?.get("content-length")) || null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received();
+    loaded += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+    // (the length a server reports may be the compressed size: never report more than all of it)
+    reportDownload({ name, loaded, total: total && total >= loaded ? total : null, done: false });
+  }
+  text += decoder.decode();
+  reportDownload({ name, loaded, total: loaded, done: true });
+  return JSON.parse(text);
+}
+
+// Files whose last copy was damaged: the next attempt skips the browser's cached copy.
+const damaged = new Set();
+
+// One attempt at a bundled file. A download that stops arriving is stopped and reported as such, however
+// slow a connection that keeps delivering is; `transient` marks the failures worth another attempt (no
+// answer, or a server error).
+async function download(name) {
   const url = new URL(name, root);
-  let response;
+  const stall = new AbortController();
+  let timer = null;
+  const received = () => {
+    clearTimeout(timer);
+    if (downloadLimits.stallMs)
+      timer = setTimeout(() => stall.abort(new DOMException("Timed out", "TimeoutError")), downloadLimits.stallMs);
+  };
+  const failed = (message, cause, transient) => {
+    const stalled = stall.signal.aborted;
+    const error = new Error(
+      stalled
+        ? `The download of bundled demo data ${name} stalled: nothing arrived for ${downloadLimits.stallMs / 1000} s. Check the connection and retry.`
+        : message,
+      { cause },
+    );
+    error.transient = transient || stalled;
+    return error;
+  };
+  received();
   try {
-    response = await fetch(url, { signal, redirect: "error" });
-  } catch (error) {
-    throwIfAborted(signal);
-    throw new Error(`Could not download bundled demo data ${name}. Check the connection and retry.`, { cause: error });
+    let response;
+    try {
+      response = await fetch(url, {
+        signal: stall.signal,
+        redirect: "error",
+        cache: damaged.has(name) ? "reload" : "default",
+      });
+    } catch (error) {
+      throw failed(`Could not download bundled demo data ${name}. Check the connection and retry.`, error, true);
+    }
+    if (!response.ok) {
+      const error = new Error(`Could not load bundled demo data ${name} (HTTP ${response.status}).`);
+      error.status = response.status;
+      error.transient = response.status >= 500;
+      throw error;
+    }
+    // Content-Length is only an early check. The browser may report the compressed size.
+    if (Number(response.headers?.get("content-length")) > SMALL_ASSET_LIMIT)
+      throw new Error(`Bundled demo data ${name} is too large.`);
+    try {
+      return await readBody(response, name, received);
+    } catch (error) {
+      if (!stall.signal.aborted) damaged.add(name);
+      throw failed(
+        `Could not read bundled demo data ${name} as JSON. Check that the demo is served over HTTP.`,
+        error,
+        false,
+      );
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.ok) {
-    const error = new Error(`Could not load bundled demo data ${name} (HTTP ${response.status}).`);
-    error.status = response.status;
-    throw error;
-  }
-  // Content-Length is only an early check. The browser may report the compressed size.
-  if (Number(response.headers?.get("content-length")) > SMALL_ASSET_LIMIT)
-    throw new Error(`Bundled demo data ${name} is too large.`);
+}
+
+async function json(name, { validate } = {}) {
   let data;
-  try {
-    data = await response.json();
-  } catch (error) {
-    throwIfAborted(signal);
-    throw new Error(`Could not read bundled demo data ${name} as JSON. Check that the demo is served over HTTP.`, {
-      cause: error,
-    });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      data = await download(name);
+      break;
+    } catch (error) {
+      if (!error?.transient || attempt >= downloadLimits.retries) throw error;
+      // (one more try after a short wait: a dropped connection or a server hiccup often clears)
+      await pause(downloadLimits.retryDelayMs);
+    }
   }
-  throwIfAborted(signal);
-  if (validate) {
-    const issue = validate(data);
-    if (issue) throw new Error(`Invalid bundled demo data ${name}: ${issue}.`);
+  const issue = validate?.(data);
+  if (issue) {
+    damaged.add(name);
+    throw new Error(`Invalid bundled demo data ${name}: ${issue}.`);
   }
+  damaged.delete(name);
   return data;
 }
 
@@ -288,8 +395,39 @@ function resultsIssue(data) {
   if (!isObject(data.maps) && !Array.isArray(data.maps)) return "missing leaderboard map list";
   if (!isObject(data.drivers)) return "missing leaderboard drivers";
   if (!Array.isArray(data.rows)) return "missing leaderboard rows";
-  if (data.rows.some((row) => !isObject(row))) return "invalid leaderboard row";
+  // (say which row, and what it lacks: the page can then show nothing from it)
+  const bad = data.rows.findIndex((row) => !isObject(row));
+  if (bad >= 0) return `invalid leaderboard row ${bad + 1}`;
+  // (the check the pages make, made here too: a file they would refuse is not kept for their Retry)
+  try {
+    checkResults(data);
+  } catch (error) {
+    return error.message.replace(/\.$/, "");
+  }
   return null;
+}
+
+// The leaderboard is downloaded once per page: the results page, the practice library's badges and a
+// drive report all ask for it. Each caller gets its own copy, and a failed download is tried again.
+let resultsPromise;
+function loadResults(signal) {
+  resultsPromise ||= json("results.json", { validate: resultsIssue }).catch((error) => {
+    resultsPromise = null;
+    throw error;
+  });
+  return waitForShared(resultsPromise, signal).then((data) => structuredClone(data));
+}
+
+// Map packs kept in memory: the most recently used few. A pack is tens of megabytes once parsed, and a
+// visitor browsing every neighbourhood on a phone would otherwise hold them all.
+const PACK_CACHE_LIMIT = 3;
+function cachedPack(item) {
+  let entry = packCache.get(item.id);
+  if (entry) packCache.delete(item.id);
+  else entry = loadPack(item);
+  packCache.set(item.id, entry);
+  while (packCache.size > PACK_CACHE_LIMIT) packCache.delete(packCache.keys().next().value);
+  return entry;
 }
 
 function loadPack(item) {
@@ -311,8 +449,7 @@ async function selection(query, body, signal) {
   if (!item)
     throw new Error("The public demo supports the bundled neighbourhoods only. Use the local app for custom maps.");
   throwIfAborted(signal);
-  if (!packCache.has(item.id)) packCache.set(item.id, loadPack(item));
-  const entry = await waitForShared(packCache.get(item.id), signal);
+  const entry = await waitForShared(cachedPack(item), signal);
   throwIfAborted(signal);
   return { item, entry };
 }
@@ -372,7 +509,7 @@ export async function demoApi(path, body, { signal } = {}) {
   // (the local server's liveness check, answered without loading a map)
   if (api === "/api/health") return { ok: true, version: `${demoVersion()}-demo`, demo: true };
   if (api === "/api/maps") return { maps: structuredClone(await loadCatalog(signal)) };
-  if (api === "/api/results") return json("results.json", { signal, validate: resultsIssue });
+  if (api === "/api/results") return loadResults(signal);
   if (api === "/api/bench/runs") {
     const name = url.searchParams.get("name");
     const all = readRuns(localRunStorage());
@@ -407,8 +544,15 @@ export async function demoApi(path, body, { signal } = {}) {
     };
   }
   if (api === "/api/bench/save") return saveRun(body, localRunStorage());
-  if (!["/api/status", "/api/map", "/api/route", "/api/drives"].includes(api))
-    throw new Error("This action needs the local app. The public demo uses the free Rules driver.");
+  if (!["/api/status", "/api/map", "/api/route", "/api/drives"].includes(api)) {
+    // (name what was asked for, so a report of this message says which feature the demo lacks)
+    const error = new Error(
+      `This action needs the local app (${api.slice(0, 80)} is not part of the public demo). The public demo uses the free Rules driver.`,
+    );
+    error.code = "demo_unsupported";
+    error.endpoint = api;
+    throw error;
+  }
   const from = api === "/api/route" || api === "/api/drives" ? startCoordinates(body) : null;
   const to = api === "/api/route" ? coordinates(body, "to") : null;
   const options = api === "/api/route" ? routeOptions(body) : null;

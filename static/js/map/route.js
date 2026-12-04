@@ -483,6 +483,8 @@ export class Route {
   // right of the route, and the route arc length where it stops running beside the route (a turn, a
   // change in the lanes, a roundabout or the destination). Null when there is no such lane here.
   laneSpan(s, delta) {
+    // (half a lane, or a NaN, would index no lane and give a span at NaN metres)
+    if (!Number.isInteger(delta)) throw new TypeError("Route.laneSpan takes a whole number of lanes to the right");
     const starts = this.laneEdgeStarts();
     const here = this.laneAt(s),
       to = here.idx + delta;

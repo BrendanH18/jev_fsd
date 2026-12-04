@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/lab.css">
   <link rel="stylesheet" href="/css/hud.css">
+  <link rel="stylesheet" href="/css/hud-extras.css">
   <script type="importmap">
   {
     "imports": {
@@ -94,6 +95,12 @@
             <span id="world-conditions">15:30 · Dry · 80 m sight</span>
           </div>
           <p id="trip-arrival" class="trip-arrival" hidden></p>
+          <div class="trip-tools" role="group" aria-label="Display tools">
+            <button id="focus-mode" type="button" class="chip-button" aria-pressed="false" title="F · hide everything but guidance and the instruments" data-drive-shortcut="F">Focus mode</button>
+            <button id="fullscreen-toggle" type="button" class="chip-button" aria-pressed="false" hidden>Full screen</button>
+            <button id="copy-report" type="button" class="chip-button" title="Copies the world, the car's position and the browser, for a bug report">Copy report</button>
+            <span id="last-device" class="muted last-device" role="status"></span>
+          </div>
         </div>
       </section>
     </div>
@@ -103,6 +110,7 @@
         <div class="minimap-picker">
           <canvas id="minimap" width="220" height="220" tabindex="0" aria-keyshortcuts="Enter Home ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight Escape + -" aria-label="Route minimap, heading up" aria-describedby="minimap-help">This browser cannot display the route minimap.</canvas>
           <span id="minimap-cursor" hidden aria-hidden="true"></span>
+          <span id="map-pointer" class="map-pointer" hidden aria-hidden="true"><i>▲</i><b></b></span>
         </div>
         <span id="route-status" role="status" hidden></span>
         <span id="minimap-help" hidden>Click or press Enter to open the full map. Click a destination, or move the marker with the arrow keys and press Enter to select it. Hold Shift for finer movement. Home returns the marker to your car. Escape returns to the driving map. Plus and minus zoom the driving map in and out. N keeps north up or turns the map with the car.</span>
@@ -115,8 +123,13 @@
           <li><i class="key-bike"></i>Cyclist</li>
           <li><i class="key-destination"></i>Destination</li>
         </ul>
+        <div id="map-places" class="map-places" hidden>
+          <div class="map-places-head"><span class="label">Places</span><button id="map-places-pin" type="button" class="chip-button" hidden aria-pressed="false">Save destination</button><button id="map-places-clear" type="button" class="chip-button" hidden>Clear recent</button></div>
+          <ul id="map-places-list" class="map-places-list" aria-label="Saved and recent destinations"></ul>
+        </div>
         <div class="minimap-footer">
           <button id="map-view-toggle" type="button" class="chip-button" aria-controls="minimap" aria-expanded="false">Full map</button>
+          <span class="map-zoom" role="group" aria-label="Driving map zoom"><button id="map-zoom-out" type="button" class="chip-button" aria-controls="minimap" aria-label="Zoom the driving map out" title="Show more of the map">−</button><button id="map-zoom-in" type="button" class="chip-button" aria-controls="minimap" aria-label="Zoom the driving map in" title="Show less of the map, closer">+</button></span>
           <button id="map-north-up" type="button" class="chip-button map-north" aria-pressed="false" aria-label="Keep north up on the driving map" title="The driving map turns with the car; select to keep north up">N↑</button>
           <button id="map-collapse" type="button" class="chip-button" aria-controls="minimap" aria-expanded="true" aria-label="Hide the driving map">Hide</button>
           <div id="map-note" class="note"></div>
@@ -138,6 +151,7 @@
             <button type="button" role="tab" id="insights-tab-coach" data-insights-tab="coach" aria-controls="insights-coach" aria-selected="false" tabindex="-1">Coach</button>
             <button type="button" role="tab" id="insights-tab-eyes" data-insights-tab="eyes" aria-controls="insights-eyes" aria-selected="false" tabindex="-1">AI eyes</button>
             <button type="button" role="tab" id="insights-tab-log" data-insights-tab="log" aria-controls="insights-log" aria-selected="false" tabindex="-1">Log<span id="insights-log-count" class="tab-count bad" hidden></span></button>
+            <button type="button" role="tab" id="insights-tab-trip" data-insights-tab="trip" aria-controls="insights-trip" aria-selected="false" tabindex="-1">Trip</button>
           </div>
           <div id="insights-pilot" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-pilot" data-insights-panel="pilot">
             <section id="decision-card" class="decision-card panel" aria-label="Autopilot decision">
@@ -152,6 +166,11 @@
                 <div class="stat"><span id="model-cost-label" class="label">model cost</span><span id="cost">$0</span></div>
                 <div class="stat"><span class="label">fallbacks</span><span id="fallbacks">0</span></div>
               </div>
+              <div id="latency-trend" class="latency-trend" hidden>
+                <svg id="latency-spark" class="latency-spark" viewBox="0 0 120 24" preserveAspectRatio="none" role="img" aria-label="Recent decision latency"><polyline points=""/></svg>
+                <span id="latency-range" class="muted"></span>
+              </div>
+              <p id="pilot-totals" class="muted pilot-totals" hidden></p>
               <button id="panel-toggle" class="chip-button inspect" data-inspect aria-controls="panel" aria-expanded="false" data-drive-shortcut="I">Inspect JSON</button>
             </section>
           </div>
@@ -165,27 +184,44 @@
               <div class="incident" title="Safety-layer emergency brakes"><span id="safety">0</span><small>safety brakes</small></div>
             </section>
             <p id="incidents-clean" class="muted insights-hint">Clean drive so far: no collisions, red lights, missed stops or yields.</p>
+            <p id="last-incident" class="muted insights-hint" hidden></p>
+            <p id="clean-streak" class="muted insights-hint" hidden></p>
+            <p id="incident-rate" class="muted insights-hint" hidden></p>
           </div>
           <div id="insights-coach" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-coach" data-insights-panel="coach" hidden></div>
           <div id="insights-eyes" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-eyes" data-insights-panel="eyes" hidden>
             <p id="insights-eyes-off" class="muted insights-hint">AI eyes draws what the driver can and cannot see. <button id="insights-eyes-on" type="button" class="chip-button">Turn on AI eyes</button></p>
           </div>
           <div id="insights-log" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-log" data-insights-panel="log" hidden>
-            <div class="notice-log-head"><span class="label">Recent notices</span><span class="notice-log-actions"><label class="check"><input id="notice-log-alerts" type="checkbox"> Alerts only</label><button id="notice-log-copy" type="button" class="chip-button" disabled>Copy</button><button id="notice-log-clear" type="button" class="chip-button" disabled>Clear</button></span></div>
+            <div class="notice-log-head"><span class="label">Recent notices</span><span class="notice-log-actions"><label class="check"><input id="notice-log-alerts" type="checkbox"> Alerts only</label><button id="notice-log-copy" type="button" class="chip-button" disabled>Copy</button><button id="notice-log-save" type="button" class="chip-button" disabled aria-label="Save the notices as a text file">Save</button><button id="notice-log-clear" type="button" class="chip-button" disabled>Clear</button></span></div>
+            <div class="notice-log-tools"><input id="notice-log-filter" type="search" class="feature-filter" placeholder="Find in notices" aria-label="Find in notices" autocomplete="off" spellcheck="false" data-local-keys=""><span id="notice-log-summary" class="muted" role="status"></span></div>
             <ol id="notice-log" class="notice-log"></ol>
             <p id="notice-log-empty" class="muted insights-hint">Notices appear here as they happen, so one you missed can still be read.</p>
+          </div>
+          <div id="insights-trip" class="insights-panel" role="tabpanel" aria-labelledby="insights-tab-trip" data-insights-panel="trip" hidden>
+            <div class="notice-log-head"><span class="label">Trip computer</span><span class="notice-log-actions"><button id="trip-copy" type="button" class="chip-button">Copy</button><button id="trip-reset" type="button" class="chip-button" aria-label="Reset the trip figures">Reset</button></span></div>
+            <dl id="trip-rows" class="trip-rows"></dl>
+            <p class="muted trip-line"><span class="label">now</span> <span id="trip-g">steady</span></p>
+            <p class="muted trip-line"><span class="label">0 to 50 km/h</span> <span id="trip-sprint" title="The time from a standstill to 50 km/h: the last run and the best this trip">–</span></p>
+            <p class="muted trip-line"><span class="label">odometer</span> <span id="trip-odometer" title="Every drive on this device">–</span></p>
+            <div class="notice-log-head"><span class="label">Directions</span><span class="notice-log-actions"><button id="directions-copy" type="button" class="chip-button" disabled>Copy</button></span></div>
+            <p id="directions-summary" class="muted trip-line">Set a destination to list its turns.</p>
+            <ol id="directions-list" class="directions-list" aria-label="Route directions"></ol>
           </div>
         </div>
       </section>
     </div>
 
     <div id="dock-bottom" class="dock-bottom">
+      <div id="pause-veil" class="pause-veil panel" role="group" aria-label="Paused" hidden><strong>Paused</strong><span id="pause-veil-detail" class="muted"></span><button id="pause-veil-resume" type="button" class="toggle">Resume</button></div>
       <div id="badge" class="badge" role="status" aria-live="polite" hidden></div>
       <div id="instrument-group" class="cluster panel" role="group" aria-label="Driving instruments">
         <span id="left-indicator" class="indicator" aria-hidden="true">◀</span>
         <div id="limit-sign" class="limit-sign" title="Speed limit" role="group" aria-label="Speed limit in kilometres per hour"><small>MAXIMUM</small><b id="limit">–</b><span id="limit-was" class="limit-was" hidden></span></div>
         <div id="speed-readout" class="speed" role="group" aria-label="Current speed"><span id="gear" class="gear" title="Reversing" hidden>R</span><span id="speed">0</span><small>km/h</small></div>
-        <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="set-speed" class="set-speed" hidden></span><span id="speed-warning" hidden>Slow down</span></div>
+        <div class="cluster-mode"><span id="drive-mode">MANUAL</span><span id="set-speed" class="set-speed" hidden></span><span id="cruise-speed" class="set-speed cruise-speed" hidden></span><span id="limiter-lamp" class="set-speed limiter-lamp" title="The speed limiter is easing the accelerator" hidden>LIMITER</span><span id="speed-warning" hidden>Slow down</span></div>
+        <div id="input-bars" class="input-bars" role="img" aria-label="Steering and pedals" hidden><i class="input-steer"><b id="input-steer"></b></i><i class="input-pedal brake"><b id="input-brake"></b></i><i class="input-pedal throttle"><b id="input-throttle"></b></i></div>
+        <div id="cluster-extra" class="cluster-extra" hidden><span id="cluster-clock" hidden></span><span id="cluster-fps" hidden></span></div>
         <span id="right-indicator" class="indicator" aria-hidden="true">▶</span>
       <div id="route-progress" class="route-progress" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
       </div>
@@ -194,6 +230,7 @@
     <section id="settings" class="settings-sheet panel" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
       <header class="settings-sheet-head" data-settings-part="">
         <h2 id="settings-title" class="settings-title">Settings<small id="settings-subtitle" class="settings-subtitle"></small></h2>
+        <span class="settings-search" data-search-skip=""><input id="settings-search" type="search" class="feature-filter" placeholder="Find a setting" aria-label="Find a setting" aria-controls="settings-search-results" autocomplete="off" spellcheck="false" data-local-keys=""><ul id="settings-search-results" class="settings-search-results" aria-label="Matching settings" hidden></ul></span>
         <button id="settings-inspect" class="chip-button settings-inspect" data-inspect aria-controls="panel" aria-expanded="false">Inspect JSON</button>
         <button id="settings-close" type="button" class="chip-button" aria-label="Close settings" aria-keyshortcuts="Escape">×</button>
       </header>
@@ -244,7 +281,7 @@
           </select></label>
         <div class="seed-setting"><label id="world-seed-label" class="label" for="world-seed">world seed</label>
           <span class="seed-row"><input id="world-seed" type="number" min="1" max="2147483647" step="1" value="1" required aria-describedby="world-seed-help"><button id="randomize-seed" type="button" class="chip-button" title="Pick a random world seed" aria-describedby="randomize-seed-help">Random</button></span></div>
-        <div class="wide settings-share"><button id="copy-drive-link" type="button" class="chip-button" aria-describedby="copy-drive-link-help">Copy drive link</button><span id="copy-drive-link-status" class="muted" role="status"></span></div>
+        <div class="wide settings-share"><button id="copy-drive-link" type="button" class="chip-button" aria-describedby="copy-drive-link-help">Copy drive link</button><button id="share-drive-link" type="button" class="chip-button" aria-describedby="share-drive-link-help" hidden>Share</button><span id="copy-drive-link-status" class="muted" role="status"></span></div>
       </div>
       <div id="settings-panel-garage" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-garage" data-settings-panel="garage" data-settings-part="" hidden>
         <section class="vehicle-garage" aria-labelledby="garage-heading">
@@ -329,6 +366,8 @@
             </div>
           </div>
           <p id="vehicle-spec" class="vehicle-spec" role="status" aria-live="polite" aria-atomic="true">Touring sedan · Balanced comfort and control</p>
+          <div class="garage-tools"><button id="garage-random" type="button" class="chip-button" aria-describedby="garage-random-help">Surprise me</button></div>
+          <details id="vehicle-details" class="vehicle-details"><summary>Dimensions</summary><dl id="vehicle-details-rows" class="trip-rows"></dl></details>
         </section>
       </div>
       <div id="settings-panel-controls" class="settings-grid settings-panel" role="tabpanel" aria-labelledby="settings-tab-controls" data-settings-panel="controls" data-settings-part="" hidden>
@@ -348,13 +387,61 @@
         </div>
         <label><span class="label">notices</span>
           <select id="notice-level" aria-describedby="notice-level-help"><option value="all">All notices</option><option value="important">Important only</option></select></label>
+        <label><span class="label">notice time</span>
+          <select id="notice-time" aria-describedby="notice-time-help"><option value="standard">Standard</option><option value="longer">Longer</option><option value="hold">Until dismissed</option></select></label>
+        <label><span class="label">notice place</span>
+          <select id="notice-position" aria-describedby="notice-position-help"><option value="auto">Standard</option><option value="top">Top of the screen</option><option value="bottom">Above the instruments</option></select></label>
         <h3 class="settings-section-heading">Display</h3>
+        <label><span class="label">speed units</span>
+          <select id="speed-units" aria-describedby="speed-units-help"><option value="kmh">km/h and metres</option><option value="mph">mph, feet and miles</option></select></label>
+        <label><span class="label">clock</span>
+          <select id="clock-style" aria-describedby="clock-style-help"><option value="24">24-hour</option><option value="12">12-hour</option></select></label>
+        <label class="wide"><span class="label">HUD opacity</span>
+          <span class="range-row"><input id="hud-opacity" type="range" min="40" max="100" step="5" value="100" aria-label="HUD opacity" aria-describedby="hud-opacity-help"><output id="hud-opacity-value" for="hud-opacity" class="muted">100%</output></span></label>
+        <div class="settings-checks">
+          <label class="check"><input id="show-inputs" type="checkbox" aria-describedby="show-inputs-help"> Steering and pedal bars</label>
+          <label class="check"><input id="show-clock" type="checkbox" aria-describedby="show-clock-help"> Clock on the instruments</label>
+          <label class="check"><input id="show-fps" type="checkbox" aria-describedby="show-fps-help"> Frame rate</label>
+          <label class="check"><input id="pause-veil-setting" type="checkbox" checked aria-describedby="pause-veil-help"> Paused card</label>
+          <label class="check"><input id="keep-awake" type="checkbox" aria-describedby="keep-awake-help"> Keep the screen awake</label>
+          <label class="check"><input id="focus-pause" type="checkbox" aria-describedby="focus-pause-help"> Pause when the window loses focus</label>
+          <label class="check"><input id="large-targets" type="checkbox" aria-describedby="large-targets-help"> Larger buttons</label>
+          <label class="check"><input id="strong-focus" type="checkbox" aria-describedby="strong-focus-help"> Stronger focus ring</label>
+        </div>
+        <h3 class="settings-section-heading">Voice and driving aids</h3>
+        <div class="settings-checks">
+          <label class="check"><input id="voice-guidance" type="checkbox" aria-describedby="voice-guidance-help"> Voice guidance</label>
+          <label><span class="label">voice speed</span>
+            <select id="voice-rate" aria-describedby="voice-rate-help"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option></select></label>
+          <label><span class="label">voice</span>
+            <select id="voice-name" aria-describedby="voice-name-help"><option value="">Browser default</option></select></label>
+          <button id="voice-test" type="button" class="chip-button" aria-describedby="voice-guidance-help">Test voice</button>
+          <label class="wide"><span class="label">voice volume</span>
+            <span class="range-row"><input id="voice-volume" type="range" min="10" max="100" step="5" value="100" aria-label="Voice volume" aria-describedby="voice-volume-help"><output id="voice-volume-value" for="voice-volume" class="muted">100%</output></span></label>
+          <label class="check"><input id="voice-alerts" type="checkbox" aria-describedby="voice-alerts-help"> Voice reads alerts</label>
+          <label class="check"><input id="turn-chime" type="checkbox" aria-describedby="turn-chime-help"> Chime before a turn</label>
+          <label class="check"><input id="speed-limiter" type="checkbox" aria-describedby="speed-limiter-help"> Speed limiter</label>
+          <label class="check"><input id="speed-steer" type="checkbox" aria-describedby="speed-steer-help"> Gentler steering at speed</label>
+          <label><span class="label">caption place</span>
+            <select id="caption-position" aria-describedby="caption-position-help"><option value="bottom">Bottom</option><option value="top">Top</option></select></label>
+          <label><span class="label">caption size</span>
+            <select id="caption-size" aria-describedby="caption-size-help"><option value="standard">Standard</option><option value="large">Large</option><option value="larger">Larger</option></select></label>
+        </div>
+        <h3 class="settings-section-heading">Back up settings</h3>
+        <div class="wide settings-backup" data-search-skip="">
+          <button id="prefs-export" type="button" class="chip-button" aria-describedby="prefs-backup-help">Export settings</button>
+          <button id="prefs-import" type="button" class="chip-button" aria-describedby="prefs-backup-help">Import settings</button>
+          <input id="prefs-import-file" type="file" accept="application/json,.json" hidden aria-label="Settings backup file">
+          <button id="prefs-reset" type="button" class="chip-button" aria-describedby="prefs-reset-help">Reset all settings</button>
+          <span id="prefs-backup-status" class="muted" role="status"></span>
+        </div>
+        <h3 class="settings-section-heading">Look and layout</h3>
         <label><span class="label">HUD size</span>
           <select id="hud-scale" aria-describedby="hud-scale-help"><option value="compact">Compact</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
         <label><span class="label">panels</span>
           <select id="hud-surface" aria-describedby="hud-surface-help"><option value="glass">See-through</option><option value="solid">Solid</option></select></label>
         <label><span class="label">HUD theme</span>
-          <select id="hud-theme" aria-describedby="hud-theme-help"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match system</option></select></label>
+          <select id="hud-theme" aria-describedby="hud-theme-help"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match system</option><option value="daylight">Follow the world's daylight</option></select></label>
         <div class="wide settings-reset">
           <button id="reset-hud-layout" type="button" class="chip-button" aria-describedby="reset-hud-layout-help">Reset HUD layout</button>
           <span id="reset-hud-layout-help" class="muted">Closes the insights drawer, folds the trip card and returns Settings, the inspector, the minimap and the display choices to their first views.</span>
@@ -384,6 +471,8 @@
 
     <div id="keys-help" class="keys-help panel" role="dialog" aria-modal="false" aria-labelledby="keys-help-title" hidden data-local-keys="">
       <div class="card-heading"><h2 id="keys-help-title" class="label a11y-heading">Keyboard &amp; Gamepad</h2><button id="keys-close" type="button" class="chip-button" aria-label="Close shortcuts" aria-keyshortcuts="Escape">×</button></div>
+      <input id="keys-filter" type="search" class="feature-filter keys-filter" placeholder="Find a shortcut, such as horn" aria-label="Find a shortcut" autocomplete="off" spellcheck="false">
+      <p id="keys-no-match" class="muted" role="status" hidden>No shortcut matches. Clear the box to see them all.</p>
       <ol class="keys-start" aria-label="Getting started">
         <li><strong>Pick a destination.</strong> Click the minimap, or explore cities for a suggested drive.</li>
         <li><strong>Drive.</strong> Use the keys below, or press <kbd>J</kbd> to let the autopilot drive.</li>
@@ -399,6 +488,8 @@
         <dt><kbd>H</kbd></dt><dd>Horn (with sound on)</dd>
         <dt><kbd>R</kbd></dt><dd>Reset to lane</dd>
         <dt><kbd>P</kbd></dt><dd>Pause</dd>
+        <dt><kbd>N</kbd></dt><dd>Cruise control: hold this speed while driving by hand, or cancel it</dd>
+        <dt><kbd>7</kbd> <kbd>9</kbd></dt><dd>Cruise control slower / faster</dd>
       </dl>
       <div class="keys-section-heading"><h3 class="label a11y-heading">View and camera</h3></div>
       <dl>
@@ -411,6 +502,10 @@
       <div class="keys-section-heading"><h3 class="label a11y-heading">Panels and map</h3></div>
       <dl>
         <dt><kbd>T</kbd></dt><dd>Show or hide the insights drawer</dd>
+        <dt><kbd>G</kbd></dt><dd>Open or close Settings</dd>
+        <dt><kbd>F</kbd></dt><dd>Focus mode: hide everything but guidance and the instruments</dd>
+        <dt><kbd>Y</kbd></dt><dd>Show the last notice again</dd>
+        <dt><kbd>U</kbd></dt><dd>Read out the distance and time left</dd>
         <dt><kbd>I</kbd></dt><dd>Toggle inspector drawer</dd>
         <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom the driving minimap while it has focus</dd>
         <dt><kbd>N</kbd></dt><dd>Keep north up on the focused driving minimap, or turn it with the car</dd>
@@ -446,6 +541,7 @@
     <div class="actions">
       <button id="pin-decision" type="button" class="toggle" aria-pressed="false" title="Freeze live updates in the inspector" aria-describedby="pin-decision-help">Pin</button>
       <button id="copy-json" type="button" class="toggle" aria-describedby="copy-json-help">Copy JSON</button>
+      <button id="download-json" type="button" class="toggle" aria-describedby="download-json-help">Download</button>
       <button id="copy-curl" type="button" class="toggle" aria-describedby="copy-curl-help">Copy as curl</button>
       <button id="save-snapshot" type="button" class="toggle" aria-describedby="save-snapshot-help">Save snapshot</button>
       <button id="edit-style" type="button" class="toggle" aria-describedby="edit-style-help">Driving style</button>
@@ -482,11 +578,39 @@
   <span id="hud-theme-help" hidden>Colours the HUD panels; the 3D street keeps its own lighting.</span>
   <span id="copy-drive-link-help" hidden>Copies a link that opens this drive with the same city, car, paint, weather and time.</span>
   <span id="notice-level-help" hidden>Important only shows incidents, safety warnings and stops; every notice still reaches the insights log.</span>
+  <span id="notice-time-help" hidden>Longer keeps each notice two and a half times as long; Until dismissed keeps it until you select it or another replaces it.</span>
+  <span id="notice-position-help" hidden>Standard shows notices at the top on wide screens and above the instruments on phones. Choose one place for every screen.</span>
+  <span id="speed-units-help" hidden>Changes the speed, the limit sign and guidance distances. The simulation stays metric.</span>
+  <span id="clock-style-help" hidden>How arrival times and the instrument clock read.</span>
+  <span id="hud-opacity-help" hidden>Fades the driving panels so more of the road shows through. Settings and dialogs stay solid.</span>
+  <span id="show-inputs-help" hidden>Shows the steering, brake and accelerator the car receives beside the speed.</span>
+  <span id="show-clock-help" hidden>Shows the world's time of day beside the speed.</span>
+  <span id="show-fps-help" hidden>Shows how many frames a second the driving view draws.</span>
+  <span id="pause-veil-help" hidden>Shows a card with Resume while a drive by hand is paused.</span>
+  <span id="keep-awake-help" hidden>Asks the device not to dim or lock the screen while the drive is open.</span>
+  <span id="focus-pause-help" hidden>Pauses a drive by hand when you switch to another window or tab.</span>
+  <span id="large-targets-help" hidden>Makes HUD buttons at least 44 pixels tall and wide, for touch and for unsteady pointers.</span>
+  <span id="strong-focus-help" hidden>Draws a thicker ring around the control that has keyboard focus.</span>
+  <span id="voice-guidance-help" hidden>The browser speaks each turn ahead of time and again as it comes up. Works with sound off.</span>
+  <span id="voice-volume-help" hidden>How loud the voice is, apart from the drive's own sounds.</span>
+  <span id="voice-alerts-help" hidden>The voice also says collisions and rules broken as they happen.</span>
+  <span id="caption-size-help" hidden>How large sound captions are drawn.</span>
+  <span id="share-drive-link-help" hidden>Opens the system's share sheet with a link to this drive.</span>
+  <span id="voice-rate-help" hidden>How fast the voice speaks.</span>
+  <span id="voice-name-help" hidden>Chooses among the voices this browser offers.</span>
+  <span id="turn-chime-help" hidden>Plays two soft notes as a turn comes within reach, with sound on.</span>
+  <span id="speed-limiter-help" hidden>Eases the accelerator off at the posted limit while you drive by hand.</span>
+  <span id="speed-steer-help" hidden>Turns the wheel less for the same key or stick at higher speeds.</span>
+  <span id="caption-position-help" hidden>Where sound captions sit on the screen.</span>
+  <span id="prefs-backup-help" hidden>Saves every remembered display and control choice to a file, or reads one back. Saved places, drives and model set-ups are not included.</span>
+  <span id="prefs-reset-help" hidden>Forgets every remembered display and control choice and reloads the page. Select twice to confirm.</span>
+  <span id="garage-random-help" hidden>Picks a random vehicle and paint.</span>
   <span id="restart-world-help" hidden>Applies the selected traffic and world seed, keeping the current car.</span>
   <span id="vehicle-options-help" hidden>Free drives swap the car straight away, once it has stopped.</span>
   <span id="paint-options-help" hidden>The new paint appears on your car straight away.</span>
   <span id="pin-decision-help" hidden>Stops the inspector following new decisions while the drive continues.</span>
   <span id="copy-json-help" hidden>Copies the data shown on the current inspector tab.</span>
+  <span id="download-json-help" hidden>Saves the data shown on the current inspector tab as a JSON file.</span>
   <span id="copy-curl-help" hidden>Copies a command for reproducing the displayed model request.</span>
   <span id="save-snapshot-help" hidden>Saves the displayed decision state and its questions.</span>
   <span id="edit-style-help" hidden>Adds the supplied driving style to model requests.</span>

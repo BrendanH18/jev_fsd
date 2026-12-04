@@ -962,7 +962,8 @@ def check_incident_comparison(page):
     }""")
     dialog = page.get_by_role("dialog", name="Drive report")
     print("Recorded events:", dialog.locator(".incident-replay").all_text_contents(), flush=True)
-    stop = dialog.locator(".incident-replay").filter(has_text="Missed stop").first
+    # (the debrief shows the event under its failure too; the list of recorded events is the one folded away)
+    stop = dialog.locator("details .incident-replay").filter(has_text="Missed stop").first
     stop.wait_for(state="attached")
     stop.locator("xpath=ancestor::details").evaluate("d => d.open = true")
     print("Manual incident:", stop.inner_text(), flush=True)

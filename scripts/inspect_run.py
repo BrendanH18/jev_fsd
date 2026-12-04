@@ -6,6 +6,8 @@ from fnmatch import fnmatchcase
 import gzip
 import io
 import json
+import os
+import tempfile
 from html import escape as escape_html
 from math import isfinite
 from pathlib import Path
@@ -618,6 +620,7 @@ def main(argv=None):
         choices=("json", "table", "markdown", "csv"),
         help="output format (default: JSON for reports and table for catalogs)",
     )
+    parser.add_argument("--output", type=Path, help="write the result to this file instead of stdout (.gz to compress)")
     parser.add_argument("--top", type=int, help="limit ranked route lists and digest entries to top N")
     parser.add_argument("--only-failures", action="store_true", help="include only failed routes")
     parser.add_argument("--failure-reason", action="append", help="match a recorded failure reason (repeatable)")
@@ -727,6 +730,7 @@ def main(argv=None):
                 "expected_repeats",
                 "complete_coverage",
                 "require_selection",
+                "output",
             )
         ):
             parser.error("catalog listing does not take run selection or validation options")
@@ -767,6 +771,10 @@ def main(argv=None):
     input_paths = [args.run, *([args.compare] if args.compare else args.repeat or ())]
     if input_paths.count(Path("-")) > 1:
         parser.error("standard input can supply only one saved report")
+    if args.output and _holds_report(args.output):
+        parser.error("--output would overwrite a saved report")
+    if args.output and (args.output.is_dir() or not args.output.parent.is_dir()):
+        parser.error(f"--output must name a file in an existing directory: {args.output}")
     for field, flag in (
         ("route", "--route"),
         ("exclude_route", "--exclude-route"),
@@ -911,8 +919,9 @@ def main(argv=None):
             for side, reason in regression["coverage"]["stopped"].items():
                 print(f"The {side} report stopped early: {reason}", file=sys.stderr)
     try:
-        print(
-            format_output(output, args.format or "json", is_summary=args.summary, is_compare=args.compare is not None)
+        _emit(
+            format_output(output, args.format or "json", is_summary=args.summary, is_compare=args.compare is not None),
+            args.output,
         )
     except ValueError as exc:
         parser.error(f"invalid numeric measurement: {exc}")
@@ -921,6 +930,34 @@ def main(argv=None):
     if regression and regression["coverage"]["incomplete"]:
         return 3
     return 0
+
+
+def _holds_report(path):
+    """Whether `path` already holds a saved report, held out or not."""
+    if not path.is_file():
+        return False
+    try:
+        run = json.loads(_read_text(path))
+    except (OSError, ValueError, EOFError, GzipError, RecursionError):
+        return False
+    return isinstance(run, dict) and isinstance(run.get("results"), list)
+
+
+def _emit(text, path):
+    """Print the result, or put it in `path` whole: a reader never sees half a file."""
+    if path is None:
+        print(text)
+        return
+    data = f"{text}\n".encode()
+    handle, name = tempfile.mkstemp(prefix=".inspect-", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(gzip.compress(data) if path.suffix == ".gz" else data)
+        os.chmod(name, 0o644)
+        os.replace(name, path)
+    except OSError:
+        os.unlink(name)
+        raise
 
 
 def _repeat_output(paths, args, filters):
@@ -951,7 +988,7 @@ def _repeat_output(paths, args, filters):
         raise ValueError("no routes match across the saved attempts")
     if args.complete_coverage and (not output["routes"]["matched"] or output["routes"]["excluded"]):
         raise ValueError("incomplete repeat coverage; omit --complete-coverage to inspect excluded routes")
-    print(format_output(output, args.format or "json", is_repeat=True))
+    _emit(format_output(output, args.format or "json", is_repeat=True), args.output)
     return 0
 
 

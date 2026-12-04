@@ -8,18 +8,26 @@
 //   node scripts/check_repo.mjs --github        # findings as GitHub Actions annotations
 //   node scripts/check_repo.mjs --json out.json # findings as JSON (- for standard output)
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { isMain, parseOptions, writeArtifact } from "./cli_tools.mjs";
+import { GROUPS, registerMore } from "./check_repo_more.mjs";
+import { isMain, parseOptions, readJson, writeArtifact } from "./cli_tools.mjs";
 import { buildGraph, closure, REPO } from "./import_graph.mjs";
 
-const USAGE = `Usage: node scripts/check_repo.mjs [--rule NAME[,NAME...]] [--list] [--github] [--json PATH]
-  --rule LIST   run only these rules (see --list); * matches any run of characters, as in doc-*
-  --list        print every rule with what it guards, and exit
-  --github      print findings as GitHub Actions annotations
-  --json PATH   also write the findings as JSON (- for standard output)
-  -h, --help    show this help`;
+const USAGE = `Usage: node scripts/check_repo.mjs [--rule NAME[,NAME...]] [--group NAME[,NAME...]] [options]
+  --rule LIST      run only these rules (see --list); * matches any run of characters, as in doc-*
+  --group LIST     run only the rules of these groups: ci, docs, tests or repo
+  --list           print every rule with its group and what it guards, and exit
+  --changed LIST   keep only findings in these files, comma-separated (- reads one a line from stdin)
+  --since REF      keep only findings in the files changed since the merge base with REF
+  --baseline FILE  ignore the findings saved in FILE, so only new ones fail
+  --save-baseline FILE  save this run's findings as a baseline, and exit 0
+  --timings        print each rule's run time, slowest first, on standard error
+  --summary PATH   append a Markdown table of the rules and their findings (for GITHUB_STEP_SUMMARY)
+  --github         print findings as GitHub Actions annotations
+  --json PATH      also write the findings as JSON (- for standard output)
+  -h, --help       show this help`;
 
 // ---------------------------------------------------------------------------------------------
 // The checkout
@@ -32,7 +40,12 @@ export function repo(root = REPO) {
     tracked() {
       if (!tracked) {
         try {
-          tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 })
+          tracked = execFileSync("git", ["ls-files", "-z"], {
+            cwd: root,
+            encoding: "utf8",
+            maxBuffer: 64 << 20,
+            stdio: ["ignore", "pipe", "ignore"],
+          })
             .split("\0")
             .filter(Boolean)
             .filter((f) => existsSync(path.join(root, f)));
@@ -1081,16 +1094,76 @@ rule(
   },
 );
 
+registerMore(rule, { docFiles, markdownParts });
+
 // ---------------------------------------------------------------------------------------------
 
-export async function run(root = REPO, names = Object.keys(RULES)) {
+// The group a rule belongs to (ci, docs, tests or repo), for --group and --list.
+export function groupOf(name) {
+  for (const [group, names] of Object.entries(GROUPS)) if (names.includes(name)) return group;
+  return null;
+}
+
+// Runs the named rules over a checkout. `timings`, when given, is filled with each rule's milliseconds.
+export async function run(root = REPO, names = Object.keys(RULES), { timings } = {}) {
   const r = repo(root);
   const findings = [];
   for (const name of names) {
+    const started = performance.now();
     const found = await RULES[name].fn(r);
+    if (timings) timings[name] = performance.now() - started;
     for (const f of found) findings.push({ rule: name, ...f });
   }
   return findings.sort((a, b) => a.rule.localeCompare(b.rule) || a.file.localeCompare(b.file) || a.line - b.line);
+}
+
+// "ci,docs": the rules of those groups, in registration order.
+export function selectGroups(list) {
+  const wanted = list
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const group of wanted)
+    if (!Object.hasOwn(GROUPS, group))
+      throw new Error(`Unknown group ${group}; the groups are ${Object.keys(GROUPS).join(", ")}.`);
+  return Object.keys(RULES).filter((name) => wanted.includes(groupOf(name)));
+}
+
+// A finding's identity for a baseline: its rule, file and message. The line is left out, so an
+// edit above a known finding does not make it new.
+const findingKey = (f) => `${f.rule}\n${f.file}\n${f.message}`;
+export const BASELINE_FORMAT = "jev-repo-baseline/1";
+
+// The findings a baseline does not hold. Each saved finding excuses one current finding.
+export function newFindings(findings, baseline) {
+  const left = new Map();
+  for (const f of baseline) left.set(findingKey(f), (left.get(findingKey(f)) ?? 0) + 1);
+  return findings.filter((f) => {
+    const n = left.get(findingKey(f)) ?? 0;
+    if (!n) return true;
+    left.set(findingKey(f), n - 1);
+    return false;
+  });
+}
+
+// A Markdown table of the rules that ran with their finding counts, then the findings.
+export function summaryMarkdown(names, findings) {
+  const count = (name) => findings.filter((f) => f.rule === name).length;
+  const out = [
+    "## Repository rules",
+    "",
+    findings.length
+      ? `${findings.length} finding${findings.length === 1 ? "" : "s"} from ${names.length} rule${names.length === 1 ? "" : "s"}.`
+      : `${names.length} rule${names.length === 1 ? "" : "s"}, no findings.`,
+  ];
+  if (findings.length) {
+    out.push("", "| Rule | Group | Findings |", "|---|---|---|");
+    for (const name of names.filter(count)) out.push(`| ${name} | ${groupOf(name) ?? ""} | ${count(name)} |`);
+    out.push("", "| Where | Rule | Finding |", "|---|---|---|");
+    for (const f of findings)
+      out.push(`| ${f.file}:${f.line} | ${f.rule} | ${f.message.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ")} |`);
+  }
+  return `${out.join("\n")}\n`;
 }
 
 const annotate = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
@@ -1124,26 +1197,90 @@ function quietTypelessWarning() {
 
 async function main(argv) {
   quietTypelessWarning();
-  const { help, args } = parseOptions(argv, ["rule", "json"], ["list", "github"]);
+  const { help, args } = parseOptions(
+    argv,
+    ["rule", "group", "json", "changed", "since", "baseline", "save-baseline", "summary"],
+    ["list", "github", "timings"],
+  );
   if (help) {
     console.log(USAGE);
     return 0;
   }
   if (args.list) {
-    for (const r of Object.values(RULES)) console.log(`${r.name.padEnd(22)} ${r.about}`);
+    for (const r of Object.values(RULES))
+      console.log(`${r.name.padEnd(22)} ${(groupOf(r.name) ?? "").padEnd(6)} ${r.about}`);
     return 0;
   }
-  const names = args.rule ? selectRules(args.rule) : Object.keys(RULES);
-  const findings = await run(REPO, names);
+  if (args.changed !== undefined && args.since !== undefined)
+    throw new Error("--changed and --since each name the changed files; use one.");
+  if (args.baseline !== undefined && args["save-baseline"] !== undefined)
+    throw new Error("--baseline reads a baseline and --save-baseline writes one; use one.");
+  let names = args.rule ? selectRules(args.rule) : Object.keys(RULES);
+  if (args.group) {
+    const grouped = new Set(selectGroups(args.group));
+    names = names.filter((name) => grouped.has(name));
+    if (!names.length) throw new Error("No rule is in both --rule and --group.");
+  }
+  let changed = null;
+  if (args.changed !== undefined)
+    changed = (args.changed === "-" ? readFileSync(0, "utf8").split("\n") : args.changed.split(","))
+      .map((f) => f.trim())
+      .filter(Boolean);
+  else if (args.since !== undefined) {
+    const git = (...a) => execFileSync("git", a, { cwd: REPO, encoding: "utf8", maxBuffer: 64 << 20 }).trim();
+    try {
+      const base = git("merge-base", args.since, "HEAD");
+      changed = [
+        ...new Set([
+          ...git("diff", "--name-only", base).split("\n"),
+          ...git("ls-files", "--others", "--exclude-standard").split("\n"),
+        ]),
+      ].filter(Boolean);
+    } catch (error) {
+      throw new Error(
+        `Cannot list the files changed since ${args.since}: ${String(error.stderr || error.message).trim()}`,
+      );
+    }
+  }
+  const timings = args.timings ? {} : undefined;
+  let findings = await run(REPO, names, { timings });
+  if (changed) {
+    const set = new Set(changed);
+    findings = findings.filter((f) => set.has(f.file));
+  }
+  if (args["save-baseline"]) {
+    writeArtifact(args["save-baseline"], `${JSON.stringify({ format: BASELINE_FORMAT, findings }, null, 2)}\n`);
+    console.error(
+      `check_repo: saved ${findings.length} finding${findings.length === 1 ? "" : "s"} as the baseline ${args["save-baseline"]}`,
+    );
+    return 0;
+  }
+  let known = 0;
+  if (args.baseline) {
+    const saved = readJson(args.baseline);
+    if (saved?.format !== BASELINE_FORMAT || !Array.isArray(saved.findings))
+      throw new Error(`${args.baseline} is not a ${BASELINE_FORMAT} file (--save-baseline writes one).`);
+    const fresh = newFindings(findings, saved.findings);
+    known = findings.length - fresh.length;
+    findings = fresh;
+  }
   for (const f of findings) {
     if (args.github) console.log(`::error file=${f.file},line=${f.line},title=${f.rule}::${annotate(f.message)}`);
     else console.log(`${f.file}:${f.line}: ${f.rule}: ${f.message}`);
   }
+  const scope = `${changed ? ` in ${changed.length} changed file${changed.length === 1 ? "" : "s"}` : ""}${known ? ` (${known} in the baseline)` : ""}`;
   console.error(
     findings.length
-      ? `check_repo: ${findings.length} finding${findings.length === 1 ? "" : "s"} from ${names.length} rule${names.length === 1 ? "" : "s"}`
-      : `check_repo: ${names.length} rule${names.length === 1 ? "" : "s"}, no findings`,
+      ? `check_repo: ${findings.length} finding${findings.length === 1 ? "" : "s"} from ${names.length} rule${names.length === 1 ? "" : "s"}${scope}`
+      : `check_repo: ${names.length} rule${names.length === 1 ? "" : "s"}, no findings${scope}`,
   );
+  if (timings) {
+    const rows = Object.entries(timings).sort((a, b) => b[1] - a[1]);
+    const total = rows.reduce((sum, [, ms]) => sum + ms, 0);
+    for (const [name, ms] of rows) console.error(`${String(Math.round(ms)).padStart(7)} ms  ${name}`);
+    console.error(`${String(Math.round(total)).padStart(7)} ms  total`);
+  }
+  if (args.summary) appendFileSync(args.summary, summaryMarkdown(names, findings));
   if (args.json) {
     const text = `${JSON.stringify(findings, null, 2)}\n`;
     if (args.json === "-") process.stdout.write(text);

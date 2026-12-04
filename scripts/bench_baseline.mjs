@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { markdownTable } from "../static/js/bench/report.js";
 import { isMain, jsonDifferences, readJson } from "./cli_tools.mjs";
 
 export const RUNS = fileURLToPath(new URL("../data/runs/", import.meta.url));
@@ -161,12 +162,15 @@ export function baselineComparison({ path, run }, results, { comparable, canonic
 
 // Run on its own: compare a saved report with the newest committed run under its conditions,
 // offline, as `bench_node.mjs --baseline newest` would have after driving it.
-//   node --experimental-default-type=module scripts/bench_baseline.mjs RUN.json [--check]
+//   node --experimental-default-type=module scripts/bench_baseline.mjs RUN.json [--check] [--markdown]
 async function main(argv) {
   const check = argv.includes("--check");
-  const paths = argv.filter((arg) => arg !== "--check");
+  const markdown = argv.includes("--markdown");
+  const paths = argv.filter((arg) => !["--check", "--markdown"].includes(arg));
   if (argv.includes("--help") || argv.includes("-h") || paths.length !== 1 || paths[0].startsWith("--")) {
-    console.log("Usage: node --experimental-default-type=module scripts/bench_baseline.mjs REPORT [--check]");
+    console.log(
+      "Usage: node --experimental-default-type=module scripts/bench_baseline.mjs REPORT [--check] [--markdown]",
+    );
     return argv.includes("--help") || argv.includes("-h") ? 0 : 2;
   }
   const report = readJson(paths[0]);
@@ -181,6 +185,22 @@ async function main(argv) {
   }
   const { canonicalJson, comparableResult } = await import("../static/js/brain/recording.js");
   const comparison = baselineComparison(baseline, report.results, { comparable: comparableResult, canonicalJson });
+  if (markdown) {
+    process.stdout.write(
+      markdownTable(
+        ["Baseline", "Engine", "Identical", "Changed", "New", "Missing", "Newly failing", "Newly passing"],
+        [
+          [
+            ...[comparison.baseline, comparison.baseline_engine],
+            ...[comparison.same, comparison.changed, comparison.new, comparison.missing],
+            ...[comparison.newly_failing.join(", "), comparison.newly_passing.join(", ")],
+          ],
+        ],
+        { numeric: ["Identical", "Changed", "New", "Missing"] },
+      ),
+    );
+    return check && comparison.changed + comparison.new + comparison.missing > 0 ? 1 : 0;
+  }
   console.log(`baseline ${comparison.baseline} (${comparison.baseline_engine ?? "unknown engine"})`);
   for (const route of comparison.routes.filter((route) => route.status !== "same")) {
     console.log(`  ${route.status} ${route.id}`);

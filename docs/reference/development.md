@@ -24,6 +24,8 @@ node scripts/import_graph.mjs --check                         # imports resolve;
 node scripts/check_repo.mjs                                   # the repository rules below
 node --experimental-default-type=module scripts/build_jev_fixtures.mjs --check
 uv run scripts/verify_jev.py --offline
+uv run scripts/verify_jev.py --budget-check   # saved requests over the instruction, token or state limits
+uv run scripts/verify_jev.py --summary        # how many requests, of what kinds and sizes
 ```
 
 `tests/test_*.py` files must be named with lowercase letters, digits and underscores only: `unittest
@@ -373,12 +375,22 @@ skips the rest. `--json report.json.gz` exports per-file outcomes and the
 retained failure logs. `--summary FILE` appends a Markdown summary (CI passes
 `$GITHUB_STEP_SUMMARY`): the counts, the failures, the `--slowest` checks and any passing check
 missing from `scripts/ci_test_times.json`, with the measured time to add there (the shard planner
-counts an unlisted check at the median).
+counts an unlisted check at the median). The summary also names the passing checks that took over
+twice their time in that table, since a stale time skews the shards.
+`--shard I --shards N` runs the files CI's shard I of N runs, in CI's plan
+(`node scripts/node_checks.mjs --shard 2 --shards 6`), which is how to reproduce a failed shard on
+Boat. `--max-seconds S` fails a passing check that takes longer than S seconds; use it on a branch's
+new checks to hold them to a budget (`--max-seconds 30`). `--budget S` keeps the shortest checks whose
+measured times add up to S seconds at most, for a quick pass over a wide selection
+(`--since main --budget 60`), and says how many it left out.
 
 Use `node scripts/ci_shard.mjs --shards 6 --file test_bench_options.mjs` to
 find a check's shard. Add `--json` to a lookup, shard listing or full plan to
 read it from another tool. Use `--times PATH` to experiment with an alternate
 timing table and `--require-measured` to identify tests missing timings.
+`--from-run a.json,b.json` overlays the times of the passing checks in several shard reports at
+once (the six `node-checks-N` artifacts of one run), and `--suggest S` prints the fewest shards
+whose slowest shard is estimated at S seconds or less, for deciding when to add a shard.
 
 Use [saved Node check reports](../validation/hundred-more/checks.md) to combine
 shard or retry artifacts, find flaky checks, compare durations, and build a
@@ -417,8 +429,21 @@ holds the repository to a clean `--check` and to no orphaned module.
 ## Repository rules
 
 `scripts/check_repo.mjs` checks what `AGENTS.md` and these docs state about the repository and
-nothing else enforces. `--list` prints the rules, `--rule NAME,NAME` runs some, `--github`
-annotates the findings and `--json PATH` saves them.
+nothing else enforces. `--list` prints the rules with their groups, `--rule NAME,NAME` runs some,
+`--github` annotates the findings and `--json PATH` saves them.
+
+```sh
+node scripts/check_repo.mjs --group ci                 # one group: ci, docs, tests or repo
+node scripts/check_repo.mjs --since main               # only findings in the files a branch changed
+node scripts/check_repo.mjs --timings                  # each rule's time, slowest first
+node scripts/check_repo.mjs --save-baseline rules.json # record today's findings ...
+node scripts/check_repo.mjs --baseline rules.json      # ... and fail only on new ones
+```
+
+`--changed FILE,FILE` filters to a list of files instead of a git revision (`-` reads the list
+from standard input). A baseline matches a finding by rule, file and message, not by line, so an
+edit above a known finding does not make it new. `--summary PATH` appends a table of the rules
+that found something; the Lint job passes `$GITHUB_STEP_SUMMARY`.
 
 | Rule | Guards |
 |---|---|
@@ -436,10 +461,146 @@ annotates the findings and `--json PATH` saves them.
 | `fixtures-used` | every committed test fixture is read by something |
 | `feature-table`, `challenge-docs`, `reference-index` | `AGENTS.md`'s opt-in feature table matches the registry, `docs/challenges.md` lists every challenge, and the reference index links every page |
 | `boat-check-docs`, `node-checks-docs`, `issue-templates` | this page documents every option of both runners, and issue templates carry their front matter |
+| `env-example`, `gitignore-secrets` | `.env.example` lists every `TYPESAFE_` and `JEV_FSD_` variable the server reads; `.gitignore` keeps `.env` and key files out and the template in |
+| `doc-constants`, `doc-url-flags`, `challenge-count` | a constant's value, a URL parameter and the number of challenges the docs give are the code's |
+| `doc-titles`, `browser-groups` | every Markdown page opens with one level-1 heading; every group a workflow or doc passes to `scripts/test_browser_pages.py` is one it has |
+| `dependabot` | Dependabot updates the workflow actions, the uv lock and the npm lock, each with a cooldown |
+| `executable-scripts`, `line-endings`, `large-files`, `no-secrets` | shell scripts start with a shebang and are executable; text files use LF; no file over 5 MiB outside the data, vendored and media trees; no secrets file or anything shaped like a key |
+| `workflow-yaml`, `json-syntax`, `shell-syntax` | workflows and `.github` YAML parse with no key given twice; tracked JSON outside the data and vendored trees parses; shell scripts pass `bash -n` |
+| `run-expressions`, `run-pipefail` | no workflow `run:` script holds a `${{ }}` expression (pass it through `env:`), and a script that pipes sets `pipefail` |
+| `gate-needs`, `required-checks`, `report-only-jobs` | a gate job waits for every other job of its workflow; every job has a name and the required checks are job names; a `continue-on-error` job is read by a later job |
+| `workflow-permissions`, `action-versions`, `artifact-names` | read-only permissions at the top of each workflow; one commit and one version per action; a matrix job names its artifacts for the leg |
+| `schedule-spread` | scheduled workflows start off the hour, and the benchmark workflows run on different weekdays |
+| `ci-doc`, `script-index` | the generated tables in [continuous integration](ci.md) and the [script index](scripts.md) are up to date |
+| `changelog` | `CHANGELOG.md` keeps the structure `scripts/changelog.mjs --check` checks |
+| `doc-tables`, `doc-fences`, `doc-http-links` | every table row has its header's cell count, every code fence closes, and links use https except to this machine |
+| `console-imports` | an import the docs or a module give for the browser console names a served module and works on the demo's address too (`import(new URL("js/…", document.baseURI))`) |
+| `portable-paths` | no symbolic link, no two paths that differ only by case, no name Windows refuses |
+| `editorconfig`, `generated-attributes` | `.editorconfig` agrees with Biome and Ruff, and `.gitattributes` marks the generated and vendored trees |
+| `empty-checks`, `tool-usage` | every Python test file defines a test and every Node check asserts something; a script's usage text lists every option it parses |
 
 The doc rules read `AGENTS.md`, `ROADMAP.md`, the root Markdown, `docs/` and `.github/`, but not
 the dated records (`docs/validation/`, `CHANGELOG.md`, `docs/rules-baseline.md`), which describe
 the tree as it was. `scripts/test_k2_tooling-docs_repo.mjs` runs every rule on the checkout.
+
+### Writing a repository rule
+
+A rule is one `rule(name, about, fn)` call in `scripts/check_repo.mjs` or
+`scripts/check_repo_more.mjs`. `fn` takes a view of the checkout (`tracked()`, `read(file)`,
+`lines(file)`, `has(file)`, `isTracked(file)`, `root`) and returns findings as
+`{ file, line, message }`. Then:
+
+1. Put the rule's name in one group of `GROUPS` (`scripts/check_repo_more.mjs`); a rule in no group
+   or in two fails the rules check.
+2. Add a test that builds a small tree which breaks the rule and one which keeps it, with
+   `tempTree` from `scripts/check_support.mjs`, as the tests in
+   `scripts/test_k3_tooling-docs_rules.mjs` do. A rule that reads git (`tracked()`) needs
+   `tempTree(files, { git: true })`.
+3. Add the rule to the table above, and run `node scripts/check_repo.mjs --rule NAME` on the
+   checkout. A rule that finds something in the tree as it is gets its findings fixed in the same
+   change, or starts behind a baseline.
+
+A rule states what a doc or `AGENTS.md` already says. Something no doc states belongs in the doc
+first.
+
+### Shared parts of tooling checks
+
+`scripts/check_support.mjs` holds what the tooling checks share: `test(name, fn)` runs a named test
+and refuses a name used twice, `finish()` prints the count and fails a file in which no test ran,
+`tempTree(files, { git, untracked, modes })` writes a throwaway tree that is removed when the
+process exits, and `cli(script, args, { cwd, input, env })` runs a repository tool and returns its
+`status`, `stdout` and `stderr` without throwing. `near(actual, expected, tolerance)` in
+`scripts/safe_assert.mjs` compares two numbers within a tolerance and reports the difference.
+
+## Changelog and releases
+
+`CHANGELOG.md` has an `Unreleased` section, then one section per release, newest first, each with
+its version and date (`## 0.4.0 (26 November 2026)`). A change someone using the app, the benchmark
+or the tools would notice adds one line under `Unreleased`; tests, workflow files and validation
+records need none. `scripts/changelog.mjs` reads and checks the file:
+
+```sh
+node scripts/changelog.mjs --check                    # structure: order, dates, versions, duplicates, empty sections
+node scripts/changelog.mjs --pr-line --base main      # does this branch need a line, and did it add one?
+node scripts/changelog.mjs --unreleased               # what the next release holds
+node scripts/changelog.mjs --notes 0.4.0              # one release's notes, for the GitHub release
+node scripts/changelog.mjs --find "soak"              # the release an entry shipped in
+node scripts/changelog.mjs --due                      # is the monthly release due?
+node scripts/changelog.mjs --next minor               # the version after the newest release
+node scripts/changelog.mjs --cut 0.5.0 --write        # cut Unreleased into a dated release
+```
+
+`--check` fails when `Unreleased` is missing or not first, a release is out of order or repeats a
+version, a date is not written as `26 November 2026` or lies in the future, a section is empty, an
+entry appears twice, or the newest release is not the version in `pyproject.toml`. The `changelog`
+repository rule runs it in the Lint job. The Lint job also runs `--pr-line` on a pull request and
+writes a notice or a warning; it never fails the check. `--list`, `--since VERSION` and `--stats`
+print the sections, the entries after a release and the days between releases; `--base-url URL`
+makes the relative links of printed notes absolute, `--today DATE` and `--date DATE` set the dates
+a check or a cut uses, `--days N` sets how long a release may wait (31), `--changed LIST` names the
+changed files instead of a git revision, and `--strict` turns a due release or a missing line into
+exit status 1. `--file PATH` reads another changelog, `--github` prints findings and notices as
+GitHub Actions annotations and `--json PATH` saves any mode's result.
+
+To release: run `--due`, pick the version with `--next`, set it in `pyproject.toml`, run
+`--cut VERSION --write`, commit, and publish `--notes VERSION --base-url URL` as the release notes.
+The Thursday soak run prints whether a release is due.
+
+## Weekly triage
+
+The roadmap asks for the week's failures to be triaged every week. The Thursday soak
+([continuous integration](ci.md#the-week)) is report-only, so nothing fails when a drive does;
+`scripts/triage.mjs` turns its summary into a list to work through. The `Soak summary` job runs it
+and puts the table in the run summary and `triage.json` and `triage-issue.md` in the
+`soak-summary` artifact.
+
+```sh
+node scripts/triage.mjs --soak soak-summary.json                                   # this week's items
+node scripts/triage.mjs --soak soak-summary.json --previous last-week/triage.json  # new, recurring, flaky and fixed
+node scripts/triage.mjs --soak soak-summary.json --format issue --run RUN_URL      # the body of the week's issue
+node scripts/triage.mjs --bench benchmark.json,fog.json --format roadmap           # lines for ROADMAP.md
+node scripts/triage.mjs --hard hard-city.json --check any                          # exit 1 when the hard slice failed
+```
+
+Each item is one failed route, one harness failure or one leg without a result. It has an id that
+stays the same from week to week, a first step for its kind of failure, and the command that
+reruns it on Boat, built from the workflow's own command. Routes that fail for the same reason are
+grouped, since one cause is likely. With `--previous`, an item is new, recurring (with its week
+count), flaky (it failed, passed and fails again) or, after `--overdue N` weeks in a row (3),
+overdue and listed first; last week's items that no longer fail are listed as fixed. `--week DATE`
+sets the date recorded for next week, `--only drive|harness|coverage` keeps one kind,
+`--format text|markdown|issue|roadmap|json` chooses the output, `--check any|new|overdue` sets the
+exit status, `--root DIR` reads another checkout's workflows and `--json PATH` saves the triage for
+next week.
+
+Work through the week's list in an issue opened from the
+[weekly triage template](../../.github/ISSUE_TEMPLATE/weekly-triage.md). An item is closed by a fix
+with a check that would have caught it, or by a line in `ROADMAP.md` for a failure that is known
+and not fixed. Never debug a held-out route; reproduce it on a fresh tuned seed.
+
+## Questions about the docs and the scripts
+
+```sh
+node scripts/doc_tools.mjs --links-to docs/agents.md#decision-models   # who links to a heading, before renaming it
+node scripts/doc_tools.mjs --orphans                                   # pages under docs/ no page links to
+node scripts/doc_tools.mjs --outline docs/reference/ci.md              # a page's headings and their anchors
+node scripts/doc_tools.mjs --stats                                     # pages, words, links and the longest pages
+node scripts/doc_tools.mjs --retarget docs/a.md#old --to docs/a.md#new # what each link to a renamed heading becomes
+node scripts/script_index.mjs --find "flaky checks"                    # which tool does that, with the options to use
+node scripts/script_index.mjs --write                                  # refresh the script index
+node scripts/workflow_tools.mjs --doc --write                          # refresh the workflow table
+node scripts/inventory_check.mjs --batch docs/validation/third-thousand --count 100 --areas 10
+```
+
+`doc_tools.mjs --retarget` also follows a page that moved (`--retarget docs/old.md --to docs/new.md`),
+refuses a new place that does not exist, and rewrites the links with `--write`.
+`doc_tools.mjs --links-to` refuses an anchor the page does not have and names the nearest ones;
+`--orphans --check` exits 1 when a page is unlinked. `script_index.mjs` builds the
+[script index](scripts.md) from the comment at the top of each tool (`--missing` lists the tools
+that open with none, `--check` exits 1 when the page is stale). `inventory_check.mjs` checks a
+batch inventory against its brief: numbering without a gap, a `Validated by:` naming checks that
+exist, the entry count, the `Check times` section listing each new Node check under the time
+limit, and with `--batch` the total across areas.
 
 ## Check a packaged demo
 

@@ -14,6 +14,7 @@ import sys
 from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
+from k3_leaderboard_demo_browser import check_k3_results
 from practice_goals_browser import check_practice_goals
 
 TIMEOUT_MS = 180_000
@@ -875,6 +876,174 @@ def check_k2_results(page, url):
     print("✓ k2 results: percentages, You column, totals, hardest drives, copy link, player keys", flush=True)
 
 
+def check_k3_arena(page, url, _errors):
+    page.add_init_script(
+        """window.notices = [];
+      window.Notification = class { constructor(title, { body }) { window.notices.push([title, body]); }
+        static permission = 'granted'; static requestPermission = async () => 'granted'; close() {} };"""
+    )
+    page.goto(url + "/arena")
+    expect(page.locator("#arena-status")).to_contain_text("Ready", timeout=TIMEOUT_MS)
+    page.locator('#agents input[value="cautious"]').uncheck()
+    page.locator("#arena-subset").select_option("custom")
+    page.locator("#arena-custom").select_option(["amber-clear"])
+    page.get_by_role("checkbox", name="Notify me when an evaluation finishes").check()
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })")
+    page.locator("#arena-run").click()
+    page.wait_for_function("window.notices.length > 0", timeout=TIMEOUT_MS)
+    assert page.evaluate("window.notices") == [["Evaluation complete", "1/1 passes"]]
+    page.evaluate("delete document.hidden")
+    # Run details set the same attempt up again.
+    page.locator(".result-button").first.click()
+    page.get_by_role("button", name="Set up this attempt again").click()
+    expect(page.locator("#arena-targeted-list li")).to_have_count(1)
+    expect(page.locator("#arena-targeted-list li")).to_contain_text("Rules")
+    expect(page.locator("#arena-run")).to_be_focused()
+    # An attempt that ran out of time says so in its outcome cell.
+    with page.expect_download() as download:
+        page.locator("#arena-export").click()
+    run = json.loads(download.value.path().read_text(encoding="utf-8"))
+    with page.expect_download() as download:
+        page.locator("#arena-export-shown").click()
+    assert json.loads(download.value.path().read_text(encoding="utf-8"))["results"] == run["results"]
+    result = run["results"][0]
+    result.update(arrived=False, **{"pass": False}, failures=["timeout"])
+    result["report"]["status"] = "timeout"
+    page.locator("#arena-import").set_input_files(
+        {"name": "late.json", "mimeType": "application/json", "buffer": json.dumps(run).encode()}
+    )
+    expect(page.locator("#arena-results tr").first).to_contain_text(
+        f"Did not arrive within the {result['limit_s']} s limit"
+    )
+    print("✓ k3 arena: background notification, setting an attempt up again, time limit in the outcome", flush=True)
+
+
+def check_k3_app(page, url):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto(url + "/?quality=low", wait_until="domcontentloaded")
+    page.wait_for_function("!!window.__jev?.lab", timeout=TIMEOUT_MS)
+    page.evaluate("() => { window.__jev.view.render = () => {}; window.__jev.world.paused = true; }")
+    record = {"version": 1, "attempts": 2, "completed": True, "best_score": 82, "last_at": "2026-12-01T10:00:00Z"}
+    key = "jev-fsd-practice-v1"
+    page.evaluate(
+        "([key, saved]) => { localStorage.setItem(key, JSON.stringify(saved)); window.__jev.lab.challenges(); }",
+        [key, {"flagger": record}],
+    )
+    library = page.locator(".lab-dialog")
+    meter = library.locator("[aria-valuetext]").first
+    expect(meter).to_have_attribute("aria-valuetext", re.compile(r"1 of 60"))
+    expect(library.locator(".practice-day a")).to_have_count(3)
+    expect(library.locator('[data-challenge="flagger"] .challenge-to-beat')).to_contain_text(
+        re.compile(r"Time to beat: [\d.]+ s \("), timeout=30_000
+    )
+    # The challenges shown copy as links.
+    library.get_by_role("searchbox").first.fill("flagger")
+    shown = library.locator(".challenge-grid [data-challenge]:visible").count()
+    library.get_by_role("button", name="Copy links").click()
+    expect(library.locator(".challenge-link-status")).to_contain_text("Copied")
+    copied = page.evaluate("navigator.clipboard.readText()").splitlines()
+    assert 0 < len(copied) <= shown and all("challenge=" in line for line in copied), copied
+    library.get_by_role("searchbox").first.fill("")
+    # Progress saved in another tab shows here.
+    other = page.context.new_page()
+    other.goto(url + "/arena")
+    other.evaluate(
+        "([key, saved]) => localStorage.setItem(key, JSON.stringify(saved))",
+        [key, {"flagger": record, "door-zone": record}],
+    )
+    expect(meter).to_have_attribute("aria-valuetext", re.compile(r"2 of 60"))
+    other.close()
+    # Reset progress can be undone.
+    library.get_by_role("button", name="Reset progress").click()
+    library.locator("button.confirming").click()
+    expect(library.locator(".practice-backup-status")).to_contain_text("progress cleared")
+    expect(meter).to_have_attribute("aria-valuetext", re.compile(r"0 of 60"))
+    library.locator(".practice-reset-undo").click()
+    expect(library.locator(".practice-backup-status")).to_have_text("Reset undone. Your progress is back.")
+    assert set(page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)) == {"flagger", "door-zone"}
+    # Undo never replaces progress recorded since the reset.
+    library.get_by_role("button", name="Reset progress").click()
+    library.locator("button.confirming").click()
+    expect(library.locator(".practice-backup-status")).to_contain_text("progress cleared")
+    page.evaluate("([key, saved]) => localStorage.setItem(key, JSON.stringify(saved))", [key, {"door-zone": record}])
+    library.locator(".practice-reset-undo").click()
+    expect(library.locator(".practice-backup-status")).to_contain_text("Progress changed since the reset.")
+    assert set(page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)) == {"door-zone"}
+    # Saved progress that cannot be read is said to be.
+    expect(library.locator(".practice-unreadable")).to_be_hidden()
+    page.evaluate("key => { localStorage.setItem(key, '{broken'); window.__jev.lab.challenges(); }", key)
+    expect(page.locator(".practice-unreadable")).to_be_visible()
+    page.evaluate(
+        """key => { localStorage.removeItem(key); localStorage.removeItem('jev-fsd-drives-v1');
+      window.__jev.lab.dialog.close(); window.__jev.driveReport.showHistory(); }""",
+        key,
+    )
+
+    # Importing into an empty history brings its filters and exports with it.
+    dialog = page.get_by_role("dialog", name="Drive report")
+    expect(dialog.locator(".history-filters")).to_be_hidden()
+    base = {
+        "model_version": 1,
+        "title": "Four-way stop",
+        "map": "Toronto",
+        "driver": "manual",
+        "status": "arrived",
+        "qualified": True,
+        "grade": "B",
+        "tips": ["x"],
+        "incidents": [],
+        "categories": {"safety": 90, "legality": 85, "comfort": 80, "control": 88},
+        "max_kmh": 40,
+        "distance_m": 400,
+        "off_road_s": 0,
+        "collisions": 0,
+        "red_lights": 0,
+        "stop_signs": 0,
+        "failed_to_yield": 0,
+        "resets": 0,
+        "config": {"challenge": "four-way-stop"},
+    }
+    drives = [
+        {**base, "score": 88, "elapsed_s": 80, "started_at": "2026-12-02T10:00:00Z"},
+        {**base, "score": 61, "elapsed_s": 100, "started_at": "2026-12-01T10:00:00Z", "driver": "rules"},
+    ]
+    dialog.locator(".history-import input").set_input_files(
+        {"name": "drives.json", "mimeType": "application/json", "buffer": json.dumps(drives).encode()}
+    )
+    expect(dialog.locator(".history-entry")).to_have_count(2)
+    expect(dialog.locator(".history-filters")).to_be_visible()
+    expect(dialog.get_by_role("button", name="Export CSV")).to_be_enabled()
+    expect(dialog.locator(".history-driven")).to_have_text("Driven: 0.8 km in 3 min")
+    city = dialog.get_by_role("combobox", name="Filter by city")
+    assert "Toronto" in city.locator("option").all_text_contents()
+    # A report compares with any other saved drive of the same one, and keeps a note for its card.
+    dialog.locator(".history-entry").first.click()
+    picker = dialog.get_by_role("combobox", name="Saved drive to compare with")
+    picker.select_option(index=1)
+    table = dialog.locator(".attempt-compare-table")
+    expect(table.locator("tr").filter(has_text="Score")).to_contain_text("+27")
+    dialog.get_by_role("textbox", name="Your note").fill("Look left twice.")
+    dialog.get_by_role("button", name="Save note").click()
+    expect(dialog.locator(".drive-note-status")).to_contain_text("Note saved")
+    expect(dialog.get_by_role("link", name=re.compile("^Practise next"))).to_have_attribute(
+        "title", re.compile("^Suggested because")
+    )
+    # An AI's drive has no same-drive comparison: the report says why and links the published results.
+    dialog.get_by_role("button", name="Next drive in the list").click()
+    expect(dialog.locator(".comparison-unavailable")).to_contain_text("your own unchanged manual attempt")
+    assert "/results" in dialog.locator(".comparison-unavailable a").get_attribute("href")
+    page.evaluate(
+        """() => { const key = 'jev-fsd-drives-v1', saved = JSON.parse(localStorage.getItem(key));
+      delete saved[0].started_at; localStorage.setItem(key, JSON.stringify(saved));
+      window.__jev.driveReport.showHistory(); }"""
+    )
+    expect(dialog.locator(".history-entry").filter(has_text="undated")).to_have_count(1)
+    assert "Invalid Date" not in dialog.inner_text()
+    page.evaluate("() => { window.__jev.driveReport.dialog.close(); window.__jev.lab.challenges(); }")
+    expect(page.locator('[data-challenge="four-way-stop"] .challenge-note')).to_have_text("Your note: Look left twice.")
+    print("✓ k3 app: progress sync, undo and notices, today's drives, links, history import, notes", flush=True)
+
+
 def check(url, chromium=None):
     errors = []
     with sync_playwright() as p:
@@ -890,6 +1059,9 @@ def check(url, chromium=None):
             ("arena", check_arena_recovery),
             ("app", check_k2_app),
             ("results", check_k2_results),
+            ("results", check_k3_results),
+            ("arena", check_k3_arena),
+            ("app", check_k3_app),
         ):
             # (the app's content security policy forbids the eval Playwright's helpers use)
             context = browser.new_context(

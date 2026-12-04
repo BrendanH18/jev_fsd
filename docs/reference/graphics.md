@@ -29,7 +29,9 @@ the cumulus; because it is so high it stays lit gold and then pink after the str
 sun, and the undersides of the cumulus glow orange for a few minutes after sunset too. A low sun
 behind broken cloud fans out crepuscular rays, and near the horizon the sun's disk is squashed into
 an oval, as refraction lifts its lower limb more than its upper one. Lawns carry dew on a clear
-early morning, darker and glossier until mid-morning.
+early morning, darker and glossier until mid-morning. On a clear night the Milky Way crosses the dark
+part of the sky, a shooting star falls now and then, and airliners pass over with their red and green
+wingtip lights and a white flash.
 
 Fog is aerial perspective. The fog colour is the sky's own horizon, and the sky turns to that
 colour near the horizon (more so in thicker fog), so distant streets fade into the sky behind
@@ -246,8 +248,10 @@ one outline the short way across (`joinBanks` in `water.js`), so Saskatoon's Sou
 runs through the map, and the filler city outside the map keeps out of it. All open water, the sea
 around Vancouver included, shares one material (`waterMaterial`): two copies of a ripple normal map
 scroll across each other in world space and fade with distance, rain roughens it, and it is lighter
-over the shallows near a shore (English Bay's beaches among them). Everything here is render-only
-and adds at most seven draws for a map.
+over the shallows near a shore (English Bay's beaches among them). Larger parks have a playground (swings and a slide on wood chips) and picnic tables where there is room clear of trees,
+paths, buildings and water (`parkGrounds`). Ponds have patches of reeds and cattails along their banks
+(`reedBeds`) and ducks paddling on them, and by day gulls wheel over the coastal cities (`birds.js`).
+Everything here is render-only.
 
 Street furniture (`furniture.js`) stands in the boulevard, or at the curb edge of the sidewalk on
 streets without one, off the walking line and clear of the trees, posts, porches, driveways and
@@ -255,7 +259,9 @@ crosswalks the simulation knows about: fire hydrants near most corners; wooden u
 40 m or so along one side of the side streets, some with a transformer, carrying three power
 conductors and a telephone cable that sag between them (one set of lines for the map); and on the
 arterials mailboxes, litter bins, bike racks, planters, newspaper boxes and, along parking lanes,
-pay stations. Bridges and overpasses from the bridges layer (`bridges.js`) get concrete parapets
+pay stations. Each signalled junction has its steel controller cabinet at a corner, about one
+residential block in ten a little free library, and small parties of crows sit on some of the wires.
+Bridges and overpasses from the bridges layer (`bridges.js`) get concrete parapets
 with steel railings along the outer edges of their sidewalks (left out where a road passes under the
 deck, since the world is flat) and steel expansion joints across both ends of the deck.
 
@@ -280,10 +286,45 @@ grow moss. Facades weather: dirt streaks below the sills, splash-back along the 
 and in rain the wall a shade darker and glossier. Lit windows vary between warm incandescent,
 halogen and cool LED light. After 23:00 rooms go dark one by one until about one in five is lit in
 the small hours, coming back on from 05:00, and shop windows dim to a night light from 21:00 to
-07:00 (`lateness` in `atmosphere.js`). About a fifth of the broadleaf trees have begun to turn for autumn and
+07:00 (`lateness` in `atmosphere.js`). Some lower flat roofs have skylights, some lit after dark; some
+mid-rise roofs fly a maple leaf flag (`flags.js`); and while it snows, smoke rises from the chimneys of
+houses with a fire lit (`chimney-smoke.js`). Bulk carriers wait at anchor in English Bay beyond the
+Vancouver maps, with their deck lights on after dark (`anchoredShips` in `surroundings.js`). About a fifth of the broadleaf trees have begun to turn for autumn and
 drop leaves beneath them, street trees stand in mulch rings, leaves glow when the sun is behind
 them, and rain soaks the trunks dark.
 
 `scripts/render_looks.py` takes `--map`, `--at X,Y,HEADING` (to frame a park, a bridge or a river)
 and `--jpeg QUALITY` for compact documentation shots, and counts a shader that fails to compile as
 an error.
+
+## Camera options
+
+The camera control steps through six views (chase, 360°, hood, top, far, cinematic); `view.toggleCamera(-1)` steps back. Two more views are reached by name: `view.setCamera("rear")` looks back from the top of the rear window, and `view.setCamera("wheel")` sits low beside the front wheel on the driver's side. `scripts/render_looks.py --camera rear` shoots them.
+
+Rules every view follows (`static/js/render/camera-lens.js`):
+
+- **Portrait windows.** A window narrower than it is tall gets a wider vertical lens, until the view across reaches 50 degrees or the lens reaches 85 degrees. Landscape windows keep their lens exactly, and photo mode's chosen lens is taken as chosen.
+- **Clip planes.** The overhead view's near plane is 20 m and the far view's 1 m; the others keep 0.3 m. From 130 m up this makes the depth buffer over 60 times finer at the road. Beside a tower the overhead camera climbs to 25 m above its roof, and while it is still climbing the near plane moves in so the roof is not cut open.
+- **A car with no finite pose** keeps the last good view, and a car placed somewhere else (a replay seek, a restart) is cut to instead of flown to.
+
+`?quality=` starts the page in a graphics preset (`low`, `high`, `ultra`), whatever the capitals: `?quality=Ultra` works too.
+
+Options, set on the view (`window.__jev.view` in the console):
+
+| Option | What it does |
+|---|---|
+| `view.chaseDistance = 1.4` | The chase camera sits further back and higher (0.6 to 1.8; 1 is usual). |
+| `view.topHeadingUp = true` | The overhead view turns with the car instead of keeping north up. |
+| `view.orbit.lookFrom("front-quarter")` | The 360° view looks from a named place: `rear`, `front`, `left`, `right`, `front-quarter`, `rear-quarter`, `above`. |
+| `view.orbit.nudge(0.1, 0)` | Turns the 360° view by angles in radians, for keys or a stick. |
+| `view.orbit.state()`, `view.orbit.restore(state)` | Save a 360° framing and put it back. |
+| `view.orbit.setTurntable(false)` | Stops the slow turn round a standing car. |
+| `view.cinematic.setShots(["aerial", "hero"])` | Keeps the cinematic director to chosen shots; `setShots()` restores all of them. |
+| `view.cinematic.setPace(2)` | Holds each cinematic shot twice as long (0.25 to 4). |
+| `view.nextShot()` | Cuts the cinematic view to its next shot now. |
+| `view.setDetailScale(2)` | Keeps scenery detailed out to twice its usual distance (0.25 to 4). |
+| `view.setViewport(1280, 720)` | Draws at a fixed size; `setViewport()` follows the window again. |
+
+With camera motion reduced, the cinematic shots still cut but none moves on its own: the helicopter holds its place, the profile shot holds the middle of its dolly, and the camera steps with the car.
+
+`view.cameraState()` returns the camera as plain data in sim coordinates (position, look point, heading, pitch, lens, view across and clip planes). `view.worldToScreen(x, y, z)`, `view.screenToGround(px, py)` and `view.groundFootprint(reach)` convert between the screen and the ground (`static/js/render/screen-space.js`). `view.report()` gathers the camera, the preset, the light, the shadows, the scenery detail, the scene's census and memory and the [scene inspection](../render-performance.md#scene-inspection) in one record.

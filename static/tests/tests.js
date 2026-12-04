@@ -3,6 +3,7 @@
 import { api } from "../js/common.js";
 import { runUiTests } from "./ui-tests.js";
 import { runK2HudTests } from "./k2-hud-ui-tests.js";
+import { runK3HudTests } from "./k3-hud-input-a11y-tests.js";
 import { runExplorerTests } from "./explorer-tests.js";
 import { runPracticeTests } from "./practice-tests.js";
 import { runRoadTestTests } from "./road-test-tests.js";
@@ -867,6 +868,7 @@ async function run() {
   );
   results.push(...(await runUiTests()));
   results.push(...(await runK2HudTests()));
+  results.push(...(await runK3HudTests()));
   results.push(...(await runExplorerTests()));
   results.push(...(await runPracticeTests()));
   results.push(...(await runRoadTestTests()));

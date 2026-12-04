@@ -7,13 +7,7 @@ import { pillarOf } from "../brain/registry.js";
 import { FEATURES } from "../sim/features/index.js";
 import { freeDriveOptions } from "../sim/free-drive.js";
 import { getDeadZone, setDeadZone } from "./gamepad.js";
-import {
-  displaySource,
-  formatDistance as distance,
-  noticeHoldMs,
-  noticePriority,
-  orderedProbabilities,
-} from "./readouts.js";
+import { displaySource, noticeHoldMs, noticePriority, orderedProbabilities } from "./readouts.js";
 import {
   HUD_DEFAULTS,
   SETTINGS_TABS,
@@ -26,7 +20,20 @@ import {
 import { bindHudLook } from "./hud-look.js";
 import { SWITCH_LABELS, groupCount, groupSwitches, switchMatches, switchTip } from "./feature-groups.js";
 import { NOTICE_LEVELS, NoticeLog, enqueue, formatStamp, logRows, noticeShown, takeNext } from "./notices.js";
+import { HOLD_FOREVER_MS, NOTICE_TIMES, holdFor, isShouting, sentenceCase, waitingLabel } from "./notice-tools.js";
 import { preference } from "./preferences.js";
+import {
+  clockPreference,
+  formatDistanceIn,
+  limitIn,
+  overBy,
+  restyleClock,
+  setSpeedIn,
+  spokenUnit,
+  steadySpeed,
+  unitLabel,
+  unitsPreference,
+} from "./units.js";
 import {
   arrivalClock,
   compassPoint,
@@ -35,9 +42,7 @@ import {
   limitChange,
   remainingLine,
   roundaboutAction,
-  setSpeedKmh,
   speedingLevel,
-  steadyKmh,
   thenLine,
   turnApproach,
   turnImminent,
@@ -49,6 +54,8 @@ const HOVER_RELEASE_MS = 1500;
 const REVERSE_MPS = 0.3;
 // How long the cluster shows the previous limit beside a new one.
 const LIMIT_WAS_MS = 4000;
+// With no turn left, the guidance card says the destination is ahead inside this distance.
+const DESTINATION_AHEAD_M = 150;
 
 const TURN_ARROWS = {
   left: "↰",
@@ -138,6 +145,8 @@ export class Hud {
       limitSign: find("#limit-sign"),
       limitLabel: find("#limit-sign small"),
       limitWas: find("#limit-was"),
+      speedUnit: find("#speed-readout small"),
+      noticeTime: find("#notice-time"),
       setSpeed: find("#set-speed"),
       gear: find("#gear"),
       navApproach: find("#nav-approach"),
@@ -230,6 +239,9 @@ export class Hud {
     const born = globalThis.performance?.now() ?? 0;
     this.noticeTime = () => ((globalThis.performance?.now() ?? 0) - born) / 1000;
     this.initNotices(storage);
+    // (Settings > Controls > Display: km/h or mph, and a 24-hour or 12-hour clock; ui/units.js)
+    this.units = unitsPreference(storage).read();
+    this.clockStyle = clockPreference(storage).read();
     // (Settings > Controls > Display: HUD size, panels and theme on <html>)
     this.look = bindHudLook({
       selects: { scale: find("#hud-scale"), surface: find("#hud-surface"), theme: find("#hud-theme") },
@@ -445,6 +457,25 @@ export class Hud {
 
   show() {
     this.el.root.hidden = false;
+  }
+
+  // The speed unit the cluster, the limit sign and the guidance distances read in ("kmh" or "mph").
+  setUnits(units) {
+    if (units !== "kmh" && units !== "mph") return false;
+    this.units = units;
+    this.shownKmh = null;
+    this.lastUpdate = -Infinity;
+    if (this.el.speedUnit) setText(this.el.speedUnit, unitLabel(units));
+    this.el.limitSign?.setAttribute("aria-label", `Speed limit in ${spokenUnit(units)}`);
+    return true;
+  }
+
+  // "24" or "12": how arrival times read.
+  setClockStyle(style) {
+    if (style !== "24" && style !== "12") return false;
+    this.clockStyle = style;
+    this.lastUpdate = -Infinity;
+    return true;
   }
 
   toggleSettings(force = this.el.settings.hidden) {
@@ -735,7 +766,7 @@ export class Hud {
     const speeding = level !== "";
     if (this.el.speedWarning.hidden === speeding) this.el.speedWarning.hidden = !speeding;
     // (how far over, so the warning says by how much to slow down)
-    if (speeding) setText(this.el.speedWarning, `Slow down · ${Math.max(1, Math.round((speed - limit) * 3.6))} over`);
+    if (speeding) setText(this.el.speedWarning, `Slow down · ${overBy(speed, limit, this.units)} over`);
     this.el.speedDisplay.classList.toggle("speeding", speeding);
     this.el.cluster.classList.toggle("speeding", speeding);
     this.el.speedDisplay.classList.toggle("well-over", level === "well-over");
@@ -743,7 +774,7 @@ export class Hud {
     this.updateLimitChange(limit, now);
     // (the autopilot's set speed, under the mode, while it drives)
     if (this.el.setSpeed) {
-      const set = autopilot && !paused ? setSpeedKmh(target) : null;
+      const set = autopilot && !paused ? setSpeedIn(target, this.units) : null;
       if (this.el.setSpeed.hidden !== (set === null)) this.el.setSpeed.hidden = set === null;
       if (set !== null) setText(this.el.setSpeed, `SET ${set}`);
     }
@@ -762,9 +793,9 @@ export class Hud {
     const reversing = Number.isFinite(ego.v) && ego.v < -REVERSE_MPS;
     if (this.el.gear && this.el.gear.hidden === reversing) this.el.gear.hidden = !reversing;
     // (the shown figure holds until the speed moves 0.7 km/h past it, so it does not flicker)
-    this.shownKmh = steadyKmh(speed, this.shownKmh);
+    this.shownKmh = steadySpeed(speed, this.shownKmh, this.units);
     setText(this.el.speed, this.shownKmh === null ? "–" : this.shownKmh);
-    setText(this.el.limit, limit === null ? "–" : Math.round(limit * 3.6));
+    setText(this.el.limit, limit === null ? "–" : limitIn(limit, this.units));
     this.el.limitSign.classList.toggle("none", limit === null);
     // (in a school or playground zone in effect, the sign says which)
     setText(this.el.limitLabel, road?.zone ? (road.zone.kind === "school" ? "SCHOOL" : "PLAYGROUND") : "MAXIMUM");
@@ -820,10 +851,11 @@ export class Hud {
   // A new posted limit pulses the sign and shows the old one under it for a few seconds ("was 50").
   updateLimitChange(limit, now) {
     const change = limitChange(this.shownLimit, limit);
+    const previous = this.shownLimit;
     if (limit !== null) this.shownLimit = limit;
     if (change) {
       this.limitChangedAt = now;
-      if (this.el.limitWas) setText(this.el.limitWas, `was ${change.from}`);
+      if (this.el.limitWas) setText(this.el.limitWas, `was ${limitIn(previous, this.units)}`);
       this.el.limitSign.classList.remove("limit-changed");
       void this.el.limitSign.offsetWidth; // (restart the pulse for a second change in a row)
       this.el.limitSign.classList.add("limit-changed");
@@ -880,9 +912,14 @@ export class Hud {
     { speed = null, limit = null, clockHour = null, routeLength = null, turns = null } = {},
   ) {
     const { navCard, navArrow, navDistance, navRemaining, nav: detail } = this.el;
+    // (distances in the chosen unit; metric keeps the wording it always had)
+    const distance = (metres) => formatDistanceIn(metres, this.units);
     // (the whole route left and the time to go, with the arrival time on the card's tooltip)
-    setText(navRemaining, remainingLine(nav, { speed, limit }));
-    const arrive = nav && !nav.arrived ? arrivalClock(clockHour, etaSeconds(nav.remaining_m, speed, limit)) : "";
+    setText(navRemaining, remainingLine(nav, { speed, limit, format: distance }));
+    const arrive =
+      nav && !nav.arrived
+        ? restyleClock(arrivalClock(clockHour, etaSeconds(nav.remaining_m, speed, limit)), this.clockStyle)
+        : "";
     const title = arrive ? `Arrive about ${arrive}` : "";
     if (navCard.title !== title) navCard.title = title;
     // (the trip card's More section says it in words, with the time to go)
@@ -905,8 +942,11 @@ export class Hud {
       setClass(navCard, imminent ? "nav-card imminent" : "nav-card");
       setText(navArrow, TURN_ARROWS[nav.next_turn] || "↑");
       setText(navDistance, distance(turning ? nav.turn_in_m : nav.remaining_m));
+      // (with no turn left and the destination close, the card says it is ahead)
       const action = !turning
-        ? "Continue to destination"
+        ? nav.remaining_m <= DESTINATION_AHEAD_M
+          ? "Destination ahead"
+          : "Continue to destination"
         : nav.next_turn === "roundabout"
           ? roundaboutAction(nav.exit)
           : TURN_ACTIONS[nav.next_turn] || "Follow the route";
@@ -916,7 +956,7 @@ export class Hud {
       approach = turning ? turnApproach(nav.turn_in_m) : null;
       // (a second turn close behind the next one is named under it: "Then turn right")
       if (turning && Number.isFinite(routeLength) && Number.isFinite(nav.remaining_m))
-        then = thenLine(turns, routeLength - nav.remaining_m + nav.turn_in_m);
+        then = thenLine(turns, routeLength - nav.remaining_m + nav.turn_in_m, undefined, distance);
     } else if (nav?.arrived) {
       setClass(navCard, "nav-card arrived");
       setText(navArrow, "✓");
@@ -929,10 +969,13 @@ export class Hud {
       );
       this.announceNav("Arrived at the destination");
     } else {
-      setClass(navCard, "nav-card idle");
-      this.announcedNav = null;
-      setText(navArrow, paused ? "Ⅱ" : "◎");
-      setText(navDistance, paused ? "Paused" : hasRoute ? "Route set" : "No destination");
+      // (a route in hand with no guidance means the car has left it: more than 25 m from its line)
+      const offRoute = !paused && hasRoute;
+      setClass(navCard, offRoute ? "nav-card idle off-route" : "nav-card idle");
+      if (offRoute) this.announceNav("Off route. Return to the highlighted route.");
+      else this.announcedNav = null;
+      setText(navArrow, paused ? "Ⅱ" : offRoute ? "↩" : "◎");
+      setText(navDistance, paused ? "Paused" : hasRoute ? "Off route" : "No destination");
       setText(
         detail,
         paused
@@ -1089,6 +1132,7 @@ export class Hud {
     }
     if (!b.hidden && priority < this.badgePriority) {
       this.badgeQueue = enqueue(this.badgeQueue, { text: message, kind, holdMs, priority, at: performance.now() });
+      this.showWaiting();
       return;
     }
     this.showBadge(message, kind, holdMs, 1);
@@ -1100,15 +1144,40 @@ export class Hud {
     this.badgeText = text;
     this.badgeKind = kind;
     this.badgeRepeat = repeat;
-    b.replaceChildren(text, ...(repeat > 1 ? [h("span", { class: "badge-repeat" }, ` ×${repeat}`)] : []));
+    // (a notice in capitals is shown as written and read to screen readers in sentence case, which
+    // they say as words instead of spelling out)
+    const body = isShouting(text)
+      ? [h("span", { "aria-hidden": "true" }, text), h("span", { class: "sr-only" }, sentenceCase(text))]
+      : [text];
+    b.replaceChildren(...body, ...(repeat > 1 ? [h("span", { class: "badge-repeat" }, ` ×${repeat}`)] : []));
     setClass(b, `badge ${kind}`);
+    this.showWaiting();
     // (a collision or a rule broken interrupts a screen reader; other notices wait their turn)
     const live = kind === "alert" ? "assertive" : "polite";
     if (b.getAttribute("aria-live") !== live) b.setAttribute("aria-live", live);
     b.hidden = false;
     clearTimeout(this.badgeTimer);
-    this.badgeHold = noticeHoldMs(text, holdMs);
-    if (!this.badgeHover) this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
+    // (Settings > Controls > notice time: longer, or until dismissed)
+    this.badgeHold = holdFor(noticeHoldMs(text, holdMs), this.noticeTimeValue);
+    if (!this.badgeHover && this.badgeHold < HOLD_FOREVER_MS)
+      this.badgeTimer = setTimeout(() => this.expireBadge(), this.badgeHold);
+  }
+
+  // "+2" on the notice while others wait behind it. It is drawn from an attribute (hud-extras.css),
+  // so the notice's own text stays exactly what was said.
+  showWaiting() {
+    const b = this.el.badge;
+    const label = waitingLabel(this.badgeQueue.length);
+    if (!label) b.removeAttribute("data-waiting");
+    else if (b.getAttribute("data-waiting") !== label) b.setAttribute("data-waiting", label);
+  }
+
+  // Shows the newest logged notice again (the Y key), for one that went by too fast to read.
+  repeatLast() {
+    const entry = this.noticeLog.entries[0];
+    if (!entry) return false;
+    this.showBadge(entry.text, entry.kind, 2500, 1);
+    return true;
   }
 
   // Hides the notice and shows the next waiting one. A notice that runs out while the tab is hidden
@@ -1149,6 +1218,19 @@ export class Hud {
         this.noticeLevelSetting.write(select.value);
       });
     }
+    this.noticeTimeSetting = preference("notice-time", "standard", storage, {
+      valid: (v) => NOTICE_TIMES.includes(v),
+    });
+    this.noticeTimeValue = this.noticeTimeSetting.read();
+    const time = this.el.noticeTime;
+    if (time) {
+      time.value = this.noticeTimeValue;
+      time.addEventListener("change", () => {
+        if (!NOTICE_TIMES.includes(time.value)) return;
+        this.noticeTimeValue = time.value;
+        this.noticeTimeSetting.write(time.value);
+      });
+    }
     this.el.badge?.addEventListener("click", () => {
       if (!this.el.badge.hidden) this.expireBadge(true);
     });
@@ -1186,7 +1268,7 @@ export class Hud {
       this.badgeHover = false;
       if (this.el.badge.hidden) return;
       clearTimeout(this.badgeTimer);
-      this.badgeTimer = setTimeout(() => this.expireBadge(), HOVER_RELEASE_MS);
+      if (this.badgeHold < HOLD_FOREVER_MS) this.badgeTimer = setTimeout(() => this.expireBadge(), HOVER_RELEASE_MS);
     });
     this.el.noticeLogClear?.addEventListener("click", () => {
       if (this.noticeLog.clear()) this.renderNoticeLog();

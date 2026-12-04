@@ -12,6 +12,24 @@
 import { api, h } from "../common.js";
 import { agentDefinitions, agentOptionLabel } from "../brain/registry.js";
 import { decisionIds } from "../brain/decision.js";
+import {
+  activityText,
+  cleanKey,
+  cleanUrl,
+  closestModel,
+  contextText,
+  costText,
+  driverIdFor,
+  formProblem,
+  keyProblem,
+  keyWarning,
+  priceText,
+  readinessText,
+  savedEndpoint,
+  searchModels,
+  urlProblem,
+} from "./connect-helpers.js";
+import { preference } from "./preferences.js";
 
 const money = (value) => (Number.isFinite(value) && value >= 0 ? String(value) : "");
 const hasPrice = (model) => money(model?.price_per_mtok_input) !== "" || money(model?.price_per_mtok_output) !== "";
@@ -46,16 +64,37 @@ export const KINDS = {
 const endpointOf = (d) => d.decision || d.llm;
 const KEYS_TAB = "API keys";
 const USED_BY = { decision: "Decision models", llm: "LLMs" };
+const CONFIRM_MS = 5000;
+const BROWSE_ROWS = 60;
+
+// Your models that need a provider's key (an entry of /api/status `keys`).
+const modelsUsing = (key) => [
+  ...new Set(
+    Object.values(KINDS)
+      .flatMap((kind) => kind.agents())
+      .filter((d) => (d.id === "jev" ? key.id === "typesafe" : endpointOf(d)?.api_key_env === key.key_env)),
+  ),
+];
 
 export class ModelSetup {
   // onSaved(result): the server's {llm, decision, id?, saved?, removed?, notes} after a save or removal.
   // onUse(id): drive with a configured model. onPause(on): pause the world while the dialog is open.
-  constructor({ onSaved, onUse, onPause, request = api }) {
+  // `storage` remembers the last tab and provider (never a key); the browser's own unless given.
+  constructor({ onSaved, onUse, onPause, request = api, storage }) {
     Object.assign(this, { onSaved, onUse, onPause, request });
-    this.kind = "decision";
+    this.tabPreference = preference("connect-tab", "decision", storage, {
+      valid: (kind) => kind === "keys" || Object.hasOwn(KINDS, kind),
+    });
+    this.providerPreference = {
+      decision: preference("connect-provider-decision", "", storage),
+      llm: preference("connect-provider-llm", "", storage),
+    };
+    this.kind = this.tabPreference.read();
+    this.live = new Map(); // driver id -> its state and activity, after "Check models"
     this.providers = { decision: [], llm: [] };
     this.keys = []; // /api/status `keys`: one entry per provider key, never the key itself
-    this.chosen = {}; // kind -> provider id last selected
+    // kind -> provider id last selected
+    this.chosen = { decision: this.providerPreference.decision.read(), llm: this.providerPreference.llm.read() };
     this.models = [];
     this.session = 0;
     this.mutation = null;
@@ -88,12 +127,15 @@ export class ModelSetup {
   }
 
   open(kind = this.kind, providerId = null) {
+    // (a remembered tab can be empty: no server has listed its providers or keys)
+    if (kind === "keys" && !this.keys.length) kind = "decision";
     if (this.mutation || (kind === "keys" ? !this.keys.length : !this.providers[kind]?.length)) return;
     if (this.dialog.open && kind === this.kind && (kind === "keys" || !providerId || providerId === this.provider.id))
       return;
     this.modelRequest?.abort();
     this.session++;
     this.kind = kind;
+    this.tabPreference.write(kind);
     if (kind === "keys") {
       this.render();
       if (!this.dialog.open) {
@@ -127,6 +169,7 @@ export class ModelSetup {
       this.key.type = "password";
     }
     for (const input of this.dialog.querySelectorAll(".key-row input")) input.value = "";
+    this.disarm();
     this.setPaused(false);
   }
   setPaused(on) {
@@ -136,7 +179,53 @@ export class ModelSetup {
     }
   }
 
+  // A button that removes something asks for a second press within five seconds.
+  confirm(button, question) {
+    const again = this.armed?.button === button;
+    this.disarm();
+    if (again) return true;
+    const text = button.textContent;
+    const timer = setTimeout(() => this.disarm(), CONFIRM_MS);
+    this.armed = { button, text, timer };
+    button.textContent = "Confirm?";
+    this.status.textContent = question;
+    return false;
+  }
+  disarm() {
+    if (!this.armed) return;
+    clearTimeout(this.armed.timer);
+    this.armed.button.textContent = this.armed.text;
+    this.armed = null;
+  }
+
+  tabText(k) {
+    const n = k === "keys" ? this.keys.filter((key) => key.key_set).length : this.ownModels(k).length;
+    return `${KINDS[k]?.tab ?? KEYS_TAB}${n ? ` (${n})` : ""}`;
+  }
+  ownModels = (kind) => KINDS[kind].agents().filter((d) => !d.builtin);
+
+  // A show/hide button for a key field.
+  revealButton(input) {
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "chip-button",
+        "aria-pressed": "false",
+        onclick: () => {
+          const show = input.type === "password";
+          input.type = show ? "text" : "password";
+          button.textContent = show ? "Hide key" : "Show key";
+          button.setAttribute("aria-pressed", String(show));
+        },
+      },
+      "Show key",
+    );
+    return button;
+  }
+
   render() {
+    this.disarm();
     const move = (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing || this.mutation) return;
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) return;
@@ -174,7 +263,7 @@ export class ModelSetup {
             if (k !== this.kind) this.open(k);
           },
         },
-        KINDS[k]?.tab ?? KEYS_TAB,
+        this.tabText(k),
       );
     const top = [
       h(
@@ -203,11 +292,19 @@ export class ModelSetup {
           class: "llm-provider",
           "data-provider": p.id,
           "aria-checked": String(p.id === this.provider.id),
+          "aria-label": p.key_set ? `${p.label}, key saved` : p.label,
           tabindex: p.id === this.provider.id ? 0 : -1,
           onclick: () => this.selectProvider(p),
         },
-        p.label,
+        p.key_set ? `${p.label} ✓` : p.label,
       );
+    // Enter in any field but the model saves; in the model field it picks a suggestion.
+    const enter = (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        this.save();
+      }
+    };
     this.dialog.replaceChildren(
       ...top,
       h("p", { class: "muted" }, kind.intro),
@@ -229,7 +326,11 @@ export class ModelSetup {
           autocomplete: "off",
           spellcheck: "false",
           oninput: () => this.invalidateModelList(),
-          onchange: () => this.loadModels(),
+          onchange: () => {
+            this.url.value = cleanUrl(this.url.value);
+            this.loadModels();
+          },
+          onkeydown: enter,
         })),
       )),
       (this.keyRow = h(
@@ -243,27 +344,18 @@ export class ModelSetup {
             type: "password",
             autocomplete: "off",
             spellcheck: "false",
-            oninput: () => this.invalidateModelList(),
-            onchange: () => this.loadModels(),
-          })),
-          (this.showKey = h(
-            "button",
-            {
-              type: "button",
-              class: "chip-button",
-              "aria-pressed": "false",
-              onclick: () => {
-                const show = this.key.type === "password";
-                this.key.type = show ? "text" : "password";
-                this.showKey.textContent = show ? "Hide key" : "Show key";
-                this.showKey.setAttribute("aria-pressed", String(show));
-              },
+            oninput: () => {
+              this.invalidateModelList();
+              this.checkKey(this.key, this.provider.id, this.keyWarning);
             },
-            "Show key",
-          )),
+            onchange: () => this.loadModels(),
+            onkeydown: enter,
+          })),
+          (this.showKey = this.revealButton(this.key)),
           (this.keyLink = h("a", { target: "_blank", rel: "noopener noreferrer" }, "Get a key ↗")),
         ),
         (this.keyNote = h("small", { class: "muted" })),
+        (this.keyWarning = h("small", { class: "llm-warning", role: "status" })),
       )),
       (this.keySaved = h(
         "p",
@@ -284,7 +376,11 @@ export class ModelSetup {
             placeholder: "Start typing to search",
             autocomplete: "off",
             spellcheck: "false",
-            oninput: () => this.fillPrices(),
+            oninput: () => {
+              this.fillPrices();
+              this.describeModel();
+            },
+            onchange: () => this.describeModel(true),
           })),
           (this.testButton = h(
             "button",
@@ -294,7 +390,38 @@ export class ModelSetup {
         ),
         (this.list = h("datalist", { id: "llm-model-list" })),
       ),
+      (this.modelNote = h("p", { class: "muted llm-status", role: "status" })),
+      this.renderBrowser(),
       (this.modelStatus = h("p", { class: "muted llm-status", role: "status" })),
+      (this.names = h(
+        "details",
+        { class: "llm-prices-details" },
+        h("summary", { class: "label" }, "Name and driver ID (optional)"),
+        h(
+          "div",
+          { class: "llm-prices" },
+          h(
+            "label",
+            {},
+            "Name in menus ",
+            (this.labelInput = h("input", { type: "text", maxlength: "60", autocomplete: "off", onkeydown: enter })),
+          ),
+          h(
+            "label",
+            {},
+            "Driver ID ",
+            (this.driver = h("input", {
+              type: "text",
+              maxlength: "32",
+              autocomplete: "off",
+              spellcheck: "false",
+              oninput: () => this.describeModel(),
+              onkeydown: enter,
+            })),
+          ),
+          h("p", { class: "muted" }, "Give a second copy of a model its own ID to compare two settings."),
+        ),
+      )),
       h(
         "details",
         { class: "llm-prices-details" },
@@ -307,13 +434,41 @@ export class ModelSetup {
             "label",
             {},
             "Input ",
-            (this.priceIn = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
+            (this.priceIn = h("input", {
+              type: "number",
+              min: "0",
+              step: "any",
+              inputmode: "decimal",
+              onkeydown: enter,
+            })),
           ),
           (this.priceOutLabel = h(
             "label",
             { hidden: this.kind === "decision" },
             "Output ",
-            (this.priceOut = h("input", { type: "number", min: "0", step: "any", inputmode: "decimal" })),
+            (this.priceOut = h("input", {
+              type: "number",
+              min: "0",
+              step: "any",
+              inputmode: "decimal",
+              onkeydown: enter,
+            })),
+          )),
+          (this.priceReset = h(
+            "button",
+            {
+              type: "button",
+              class: "chip-button",
+              hidden: true,
+              onclick: () => {
+                this.priceEdited = [false, false];
+                if (this.editing) this.editing.prices = null;
+                this.priceIn.value = "";
+                this.priceOut.value = "";
+                this.fillPrices();
+              },
+            },
+            "Use the list price",
           )),
           h("p", { class: "muted" }, kind.priceNote),
         ),
@@ -336,26 +491,246 @@ export class ModelSetup {
         this.updatePriceSummary();
       });
     });
+    for (const field of [this.model, this.url, this.key, this.driver])
+      field.addEventListener("input", () => field.removeAttribute("aria-invalid"));
     this.renderSaved();
+  }
+
+  // The provider's models as a list to search, filter and pick from.
+  renderBrowser() {
+    const update = () => this.updateBrowser();
+    const list = (this.browseList = h("div", {
+      class: "llm-browse-list",
+      onkeydown: (ev) => {
+        if (!["ArrowDown", "ArrowUp"].includes(ev.key)) return;
+        const rows = [...list.querySelectorAll("button")];
+        const next = rows[rows.indexOf(ev.target) + (ev.key === "ArrowDown" ? 1 : -1)];
+        ev.preventDefault();
+        ev.stopPropagation();
+        (next ?? this.browseQuery).focus();
+      },
+    }));
+    this.browser = h(
+      "details",
+      { class: "llm-prices-details", hidden: true, ontoggle: update },
+      h("summary", { class: "label" }, "Browse models"),
+      h(
+        "div",
+        { class: "llm-inline llm-browse-filters" },
+        (this.browseQuery = h("input", {
+          type: "search",
+          placeholder: "Words in the name",
+          "aria-label": "Search models",
+          oninput: update,
+          onkeydown: (ev) => {
+            if (ev.key !== "ArrowDown") return;
+            ev.preventDefault();
+            list.querySelector("button")?.focus();
+          },
+        })),
+        (this.browseSort = h(
+          "select",
+          { "aria-label": "Sort models", onchange: update },
+          h("option", { value: "name" }, "By name"),
+          h("option", { value: "price" }, "Cheapest first"),
+        )),
+        (this.browseMax = h("input", {
+          type: "number",
+          min: "0",
+          step: "any",
+          placeholder: "Max $ per M",
+          "aria-label": "Highest input price, USD per million tokens",
+          oninput: update,
+        })),
+        h("label", {}, (this.browseFree = h("input", { type: "checkbox", onchange: update })), " Free"),
+      ),
+      (this.browseCount = h("p", { class: "muted llm-status", role: "status" })),
+      list,
+    );
+    return this.browser;
+  }
+
+  updateBrowser() {
+    this.browser.hidden = !this.models.length;
+    if (!this.browser.open) return;
+    const found = searchModels(this.models, {
+      query: this.browseQuery.value,
+      sort: this.browseSort.value,
+      free: this.browseFree.checked,
+      maxPrice: this.browseMax.value === "" ? null : Number(this.browseMax.value),
+    });
+    this.browseCount.textContent = `${found.length} of ${this.models.length} models${
+      found.length > BROWSE_ROWS ? `, the first ${BROWSE_ROWS} shown` : ""
+    }`;
+    this.browseList.replaceChildren(
+      ...found
+        .slice(0, BROWSE_ROWS)
+        .map((m) =>
+          h(
+            "button",
+            { type: "button", class: "llm-browse-row", onclick: () => this.pickModel(m.id) },
+            h("strong", {}, m.name || m.id),
+            h("small", { class: "muted" }, [m.id, priceText(m, this.kind), contextText(m)].filter(Boolean).join(" · ")),
+          ),
+        ),
+    );
+  }
+
+  pickModel(id) {
+    this.model.value = id;
+    this.model.removeAttribute("aria-invalid");
+    this.fillPrices();
+    this.describeModel();
+    this.browser.open = false;
+    this.model.focus();
+  }
+
+  // Under the model field: whether saving updates a saved model, or (once typed) a likely typing mistake.
+  describeModel(typed = false) {
+    const id = this.model.value.trim();
+    this.driver.placeholder = driverIdFor(id);
+    this.modelNote.replaceChildren();
+    if (!id) return;
+    const endpoints = KINDS[this.kind].agents().map(endpointOf).filter(Boolean);
+    const driver = this.driver.value.trim() || driverIdFor(id);
+    const saved = savedEndpoint(endpoints, id, this.provider.base_url || this.url.value, driver);
+    if (saved) {
+      this.modelNote.textContent = `Already saved as ${saved.label}. Saving ${
+        saved.name === driver ? "updates it" : "adds it again under another driver ID"
+      }.`;
+      return;
+    }
+    if (!typed || !this.models.length || this.models.some((m) => m.id === id)) return;
+    const close = closestModel(this.models, id);
+    this.modelNote.replaceChildren(
+      `${this.provider.label} does not list this model. `,
+      ...(close
+        ? [h("button", { type: "button", class: "chip-button", onclick: () => this.pickModel(close) }, `Use ${close}`)]
+        : []),
+    );
+  }
+
+  // Strip what was copied along with a key, and say when it looks like another provider's.
+  checkKey(input, providerId, note) {
+    const key = cleanKey(input.value);
+    if (key !== input.value.trim()) input.value = key;
+    note.textContent = keyProblem(key) || keyWarning(key, providerId);
+  }
+
+  // Put a saved model back in the form, to change it and save it again under the same driver ID.
+  edit(d) {
+    const endpoint = endpointOf(d);
+    const same = (p) => p.base_url && p.base_url.replace(/\/+$/, "") === endpoint.endpoint.replace(/\/+$/, "");
+    const providers = this.providers[this.kind];
+    this.selectedProvider = null;
+    this.selectProvider(providers.find(same) || providers.find((p) => p.id === "custom"));
+    if (this.provider.id === "custom") {
+      this.url.value = endpoint.endpoint;
+      this.loadModels();
+    }
+    this.model.value = endpoint.model;
+    this.labelInput.value = d.label;
+    this.driver.value = endpoint.name;
+    this.fillPrices();
+    const prices = [endpoint.price_per_mtok_input, endpoint.price_per_mtok_output];
+    // (as list prices, so that choosing another model replaces them)
+    this.autoPrices = prices.map(money);
+    [this.priceIn.value, this.priceOut.value] = this.autoPrices;
+    this.priceEdited = [true, true];
+    this.editing = { model: endpoint.model, label: d.label, prices };
+    this.updatePriceSummary();
+    this.status.textContent = `Change ${d.label}, then save it.`;
+    this.model.focus();
+  }
+
+  async copyId(d) {
+    try {
+      await navigator.clipboard.writeText(d.id);
+      this.status.textContent = `Copied ${d.id}.`;
+    } catch {
+      this.status.textContent = `The driver ID is ${d.id}.`;
+    }
+  }
+
+  // Ask each server whether it answers (free), and read what each model has done this run.
+  async checkModels() {
+    if (this.mutation) return;
+    const kind = this.kind;
+    const session = this.session;
+    this.status.textContent = "Checking your models…";
+    try {
+      const checked = await this.request(`${KINDS[kind].api}/check`, { force: true });
+      const { endpoints } = await this.request("/api/diagnostics");
+      const replies = new Map(checked.endpoints.map((reply) => [reply.name, reply]));
+      for (const endpoint of endpoints[kind].endpoints)
+        this.live.set(endpoint.id, {
+          ...endpoint,
+          status: replies.get(endpoint.name)?.status,
+          detail: replies.get(endpoint.name)?.detail,
+        });
+      if (session !== this.session) return;
+      const bad = checked.endpoints.filter((reply) => reply.status !== "ready").length;
+      this.status.textContent = bad ? `${bad} of ${checked.endpoints.length} did not answer.` : "Every model answered.";
+      this.renderSaved();
+    } catch (error) {
+      if (session === this.session) this.status.textContent = `Could not check your models. ${error.message}`;
+    }
   }
 
   renderSaved() {
     if (!this.saved) return;
+    for (const button of this.dialog.querySelectorAll("[data-kind]"))
+      button.textContent = this.tabText(button.dataset.kind);
     const agents = KINDS[this.kind].agents();
     this.saved.hidden = !agents.length;
     const detail = (d) =>
       d.id === "jev"
         ? `TypeSafe · ${d.available === false ? "no key yet: choose TypeSafe below" : "key set"}`
         : `${endpointOf(d).model} · ${d.note || "configured"}`;
+    const button = (text, label, onclick, options = {}) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip-button",
+          "aria-label": label,
+          disabled: !!this.mutation,
+          onclick,
+          ...options,
+        },
+        text,
+      );
+    const activity = (d) => {
+      const live = this.live.get(d.id);
+      if (!live) return [];
+      return [
+        h(
+          "small",
+          { class: "muted" },
+          [live.status === "ready" ? "" : live.detail || live.status, activityText(live)].filter(Boolean).join(" · "),
+        ),
+        live.last_error
+          ? h("small", { class: "llm-warning", title: live.last_error }, `Last error: ${live.last_error}`)
+          : null,
+      ];
+    };
     this.saved.replaceChildren(
       ...(agents.length
         ? [
-            h("h3", { class: "label" }, "Your models"),
+            h(
+              "div",
+              { class: "llm-saved-heading" },
+              h("h3", { class: "label" }, "Your models"),
+              h("small", { class: "muted" }, readinessText(agents)),
+              agents.some((d) => !d.builtin)
+                ? button("Check models", "Check that your models answer", () => this.checkModels())
+                : null,
+            ),
             ...agents.map((d) =>
               h(
                 "div",
                 { class: "llm-saved-row" },
-                h("span", {}, h("strong", {}, d.label), h("small", { class: "muted" }, detail(d))),
+                h("span", {}, h("strong", {}, d.label), h("small", { class: "muted" }, detail(d)), ...activity(d)),
                 h(
                   "span",
                   { class: "llm-inline" },
@@ -372,19 +747,16 @@ export class ModelSetup {
                     },
                     "Drive",
                   ),
+                  d.available === false && this.keys.some((k) => modelsUsing(k).includes(d))
+                    ? button("Add key", `Add the key for ${d.label}`, () => this.openKey(d))
+                    : null,
+                  d.builtin ? null : button("Edit", `Edit ${d.label}`, () => this.edit(d)),
+                  d.builtin ? null : button("Copy ID", `Copy the driver ID of ${d.label}`, () => this.copyId(d)),
                   d.builtin
                     ? null
-                    : h(
-                        "button",
-                        {
-                          type: "button",
-                          class: "chip-button",
-                          "aria-label": `Remove ${d.label}`,
-                          disabled: !!this.mutation,
-                          onclick: () => this.remove(d),
-                        },
-                        "Remove",
-                      ),
+                    : button("Remove", `Remove ${d.label}`, (ev) => {
+                        if (this.confirm(ev.currentTarget, `Press Confirm to remove ${d.label}.`)) this.remove(d);
+                      }),
                 ),
               ),
             ),
@@ -393,11 +765,24 @@ export class ModelSetup {
     );
   }
 
+  // The API keys tab, at the key a model is missing.
+  openKey(d) {
+    const key = this.keys.find((k) => modelsUsing(k).includes(d));
+    this.open("keys");
+    this.dialog.querySelector(`[data-key="${key.id}"] input`)?.focus();
+  }
+
   selectProvider(p) {
     if (this.mutation || this.selectedProvider === p) return;
     this.selectedProvider = p;
     this.provider = p;
     this.chosen[this.kind] = p.id;
+    this.providerPreference[this.kind].write(p.id);
+    this.editing = null;
+    this.labelInput.value = "";
+    this.driver.value = "";
+    this.keyWarning.textContent = "";
+    this.modelNote.replaceChildren();
     this.invalidateModelList();
     for (const b of this.dialog.querySelectorAll("[data-provider]")) {
       b.setAttribute("aria-checked", String(b.dataset.provider === p.id));
@@ -444,6 +829,7 @@ export class ModelSetup {
     this.testButton.disabled = !!this.mutation;
     this.modelStatus.textContent = "";
     this.modelStatus.removeAttribute("aria-busy");
+    this.updateBrowser();
     this.fillPrices();
   }
 
@@ -451,11 +837,19 @@ export class ModelSetup {
     if (this.mutation || !this.dialog.open) return;
     const p = this.provider;
     this.invalidateModelList();
-    if (p.id === "custom" && (!this.url.value.trim() || !this.url.reportValidity())) {
-      this.modelStatus.textContent = "Enter a valid server URL first.";
+    const badUrl = p.id === "custom" && urlProblem(this.url.value, !!this.key.value.trim());
+    if (badUrl) {
+      this.modelStatus.textContent = badUrl;
       if (test) this.url.focus();
       return;
     }
+    const badKey = keyProblem(this.key.value.trim());
+    if (badKey) {
+      this.modelStatus.textContent = badKey;
+      if (test) this.key.focus();
+      return;
+    }
+    const started = performance.now();
     const request = (this.modelRequest = new AbortController());
     this.modelStatus.textContent = test ? "Testing connection…" : "Loading models…";
     this.modelStatus.setAttribute("aria-busy", "true");
@@ -479,17 +873,20 @@ export class ModelSetup {
       this.models = [...models.values()];
       this.list.replaceChildren(
         ...this.models.map((m) =>
-          h("option", { value: m.id }, [m.name || m.id, priceText(m)].filter(Boolean).join(" · ")),
+          h("option", { value: m.id }, [m.name || m.id, priceText(m, this.kind)].filter(Boolean).join(" · ")),
         ),
       );
       const count = this.models.length;
       const endpoint = res.endpoint || p.label;
       this.modelStatus.textContent =
+        (test ? `Answered in ${((performance.now() - started) / 1000).toFixed(2)} s. ` : "") +
         (count
           ? `${count} ${count === 1 ? "model" : "models"} from ${endpoint}${this.models.some(hasPrice) ? ", with prices" : ""}. Type to search.`
-          : `${endpoint} listed no models. Enter a model ID to continue.`) + (res.note ? ` ${res.note}` : "");
+          : `${endpoint} listed no models. Enter a model ID to continue.`) +
+        (res.note ? ` ${res.note}` : "");
       if (this.kind === "decision" && p.id === "typesafe" && !this.model.value)
         this.model.value = this.jevModel || this.models[0]?.id || "";
+      this.updateBrowser();
       this.fillPrices();
     } catch (error) {
       if (this.modelRequest === request) this.modelStatus.textContent = `Could not list models. ${error.message}`;
@@ -508,9 +905,13 @@ export class ModelSetup {
     const model = this.models.find((entry) => entry.id === id);
     if (this.priceModel !== id) {
       this.priceModel = id;
+      // A saved model's name goes with it, not with another model chosen while editing.
+      if (this.editing && this.labelInput.value === (id === this.editing.model ? "" : this.editing.label))
+        this.labelInput.value = id === this.editing.model ? this.editing.label : "";
       this.priceEdited = [false, false];
     }
-    const prices = [model?.price_per_mtok_input, model?.price_per_mtok_output];
+    const saved = this.editing?.model === id && this.editing.prices;
+    const prices = saved || [model?.price_per_mtok_input, model?.price_per_mtok_output];
     const fields = [this.priceIn, this.priceOut];
     this.autoPrices ??= ["", ""];
     fields.forEach((field, i) => {
@@ -527,7 +928,20 @@ export class ModelSetup {
       this.priceIn.value !== "" && `$${this.priceIn.value} per M input`,
       this.kind === "llm" && this.priceOut.value !== "" && `$${this.priceOut.value} per M output`,
     ].filter(Boolean);
-    this.priceSummary.textContent = set.length ? `Price: ${set.join(" · ")}` : "Price: not set (optional)";
+    const [input, output] = [this.priceIn, this.priceOut].map((field) =>
+      field.value === "" ? null : Number(field.value),
+    );
+    const cost = costText(this.kind, input, output);
+    this.priceSummary.textContent = set.length
+      ? `Price: ${set.join(" · ")}${cost ? ` (${cost})` : ""}`
+      : this.provider.local || !this.model.value.trim()
+        ? "Price: not set (optional)"
+        : "Price: not set. Only a cost the provider reports counts toward the budget.";
+    const listed = this.models.find((m) => m.id === this.model.value.trim());
+    const list = [listed?.price_per_mtok_input, listed?.price_per_mtok_output].map(money);
+    this.priceReset.hidden =
+      !hasPrice(listed) ||
+      (this.priceIn.value === list[0] && (this.kind === "decision" || this.priceOut.value === list[1]));
   }
 
   label(model, listed) {
@@ -540,9 +954,10 @@ export class ModelSetup {
     this.mutation = action;
     this.status.textContent = action;
     this.dialog.setAttribute("aria-busy", "true");
-    this.locked = [...this.dialog.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter(
-      (control) => !control.closest(".dialog-header"),
-    );
+    this.disarm();
+    this.locked = [
+      ...this.dialog.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled)"),
+    ].filter((control) => !control.closest(".dialog-header"));
     for (const control of this.locked) control.disabled = true;
   }
 
@@ -560,26 +975,33 @@ export class ModelSetup {
     const kind = this.kind;
     const model = this.model.value.trim();
     const listed = this.models.find((m) => m.id === model);
-    if (!model) {
-      this.status.textContent = "Enter a model ID before saving.";
-      this.model.focus();
-      return;
-    }
-    if (p.id === "custom" && (!this.url.value.trim() || !this.url.reportValidity())) {
-      this.status.textContent = "Enter a valid server URL before saving.";
-      this.url.focus();
+    const key = cleanKey(this.key.value);
+    const driver = this.driver.value.trim();
+    const problem = formProblem({ model, url: this.url.value, key, driver, custom: p.id === "custom" });
+    if (problem) {
+      const field = { model: this.model, url: this.url, key: this.key, driver: this.driver }[problem.field];
+      this.status.textContent = problem.text;
+      if (field === this.driver) this.names.open = true;
+      field.setAttribute("aria-invalid", "true");
+      field.focus();
       return;
     }
     if (!this.priceIn.reportValidity() || (kind === "llm" && !this.priceOut.reportValidity())) return;
     const payload = {
       provider: p.id,
       model,
-      label: this.label(model, listed),
-      base_url: p.id === "custom" ? this.url.value.trim() : undefined,
-      api_key: this.key.value.trim() || undefined,
-      price_per_mtok_input: this.priceIn.value === "" ? undefined : Number(this.priceIn.value),
+      name: driver || undefined,
+      label: this.labelInput.value.trim() || this.label(model, listed),
+      base_url: p.id === "custom" ? cleanUrl(this.url.value) : undefined,
+      api_key: key || undefined,
+      // (an emptied price clears the saved one only when that model was opened to be edited)
+      price_per_mtok_input: this.priceIn.value === "" ? (this.editing ? "" : undefined) : Number(this.priceIn.value),
       price_per_mtok_output:
-        kind === "decision" || this.priceOut.value === "" ? undefined : Number(this.priceOut.value),
+        kind === "decision" || this.priceOut.value === ""
+          ? this.editing && kind === "llm"
+            ? ""
+            : undefined
+          : Number(this.priceOut.value),
     };
     const session = this.session;
     this.lock("Saving…");
@@ -644,7 +1066,10 @@ export class ModelSetup {
         onkeydown: (ev) => {
           if (ev.key === "Enter") this.saveKey(k, input);
         },
+        oninput: () => this.checkKey(input, k.id, note),
       });
+      const note = h("small", { class: "llm-warning", role: "status" });
+      const used = modelsUsing(k).map((d) => d.label);
       return h(
         "div",
         { class: "llm-saved-row key-row", "data-key": k.id },
@@ -654,11 +1079,14 @@ export class ModelSetup {
           h("strong", {}, k.label),
           h("small", { class: "muted" }, k.used_by.map((kind) => USED_BY[kind]).join(" · ")),
           h("small", { class: `key-status${k.key_set ? " key-set" : ""}` }, status(k)),
+          used.length ? h("small", { class: "muted", title: used.join(", ") }, `Used by ${used.join(", ")}`) : null,
+          note,
         ),
         h(
           "span",
           { class: "llm-inline" },
           input,
+          this.revealButton(input),
           h(
             "button",
             { type: "button", class: "chip-button", disabled: !!this.mutation, onclick: () => this.saveKey(k, input) },
@@ -672,7 +1100,11 @@ export class ModelSetup {
                   class: "chip-button",
                   "aria-label": `Remove the ${k.label} key`,
                   disabled: !!this.mutation,
-                  onclick: () => this.removeKey(k),
+                  onclick: (ev) => {
+                    const stops = used.length ? ` ${used.join(", ")} will stop working.` : "";
+                    const question = `Press Confirm to remove the ${k.label} key.${stops}`;
+                    if (this.confirm(ev.currentTarget, question)) this.removeKey(k);
+                  },
                 },
                 "Remove",
               )
@@ -694,7 +1126,14 @@ export class ModelSetup {
 
   async saveKey(entry, input) {
     if (this.mutation) return;
-    const key = input.value.trim();
+    const key = cleanKey(input.value);
+    if (keyProblem(key)) {
+      this.status.textContent = keyProblem(key);
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    input.removeAttribute("aria-invalid");
     if (!key) {
       this.status.textContent = `Paste your ${entry.label} key first.`;
       input.focus();
@@ -753,13 +1192,6 @@ export class ModelSetup {
     }
     if (this.status) this.status.textContent = message;
   }
-}
-
-function priceText(m) {
-  const input = money(m.price_per_mtok_input);
-  const output = money(m.price_per_mtok_output);
-  if (input === "0" && output === "0") return "free";
-  return [input && `$${input} per M input`, output && `$${output} per M output`].filter(Boolean).join(" / ");
 }
 
 // A ▾ menu: pick which model a pillar button drives with, or open the setup dialog.

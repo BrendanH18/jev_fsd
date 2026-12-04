@@ -21,7 +21,9 @@ export {
   runSummaryMarkdown,
   savedRunHeading,
   savedRunMarkdown,
+  scoreDistributionLine,
   SUMMARY_ROWS,
+  weakestHabitLine,
 } from "../static/js/bench/report.js";
 import { markdownCell, savedRunHeading, savedRunMarkdown } from "../static/js/bench/report.js";
 
@@ -57,10 +59,11 @@ export function overviewMarkdown(entries) {
 }
 
 const USAGE = [
-  "Usage: node --experimental-default-type=module scripts/run_summary.mjs [--output FILE] REPORT [REPORT...]",
-  "  REPORT          a saved bench_node.mjs or arena_node.mjs --json report (.json or .json.gz), or a directory of them",
-  "  --output <path> append the Markdown to this file (for example GITHUB_STEP_SUMMARY) instead of printing it",
-  "  --help, -h      show this help",
+  "Usage: node --experimental-default-type=module scripts/run_summary.mjs [--output FILE] [--score-breakdown] REPORT [REPORT...]",
+  "  REPORT            a saved bench_node.mjs or arena_node.mjs --json report (.json or .json.gz), or a directory of them",
+  "  --output <path>   append the Markdown to this file (for example GITHUB_STEP_SUMMARY) instead of printing it",
+  "  --score-breakdown include the score distribution sparkbar and costliest driving habit",
+  "  --help, -h        show this help",
 ].join("\n");
 
 function main(argv) {
@@ -76,6 +79,7 @@ function main(argv) {
     parsed = parseOptions(
       options.filter((value) => value !== undefined),
       ["output"],
+      ["score-breakdown"],
     );
   } catch (error) {
     console.error(error.message);
@@ -107,9 +111,10 @@ function main(argv) {
       return { name: basename(path), error: error.message };
     }
   });
+  const scoreBreakdown = Boolean(parsed.args["score-breakdown"]);
   const text =
     (entries.length > 1 ? overviewMarkdown(entries) : "") +
-    entries.map((entry) => (entry.report ? savedRunMarkdown(entry.report) : "")).join("\n");
+    entries.map((entry) => (entry.report ? savedRunMarkdown(entry.report, { scoreBreakdown }) : "")).join("\n");
   if (parsed.args.output) appendSummary(parsed.args.output, text);
   else process.stdout.write(text);
   const broken = entries.filter((entry) => entry.error);

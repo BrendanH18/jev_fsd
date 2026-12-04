@@ -6,6 +6,24 @@ import { projectPoint } from "../map/mapdata.js";
 import { examine, examinerScript, instructionAt, instructionDistance } from "../lab/examiner.js";
 import { readRoadTests, roadTestRecord } from "../lab/practice.js";
 import { bestComparison, cleanCategories, demeritShare, scriptProgress, sheetText } from "../lab/road-test-sheet.js";
+import {
+  SHEET_CSV_HEADERS,
+  categoryAdvice,
+  recurringRemarks,
+  recurringRemarksText,
+  remarkTimeline,
+  routeRemainingText,
+  sheetCsvRows,
+  sheetHistory,
+  sheetHistoryText,
+  timelineLine,
+  unmarkedRepeats,
+  unmarkedRepeatsText,
+  weakestCategory,
+  weakestCategoryText,
+} from "../lab/road-test-review.js";
+import { ineligibleReasons } from "../lab/debrief.js";
+import { downloadCsv } from "./export.js";
 
 const DONE = "That's the end of the test. Select Finish & review, or wait for the report, to see the examiner's sheet.";
 
@@ -30,6 +48,8 @@ export class ExaminerPrompt {
       // (where the car is in the directions, and the one that follows: lab/road-test-sheet.js)
       (this.progress = h("span", { class: "examiner-progress", hidden: true })),
       (this.then = h("span", { class: "examiner-then", hidden: true })),
+      // (how much of the route is left: lab/road-test-review.js)
+      (this.remaining = h("span", { class: "examiner-remaining", "aria-hidden": "true", hidden: true })),
     );
   }
 
@@ -38,13 +58,15 @@ export class ExaminerPrompt {
     this.lastUpdate = now;
     let text,
       metres = null,
-      shown = null;
+      shown = null,
+      left = null;
     if (drive?.finished) text = DONE;
     else {
       const p = projectPoint(this.route.pts, this.route.cum, [world.ego.x, world.ego.y], this.hint);
       this.hint = p && p.distance < 15 ? p.index : null;
       const line = p && p.distance < 15 ? instructionAt(this.script, p.s) : null;
       metres = line ? instructionDistance(line, p.s) : null;
+      left = p && p.distance < 15 ? routeRemainingText(this.route.length, p.s) : null;
       shown = line;
       text =
         !p || p.distance >= 15
@@ -62,6 +84,8 @@ export class ExaminerPrompt {
     const then = where?.next ? `Then: ${where.next}` : "";
     if (this.then.textContent !== then) this.then.textContent = then;
     this.then.hidden = !then;
+    if (this.remaining.textContent !== (left ?? "")) this.remaining.textContent = left ?? "";
+    this.remaining.hidden = !left;
   }
 }
 
@@ -69,7 +93,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The examiner's sheet for a road test report. `incidentRow(incident)` is the drive report's row, with
 // its rewind link where the event is still in the recording.
-export function examinerSheet(test, report, incidentRow) {
+// `history` is the saved drive reports, for your earlier attempts at this test; `warmUps` are links to
+// challenges on its streets, offered under a failed sheet.
+export function examinerSheet(test, report, incidentRow, { history = [], warmUps = [] } = {}) {
   const sheet = examine(test, report);
   if (!sheet.available)
     return h(
@@ -94,6 +120,16 @@ export function examinerSheet(test, report, incidentRow) {
         : null
       : bestComparison(sheet, best);
   const copyStatus = h("span", { class: "examiner-copy-status", role: "status" });
+  // (what to work on, the marks in order, repeats left unmarked and your saved attempts)
+  const weakest = weakestCategory(sheet);
+  const timeline = remarkTimeline(sheet);
+  const repeats = unmarkedRepeatsText(unmarkedRepeats(sheet, report));
+  const attempts = sheetHistory(test, history, examine);
+  const attemptsText = sheetHistoryText(attempts);
+  const recurring = recurringRemarksText(
+    recurringRemarks(attempts.slice(0, 5).map((entry) => entry.sheet)),
+    Math.min(5, attempts.length),
+  );
   const when = Number.isFinite(Date.parse(report.started_at)) ? new Date(report.started_at).toLocaleString() : null;
   return h(
     "section",
@@ -134,6 +170,9 @@ export function examinerSheet(test, report, incidentRow) {
         ),
     versusBest ? h("p", { class: "examiner-best" }, versusBest) : null,
     clean.length ? h("p", { class: "examiner-clean muted" }, `Clean: ${clean.join(", ")}`) : null,
+    weakest ? h("p", { class: "examiner-weakest" }, `${weakestCategoryText(weakest)}.`) : null,
+    attemptsText ? h("p", { class: "examiner-attempts muted" }, attemptsText) : null,
+    recurring ? h("p", { class: "examiner-recurring" }, recurring) : null,
     h(
       "p",
       { class: "muted" },
@@ -175,11 +214,35 @@ export function examinerSheet(test, report, incidentRow) {
                 ),
               )
             : null,
+          c.remarks.length && categoryAdvice(c.key)
+            ? h("p", { class: "examiner-category-advice muted" }, categoryAdvice(c.key))
+            : null,
         ),
       ),
     ),
+    repeats ? h("p", { class: "examiner-repeats muted" }, repeats) : null,
+    timeline.length > 1
+      ? h(
+          "details",
+          { class: "examiner-timeline" },
+          h("summary", {}, `The ${timeline.length} timed marks in the order they happened`),
+          h(
+            "ol",
+            {},
+            timeline.map((entry) => h("li", { class: `examiner-timeline-${entry.kind}` }, timelineLine(entry))),
+          ),
+        )
+      : null,
     h("h3", {}, "The examiner's advice"),
     h("p", { class: "challenge-lesson" }, test.lesson),
+    !sheet.pass && warmUps.length
+      ? h(
+          "p",
+          { class: "examiner-warm-ups" },
+          "Warm up on the same streets before you retake it: ",
+          warmUps.flatMap(({ title, href }, i) => [i ? ", " : "", h("a", { href }, title)]),
+        )
+      : null,
     h(
       "div",
       { class: "examiner-actions" },
@@ -189,9 +252,11 @@ export function examinerSheet(test, report, incidentRow) {
           type: "button",
           class: "chip-button",
           onclick: async () => {
-            copyStatus.textContent = (await copyText(sheetText(test, sheet, when)))
-              ? "Sheet copied."
-              : "Could not copy the sheet.";
+            // (the sheet, then what to work on first and the repeats it does not mark)
+            const text = [sheetText(test, sheet, when), weakest ? `${weakestCategoryText(weakest)}.` : null, repeats]
+              .filter(Boolean)
+              .join("\n");
+            copyStatus.textContent = (await copyText(text)) ? "Sheet copied." : "Could not copy the sheet.";
           },
         },
         "Copy sheet",
@@ -214,6 +279,18 @@ export function examinerSheet(test, report, incidentRow) {
           },
         },
         "Print sheet",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip-button",
+          onclick: () => {
+            downloadCsv(`jev-examiner-sheet-${test.id}.csv`, SHEET_CSV_HEADERS, sheetCsvRows(sheet));
+            copyStatus.textContent = "Sheet exported as CSV.";
+          },
+        },
+        "Export CSV",
       ),
       copyStatus,
     ),
@@ -241,7 +318,10 @@ export function roadTestNote(test, report) {
         ? report.practice.saved === false
           ? "Manual road test failed. Browser storage is unavailable."
           : "Manual road test recorded. Retry to pass."
-        : "AI, mixed-driver, modified and replay drives are not recorded as your road test attempts.",
+        : `AI, mixed-driver, modified and replay drives are not recorded as your road test attempts.${
+            // (and what it was about this drive: lab/debrief.js)
+            ((reasons) => (reasons.length ? ` This one: ${reasons.join("; ")}.` : ""))(ineligibleReasons(test, report))
+          }`,
     best
       ? ` Your best: ${best.pass ? "Pass" : "Fail"} · ${plural(best.demerits, "demerit")} (${new Date(best.at).toLocaleDateString()}).`
       : "",

@@ -4,8 +4,11 @@ import {
   GOAL_KEY,
   OBJECTIVES,
   eligibleDrives,
+  goalCandidates,
   goalCount,
   goalLimit,
+  goalShare,
+  suggestGoal,
   makeGoal,
   readGoal,
   storeGoal,
@@ -29,6 +32,34 @@ export function practiceGoals(drives) {
   const help = h("p", { id: "goal-help", class: "lab-footnote" });
   const submit = h("button", { type: "submit", class: "chip-button" });
   const remove = h("button", { type: "button", class: "chip-button", onclick: () => save(null) }, "Remove goal");
+  // (how far along the saved goal is, and the drives that would move it: lab/practice-goals.js)
+  const meter = h("progress", { class: "practice-goal-meter", max: 1, value: 0, hidden: true });
+  const candidates = h("p", { class: "practice-goal-candidates", hidden: true });
+  // (a goal read from the saved progress, put in the form for its owner to save or change)
+  const suggest = h(
+    "button",
+    {
+      type: "button",
+      class: "chip-button practice-goal-suggest",
+      onclick: () => {
+        let goal = null;
+        try {
+          goal = suggestGoal(drives);
+        } catch {
+          goal = null;
+        }
+        if (!goal) {
+          notice.textContent = "No suggestion: saved progress could not be read.";
+          return;
+        }
+        objective.value = goal.objective;
+        choices(goal.scope);
+        target.value = String(goal.target);
+        notice.textContent = "Suggested from your progress. Save it to keep it.";
+      },
+    },
+    "Suggest a goal",
+  );
   const field = (name, control) => h("label", {}, h("span", {}, name), control);
   const form = h(
     "form",
@@ -51,7 +82,7 @@ export function practiceGoals(drives) {
       field("Target count", target),
     ),
     help,
-    h("div", { class: "practice-backup" }, submit, remove),
+    h("div", { class: "practice-backup" }, submit, suggest, remove),
     notice,
   );
   objective.setAttribute("aria-describedby", help.id);
@@ -61,6 +92,8 @@ export function practiceGoals(drives) {
     { "aria-label": "Your practice goal", class: "practice-goals" },
     panel,
     progress,
+    meter,
+    candidates,
     action,
   );
   let saved;
@@ -93,12 +126,35 @@ export function practiceGoals(drives) {
     remove.hidden = !exists;
     submit.disabled = saved.raw === undefined;
     action.hidden = true;
+    meter.hidden = true;
+    candidates.hidden = true;
     if (!goal) {
       progress.textContent = problem ?? "";
       return;
     }
     const drive = drives.find((d) => d.id === goal.scope);
     const count = goalCount(goal, drives);
+    const share = goalShare(count, goal.target);
+    if (share !== null) {
+      meter.value = share;
+      meter.setAttribute("aria-label", `Practice goal: ${count} of ${goal.target}`);
+      meter.hidden = false;
+    }
+    const picks = count !== null && count < goal.target ? goalCandidates(goal, drives) : [];
+    if (picks.length) {
+      candidates.replaceChildren(
+        "Next towards it: ",
+        ...picks.flatMap((d, i) => [
+          i ? ", " : "",
+          h(
+            "a",
+            { class: "practice-goal-drive", href: driveLink({ ...challengeConfig(d), drive: "manual" }) },
+            d.title,
+          ),
+        ]),
+      );
+      candidates.hidden = false;
+    }
     const state =
       count === null
         ? "Progress unavailable. Saved evidence could not be read."

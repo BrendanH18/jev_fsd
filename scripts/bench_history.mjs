@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";
+import { markdownCell, markdownTable } from "../static/js/bench/report.js";
 import { canonicalJson } from "../static/js/brain/recording.js";
 import { isMain, parseOptions, readJson } from "./cli_tools.mjs";
 import { comparableDrive, reportKind, runConditions } from "./compare_runs.mjs";
@@ -260,22 +261,80 @@ export function benchmarkHistory(referencePath, { revision = "HEAD", id } = {}) 
   };
 }
 
+export function archiveMarkdown(archive) {
+  const out = [
+    `## Benchmark archive (${markdownCell(archive.archive_commit.slice(0, 8))})`,
+    "",
+    `${archive.cohorts.length} matched condition cohorts · ${archive.held_out_files} held-out files · ${archive.excluded.length} excluded files.`,
+    "",
+  ];
+  if (archive.cohorts.length)
+    out.push(
+      markdownTable(
+        ["Map", "Driver", "Preset", "Weather", "Suite", "Drives", "Reports", "Newest"],
+        archive.cohorts.map((c) => [
+          c.conditions.map ?? null,
+          c.conditions.brain ?? null,
+          c.conditions.features ?? "bare",
+          c.conditions.weather ?? "dry",
+          c.conditions.suite_version ?? "legacy",
+          c.drive_ids.length,
+          c.reports.length,
+          c.reports[0]?.path ?? null,
+        ]),
+        { numeric: ["Drives", "Reports"] },
+      ),
+    );
+  return `${out.join("\n")}\n`;
+}
+
+export function historyMarkdown(history) {
+  const out = [
+    `## Benchmark history: ${markdownCell(history.reference.path)}`,
+    "",
+    `Archive commit ${markdownCell(history.archive_commit.slice(0, 8))} · ${history.coverage.matched_files} matched reports of ${history.coverage.archived_files} archived (${history.coverage.held_out_files} held out).`,
+    "",
+  ];
+  if (history.latest_match) out.push(`Latest matching archive: ${markdownCell(history.latest_match)}.`, "");
+  out.push(
+    markdownTable(
+      ["Route", "Reference", "Archived passes", "Archived failures", "Verdict change", "Failure reasons"],
+      history.drives.map((d) => [
+        d.id,
+        d.reference.pass ? "PASS" : "FAIL",
+        d.archived_passes,
+        d.archived_failures,
+        d.verdict_change,
+        Object.entries(d.failure_frequency)
+          .map(([reason, n]) => `${reason} (${n})`)
+          .join(", ") || null,
+      ]),
+      { numeric: ["Archived passes", "Archived failures"] },
+    ),
+  );
+  return `${out.join("\n")}\n`;
+}
+
 function cli(argv) {
-  const { help, args } = parseOptions(argv, ["reference", "revision", "drive"], ["check", "inventory"]);
+  const { help, args } = parseOptions(argv, ["reference", "revision", "drive"], ["check", "inventory", "markdown"]);
   if (help) {
     console.log(
-      "Usage: node --experimental-default-type=module scripts/bench_history.mjs (--inventory | --reference REPORT [--drive ID] [--check]) [--revision COMMIT]",
+      "Usage: node --experimental-default-type=module scripts/bench_history.mjs (--inventory | --reference REPORT [--drive ID] [--check]) [--revision COMMIT] [--markdown]",
     );
     return 0;
   }
   if (args.inventory) {
-    if (args.reference || args.drive || args.check) throw new Error("--inventory accepts only --revision.");
-    console.log(JSON.stringify(benchmarkArchive(args.revision), null, 2));
+    if (args.reference || args.drive || args.check)
+      throw new Error("--inventory accepts only --revision and --markdown.");
+    const archive = benchmarkArchive(args.revision);
+    if (args.markdown) process.stdout.write(archiveMarkdown(archive));
+    else console.log(JSON.stringify(archive, null, 2));
     return 0;
   }
   if (!args.reference) throw new Error("--reference needs a saved, complete tuned benchmark report.");
   const report = benchmarkHistory(args.reference, { revision: args.revision, id: args.drive });
-  console.log(JSON.stringify(report, null, 2));
+  if (args.markdown) process.stdout.write(historyMarkdown(report));
+  else console.log(JSON.stringify(report, null, 2));
   if (!args.check) return 0;
   if (!report.latest_match) return 2;
   return report.drives.some((drive) => drive.verdict_change === "regressed") ? 1 : 0;

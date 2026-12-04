@@ -282,3 +282,109 @@ def permissions_ok(path: Path) -> Optional[bool]:
     except FileNotFoundError:
         return None
     return stat.S_ISREG(mode) and not (mode & (stat.S_IRWXG | stat.S_IRWXO))
+
+
+def detect_malformed_lines(text: str) -> List[int]:
+    """1-based line numbers of non-empty, non-comment lines in a .env text that fail KEY=VALUE syntax."""
+    bad: List[int] = []
+    for lineno, line in enumerate(text.removeprefix("\ufeff").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if _LINE.match(line) is None:
+            bad.append(lineno)
+    return bad
+
+
+def list_vars(path: Path) -> dict:
+    """List variable names defined in `path` with line numbers and duplicate counts, never their values."""
+    try:
+        text = _read_text(path)
+    except FileNotFoundError:
+        return {"exists": False, "vars": [], "duplicates": [], "malformed_lines": []}
+    seen: Dict[str, List[int]] = {}
+    for lineno, line in enumerate(text.removeprefix("\ufeff").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = _LINE.match(line)
+        if m:
+            seen.setdefault(m.group(1), []).append(lineno)
+    return {
+        "exists": True,
+        "vars": [{"name": name, "lines": lines} for name, lines in sorted(seen.items())],
+        "duplicates": sorted(name for name, lines in seen.items() if len(lines) > 1),
+        "malformed_lines": detect_malformed_lines(text),
+    }
+
+
+def line_problems(path: Path) -> List[str]:
+    """Lines of a .env file that are ignored: malformed ones and names set more than once."""
+    try:
+        listing = list_vars(path)
+    except (OSError, ValueError) as err:
+        return [f"Could not read {path.name} ({type(err).__name__})."]
+    problems = []
+    if listing["duplicates"]:
+        # (a pasted key ending in "=" reads as a name; setting names are in capitals)
+        names = sorted({name if name.isupper() else "a name" for name in listing["duplicates"]})
+        problems.append(f"{path.name} defines {', '.join(names)} more than once; the last line wins.")
+    if listing["malformed_lines"]:
+        numbers = ", ".join(map(str, listing["malformed_lines"][:5]))
+        problems.append(f"{path.name} has malformed lines, which are ignored: {numbers}.")
+    return problems
+
+
+def fix_permissions(path: Path) -> bool:
+    """Set owner-only (0600) permissions on an existing regular .env file. Returns True when mode changed."""
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise EnvFileError(f"{path.name} must be a regular file to tighten permissions.")
+    current = stat.S_IMODE(info.st_mode)
+    if not (current & (stat.S_IRWXG | stat.S_IRWXO)):
+        return False
+    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    return True
+
+
+def audit_env_file(root: Path, name: str = ".env") -> dict:
+    """Security and syntax audit of `.env` without reading or returning any secret value."""
+    path = root / name
+    problems: List[str] = []
+    if not _safe_name(name):
+        return {
+            "name": name,
+            "exists": False,
+            "regular": False,
+            "symlink": False,
+            "gitignored": False,
+            "tracked": False,
+            "private": None,
+            "problems": ["The key file name must be a single file name."],
+        }
+    is_symlink = path.is_symlink()
+    exists = path.exists() or is_symlink
+    regular = exists and not is_symlink and path.is_file()
+    gitignored = gitignore_covers(root, name)
+    tracked = tracked_by_git(root, name)
+    private = permissions_ok(path) if exists else None
+    if tracked:
+        problems.append(f"{name} is tracked by git. Run `git rm --cached {name}` first.")
+    if not gitignored:
+        problems.append(f"{name} is not listed in .gitignore, so it could be committed.")
+    if is_symlink:
+        problems.append(f"{name} is a symbolic link. Use a regular file in the project folder.")
+    elif exists and not regular:
+        problems.append(f"{name} must be a regular file.")
+    if private is False:
+        problems.append(f"{name} is readable by other accounts on this machine; run chmod 600 {name}.")
+    if regular:
+        problems += line_problems(path)
+    return {
+        "name": name,
+        "exists": exists,
+        "regular": regular,
+        "symlink": is_symlink,
+        "gitignored": gitignored,
+        "tracked": tracked,
+        "private": private,
+        "problems": problems,
+    }

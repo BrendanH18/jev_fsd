@@ -540,6 +540,19 @@ export function check(graph, { headless = HEADLESS_ROOTS, browserOnly = BROWSER_
     }
   }
   for (const finding of layerBreaks(graph, headless, browserOnly)) findings.push(finding);
+  // The app never loads its own tests: a module under static/js/ that imports one under
+  // static/tests/ would pull the browser test code into every page that loads it.
+  for (const mod of graph.modules.values()) {
+    if (!mod.id.startsWith("static/js/")) continue;
+    for (const imp of mod.imports)
+      if (imp.target.file?.startsWith("static/tests/"))
+        findings.push({
+          file: mod.id,
+          line: imp.line,
+          rule: "test-import",
+          message: `app code imports the test module ${imp.target.file}; move what it needs into static/js/`,
+        });
+  }
   // Files a script names by URL relative to itself (map packs, fixtures, workers) must exist. A
   // browser module's URL is a served path, which the demo build can create (demo-data/), so only
   // scripts/ is held to this.

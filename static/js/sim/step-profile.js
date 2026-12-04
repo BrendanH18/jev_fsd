@@ -3,7 +3,7 @@
 // It reads a clock and nothing else: a profiled drive plays out exactly as one that is not
 // (scripts/test_k2_sim-brain_profile.mjs checks this).
 //
-//   const url = "/static/js/sim/step-profile.js";
+//   const url = new URL("js/sim/step-profile.js", document.baseURI);
 //   const { StepProfiler } = await import(url);
 //   const p = new StepProfiler(); window.__jev.profiler = p;  // the app passes it to every step while set
 //   ... drive a while ...;  console.table(p.report().stages)
@@ -68,6 +68,9 @@ export class StepProfiler {
   // step and per call, and the slowest call. `features` lists the registered features' hooks alone, `top`
   // keeps that many of each.
   report({ top = Infinity } = {}) {
+    // (a NaN or a negative count would return empty lists, which read as "nothing was profiled")
+    if (!(top === Infinity || (Number.isInteger(top) && top >= 1)))
+      throw new RangeError("StepProfiler.report top must be a whole number of rows from 1, or Infinity");
     const steps = this.#steps;
     const total = this.#stepMs;
     const row = ({ stage, feature, calls, ms, maxMs }) => ({

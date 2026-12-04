@@ -162,3 +162,75 @@ export function viewTargets(view) {
 }
 
 export const megabytes = (bytes) => bytes / (1024 * 1024);
+
+// A size for people: "512 B", "3.4 KB", "212 MB", "1.25 GB".
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "?";
+  const sign = bytes < 0 ? "-" : "",
+    size = Math.abs(bytes);
+  if (size < 1024) return `${sign}${Math.round(size)} B`;
+  if (size < 1024 ** 2) return `${sign}${(size / 1024).toFixed(1)} KB`;
+  if (size < 1024 ** 3) return `${sign}${(size / 1024 ** 2).toFixed(size < 10 * 1024 ** 2 ? 1 : 0)} MB`;
+  return `${sign}${(size / 1024 ** 3).toFixed(2)} GB`;
+}
+
+// The memory under each top-level object of the scene (roads, buildings, trees, each actor), largest
+// first: its geometry (instance buffers included) and the textures its materials use. A geometry or
+// texture shared by several roots is counted once, under the first root that uses it, so the rows
+// add up to the scene's own geometry and material textures. `top`: how many rows to return (0: all).
+export function memoryByRoot(scene, { top = 0 } = {}) {
+  const seenGeometry = new Set(),
+    seenTextures = new Set();
+  const rows = [];
+  for (const root of scene.children) {
+    let geometry = 0,
+      meshes = 0;
+    const textures = new Set();
+    root.traverse((object) => {
+      if (object.isMesh) meshes++;
+      if (object.geometry && !seenGeometry.has(object.geometry)) {
+        seenGeometry.add(object.geometry);
+        geometry += geometryBytes(object.geometry);
+      }
+      if (object.isInstancedMesh)
+        geometry += attributeBytes(object.instanceMatrix) + attributeBytes(object.instanceColor);
+      if (object.isBatchedMesh)
+        for (const texture of [object._matricesTexture, object._indirectTexture, object._colorsTexture])
+          if (texture) textures.add(texture);
+      for (const material of [object.material].flat()) if (material) materialTextures(material, textures);
+    });
+    let texture = 0;
+    for (const t of textures) {
+      if (seenTextures.has(t)) continue;
+      seenTextures.add(t);
+      texture += textureBytes(t);
+    }
+    if (geometry + texture === 0 && meshes === 0) continue;
+    rows.push({
+      root: root.name || root.type,
+      meshes,
+      geometry_bytes: geometry,
+      texture_bytes: texture,
+      total_bytes: geometry + texture,
+    });
+  }
+  rows.sort((a, b) => b.total_bytes - a.total_bytes);
+  return top > 0 ? rows.slice(0, top) : rows;
+}
+
+const MEMORY_FIELDS = ["geometry_bytes", "texture_bytes", "target_bytes", "shadow_bytes", "total_bytes"];
+
+// What changed between two estimates (estimateGPUMemory): each part's growth in bytes, the counts'
+// growth, and `grew` when the total rose by more than `tolerance` bytes. Taken a while apart on a
+// drive that should hold steady, a total that keeps growing is a leak.
+export function memoryDiff(before, after, { tolerance = 0 } = {}) {
+  const diff = {};
+  for (const field of MEMORY_FIELDS) diff[field] = (after?.[field] ?? 0) - (before?.[field] ?? 0);
+  diff.geometries = (after?.geometries ?? 0) - (before?.geometries ?? 0);
+  diff.textures = (after?.textures ?? 0) - (before?.textures ?? 0);
+  diff.grew = diff.total_bytes > tolerance;
+  // (the part that grew the most, or null when nothing grew)
+  const parts = MEMORY_FIELDS.slice(0, 4).filter((field) => diff[field] > 0);
+  diff.largest = parts.length ? parts.reduce((a, b) => (diff[b] > diff[a] ? b : a)).replace("_bytes", "") : null;
+  return diff;
+}

@@ -91,7 +91,13 @@ export function setupChallenge(
       brain,
       brain !== "__proto__" && Object.hasOwn(autopilot.brains, brain) ? autopilot.brains[brain] : null,
     );
-  autopilot.setBrain(brain);
+  // (an unknown driver used to leave the default one driving under the unknown one's name)
+  if (!autopilot.setBrain(brain))
+    throw new Error(
+      `Unknown driver "${brain}": this drive can use ${Object.keys(autopilot.brains)
+        .filter((name) => autopilot.brains[name])
+        .join(", ")}.`,
+    );
   autopilot.track = track;
   world.route = new Route(scenario.route, map, world.ego.spec);
   world.destination = scenario.goal;
@@ -107,16 +113,28 @@ export async function evaluateChallenge(
     brain = "rules",
     mode = "lockstep",
     shouldStop = () => false,
-    limit = challenge.limit_s || 180,
+    limit = challenge?.limit_s || 180,
     tape = null,
     track = "guarded",
     onStep = null,
     onScoreInputs = null,
+    // (an AbortSignal stops the drive as shouldStop does; onProgress hears the drive's sim time about
+    // twice a second of it. Neither enters a result.)
+    signal = null,
+    onProgress = null,
   } = {},
 ) {
+  if (!map?.pack || typeof map.lane !== "function")
+    throw new Error("evaluateChallenge needs the challenge's loaded map (a MapData).");
+  if (!challenge || typeof challenge !== "object" || typeof challenge.map !== "string")
+    throw new Error("evaluateChallenge needs a challenge definition (lab/challenges.js).");
   if (!["lockstep", "realtime"].includes(mode) || !Number.isFinite(limit) || limit <= 0)
     throw new Error("Choose a valid evaluation clock and time limit.");
   if (tape && mode !== "lockstep") throw new Error("Model recordings record and replay only on the lockstep clock.");
+  if (signal) {
+    const stopRequested = shouldStop;
+    shouldStop = () => signal.aborted || stopRequested();
+  }
   let arrived = false,
     arrival = null;
   const latencies = [],
@@ -183,6 +201,7 @@ export async function evaluateChallenge(
       // (and a route round a closed road, so the detour comes at the same step every run: sim/road-closures.js)
       if (mode === "lockstep" && autopilot.detourRouting) await autopilot.detourRouting;
       onStep?.(ctx);
+      if (onProgress && world.tick % 30 === 0) onProgress({ time_s: metrics.t, limit_s: limit });
       if (mode === "realtime") {
         const ahead = metrics.t * 1000 - (performance.now() - start);
         if (ahead > 4) await new Promise((resolve) => setTimeout(resolve, ahead));
