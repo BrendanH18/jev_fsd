@@ -194,9 +194,10 @@ function cameraChecks(check) {
   check("Cover north-up alignment of the overhead camera", key(camera.up.toArray()) === "0,0,-1");
   rig.setCamera("far");
   rig.updateCamera(ego, 0);
+  const distant = rig.rigs.far(ego, 0, false).position; // (further back than a car's, for this long vehicle)
   check(
     "Snap directly to a distant camera when changing modes on a paused frame",
-    camera.position.x === ego.x - 28 && camera.position.y === 17,
+    camera.position.x === distant[0] && camera.position.y === distant[2] && distant[0] < ego.x - 28,
   );
 }
 
