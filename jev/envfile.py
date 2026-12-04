@@ -324,7 +324,9 @@ def line_problems(path: Path) -> List[str]:
         return [f"Could not read {path.name} ({type(err).__name__})."]
     problems = []
     if listing["duplicates"]:
-        problems.append(f"{path.name} defines {', '.join(listing['duplicates'])} more than once; the last line wins.")
+        # (a pasted key ending in "=" reads as a name; setting names are in capitals)
+        names = sorted({name if name.isupper() else "a name" for name in listing["duplicates"]})
+        problems.append(f"{path.name} defines {', '.join(names)} more than once; the last line wins.")
     if listing["malformed_lines"]:
         numbers = ", ".join(map(str, listing["malformed_lines"][:5]))
         problems.append(f"{path.name} has malformed lines, which are ignored: {numbers}.")

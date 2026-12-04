@@ -638,23 +638,29 @@ def save_endpoint(pillar: Pillar, settings: Settings, registry, body: dict) -> d
         reserved = pillar.reserved(settings, name)
         if reserved:
             raise SetupError(reserved)
-        if p.get("key_env"):
+        kept = existing.get("api_key_env") if existing else None
+        private = isinstance(kept, str) and kept.startswith(pillar.key_prefix)
+        if (
+            not key
+            and isinstance(kept, str)
+            and _same_server(existing, base_url)
+            and (settings.get(kept) or not (private or p.get("key_env")))
+        ):
+            key_env = kept  # the model's own variable, which may not be its provider's
+        elif p.get("key_env"):
             key_env = p["key_env"]
             if not key and not settings.get(key_env):
                 raise SetupError("Paste your %s API key." % p["label"])
         else:  # local or custom: a key is optional and, for custom, private to this endpoint
             key_env = None
-            kept = existing.get("api_key_env") if existing else None
             if key:
                 key_env = pillar.custom_key_env(name)
                 if any(
                     isinstance(e, dict) and e.get("api_key_env") == key_env and e.get("name") != name for e in entries
                 ):
                     raise SetupError("%s is already used by another endpoint; choose another name." % key_env)
-            elif isinstance(kept, str) and kept.startswith(pillar.key_prefix) and settings.get(kept):
-                if not _same_server(existing, base_url):
-                    raise SetupError("This endpoint's saved key is not sent to a new URL. Paste the key again.")
-                key_env = kept
+            elif private and settings.get(kept):
+                raise SetupError("This endpoint's saved key is not sent to a new URL. Paste the key again.")
         same_server = existing is not None and _same_server(existing, base_url)
         same_model = same_server and existing.get("model") == model
         raw: Dict[str, Any] = {

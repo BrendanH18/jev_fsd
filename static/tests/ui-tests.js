@@ -1148,12 +1148,19 @@ async function checkConnectDialog(check) {
     "/api/llm/models": { models },
     "/api/llm/check": {
       endpoints: [
-        { name: "k3one", status: "ok" },
+        { name: "k3one", status: "ready", latency_ms: 12 },
         { name: "k3two", status: "unreachable", detail: "connection refused" },
       ],
     },
     "/api/diagnostics": {
-      endpoints: { llm: { endpoints: [{ ...agents[0], calls: 3, errors: 1, last_error: "slow reply" }, agents[1]] } },
+      endpoints: {
+        llm: {
+          endpoints: [
+            { ...agents[0], calls: 3, errors: 1, latency_ms: { mean: 640 }, last_error: "slow reply" },
+            agents[1],
+          ],
+        },
+      },
     },
   };
   const stored = new Map();
@@ -1257,6 +1264,16 @@ async function checkConnectDialog(check) {
       "Edit fills the form with the saved model",
       setup.model.value === "lab/k3one" && setup.driver.value === "k3one" && setup.priceIn.value === "2",
     );
+    type(setup.model, "lab/small");
+    check(
+      "Another model chosen while editing gets its own price and name",
+      setup.priceIn.value === "0.5" && setup.labelInput.value === "",
+    );
+    type(setup.model, "lab/k3one");
+    check(
+      "Going back to the saved model restores its price and name",
+      setup.priceIn.value === "2" && setup.labelInput.value === "K3ONE",
+    );
     type(setup.priceIn, "");
     type(setup.labelInput, "My model");
     setup.labelInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -1271,7 +1288,7 @@ async function checkConnectDialog(check) {
     check(
       "Check models shows which answer and what they have done",
       setup.status.textContent === "1 of 2 did not answer." &&
-        setup.saved.textContent.includes("3 calls · 1 error") &&
+        setup.saved.textContent.includes("3 calls · 1 error · 640 ms average") &&
         setup.saved.textContent.includes("Last error: slow reply") &&
         setup.saved.textContent.includes("connection refused"),
     );

@@ -220,6 +220,11 @@ class Settings:
 
     def export_safe_env(self) -> str:
         """The settings that differ from their defaults as a .env file, with no key in it."""
+        paths = {
+            "JEV_FSD_LLM_ENDPOINTS": self.llm_endpoints_path,
+            "JEV_FSD_DECISION_ENDPOINTS": self.decision_endpoints_path,
+        }
+        outside = {name for name, path in paths.items() if not path.is_relative_to(PROJECT_ROOT)}
         lines = []
         for name, entry in sorted(self.diff_from_defaults().items()):
             value = entry["value"]
@@ -232,6 +237,12 @@ class Settings:
                 value = "; ".join(",".join(map(str, box)) for box in value)
             elif isinstance(value, bool):
                 value = int(value)
+            elif value is None:
+                lines.append(f"# {name} is not valid")
+                continue
+            elif name in outside:
+                lines.append(f"# {name} is a file outside the project (its path is not shown)")
+                continue
             lines.append(f"{name}={value}")
         return "\n".join(lines)
 

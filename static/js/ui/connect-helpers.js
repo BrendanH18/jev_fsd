@@ -49,6 +49,7 @@ const LOCAL_HOSTS = [
   /^(?:localhost|host\.docker\.internal|\[::1\])$/,
   /^(?:127|10)\.\d+\.\d+\.\d+$/,
   /^(?:192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/,
+  /^\[(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/,
   /\.(?:local|localhost)$/,
 ];
 
@@ -161,9 +162,12 @@ function distance(a, b, limit) {
   return row[b.length];
 }
 
-// The saved endpoint for this model on this server, or undefined. `endpoints` as /api/status lists them.
-export const savedEndpoint = (endpoints, model, url) =>
-  endpoints.find((e) => e.model === model.trim() && trimEnd(e.endpoint) === trimEnd(url));
+// The saved endpoint for this model on this server, the one named `name` if there are several, or
+// undefined. `endpoints` as /api/status lists them.
+export function savedEndpoint(endpoints, model, url, name) {
+  const found = endpoints.filter((e) => e.model === model.trim() && trimEnd(e.endpoint) === trimEnd(url));
+  return found.find((e) => e.name === name) || found[0];
+}
 
 // What an endpoint has done since the server started, from its block in /api/diagnostics.
 export function activityText(endpoint) {

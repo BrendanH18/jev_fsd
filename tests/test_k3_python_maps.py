@@ -100,6 +100,18 @@ class MapReportTests(unittest.TestCase):
         self.assertEqual(len(skipped), len(self.view.layers["restrictions"]["skipped"]))
         self.assertTrue(all(row["reason"] for row in skipped))
 
+    def test_zones_bus_lanes_and_rail_crossings(self):
+        for area, name, layer, key in (
+            ("kitsilano", "zones", "zones", "zones"),
+            ("mount_pleasant", "bus-lanes", "buslanes", "lanes"),
+            ("edmonton", "rail-crossings", "rail", "crossings"),
+        ):
+            found = rows(name, area=area)
+            _, layers = fetch_map.read_prepared(MAPS_DIR, PRESET_BBOXES[area])
+            self.assertEqual(len(found), len(layers[layer][key]), name)
+            self.assertTrue(found, name)
+        self.assertIn("Mon, Tue", "".join(row["hours"] for row in rows("bus-lanes", area="mount_pleasant")))
+
     def test_banned_turns_and_dead_ends(self):
         banned = rows("banned-turns")
         self.assertEqual(len(banned), len(self.view.layers["restrictions"]["restrictions"]))

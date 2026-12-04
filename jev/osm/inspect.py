@@ -20,6 +20,7 @@ from .stats import ARTERIALS
 BEND_WINDOW_M = 12.0
 MAX_BEND_RADIUS_M = 60.0
 SHORT_EDGE_M = 10.0
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 class MapView:
@@ -412,19 +413,80 @@ def transit(view: MapView) -> dict:
     return {"summary": {"routes": len(rows), "stop_places": places}, "rows": rows}
 
 
+def _hours(rule: dict) -> str:
+    held = ", ".join(DAYS[day] for day in sorted(rule["days"]))
+    start, end = (f"{minute // 60}:{minute % 60:02}" for minute in (rule["start"], rule["end"]))
+    return f"{held} {start} to {end}"
+
+
+def zones(view: MapView) -> dict:
+    """School and playground zones with their streets and the length of road each covers."""
+    rows = []
+    for zone in view.records("zones", "zones"):
+        spans = zone["spans"]
+        longest = max(spans, key=lambda span: span["to"] - span["from"])
+        x, y = g.point_at(view.edges[longest["edge"]]["pts"], (longest["from"] + longest["to"]) / 2)
+        rows.append(
+            {
+                "zone": zone["kind"],
+                "name": zone.get("name") or "",
+                "streets": sorted({view.edges[span["edge"]].get("name") or "unnamed" for span in spans}),
+                "directed_m": round(sum(span["to"] - span["from"] for span in spans)),
+                "x": g.r1(x),
+                "y": g.r1(y),
+            }
+        )
+    rows.sort(key=lambda row: (row["zone"], -row["directed_m"], row["name"]))
+    return {"summary": {"zones": len(rows), "schools": sum(row["zone"] == "school" for row in rows)}, "rows": rows}
+
+
+def bus_lanes(view: MapView) -> dict:
+    """Bus lanes with their street, who may use them and the hours they hold."""
+    rows = []
+    for lane in view.records("buslanes", "lanes"):
+        edge = view.edges[lane["edge"]]
+        rows.append(
+            {
+                "street": edge.get("name") or "",
+                "edge": edge["id"],
+                "lane": lane["lane"],
+                "allowed": lane["allowed"],
+                "hours": "; ".join(map(_hours, lane["hours"])) if lane["hours"] else "always",
+                "length_m": round(edge["length"]),
+                **edge_middle(edge),
+            }
+        )
+    rows.sort(key=lambda row: (row["street"], row["edge"], row["lane"]))
+    return {"summary": {"lanes": len(rows), "at_some_hours": sum(r["hours"] != "always" for r in rows)}, "rows": rows}
+
+
+def rail_crossings(view: MapView) -> dict:
+    """Level crossings with their street, whether trains or trams use them, and their lights and gates."""
+    tracks = {track["id"]: track for track in view.records("rail", "tracks")}
+    rows = [
+        {
+            "crossing": crossing["id"],
+            "streets": sorted({view.edges[at["edge"]].get("name") or "unnamed" for at in crossing["edges"]}),
+            "track": tracks[crossing["track"]]["kind"],
+            "lights": crossing["lights"],
+            "gates": crossing["gates"],
+            "x": crossing["x"],
+            "y": crossing["y"],
+        }
+        for crossing in view.records("rail", "crossings")
+    ]
+    rows.sort(key=lambda row: (row["gates"], row["lights"], row["crossing"]))
+    unguarded = sum(not (row["lights"] or row["gates"]) for row in rows)
+    return {"summary": {"crossings": len(rows), "without_lights_or_gates": unguarded}, "rows": rows}
+
+
 def banned_turns(view: MapView) -> dict:
     """The turns signs forbid, with the streets, the rule and the hours it holds."""
-    days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-    def span(rule):
-        held = ", ".join(days[day] for day in sorted(rule["days"]))
-        start, end = (f"{minute // 60}:{minute % 60:02}" for minute in (rule["start"], rule["end"]))
-        return f"{held} {start} to {end}"
 
     def hours(record):
         if record.get("condition"):
-            return span(record["condition"])
-        lifted = "; ".join(span(rule) for rule in record.get("suppressed_conditions", []))
+            return _hours(record["condition"])
+        lifted = "; ".join(_hours(rule) for rule in record.get("suppressed_conditions", []))
         return f"always, except {lifted}" if lifted else "always"
 
     rows = []

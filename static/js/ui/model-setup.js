@@ -415,6 +415,7 @@ export class ModelSetup {
               maxlength: "32",
               autocomplete: "off",
               spellcheck: "false",
+              oninput: () => this.describeModel(),
               onkeydown: enter,
             })),
           ),
@@ -461,6 +462,7 @@ export class ModelSetup {
               hidden: true,
               onclick: () => {
                 this.priceEdited = [false, false];
+                if (this.editing) this.editing.prices = null;
                 this.priceIn.value = "";
                 this.priceOut.value = "";
                 this.fillPrices();
@@ -590,9 +592,12 @@ export class ModelSetup {
     this.modelNote.replaceChildren();
     if (!id) return;
     const endpoints = KINDS[this.kind].agents().map(endpointOf).filter(Boolean);
-    const saved = savedEndpoint(endpoints, id, this.provider.base_url || this.url.value);
-    if (saved && (!this.driver.value.trim() || this.driver.value.trim() === saved.name)) {
-      this.modelNote.textContent = `Already saved as ${saved.label}. Saving updates it.`;
+    const driver = this.driver.value.trim() || driverIdFor(id);
+    const saved = savedEndpoint(endpoints, id, this.provider.base_url || this.url.value, driver);
+    if (saved) {
+      this.modelNote.textContent = `Already saved as ${saved.label}. Saving ${
+        saved.name === driver ? "updates it" : "adds it again under another driver ID"
+      }.`;
       return;
     }
     if (!typed || !this.models.length || this.models.some((m) => m.id === id)) return;
@@ -628,11 +633,11 @@ export class ModelSetup {
     this.driver.value = endpoint.name;
     this.fillPrices();
     const prices = [endpoint.price_per_mtok_input, endpoint.price_per_mtok_output];
-    [this.priceIn, this.priceOut].forEach((field, i) => {
-      field.value = money(prices[i]);
-    });
+    // (as list prices, so that choosing another model replaces them)
+    this.autoPrices = prices.map(money);
+    [this.priceIn.value, this.priceOut.value] = this.autoPrices;
     this.priceEdited = [true, true];
-    this.editing = endpoint.name;
+    this.editing = { model: endpoint.model, label: d.label, prices };
     this.updatePriceSummary();
     this.status.textContent = `Change ${d.label}, then save it.`;
     this.model.focus();
@@ -658,9 +663,13 @@ export class ModelSetup {
       const { endpoints } = await this.request("/api/diagnostics");
       const replies = new Map(checked.endpoints.map((reply) => [reply.name, reply]));
       for (const endpoint of endpoints[kind].endpoints)
-        this.live.set(endpoint.id, { ...endpoint, ...replies.get(endpoint.name) });
+        this.live.set(endpoint.id, {
+          ...endpoint,
+          status: replies.get(endpoint.name)?.status,
+          detail: replies.get(endpoint.name)?.detail,
+        });
       if (session !== this.session) return;
-      const bad = checked.endpoints.filter((reply) => reply.status !== "ok").length;
+      const bad = checked.endpoints.filter((reply) => reply.status !== "ready").length;
       this.status.textContent = bad ? `${bad} of ${checked.endpoints.length} did not answer.` : "Every model answered.";
       this.renderSaved();
     } catch (error) {
@@ -698,7 +707,7 @@ export class ModelSetup {
         h(
           "small",
           { class: "muted" },
-          [live.status === "ok" ? "" : live.detail || live.status, activityText(live)].filter(Boolean).join(" · "),
+          [live.status === "ready" ? "" : live.detail || live.status, activityText(live)].filter(Boolean).join(" · "),
         ),
         live.last_error
           ? h("small", { class: "llm-warning", title: live.last_error }, `Last error: ${live.last_error}`)
@@ -834,6 +843,12 @@ export class ModelSetup {
       if (test) this.url.focus();
       return;
     }
+    const badKey = keyProblem(this.key.value.trim());
+    if (badKey) {
+      this.modelStatus.textContent = badKey;
+      if (test) this.key.focus();
+      return;
+    }
     const started = performance.now();
     const request = (this.modelRequest = new AbortController());
     this.modelStatus.textContent = test ? "Testing connection…" : "Loading models…";
@@ -890,9 +905,13 @@ export class ModelSetup {
     const model = this.models.find((entry) => entry.id === id);
     if (this.priceModel !== id) {
       this.priceModel = id;
+      // A saved model's name goes with it, not with another model chosen while editing.
+      if (this.editing && this.labelInput.value === (id === this.editing.model ? "" : this.editing.label))
+        this.labelInput.value = id === this.editing.model ? this.editing.label : "";
       this.priceEdited = [false, false];
     }
-    const prices = [model?.price_per_mtok_input, model?.price_per_mtok_output];
+    const saved = this.editing?.model === id && this.editing.prices;
+    const prices = saved || [model?.price_per_mtok_input, model?.price_per_mtok_output];
     const fields = [this.priceIn, this.priceOut];
     this.autoPrices ??= ["", ""];
     fields.forEach((field, i) => {

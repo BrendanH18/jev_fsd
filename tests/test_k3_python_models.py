@@ -96,10 +96,39 @@ class ModelsCommandTests(unittest.TestCase):
             self.assertEqual([row["model"] for row in free], ["d/other"])
 
     def test_ping_reports_each_server(self):
-        replies = [{"name": n, "status": s} for n, s in (("cheap", "ok"), ("hosted", "no key"), ("local", "ok"))]
+        replies = [{"name": n, "status": s} for n, s in (("cheap", "ready"), ("hosted", "no key"), ("local", "ready"))]
         with patch.object(models.llm.LlmRegistry, "check_all", return_value=replies):
             code, found, _ = self.run_main("ping")
         self.assertEqual((code, found[1]["id"], found[1]["status"]), (1, "llm:hosted", "no key"))
+        with patch.object(
+            models.llm.LlmRegistry, "check_all", return_value=[{**r, "status": "ready"} for r in replies]
+        ):
+            self.assertEqual(self.run_main("ping")[0], 0)
+
+    def test_key_is_taken_only_from_the_prompt(self):
+        with patch.object(models.sys, "stdin") as stdin, patch.object(models.getpass, "getpass") as prompt:
+            stdin.isatty.return_value = False
+            self.assertIn("hidden prompt", self.run_main("key", "groq")[2])
+            stdin.isatty.return_value = True
+            prompt.return_value = "gsk_prompted"
+            self.assertEqual(self.run_main("key", "groq")[1][0]["saved"], "groq")
+        self.assertIn("gsk_prompted", self.env.read_text())
+        self.assertNotIn("gsk_unused", self.env.read_text())
+
+    def test_price_changes_only_the_price(self):
+        code, found, _ = self.run_main("price", "llm:cheap", "0.2")
+        self.assertEqual((code, found[0]["cost_per_1000_usd"]), (0, 1.45))
+        before, after = ENDPOINTS["endpoints"][0], json.loads(self.file.read_text())["endpoints"][0]
+        self.assertEqual({**after, "label": None}, {**before, "price_per_mtok_input": 0.2, "label": None})
+        self.assertIn("as `list` shows it", self.run_main("price", "llm:nothing", "1")[2])
+
+    def test_saving_again_keeps_a_models_own_key_variable(self):
+        registry = models.llm.LlmRegistry(Settings(dict(self.environ), self.env), models.JevClient(Settings({})).guard)
+        body = {"provider": "custom", "name": "hosted", "model": "m-2", "base_url": "https://b.example.com/v1"}
+        models.llm_setup.save(registry.settings, registry, body)
+        self.assertEqual(json.loads(self.file.read_text())["endpoints"][1]["api_key_env"], "B_KEY")
+        models.llm_setup.save(registry.settings, registry, {**body, "base_url": "https://c.example.com/v1"})
+        self.assertNotIn("api_key_env", json.loads(self.file.read_text())["endpoints"][1])
 
     def test_add_and_remove(self):
         code, saved, _ = self.run_main("add", "openrouter", "x/new-model", "--price-in", "0.5")

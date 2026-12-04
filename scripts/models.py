@@ -188,7 +188,7 @@ def cmd_ping(models: Models, _args):
         for endpoint, reply in zip(registry.endpoints.values(), registry.check_all(force=True)):
             name = endpoint.prefix + endpoint.config.name
             rows.append({"id": name, "status": reply["status"], "detail": reply.get("detail")})
-    return rows, int(any(row["status"] != "ok" for row in rows))
+    return rows, int(any(row["status"] != "ready" for row in rows))
 
 
 def cmd_add(models: Models, args):
@@ -214,6 +214,38 @@ def cmd_add(models: Models, args):
     else:
         saved = llm_setup.save(models.settings, models.llm, body)
     return [{"saved": saved["id"], "note": " ".join(saved["notes"]) or "restart a running server to use it"}], 0
+
+
+def cmd_key(models: Models, args):
+    """Save or replace a provider's API key, asked for at a hidden prompt."""
+    if not sys.stdin.isatty():
+        raise llm_setup.SetupError("Run this in a terminal, so the key can be typed at a hidden prompt.")
+    body = {"provider": args.provider, "api_key": getpass.getpass(f"{args.provider} API key (hidden): ").strip()}
+    saved = key_setup.save(models.settings, body, models.client.base_url)
+    return [{"saved": saved["saved"], "note": " ".join(saved["notes"]) or "restart a running server to use it"}], 0
+
+
+def cmd_price(models: Models, args):
+    """Set a saved model's price per million tokens, which the budget counts with."""
+    for kind, registry in models.registries():
+        for endpoint in registry.endpoints.values():
+            if endpoint.prefix + endpoint.config.name != args.id:
+                continue
+            config = endpoint.config
+            body = {
+                "provider": "custom",
+                "name": config.name,
+                "label": config.label,
+                "base_url": config.base_url,
+                "model": config.model,
+                "price_per_mtok_input": args.input,
+            }
+            if args.output is not None:
+                body["price_per_mtok_output"] = args.output
+            pillar = _setup(models, kind)[0]
+            llm_setup.save_endpoint(pillar, models.settings, registry, body)
+            return [{"id": args.id, "cost_per_1000_usd": cost(registry.get(config.name).config, kind)}], 0
+    raise llm_setup.SetupError("Give the ID as `list` shows it, such as llm:deepseek.")
 
 
 def cmd_remove(models: Models, args):
@@ -260,6 +292,11 @@ def arguments(argv):
     add.add_argument("--price-in", type=float, metavar="USD", help="price per million input tokens")
     add.add_argument("--price-out", type=float, metavar="USD", help="price per million output tokens")
     add.add_argument("--ask-key", action="store_true", help="ask for a key even when one is saved or not needed")
+    command("key", cmd_key).add_argument("provider", help="an ID from the providers command")
+    price = command("price", cmd_price)
+    price.add_argument("id", metavar="ID", help="an ID from the list command")
+    price.add_argument("input", type=float, metavar="USD", help="per million input tokens")
+    price.add_argument("output", type=float, nargs="?", metavar="USD", help="per million output tokens")
     command("remove", cmd_remove).add_argument("id", metavar="ID", help="an ID from the list command")
     args = parser.parse_args(argv)
     if getattr(args, "decisions", 1) < 1:

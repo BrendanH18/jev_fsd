@@ -87,6 +87,7 @@ uv run scripts/inspect_map.py bends --geojson > bends.geojson             # for 
 | `sharp-turns`, `bends`, `short-edges`, `dead-ends` | Turns over the router's limit; the tightest bends; edges under 10 m; streets with no way on |
 | `banned-turns`, `skipped-restrictions` | Turns signs forbid, and when; turn restrictions the importer left out, and why |
 | `crosswalks`, `transit` | Mid-block crosswalks; routes and their stops |
+| `zones`, `bus-lanes`, `rail-crossings` | School and playground zones; bus lanes and their hours; level crossings, with their lights and gates |
 | `coverage`, `sizes` | Mapped features per kilometre; the bytes each part of the map takes |
 | `near POINT`, `reach POINT`, `drives POINT` | The lanes at a point; the streets within some seconds' drive; the drives the app suggests there |
 

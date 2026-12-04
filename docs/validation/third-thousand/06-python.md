@@ -3,13 +3,13 @@
 The server, the map importer and the model setup can be asked questions from a terminal, and their errors say what is wrong. The map tools answer questions about a prepared map without opening the app, `scripts/models.py` does the Connect a model dialog's work in a terminal, and refused requests name the part at fault. The dialog itself checks what is typed, searches model lists and looks after saved models. Map packs, layers, routes and the Jev wording are unchanged: the seeded Rules benchmark (Kitsilano, seed 1, dry, bare and city) is identical to the base on all 24 drives.
 
 1. `uv run server.py --routes` lists every API endpoint and page, what it does and whether it needs the session token, without starting the server. Validated by: `tests/test_k3_python_server.py`.
-2. `uv run server.py --config` prints every setting's effective value and whether it came from the shell, `.env` or the default. Validated by: `tests/test_k3_python_server.py`.
+2. `uv run server.py --config` prints the server settings' effective values and whether each came from the shell, `.env` or the default. Validated by: `tests/test_k3_python_server.py`.
 3. `--config` also says what happens to each map named in `JEV_FSD_PRELOAD`: loaded later, loaded already, named twice, over the limit, or not a map, with the closest preset. Validated by: `tests/test_k3_python_server.py`.
 4. `--config` also reports whether `.env` is gitignored, tracked by git, a link, or readable by other accounts. Validated by: `tests/test_k3_python_server.py`.
-5. `uv run server.py --config --env` prints the settings you changed as a `.env` file to share, with keys left out. Validated by: `tests/test_k3_python_server.py`.
+5. `uv run server.py --config --env` prints the server settings you changed as a `.env` file to share, without keys or paths outside the project. Validated by: `tests/test_k3_python_server.py`.
 6. `uv run server.py --check` now reports `.env` lines that are ignored because they are malformed or repeated, by line number and never by value. Validated by: `tests/test_k3_python_server.py`.
 7. `uv run server.py --check --fix-env-perms` makes `.env` readable by this account only. Validated by: `tests/test_k3_python_server.py`.
-8. `uv run server.py --check --all-maps` audits the files of every bundled map, not only the startup map's. Validated by: `tests/test_k3_python_server.py`.
+8. Saving a model again keeps the key variable written for it in the endpoints file; it was dropped or replaced by the provider's usual one. Validated by: `tests/test_k3_python_models.py`.
 9. `uv run server.py --open` opens the app in the default browser once the server is running. Validated by: `tests/test_k3_python_server.py`.
 10. `uv run server.py --free-port` takes the next free port when the usual one is busy. Validated by: `tests/test_k3_python_server.py`.
 11. When the port is busy, the message says if a Jev FSD server is already running there, with its version and address. Validated by: `tests/test_k3_python_server.py`.
@@ -21,22 +21,22 @@ The server, the map importer and the model setup can be asked questions from a t
 17. A request body that is not JSON is refused with the line and column, the bad byte, or the rule it broke. Validated by: `tests/test_k3_python_server.py`.
 18. A request body that is too large is refused with the size that endpoint accepts. Validated by: `tests/test_k3_python_server.py`.
 19. An API request with a bad map box says what is wrong with it, such as west being east of east. Validated by: `tests/test_k3_python_server.py`.
-20. `server.py --map` says what is wrong with a refused area, or the preset it most likely meant. Validated by: `tests/test_k3_python_server.py`.
+20. `scripts/models.py key PROVIDER` saves or replaces a provider's key, typed at a hidden prompt. Validated by: `tests/test_k3_python_models.py`.
 21. `POST /api/route` and `POST /api/drives` name the coordinate that is missing or not a number. Validated by: `tests/test_k3_python_server.py`.
 22. `GET /api/bench/runs?name=` suggests the saved run a mistyped name most likely meant. Validated by: `tests/test_k3_python_server.py`.
 23. `POST /api/route` with `explain` lists the edges in `avoid` that the map does not have; they were silently ignored. Validated by: `tests/test_k3_python_server.py`.
 24. `scripts/inspect_map.py streets` lists every street on a map with its length, speed limits, signals and stops. Validated by: `tests/test_k3_python_maps.py`.
 25. `inspect_map.py blocks STREET` lists one street's edges with the cross street at each end. Validated by: `tests/test_k3_python_maps.py`.
 26. `inspect_map.py corner STREET STREET` finds where two streets meet, with the control there and the edges that arrive. Validated by: `tests/test_k3_python_maps.py`.
-27. `inspect_map.py limits` shows how much road has each speed limit. Validated by: `tests/test_k3_python_maps.py`.
+27. `inspect_map.py zones` lists the school and playground zones with their streets and the length of road each covers. Validated by: `tests/test_k3_python_maps.py`.
 28. `inspect_map.py limit-changes` lists the places where the limit changes while the street goes on, biggest change first. Validated by: `tests/test_k3_python_maps.py`.
 29. `inspect_map.py lane-drops` lists the places where a street loses a lane. Validated by: `tests/test_k3_python_maps.py`.
 30. `inspect_map.py junctions` lists each junction's streets and control. Validated by: `tests/test_k3_python_maps.py`.
 31. `inspect_map.py uncontrolled` finds junctions of main streets with no signal, stop or yield, which are usually gaps in OpenStreetMap. Validated by: `tests/test_k3_python_maps.py`.
 32. `inspect_map.py roundabouts` lists each roundabout's entries and names any entry without a yield line. Validated by: `tests/test_k3_python_maps.py`.
-33. `inspect_map.py sharp-turns` lists the turns over the router's 130 degree limit, which explains detours at an odd corner. Validated by: `tests/test_k3_python_maps.py`.
+33. `inspect_map.py bus-lanes` lists the bus lanes with who may use them and the hours they hold. Validated by: `tests/test_k3_python_maps.py`.
 34. `inspect_map.py bends` lists the tightest bends within a street, by radius. Validated by: `tests/test_k3_python_maps.py`.
-35. `inspect_map.py short-edges` lists edges under 10 m, where a stop line or lane join has little room. Validated by: `tests/test_k3_python_maps.py`.
+35. `inspect_map.py rail-crossings` lists the level crossings with their streets, lights and gates, the unguarded ones first. Validated by: `tests/test_k3_python_maps.py`.
 36. `inspect_map.py crosswalks` lists the marked mid-block crosswalks with their street, limit, markings and island. Validated by: `tests/test_k3_python_maps.py`.
 37. `inspect_map.py transit` lists each bus and streetcar route's length on the map, stops and their spacing. Validated by: `tests/test_k3_python_maps.py`.
 38. `inspect_map.py banned-turns` lists the turns signs forbid, with the streets and the hours each rule holds. Validated by: `tests/test_k3_python_maps.py`.
@@ -53,7 +53,7 @@ The server, the map importer and the model setup can be asked questions from a t
 49. A point for `inspect_map.py` can be a corner such as "West Broadway & Macdonald Street", an edge ID, longitude and latitude, or map metres. Validated by: `tests/test_k3_python_maps.py`.
 50. `scripts/fetch_map.py AREA --dry-run` says what a build would download and write, and exits 1 when `--offline` would make it fail. Validated by: `tests/test_k3_python_maps.py`.
 51. `fetch_map.py --list` also shows custom maps and the size of the saved OpenStreetMap downloads. Validated by: `tests/test_k3_python_maps.py`.
-52. `fetch_map.py` says what is wrong with a refused box. Validated by: `tests/test_k3_python_maps.py`.
+52. `scripts/models.py price ID USD` changes a saved model's price, which the budget counts with. Validated by: `tests/test_k3_python_models.py`.
 53. `scripts/diagnose_route.py --text` prints the routes it found, or why there is none, in words. Validated by: `tests/test_k3_python_maps.py`.
 54. `diagnose_route.py --geojson` writes the routes as lines for a map viewer. Validated by: `tests/test_k3_python_maps.py`.
 55. `diagnose_route.py --from` and `--to` take an edge ID or a corner as well as coordinates. Validated by: `tests/test_k3_python_maps.py`.
@@ -66,8 +66,8 @@ The server, the map importer and the model setup can be asked questions from a t
 62. `models.py ping` checks that each configured model's server answers and takes its key, at no cost. Validated by: `tests/test_k3_python_models.py`.
 63. `models.py add` saves a model from a terminal, asking for a missing key at a hidden prompt and never taking one from the command line. Validated by: `tests/test_k3_python_models.py`.
 64. `models.py remove` removes a saved model from a terminal. Validated by: `tests/test_k3_python_models.py`.
-65. `scripts/verify_jev.py --budget-check` finds saved Jev requests over the instruction, token or state limits, offline. Validated by: `tests/test_k3_python_models.py`.
-66. `verify_jev.py --summary` gives the number, kinds and sizes of the saved Jev requests, and what a live check would cost. Validated by: `tests/test_k3_python_models.py`.
+65. `scripts/verify_jev.py --budget-check` fails when a saved Jev request is over the token ceiling as well as the instruction and state limits, offline. Validated by: `tests/test_k3_python_models.py`.
+66. `verify_jev.py --summary` breaks the saved Jev requests down by question kind and size, with what a live check would cost. Validated by: `tests/test_k3_python_models.py`.
 67. In Connect a model, a server URL that cannot work is refused with the reason before anything is sent: a password in it, a query, or a key that would go over http:// to another site. Validated by: `static/tests/ui-tests.js`.
 68. A server URL pasted with the path of one request, such as `/chat/completions`, is shortened to the part the dialog needs. Validated by: `static/tests/ui-tests.js`.
 69. A key pasted as a shell line, a `.env` line or an `Authorization` header is reduced to the key, on the model tabs and the API keys tab. Validated by: `static/tests/ui-tests.js`.

@@ -530,6 +530,8 @@ uv run scripts/models.py providers               # where a model can come from, 
 uv run scripts/models.py catalog openrouter mini --sort price --max-price 0.5
 uv run scripts/models.py ping                    # does each server answer and take its key?
 uv run scripts/models.py add openrouter liquid/d1 --kind decision
+uv run scripts/models.py key groq                # save or replace a provider's key, at a hidden prompt
+uv run scripts/models.py price llm:haiku 1 5     # the price the budget counts with
 uv run scripts/models.py remove decision:d1
 ```
 

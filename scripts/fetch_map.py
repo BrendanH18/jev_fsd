@@ -164,7 +164,12 @@ def plan(maps_dir: Path, bbox, *, selected=(), replace=False, refresh=False, off
     elif refresh or (new_pack or layers) and not raw.is_file():
         area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
         what = f"a new OpenStreetMap extract ({area:.5f} square degrees)"
-        lines.append(f"FAIL: needs {what}, and --offline is set" if offline else f"download {what}")
+        if offline:
+            lines.append(f"FAIL: needs {what}, and --offline is set")
+        elif area > fetch.MAX_AREA_DEG2:
+            lines.append(f"FAIL: needs {what}; the most is {fetch.MAX_AREA_DEG2:g}")
+        else:
+            lines.append(f"download {what}")
     elif new_pack or layers:
         age = (time.time() - raw.stat().st_mtime) / 86400
         lines.append(f"read the saved download {raw.name} ({raw.stat().st_size / 1e6:.1f} MB, {age:.0f} days old)")
