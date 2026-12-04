@@ -313,31 +313,3 @@ def catalog(maps_dir: Path) -> list:
             }
         )
     return result
-
-
-def catalog_summary(maps_dir: Path) -> dict:
-    """Summarize the bundled map catalog from file metadata alone (counts, area, bytes and provinces)."""
-    by_province: dict[str, int] = {}
-    prepared = 0
-    total_pack_bytes = 0
-    total_area = 0.0
-    missing = []
-    for item in MAP_CATALOG:
-        bbox = PRESET_BBOXES[item["id"]]
-        prov = item["province"]
-        by_province[prov] = by_province.get(prov, 0) + 1
-        total_area += bbox_area_km2(bbox)
-        size = _file_size(pack_path(maps_dir, bbox))
-        if size is not None:
-            prepared += 1
-            total_pack_bytes += size
-        else:
-            missing.append(item["id"])
-    return {
-        "total": len(MAP_CATALOG),
-        "prepared": prepared,
-        "missing": missing,
-        "total_pack_bytes": total_pack_bytes,
-        "total_area_km2": round(total_area, 2),
-        "by_province": dict(sorted(by_province.items())),
-    }

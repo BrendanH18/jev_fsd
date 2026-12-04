@@ -219,22 +219,20 @@ class Settings:
         }
 
     def export_safe_env(self) -> str:
-        """Render non-default settings in .env format with every API key masked as <redacted>."""
-        diff = self.diff_from_defaults()
+        """The settings that differ from their defaults as a .env file, with no key in it."""
         lines = []
-        for name, entry in sorted(diff.items()):
+        for name, entry in sorted(self.diff_from_defaults().items()):
             value = entry["value"]
-            if name == KEY_ENV or name.endswith("_API_KEY") or "_KEY_" in name:
-                rendered = "<redacted>"
+            if name == KEY_ENV:
+                lines.append(f"# {name} is {value} (never shown)")
+                continue
+            if name == "JEV_FSD_BBOX":
+                value = ",".join(map(str, value))
+            elif name == "JEV_FSD_PRELOAD":
+                value = "; ".join(",".join(map(str, box)) for box in value)
             elif isinstance(value, bool):
-                rendered = "1" if value else "0"
-            elif name == "JEV_FSD_BBOX" and isinstance(value, list):
-                rendered = ",".join(str(v) for v in value)
-            elif name == "JEV_FSD_PRELOAD" and isinstance(value, list):
-                rendered = "; ".join(",".join(str(v) for v in box) for box in value)
-            else:
-                rendered = str(value)
-            lines.append(f"{name}={rendered}  # source: {entry['source']}")
+                value = int(value)
+            lines.append(f"{name}={value}")
         return "\n".join(lines)
 
     def preload_report(self) -> list[dict]:
@@ -441,62 +439,29 @@ def parse_bbox(value: Optional[str]) -> Optional[Tuple[float, float, float, floa
     return (w, s, e, n)
 
 
-def validate_bbox_detail(value: Optional[str]) -> dict:
-    """Explain whether a preset or W,S,E,N bbox string is valid and the exact reason when it is not."""
+def bbox_problem(value: object) -> Optional[str]:
+    """Why a preset name or W,S,E,N box is refused, in words for the person who typed it, or None."""
     if not isinstance(value, str) or not value.strip():
-        return {"ok": False, "bbox": None, "reason": "empty", "detail": "Bounding box is empty."}
-    text = value.strip()
-    key = preset_key(text)
-    if key in PRESET_BBOXES:
-        w, s, e, n = PRESET_BBOXES[key]
-        return {
-            "ok": True,
-            "bbox": [w, s, e, n],
-            "preset": key,
-            "area_deg2": round((e - w) * (n - s), 6),
-            "exceeds_osm_limit": (e - w) * (n - s) > MAX_DOWNLOAD_AREA_DEG2,
-        }
-    if "," not in text:
-        close = closest_preset(text)
-        hint = f" Did you mean {close}?" if close else ""
-        return {
-            "ok": False,
-            "bbox": None,
-            "reason": "unknown_preset",
-            "suggestion": close,
-            "detail": f"Unknown map preset {text[:40]!r}.{hint}",
-        }
-    raw_parts = text.split(",")
-    if len(raw_parts) != 4:
-        return {
-            "ok": False,
-            "bbox": None,
-            "reason": "field_count",
-            "detail": f"Expected 4 comma-separated numbers (W,S,E,N), got {len(raw_parts)}.",
-        }
+        return "the map is empty; give a preset or W,S,E,N in degrees"
+    if parse_bbox(value) is not None:
+        return None
+    parts = value.split(",")
+    if len(parts) == 1:
+        close = closest_preset(value)
+        return f"{value.strip()[:40]!r} is not a map preset" + (f" (did you mean {close}?)" if close else "")
+    if len(parts) != 4:
+        return f"a box needs four numbers, W,S,E,N, not {len(parts)}"
     try:
-        parts = [float(p) for p in raw_parts]
+        west, south, east, north = (float(part) for part in parts)
     except ValueError:
-        return {"ok": False, "bbox": None, "reason": "not_numeric", "detail": "Every coordinate must be a number."}
-    if not all(math.isfinite(p) for p in parts):
-        return {"ok": False, "bbox": None, "reason": "non_finite", "detail": "Coordinates must be finite numbers."}
-    w, s, e, n = parts
-    if not (-180 <= w <= 180 and -180 <= e <= 180):
-        return {"ok": False, "bbox": None, "reason": "lon_range", "detail": "Longitudes must be between -180 and 180."}
-    if not (-90 <= s <= 90 and -90 <= n <= 90):
-        return {"ok": False, "bbox": None, "reason": "lat_range", "detail": "Latitudes must be between -90 and 90."}
-    if w >= e:
-        return {"ok": False, "bbox": None, "reason": "lon_order", "detail": "West longitude must be less than east."}
-    if s >= n:
-        return {"ok": False, "bbox": None, "reason": "lat_order", "detail": "South latitude must be less than north."}
-    area_deg2 = (e - w) * (n - s)
-    return {
-        "ok": True,
-        "bbox": [w, s, e, n],
-        "preset": None,
-        "area_deg2": round(area_deg2, 6),
-        "exceeds_osm_limit": area_deg2 > MAX_DOWNLOAD_AREA_DEG2,
-    }
+        return "a box needs four numbers, W,S,E,N in degrees"
+    if not all(map(math.isfinite, (west, south, east, north))):
+        return "a box needs finite numbers, W,S,E,N in degrees"
+    if west >= east:
+        return f"west ({west:g}) must be less than east ({east:g}); the order is W,S,E,N"
+    if south >= north:
+        return f"south ({south:g}) must be less than north ({north:g}); the order is W,S,E,N"
+    return "longitudes run from -180 to 180 and latitudes from -90 to 90; the order is W,S,E,N"
 
 
 def _float(value: Optional[str], default: float) -> float:

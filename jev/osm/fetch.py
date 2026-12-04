@@ -202,22 +202,3 @@ def fetch_osm_xml(
                 sleep(delay + random.random() * 0.5)
     unique = dict.fromkeys(errors)
     raise FetchError("Could not download map data. " + "; ".join(unique))
-
-
-def cache_status(bbox: Bbox, maps_dir: Path) -> dict:
-    """Inspect whether raw OSM XML cache exists on disk, its size, age and download-area status."""
-    w, s, e, n = bbox
-    area_deg2 = round((e - w) * (n - s), 6)
-    path = cache_path(maps_dir, bbox)
-    exists = path.is_file()
-    info = path.stat() if exists else None
-    age_s = round(max(0.0, time.time() - info.st_mtime), 1) if info is not None else None
-    return {
-        "key": cache_key(bbox),
-        "file": path.name,
-        "exists": exists,
-        "bytes": info.st_size if info is not None else 0,
-        "age_s": age_s,
-        "area_deg2": area_deg2,
-        "within_limit": area_deg2 <= MAX_AREA_DEG2,
-    }

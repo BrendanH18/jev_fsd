@@ -6,23 +6,23 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jev.config import MAPS_DIR, PRESET_BBOXES, Settings, closest_preset, parse_bbox, preset_key  # noqa: E402
+from jev.config import (  # noqa: E402
+    MAPS_DIR,
+    PRESET_BBOXES,
+    Settings,
+    bbox_problem,
+    closest_preset,
+    parse_bbox,
+    preset_key,
+)
 from jev.osm import fetch  # noqa: E402
 from jev.osm.cache import decode_json
-from jev.osm.inspect import (
-    compare_fingerprints,
-    connectivity_report,
-    find_edge_context,
-    layer_coverage_report,
-    pack_size_breakdown,
-    speed_limit_distribution,
-    verify_pack_determinism_hash,
-)
 from jev.osm.stats import pack_stats, render_changes, render_route_check, render_stats, route_check, stats_changes
 from jev.osm.audit import audit_map, valid_bbox
 from jev.osm.audit_report import render
@@ -32,7 +32,7 @@ from jev.osm.calming import build_calming, calming_path
 from jev.osm.contraflow import build_contraflow, contraflow_path
 from jev.osm.crossings import build_crossings, crossings_path
 from jev.osm.driveways import build_driveways, driveways_path
-from jev.osm.pack import build_pack, pack_path
+from jev.osm.pack import PACK_VERSION, build_pack, pack_path
 from jev.osm.parks import build_parks, parks_path
 from jev.osm.rail import build_rail, rail_path
 from jev.osm.restrictions import build_restrictions, restrictions_path
@@ -121,6 +121,60 @@ def list_presets(maps_dir: Path) -> str:
     return "\n".join(lines)
 
 
+def list_custom(maps_dir: Path) -> list:
+    """Prepared maps of custom areas in `maps_dir`: each pack's box, size and layers on disk."""
+    bundled = {pack_path(maps_dir, bbox) for bbox in PRESET_BBOXES.values()}
+    out = []
+    for path in sorted(maps_dir.glob(f"*.v{PACK_VERSION}.pack.json")):
+        if path in bundled:
+            continue
+        try:
+            bbox = [float(value) for value in decode_json(path.read_bytes())["bbox"]]
+        except (OSError, KeyError, TypeError, ValueError):
+            bbox = None
+        layers = _layers_on_disk(maps_dir, bbox) if bbox else []
+        out.append({"pack": path.name, "bbox": bbox, "pack_bytes": path.stat().st_size, "layers": layers})
+    return out
+
+
+def list_downloads(maps_dir: Path) -> dict:
+    """The raw OpenStreetMap downloads kept in `maps_dir`, which a rebuild reads and nothing else needs."""
+    files = sorted(maps_dir.glob("*.osm.xml"))
+    return {"files": len(files), "bytes": sum(path.stat().st_size for path in files)}
+
+
+def plan(maps_dir: Path, bbox, *, selected=(), replace=False, refresh=False, offline=False, osm_file=None) -> list:
+    """What building a map would download and write, as lines, from the files on disk."""
+    path, raw = pack_path(maps_dir, bbox), fetch.cache_path(maps_dir, bbox)
+    missing = not path.is_file()
+    pending = path.with_suffix(".layers-pending").is_file()
+    new_pack = missing or pending or (replace and not selected)
+    present = _layers_on_disk(maps_dir, bbox)
+    layers = [
+        layer
+        for layer in LAYERS
+        if pending or missing or replace and not selected or layer in selected or not selected and layer not in present
+    ]
+    # (a missing rail layer alone is left out: some maps have no railway, and it is no reason to download)
+    if layers == ["rail"] and not selected and not raw.is_file() and not refresh and osm_file is None:
+        layers = []
+    lines = []
+    if osm_file is not None:
+        lines.append(f"read {osm_file.name}; no download")
+    elif refresh or (new_pack or layers) and not raw.is_file():
+        area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+        what = f"a new OpenStreetMap extract ({area:.5f} square degrees)"
+        lines.append(f"FAIL: needs {what}, and --offline is set" if offline else f"download {what}")
+    elif new_pack or layers:
+        age = (time.time() - raw.stat().st_mtime) / 86400
+        lines.append(f"read the saved download {raw.name} ({raw.stat().st_size / 1e6:.1f} MB, {age:.0f} days old)")
+    if new_pack:
+        lines.append(f"{'write' if missing else 'replace'} the street pack {path.name}")
+    for layer in layers:
+        lines.append(f"{'replace' if layer in present else 'write'} the {layer} layer")
+    return lines or ["nothing to do: every file is prepared (--force rebuilds them)"]
+
+
 def read_prepared(maps_dir: Path, bbox) -> tuple:
     """(pack, {layer: data or None}) from prepared files only; OSError or ValueError names the file."""
     path = pack_path(maps_dir, bbox)
@@ -171,69 +225,6 @@ def map_route_check(maps_dir: Path, bbox, trips: int) -> dict:
     return route_check(Router(pack), trips)
 
 
-def map_inspect(maps_dir: Path, bbox) -> dict:
-    """Read-only topology, layer coverage, size breakdown and speed-limit inspection of a prepared map."""
-    pack, layers = read_prepared(maps_dir, bbox)
-    return {
-        "name": pack.get("name"),
-        "connectivity": connectivity_report(pack),
-        "coverage": layer_coverage_report(pack, layers),
-        "speed_limits": speed_limit_distribution(pack),
-        "sizes": pack_size_breakdown(pack, layers),
-    }
-
-
-def render_inspect(area: str, report: dict) -> str:
-    conn = report["connectivity"]
-    cov = report["coverage"]
-    sizes = report["sizes"]
-    return "\n".join(
-        [
-            "%s: %d SCCs (largest holds %.1f%% of edges, %d sinks, %d sources)"
-            % (
-                area,
-                conn["scc_count"],
-                conn["largest_scc_edge_share"] * 100.0,
-                conn["sink_edges"],
-                conn["source_edges"],
-            ),
-            "  coverage: %.2f crosswalks/km, %.3f km bus lanes, %.2f ha parks, %d turn restrictions"
-            % (cov["crosswalks_per_km"], cov["bus_lane_km"], cov["park_area_ha"], cov["turn_restrictions"]),
-            "  sizes: pack %d B, layers %d B" % (sizes["pack_total_bytes"], sizes["layers_total_bytes"]),
-        ]
-    )
-
-
-def dry_run_plan(maps_dir: Path, bbox, *, force: bool, refresh_osm: bool, offline: bool, osm_file: Path | None) -> dict:
-    """Preview what fetch_map.py would read, download or write without touching network or disk."""
-    from jev.maps import bbox_area_km2
-
-    w, s, e, n = bbox
-    area_deg2 = round((e - w) * (n - s), 6)
-    pack = pack_path(maps_dir, bbox)
-    raw_cache = fetch.cache_path(maps_dir, bbox)
-    existing_layers = _layers_on_disk(maps_dir, bbox)
-    would_fetch = (
-        not offline
-        and osm_file is None
-        and (refresh_osm or (not raw_cache.is_file() and (force or not pack.is_file())))
-    )
-    return {
-        "bbox": list(bbox),
-        "area_deg2": area_deg2,
-        "area_km2": bbox_area_km2(bbox),
-        "within_osm_limit": area_deg2 <= 0.25,
-        "pack_file": pack.name,
-        "pack_exists": pack.is_file(),
-        "pack_bytes": pack.stat().st_size if pack.is_file() else None,
-        "raw_osm_cached": raw_cache.is_file(),
-        "raw_osm_bytes": raw_cache.stat().st_size if raw_cache.is_file() else None,
-        "layers_on_disk": existing_layers,
-        "would_download_osm": would_fetch,
-        "would_rebuild_pack": bool(force or refresh_osm or osm_file is not None or not pack.is_file()),
-    }
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -252,6 +243,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--refresh-osm", action="store_true", help="download fresh raw OSM before rebuilding")
     parser.add_argument("--offline", action="store_true", help="use only saved packs, layers and raw OSM")
+    parser.add_argument("--dry-run", action="store_true", help="say what would be downloaded and written, then stop")
     parser.add_argument(
         "--list", action="store_true", help="list the presets, their boxes and which prepared files exist, then stop"
     )
@@ -268,26 +260,6 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument(
         "--trips", type=int, default=40, metavar="N", help="sample trips for --route-check (1 to 500, default 40)"
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="preview what files exist and whether OSM would be downloaded without writing or fetching",
-    )
-    parser.add_argument(
-        "--inspect",
-        action="store_true",
-        help="print connectivity, layer coverage, size breakdown and speed-limit distribution, then stop",
-    )
-    parser.add_argument(
-        "--fingerprints",
-        action="store_true",
-        help="print SHA-256 fingerprints and sizes of prepared files (with --against, compare directories)",
-    )
-    parser.add_argument(
-        "--edge",
-        metavar="EDGE_ID",
-        help="inspect one edge across the prepared pack and all layers on disk, then stop",
     )
     audit_options = parser.add_argument_group("read-only audit")
     audit_options.add_argument(
@@ -317,156 +289,38 @@ def main(argv: list[str]) -> int:
         ]
     )
     building = [args.force, args.refresh_osm, args.osm_file is not None]
+    if args.dry_run and (args.list or args.audit or args.stats or args.route_check):
+        parser.error("--dry-run describes a build; --list, --audit, --stats and --route-check never write")
     if args.list:
-        others = [
-            args.area is not None,
-            args.audit,
-            args.stats,
-            args.route_check,
-            args.dry_run,
-            args.inspect,
-            args.fingerprints,
-            args.edge is not None,
-            *building,
-        ]
+        others = [args.area is not None, args.audit, args.stats, args.route_check, *building]
         if any(others) or any(getattr(args, option) for option in LAYER_OPTIONS):
             parser.error("--list takes only --maps-dir and --json")
         if args.json:
             print(json.dumps(list_presets_data(args.maps_dir), indent=2))
         else:
             print(list_presets(args.maps_dir))
+            for item in list_custom(args.maps_dir):
+                box = ",".join(map(str, item["bbox"])) if item["bbox"] else "unreadable"
+                print("%-15s %s  pack  %s" % ("custom", box, ", ".join(item["layers"]) or "no layers"))
+            saved = list_downloads(args.maps_dir)
+            if saved["files"]:
+                print(
+                    "raw downloads   %d files, %.1f MB, read by the next rebuild"
+                    % (saved["files"], saved["bytes"] / 1e6)
+                )
         return 0
     bbox = parse_bbox(args.area) if args.area is not None else None
     if not args.all and args.area is None:
         bbox = Settings().bbox
     if not args.all and (bbox is None or not valid_bbox(bbox)):
         close = closest_preset(args.area)
+        why = bbox_problem(args.area) if args.area and "," in args.area else None
         parser.error(
             "AREA must be ordered W,S,E,N in degrees or a preset name (%s)%s"
-            % (", ".join(PRESET_BBOXES), "; did you mean %s?" % close if close else "")
+            % (", ".join(PRESET_BBOXES), "; did you mean %s?" % close if close else "; %s" % why if why else "")
         )
     if args.trips != 40 and not args.route_check:
         parser.error("--trips needs --route-check")
-    if args.dry_run:
-        if args.audit or args.stats or args.route_check or args.inspect or args.fingerprints or args.edge is not None:
-            parser.error("--dry-run cannot be combined with audit or inspection modes")
-        if args.all:
-            parser.error("--dry-run inspects one AREA at a time")
-        plan = dry_run_plan(
-            args.maps_dir,
-            bbox,
-            force=args.force,
-            refresh_osm=args.refresh_osm,
-            offline=args.offline,
-            osm_file=args.osm_file,
-        )
-        if args.json:
-            print(json.dumps(plan, indent=2))
-        else:
-            print(
-                "dry-run %s: %.2f km2 (%.5f deg2), pack=%s, raw_osm=%s, download=%s, rebuild=%s"
-                % (
-                    plan["pack_file"],
-                    plan["area_km2"],
-                    plan["area_deg2"],
-                    "present" if plan["pack_exists"] else "missing",
-                    "cached" if plan["raw_osm_cached"] else "absent",
-                    plan["would_download_osm"],
-                    plan["would_rebuild_pack"],
-                )
-            )
-        return 0
-    if args.edge is not None:
-        if (
-            args.all
-            or args.audit
-            or args.stats
-            or args.route_check
-            or args.inspect
-            or args.fingerprints
-            or any(building)
-        ):
-            parser.error("--edge takes one AREA, --maps-dir and optional --json")
-        try:
-            pack, layers = read_prepared(args.maps_dir, bbox)
-        except ValueError as err:
-            print(str(err), file=sys.stderr)
-            return 1
-        ctx = find_edge_context(pack, layers, args.edge)
-        if ctx is None:
-            print(f"edge {args.edge!r} not found in prepared map", file=sys.stderr)
-            return 1
-        if args.json:
-            print(json.dumps(ctx, indent=2))
-        else:
-            print(
-                "edge %s (%s, %s): %.1f m, %.1f km/h, lanes=%s, in=%d, out=%d"
-                % (
-                    ctx["edge"],
-                    ctx["street"] or "unnamed",
-                    ctx["class"],
-                    ctx["length_m"],
-                    ctx["limit_kmh"],
-                    ctx["lanes"],
-                    len(ctx["incoming_edges"]),
-                    len(ctx["outgoing_edges"]),
-                )
-            )
-        return 0
-    if args.inspect or args.fingerprints:
-        if args.inspect and args.fingerprints:
-            parser.error("choose one of --inspect and --fingerprints")
-        if (
-            args.audit
-            or args.stats
-            or args.route_check
-            or any(building)
-            or any(getattr(args, opt) for opt in LAYER_OPTIONS)
-        ):
-            parser.error("--inspect and --fingerprints read prepared files only")
-        if args.all and args.area is not None:
-            parser.error("--all cannot be combined with an explicit AREA")
-        if args.against is not None and (args.inspect or not args.against.is_dir()):
-            parser.error("--against with --fingerprints must name an existing reference directory")
-        areas = PRESET_BBOXES if args.all else {args.area or "configured": bbox}
-        reports, identical = {}, True
-        for name, bounds in areas.items():
-            try:
-                if args.inspect:
-                    reports[name] = map_inspect(args.maps_dir, bounds)
-                elif args.against is not None:
-                    cur = verify_pack_determinism_hash(args.maps_dir, bounds)
-                    ref = verify_pack_determinism_hash(args.against, bounds)
-                    diff = compare_fingerprints(ref, cur)
-                    reports[name] = diff
-                    identical = identical and diff["identical"]
-                else:
-                    reports[name] = verify_pack_determinism_hash(args.maps_dir, bounds)
-            except ValueError as err:
-                print("%s: %s" % (name, err), file=sys.stderr)
-                return 1
-        if args.json:
-            print(json.dumps(reports, indent=2))
-        else:
-            for name, report in reports.items():
-                if args.inspect:
-                    print(render_inspect(name, report))
-                elif args.against is not None:
-                    status = "IDENTICAL" if report["identical"] else "CHANGED"
-                    print(
-                        "%s %s: %d unchanged, %d modified, %d added, %d removed"
-                        % (
-                            name,
-                            status,
-                            len(report["unchanged"]),
-                            len(report["modified"]),
-                            len(report["added"]),
-                            len(report["removed"]),
-                        )
-                    )
-                else:
-                    print("%s: %d files, %d bytes" % (name, report["file_count"], report["total_bytes"]))
-        return 0 if (not args.against or identical) else 1
     if args.stats or args.route_check:
         if args.stats and args.route_check:
             parser.error("choose one of --stats and --route-check")
@@ -553,6 +407,13 @@ def main(argv: list[str]) -> int:
             and any(getattr(args, name) for name in ("bridges", "crossings", "contraflow", "driveways", "parks"))
         )
     )
+
+    if args.dry_run:
+        forced = args.force or refresh or args.osm_file is not None
+        options = {"offline": args.offline, "osm_file": args.osm_file}
+        lines = plan(maps_dir, bbox, selected=selected, replace=forced, refresh=refresh, **options)
+        print("\n".join(lines))
+        return int(lines[0].startswith("FAIL"))
 
     @cache
     def source():

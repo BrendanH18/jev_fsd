@@ -1,613 +1,550 @@
-"""Read-only inspection, topology, coverage and fingerprint tools for prepared map packs and layers.
+"""Questions about a prepared map for `scripts/inspect_map.py`: where something is, what a street is
+like, and how far a drive gets. Nothing here writes a file, uses the network or changes a route.
 
-Nothing here writes a file, touches the network, or alters any pack, layer or route.
-"""
+A report is `{"summary": {...}, "rows": [...]}`. A row about a place has its `x` and `y` in metres; the
+command adds its longitude and latitude."""
 
 from __future__ import annotations
 
-import hashlib
+import heapq
 import json
 import math
 from collections import defaultdict
-from pathlib import Path
-from typing import Any, Optional
+from functools import cached_property
 
 from .. import geometry as g
-from ..config import PRESET_BBOXES
-from ..maps import LAYER_FILES, bbox_area_km2
-from .cache import decode_json
-from .fetch import cache_key
-from .pack import pack_path
+from ..drives import destinations, suggested_drives
+from ..routing import SHARP_TURN, Router
+from .stats import ARTERIALS
 
-STANDARD_LIMITS_KMH = frozenset({20, 30, 40, 50, 60, 70, 80, 90, 100, 110})
+BEND_WINDOW_M = 12.0
+MAX_BEND_RADIUS_M = 60.0
+SHORT_EDGE_M = 10.0
 
 
-def connectivity_report(pack: dict) -> dict:
-    """Strongly connected components (iterative Tarjan) over the directed street graph of a pack."""
-    edges = pack.get("edges") or []
-    adj: dict[Any, list[Any]] = defaultdict(list)
-    out_deg: dict[Any, int] = defaultdict(int)
-    in_deg: dict[Any, int] = defaultdict(int)
-    nodes: set[Any] = set()
-    for e in edges:
-        u, v = e["from"], e["to"]
-        nodes.add(u)
-        nodes.add(v)
-        adj[u].append(v)
-        out_deg[u] += 1
-        in_deg[v] += 1
+class MapView:
+    """A prepared pack and its layers, with the lookups the reports share."""
 
-    index = 0
-    indices: dict[Any, int] = {}
-    lowlink: dict[Any, int] = {}
-    on_stack: set[Any] = set()
-    tarjan_stack: list[Any] = []
-    sccs: list[list[Any]] = []
+    def __init__(self, pack: dict, layers: dict):
+        self.pack = pack
+        self.layers = layers
+        self.edges = {edge["id"]: edge for edge in pack["edges"]}
+        self.nodes = {node["id"]: node for node in pack["nodes"]}
+        self.incoming: dict = defaultdict(list)
+        self.outgoing: dict = defaultdict(list)
+        for edge in pack["edges"]:
+            self.incoming[edge["to"]].append(edge)
+            self.outgoing[edge["from"]].append(edge)
 
-    for start in sorted(nodes, key=str):
-        if start in indices:
+    @cached_property
+    def router(self) -> Router:
+        return Router({**self.pack, "restrictions": self.layers.get("restrictions") or {}})
+
+    def records(self, layer: str, key: str) -> list:
+        return (self.layers.get(layer) or {}).get(key) or []
+
+    def streets_at(self, node: str) -> list:
+        """The named streets that meet at a node, in alphabetical order."""
+        return sorted({e["name"] for e in (*self.incoming[node], *self.outgoing[node]) if e.get("name")})
+
+    def arms(self, node: str) -> int:
+        """Streets leading away from a node, whichever way their traffic runs."""
+        return len({e["from"] for e in self.incoming[node]} | {e["to"] for e in self.outgoing[node]})
+
+    def place(self, node: str) -> dict:
+        return {"x": self.nodes[node]["x"], "y": self.nodes[node]["y"]}
+
+    def controls_at(self, node: str) -> list:
+        return sorted({e["control"]["type"] for e in self.incoming[node] if e.get("control")})
+
+    def ahead(self, edge: dict) -> list:
+        """The same street's next edges, leaving out turns off it."""
+        return [
+            other
+            for other in self.outgoing[edge["to"]]
+            if other["to"] != edge["from"]
+            and other.get("name") == edge.get("name")
+            and self.router.turn(edge["id"], other["id"]) == "straight"
+        ]
+
+
+def edge_middle(edge: dict) -> dict:
+    x, y = g.point_at(edge["pts"], edge["length"] / 2)
+    return {"x": g.r1(x), "y": g.r1(y)}
+
+
+def _kmh(edge: dict) -> int:
+    return round(edge["limit"] * 3.6)
+
+
+def streets(view: MapView) -> dict:
+    """Every named street with its length, classes, speed limits and controls, longest first."""
+    found: dict = {}
+    for edge in view.edges.values():
+        if not edge.get("name"):
             continue
-        call_stack: list[tuple[Any, int]] = [(start, 0)]
-        indices[start] = lowlink[start] = index
-        index += 1
-        tarjan_stack.append(start)
-        on_stack.add(start)
-        while call_stack:
-            v, pos = call_stack[-1]
-            neighbors = adj.get(v, ())
-            if pos < len(neighbors):
-                call_stack[-1] = (v, pos + 1)
-                w = neighbors[pos]
-                if w not in indices:
-                    indices[w] = lowlink[w] = index
-                    index += 1
-                    tarjan_stack.append(w)
-                    on_stack.add(w)
-                    call_stack.append((w, 0))
-                elif w in on_stack:
-                    lowlink[v] = min(lowlink[v], indices[w])
-            else:
-                call_stack.pop()
-                if call_stack:
-                    parent = call_stack[-1][0]
-                    lowlink[parent] = min(lowlink[parent], lowlink[v])
-                if lowlink[v] == indices[v]:
-                    comp = []
-                    while True:
-                        w = tarjan_stack.pop()
-                        on_stack.remove(w)
-                        comp.append(w)
-                        if w == v:
-                            break
-                    sccs.append(comp)
-
-    sccs.sort(key=len, reverse=True)
-    largest_nodes = set(sccs[0]) if sccs else set()
-    largest_edges = sum(1 for e in edges if e["from"] in largest_nodes and e["to"] in largest_nodes)
-    sink_edges = [e["id"] for e in edges if out_deg[e["to"]] == 0]
-    source_edges = [e["id"] for e in edges if in_deg[e["from"]] == 0]
-    isolated_edges = [e["id"] for e in edges if in_deg[e["from"]] == 0 and out_deg[e["to"]] == 0]
-    return {
-        "nodes": len(nodes),
-        "edges": len(edges),
-        "scc_count": len(sccs),
-        "largest_scc_nodes": len(largest_nodes),
-        "largest_scc_node_share": round(len(largest_nodes) / len(nodes), 4) if nodes else 0.0,
-        "largest_scc_edges": largest_edges,
-        "largest_scc_edge_share": round(largest_edges / len(edges), 4) if edges else 0.0,
-        "sink_edges": len(sink_edges),
-        "source_edges": len(source_edges),
-        "isolated_edges": len(isolated_edges),
-    }
-
-
-def layer_coverage_report(pack: dict, layers: dict) -> dict:
-    """Density and coverage metrics for every optional layer beside a pack."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    directed_km = sum(e["length"] for e in edges.values()) / 1000.0
-    signals = len(pack.get("intersections") or [])
-
-    crossings = (layers.get("crossings") or {}).get("crossings") or []
-    scrambles = (layers.get("scrambles") or {}).get("scrambles") or []
-    buslanes = (layers.get("buslanes") or {}).get("lanes") or []
-    calming = (layers.get("calming") or {}).get("devices") or []
-    driveways = (layers.get("driveways") or {}).get("driveways") or []
-    contraflow = (layers.get("contraflow") or {}).get("edges") or []
-    restrictions = (layers.get("restrictions") or {}).get("restrictions") or []
-    red_turns = (layers.get("restrictions") or {}).get("red_turns") or []
-    rail_crossings = (layers.get("rail") or {}).get("crossings") or []
-    bridges = (layers.get("bridges") or {}).get("spans") or []
-    zones = (layers.get("zones") or {}).get("zones") or []
-    parks = (layers.get("parks") or {}).get("areas") or []
-
-    bus_km = sum(edges[b["edge"]]["length"] for b in buslanes if b.get("edge") in edges) / 1000.0
-    bridge_km = sum(max(0.0, s["to"] - s["from"]) for s in bridges) / 1000.0
-    zone_km = sum(max(0.0, sp["to"] - sp["from"]) for z in zones for sp in z.get("spans") or []) / 1000.0
-    park_m2 = sum(
-        abs(g.polygon_area(ring))
-        for area in parks
-        if area.get("closed")
-        for ring in area.get("rings") or []
-        if len(ring) >= 3
-    )
-    return {
-        "directed_km": round(directed_km, 3),
-        "crosswalks_per_km": round(len(crossings) / directed_km, 2) if directed_km else 0.0,
-        "scramble_signal_share": round(len(scrambles) / signals, 4) if signals else 0.0,
-        "bus_lane_km": round(bus_km, 3),
-        "bus_lane_share": round(bus_km / directed_km, 4) if directed_km else 0.0,
-        "calming_per_km": round(len(calming) / directed_km, 2) if directed_km else 0.0,
-        "driveways_per_km": round(len(driveways) / directed_km, 2) if directed_km else 0.0,
-        "contraflow_edges": len(contraflow),
-        "turn_restrictions": len(restrictions),
-        "red_turn_bans": len(red_turns),
-        "rail_crossings": len(rail_crossings),
-        "bridge_km": round(bridge_km, 3),
-        "zone_km": round(zone_km, 3),
-        "park_area_ha": round(park_m2 / 1e4, 2),
-    }
-
-
-def street_index(pack: dict) -> dict:
-    """Searchable summary of every named street in a pack plus unnamed edge count."""
-    by_name: dict[str, dict] = {}
-    unnamed = 0
-    for e in pack.get("edges") or []:
-        name = (e.get("name") or "").strip()
-        if not name:
-            unnamed += 1
-            continue
-        item = by_name.setdefault(
-            name,
-            {
-                "name": name,
-                "edges": 0,
-                "directed_m": 0.0,
-                "classes": set(),
-                "limits_kmh": set(),
-                "oneway_edges": 0,
-                "signals": 0,
-                "stops": 0,
-            },
+        street = found.setdefault(
+            edge["name"], {"m": 0.0, "edges": 0, "classes": set(), "limits": set(), "controls": [], "oneway": 0}
         )
-        item["edges"] += 1
-        item["directed_m"] += e["length"]
-        item["classes"].add(e["cls"])
-        item["limits_kmh"].add(round(e["limit"] * 3.6))
-        item["oneway_edges"] += bool(e.get("oneway"))
-        ctrl = (e.get("control") or {}).get("type")
-        if ctrl == "signal":
-            item["signals"] += 1
-        elif ctrl == "stop":
-            item["stops"] += 1
-    streets = [
+        street["m"] += edge["length"]
+        street["edges"] += 1
+        street["classes"].add(edge["cls"])
+        street["limits"].add(_kmh(edge))
+        street["oneway"] += bool(edge.get("oneway"))
+        if edge.get("control"):
+            street["controls"].append(edge["control"]["type"])
+    rows = [
         {
-            "name": s["name"],
+            "street": name,
+            "directed_km": round(s["m"] / 1000, 2),
             "edges": s["edges"],
-            "directed_km": round(s["directed_m"] / 1000.0, 3),
             "classes": sorted(s["classes"]),
-            "limits_kmh": sorted(s["limits_kmh"]),
-            "all_oneway": s["oneway_edges"] == s["edges"],
-            "signals": s["signals"],
-            "stops": s["stops"],
+            "limits_kmh": sorted(s["limits"]),
+            "one_way": s["oneway"] == s["edges"],
+            "signals": s["controls"].count("signal"),
+            "stops": s["controls"].count("stop"),
         }
-        for s in sorted(by_name.values(), key=lambda x: (-x["directed_m"], x["name"]))
+        for name, s in found.items()
     ]
-    return {"named_streets": len(streets), "unnamed_edges": unnamed, "streets": streets}
+    rows.sort(key=lambda row: (-row["directed_km"], row["street"]))
+    unnamed = sum(1 for edge in view.edges.values() if not edge.get("name"))
+    return {"summary": {"streets": len(rows), "unnamed_edges": unnamed}, "rows": rows}
 
 
-def speed_limit_distribution(pack: dict) -> dict:
-    """Bucket directed edges and kilometres by speed limit in km/h, flagging non-standard limits."""
-    counts: dict[int, int] = defaultdict(int)
-    meters: dict[int, float] = defaultdict(float)
-    total_m = 0.0
-    weighted = 0.0
-    for e in pack.get("edges") or []:
-        kmh = round(e["limit"] * 3.6)
-        counts[kmh] += 1
-        meters[kmh] += e["length"]
-        total_m += e["length"]
-        weighted += e["length"] * kmh
-    buckets = {str(k): {"edges": counts[k], "km": round(meters[k] / 1000.0, 3)} for k in sorted(counts)}
-    non_standard = sorted(k for k in counts if k not in STANDARD_LIMITS_KMH)
-    return {
-        "min_kmh": min(counts) if counts else None,
-        "max_kmh": max(counts) if counts else None,
-        "weighted_mean_kmh": round(weighted / total_m, 1) if total_m else None,
-        "non_standard_kmh": non_standard,
-        "buckets": buckets,
-    }
+def _named(view: MapView, text: str) -> list:
+    """The street names `text` picks out: an exact match alone, otherwise every name containing it."""
+    wanted = " ".join(text.lower().split())
+    names = sorted({edge["name"] for edge in view.edges.values() if edge.get("name")})
+    exact = [name for name in names if name.lower() == wanted]
+    return exact or [name for name in names if wanted and wanted in name.lower()]
 
 
-def junction_complexity_report(pack: dict, top: int = 10) -> dict:
-    """Rank nodes by degree, count control types, and flag acute (<45 deg) turn pairs."""
-    edges = pack.get("edges") or []
-    in_by: dict[Any, list[dict]] = defaultdict(list)
-    out_by: dict[Any, list[dict]] = defaultdict(list)
-    for e in edges:
-        in_by[e["to"]].append(e)
-        out_by[e["from"]].append(e)
-    nodes = set(in_by) | set(out_by)
-    acute_turns = []
-    ranked_nodes = []
-    for nid in nodes:
-        inc = in_by.get(nid, ())
-        outc = out_by.get(nid, ())
-        degree = len(inc) + len(outc)
-        controls = sorted({(e.get("control") or {}).get("type") for e in inc if (e.get("control") or {}).get("type")})
-        ranked_nodes.append(
-            {
-                "node": nid,
-                "in_edges": len(inc),
-                "out_edges": len(outc),
-                "degree": degree,
-                "controls": controls,
-            }
-        )
-        for a in inc:
-            ha = g.heading_of(a["pts"][-2], a["pts"][-1])
-            for b in outc:
-                if b["to"] == a["from"]:
-                    continue
-                hb = g.heading_of(b["pts"][0], b["pts"][1])
-                deg = abs(math.degrees(g.turn_angle(ha, hb)))
-                if deg > 135.0:
-                    acute_turns.append({"node": nid, "from": a["id"], "to": b["id"], "turn_deg": round(deg, 1)})
-    ranked_nodes.sort(key=lambda item: (-item["degree"], str(item["node"])))
-    acute_turns.sort(key=lambda item: (-item["turn_deg"], item["from"], item["to"]))
-    return {
-        "nodes": len(nodes),
-        "max_degree": ranked_nodes[0]["degree"] if ranked_nodes else 0,
-        "acute_turn_count": len(acute_turns),
-        "busiest": ranked_nodes[: max(0, top)],
-        "acute_turns": acute_turns[: max(0, top)],
-    }
+def require_street(view: MapView, text: str) -> list:
+    names = _named(view, text)
+    if not names:
+        raise ValueError(f"no street named {text!r} on this map; run the streets report to list them")
+    return names
 
 
-def short_edge_report(pack: dict, threshold_m: float = 10.0) -> dict:
-    """Identify very short edges and lanes below `threshold_m` for geometry and join-span triage."""
-    short_edges = [
-        {"id": e["id"], "street": e.get("name", ""), "length_m": round(e["length"], 2), "ring": bool(e.get("ring"))}
-        for e in pack.get("edges") or []
-        if e["length"] < threshold_m
-    ]
-    short_edges.sort(key=lambda item: (item["length_m"], item["id"]))
-    short_lanes = []
-    for lane in pack.get("lanes") or []:
-        pts = lane.get("pts") or []
-        length = g.cumulative_s(pts)[-1] if len(pts) >= 2 else 0.0
-        if length < threshold_m:
-            short_lanes.append({"edge": lane["edge"], "idx": lane["idx"], "length_m": round(length, 2)})
-    short_lanes.sort(key=lambda item: (item["length_m"], item["edge"], item["idx"]))
-    return {
-        "threshold_m": threshold_m,
-        "short_edge_count": len(short_edges),
-        "short_lane_count": len(short_lanes),
-        "shortest_edge_m": short_edges[0]["length_m"] if short_edges else None,
-        "short_edges": short_edges[:25],
-        "short_lanes": short_lanes[:25],
-    }
-
-
-def pack_size_breakdown(pack: dict, layers: Optional[dict] = None) -> dict:
-    """Serialized UTF-8 JSON byte sizes by top-level pack section and optional layers."""
-    sections = {}
-    for key, value in pack.items():
-        sections[key] = len(json.dumps(value, allow_nan=False).encode("utf-8"))
-    layer_bytes = {}
-    for name, data in (layers or {}).items():
-        layer_bytes[name] = 0 if data is None else len(json.dumps(data, allow_nan=False).encode("utf-8"))
-    total_pack = sum(sections.values())
-    return {
-        "pack_total_bytes": total_pack,
-        "sections": dict(sorted(sections.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "layers": dict(sorted(layer_bytes.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "layers_total_bytes": sum(layer_bytes.values()),
-    }
-
-
-def verify_pack_determinism_hash(maps_dir: Path, bbox: tuple) -> dict:
-    """SHA-256 fingerprints and byte sizes for a map's pack and every prepared layer file on disk."""
-    key = cache_key(bbox)
-    files: dict[str, dict] = {}
-    pack_file = pack_path(maps_dir, bbox)
-    if pack_file.is_file():
-        raw = pack_file.read_bytes()
-        files[pack_file.name] = {"kind": "pack", "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-    for name, versions in LAYER_FILES:
-        for version in versions:
-            candidate = maps_dir / f"{key}.{name}.v{version}.json"
-            if candidate.is_file():
-                raw = candidate.read_bytes()
-                files[candidate.name] = {"kind": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-                break
-    return {
-        "key": key,
-        "file_count": len(files),
-        "total_bytes": sum(item["bytes"] for item in files.values()),
-        "files": dict(sorted(files.items())),
-    }
-
-
-def compare_fingerprints(before: dict, after: dict) -> dict:
-    """Compare two fingerprint manifests into unchanged, modified (with byte delta), added and removed."""
-    old_files = before.get("files") or {}
-    new_files = after.get("files") or {}
-    unchanged, modified, added, removed = [], [], [], []
-    for name in sorted(old_files.keys() | new_files.keys()):
-        if name not in old_files:
-            added.append({"file": name, "bytes": new_files[name]["bytes"]})
-        elif name not in new_files:
-            removed.append({"file": name, "bytes": old_files[name]["bytes"]})
-        elif old_files[name]["sha256"] == new_files[name]["sha256"]:
-            unchanged.append(name)
-        else:
-            modified.append(
-                {
-                    "file": name,
-                    "before_bytes": old_files[name]["bytes"],
-                    "after_bytes": new_files[name]["bytes"],
-                    "delta_bytes": new_files[name]["bytes"] - old_files[name]["bytes"],
-                }
-            )
-    return {
-        "identical": not (modified or added or removed),
-        "unchanged": unchanged,
-        "modified": modified,
-        "added": added,
-        "removed": removed,
-    }
-
-
-def find_edge_context(pack: dict, layers: dict, edge_id: str) -> Optional[dict]:
-    """Inspect one edge across the pack and every loaded layer."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    edge = edges.get(edge_id)
-    if edge is None:
-        return None
-    incoming = sorted(e["id"] for e in edges.values() if e["to"] == edge["from"])
-    outgoing = sorted(e["id"] for e in edges.values() if e["from"] == edge["to"])
-    lanes = [lane["idx"] for lane in pack.get("lanes") or [] if lane["edge"] == edge_id]
-    crossings = [c["id"] for c in (layers.get("crossings") or {}).get("crossings") or [] if c.get("edge") == edge_id]
-    buslanes = [b["lane"] for b in (layers.get("buslanes") or {}).get("lanes") or [] if b.get("edge") == edge_id]
-    calming = [
-        d["id"]
-        for d in (layers.get("calming") or {}).get("devices") or []
-        if any(at.get("edge") == edge_id for at in d.get("at") or [])
-    ]
-    driveways = [d["id"] for d in (layers.get("driveways") or {}).get("driveways") or [] if d.get("edge") == edge_id]
-    bridges = [s for s in (layers.get("bridges") or {}).get("spans") or [] if s.get("edge") == edge_id]
-    park_spans = [s for s in (layers.get("parks") or {}).get("spans") or [] if s.get("edge") == edge_id]
-    zones = [
-        z["id"]
-        for z in (layers.get("zones") or {}).get("zones") or []
-        if any(sp.get("edge") == edge_id for sp in z.get("spans") or [])
-    ]
-    contraflow = any(c.get("edge") == edge_id for c in (layers.get("contraflow") or {}).get("edges") or [])
-    restrictions = [
-        r["id"]
-        for r in (layers.get("restrictions") or {}).get("restrictions") or []
-        if r.get("from") == edge_id or edge_id in (r.get("to") or ())
-    ]
-    transit_routes = [
-        rt["id"]
-        for rt in (layers.get("transit") or {}).get("routes") or []
-        if any(edge_id in (run.get("edges") or ()) for run in rt.get("runs") or [])
-    ]
-    return {
-        "edge": edge_id,
-        "street": edge.get("name", ""),
-        "class": edge.get("cls"),
-        "from": edge["from"],
-        "to": edge["to"],
-        "length_m": round(edge["length"], 2),
-        "limit_kmh": round(edge["limit"] * 3.6, 1),
-        "oneway": bool(edge.get("oneway")),
-        "lanes": sorted(lanes),
-        "control": edge.get("control"),
-        "ring": edge.get("ring"),
-        "incoming_edges": incoming,
-        "outgoing_edges": outgoing,
-        "layers": {
-            "crossings": crossings,
-            "buslanes": buslanes,
-            "calming": calming,
-            "driveways": driveways,
-            "bridges": len(bridges),
-            "park_spans": len(park_spans),
-            "zones": zones,
-            "contraflow": contraflow,
-            "restrictions": restrictions,
-            "transit_routes": transit_routes,
-        },
-    }
-
-
-def detect_overlapping_spans(layers: dict) -> dict:
-    """Check zones, bridges and parks edge spans for inverted or overlapping intervals on one edge."""
-    findings: list[dict] = []
-    sources = [
-        ("bridges", (layers.get("bridges") or {}).get("spans") or []),
-        ("parks", (layers.get("parks") or {}).get("spans") or []),
-        (
-            "zones",
-            [
-                {"edge": sp["edge"], "from": sp["from"], "to": sp["to"], "zone": z.get("id")}
-                for z in (layers.get("zones") or {}).get("zones") or []
-                for sp in z.get("spans") or []
-            ],
-        ),
-    ]
-    for layer_name, spans in sources:
-        by_edge: dict[str, list[tuple[float, float]]] = defaultdict(list)
-        for sp in spans:
-            start, end = sp.get("from", 0.0), sp.get("to", 0.0)
-            if start >= end:
-                findings.append(
-                    {"layer": layer_name, "edge": sp.get("edge"), "issue": "inverted", "from": start, "to": end}
-                )
-            else:
-                by_edge[sp["edge"]].append((start, end))
-        for eid, intervals in sorted(by_edge.items()):
-            intervals.sort()
-            for (a0, a1), (b0, b1) in zip(intervals, intervals[1:]):
-                if b0 < a1 - 1e-6:
-                    findings.append(
-                        {
-                            "layer": layer_name,
-                            "edge": eid,
-                            "issue": "overlap",
-                            "first": [a0, a1],
-                            "second": [b0, b1],
-                        }
-                    )
-    return {"ok": not findings, "count": len(findings), "findings": findings}
-
-
-def restriction_reachability_audit(pack: dict, restrictions_layer: Optional[dict]) -> dict:
-    """Verify every turn restriction and red-turn ban connects `from` to every `to` edge at a shared node."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    layer = restrictions_layer or {}
-    issues: list[dict] = []
-    checked = 0
-    for kind_key in ("restrictions", "red_turns"):
-        for rec in layer.get(kind_key) or []:
-            checked += 1
-            src = rec.get("from")
-            src_edge = edges.get(src)
-            if src_edge is None:
-                issues.append({"collection": kind_key, "id": rec.get("id"), "issue": "unknown_from", "from": src})
-                continue
-            for dst in rec.get("to") or ():
-                dst_edge = edges.get(dst)
-                if dst_edge is None:
-                    issues.append({"collection": kind_key, "id": rec.get("id"), "issue": "unknown_to", "to": dst})
-                elif dst == src:
-                    issues.append({"collection": kind_key, "id": rec.get("id"), "issue": "self_loop", "edge": src})
-                elif dst_edge["from"] != src_edge["to"]:
-                    issues.append(
-                        {
-                            "collection": kind_key,
-                            "id": rec.get("id"),
-                            "issue": "disconnected",
-                            "from": src,
-                            "to": dst,
-                        }
-                    )
-    return {"ok": not issues, "checked": checked, "issues": issues}
-
-
-def roundabout_integrity_summary(pack: dict) -> dict:
-    """Summarize each roundabout (ring edges, length, entries, exits, yields) and flag missing yields."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    yields = pack.get("yields") or []
-    yields_by_ring: dict[Any, int] = defaultdict(int)
-    for y in yields:
-        yields_by_ring[y.get("roundabout")] += 1
-    out = []
-    flagged = 0
-    for rb in pack.get("roundabouts") or []:
-        rid = rb["id"]
-        ring_ids = set(rb.get("edges") or ())
-        ring_nodes = {edges[eid]["from"] for eid in ring_ids if eid in edges} | {
-            edges[eid]["to"] for eid in ring_ids if eid in edges
-        }
-        ring_len = sum(edges[eid]["length"] for eid in ring_ids if eid in edges)
-        entries = sum(1 for eid, e in edges.items() if eid not in ring_ids and e["to"] in ring_nodes)
-        exits = sum(1 for eid, e in edges.items() if eid not in ring_ids and e["from"] in ring_nodes)
-        y_count = yields_by_ring.get(rid, 0)
-        issues = []
-        if entries == 0 or exits == 0:
-            issues.append("missing entry or exit")
-        if entries > 0 and y_count == 0:
-            issues.append("no yield controls")
-        if issues:
-            flagged += 1
-        out.append(
-            {
-                "id": rid,
-                "ring_edges": len(ring_ids),
-                "ring_length_m": round(ring_len, 1),
-                "entries": entries,
-                "exits": exits,
-                "yields": y_count,
-                "issues": issues,
-            }
-        )
-    return {"count": len(out), "flagged": flagged, "roundabouts": out}
-
-
-def crosswalk_signal_alignment(pack: dict, crossings_layer: Optional[dict]) -> dict:
-    """Break down crosswalks by crossing kind and whether their edge is signalled, stop-controlled or uncontrolled."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    by_kind: dict[str, int] = defaultdict(int)
-    by_control: dict[str, int] = defaultdict(int)
-    crossings = (crossings_layer or {}).get("crossings") or []
-    for c in crossings:
-        by_kind[str(c.get("kind") or "unknown")] += 1
-        edge = edges.get(c.get("edge"))
-        ctrl = (edge.get("control") or {}).get("type") if edge else "missing_edge"
-        by_control[ctrl or "uncontrolled"] += 1
-    return {
-        "total": len(crossings),
-        "by_kind": dict(sorted(by_kind.items())),
-        "by_edge_control": dict(sorted(by_control.items())),
-    }
-
-
-def transit_network_summary(pack: dict, transit_layer: Optional[dict]) -> dict:
-    """Summarize transit routes, runs, stops, total run km, bus vs streetcar split and mean stop spacing."""
-    edges = {e["id"]: e for e in pack.get("edges") or []}
-    layer = transit_layer or {}
-    routes = layer.get("routes") or []
-    stops = layer.get("stops") or []
-    runs = 0
-    total_run_m = 0.0
-    by_kind: dict[str, int] = defaultdict(int)
-    for rt in routes:
-        by_kind[str(rt.get("kind") or "bus")] += 1
-        for run in rt.get("runs") or []:
-            runs += 1
-            total_run_m += sum(edges[eid]["length"] for eid in run.get("edges") or () if eid in edges)
-    mean_spacing_m = round(total_run_m / len(stops), 1) if stops and total_run_m > 0 else None
-    return {
-        "routes": len(routes),
-        "runs": runs,
-        "stops": len(stops),
-        "run_km": round(total_run_m / 1000.0, 2),
-        "by_kind": dict(sorted(by_kind.items())),
-        "mean_stop_spacing_m": mean_spacing_m,
-    }
-
-
-def audit_all_presets_summary(maps_dir: Path) -> dict:
-    """Cross-preset summary across every bundled preset on disk (size, counts, layers, SCC reachability)."""
+def blocks(view: MapView, name: str) -> dict:
+    """The directed edges of one street with the cross streets at each end."""
+    names = require_street(view, name)
     rows = []
-    for preset_id, bbox in PRESET_BBOXES.items():
-        fp = verify_pack_determinism_hash(maps_dir, bbox)
-        pack_file = pack_path(maps_dir, bbox)
-        if not pack_file.is_file():
-            rows.append({"preset": preset_id, "prepared": False, "area_km2": bbox_area_km2(bbox)})
+    for edge in view.edges.values():
+        if edge.get("name") not in names:
             continue
-        pack = decode_json(pack_file.read_bytes())
-        conn = connectivity_report(pack)
+
+        def cross(node):
+            return [street for street in view.streets_at(node) if street != edge["name"]]
+
         rows.append(
             {
-                "preset": preset_id,
-                "prepared": True,
-                "area_km2": bbox_area_km2(bbox),
-                "edges": len(pack.get("edges") or []),
-                "lanes": len(pack.get("lanes") or []),
-                "buildings": len(pack.get("buildings") or []),
-                "layers": fp["file_count"] - 1,
-                "pack_bytes": fp["files"][pack_file.name]["bytes"],
-                "total_bytes": fp["total_bytes"],
-                "scc_edge_share": conn["largest_scc_edge_share"],
+                "edge": edge["id"],
+                "street": edge["name"],
+                "from": cross(edge["from"]),
+                "to": cross(edge["to"]),
+                "length_m": g.r1(edge["length"]),
+                "lanes": edge["lanes"],
+                "limit_kmh": _kmh(edge),
+                "control": edge["control"]["type"] if edge.get("control") else None,
+                **edge_middle(edge),
             }
         )
-    return {
-        "total_presets": len(rows),
-        "prepared_presets": sum(1 for r in rows if r["prepared"]),
-        "total_disk_bytes": sum(r.get("total_bytes", 0) for r in rows),
-        "presets": rows,
+    return {"summary": {"streets": names, "edges": len(rows)}, "rows": rows}
+
+
+def corner(view: MapView, first: str, second: str) -> dict:
+    """Where two streets meet, with the control there and the edges that arrive."""
+    a, b = set(require_street(view, first)), set(require_street(view, second))
+    rows = []
+    for node in view.nodes:
+        here = set(view.streets_at(node))
+        if not any(one != other for one in here & a for other in here & b):
+            continue
+        rows.append(
+            {
+                "node": node,
+                "streets": sorted(here),
+                "controls": view.controls_at(node),
+                "arriving": sorted(e["id"] for e in view.incoming[node]),
+                **view.place(node),
+            }
+        )
+    return {"summary": {"corners": len(rows)}, "rows": rows}
+
+
+def limits(view: MapView) -> dict:
+    """How much road has each speed limit."""
+    metres: dict = defaultdict(float)
+    edges: dict = defaultdict(int)
+    for edge in view.edges.values():
+        metres[_kmh(edge)] += edge["length"]
+        edges[_kmh(edge)] += 1
+    total = sum(metres.values())
+    rows = [
+        {
+            "limit_kmh": kmh,
+            "directed_km": round(metres[kmh] / 1000, 2),
+            "share": round(metres[kmh] / total, 3),
+            "edges": edges[kmh],
+        }
+        for kmh in sorted(metres)
+    ]
+    return {"summary": {"limits": len(rows), "directed_km": round(total / 1000, 2)}, "rows": rows}
+
+
+def limit_changes(view: MapView) -> dict:
+    """Places where the speed limit changes while the street goes on, biggest change first."""
+    rows = []
+    for edge in view.edges.values():
+        for after in view.ahead(edge):
+            if _kmh(after) != _kmh(edge):
+                rows.append(
+                    {
+                        "street": edge.get("name") or "",
+                        "from_edge": edge["id"],
+                        "to_edge": after["id"],
+                        "from_kmh": _kmh(edge),
+                        "to_kmh": _kmh(after),
+                        **view.place(edge["to"]),
+                    }
+                )
+    rows.sort(key=lambda row: (-abs(row["to_kmh"] - row["from_kmh"]), row["from_edge"], row["to_edge"]))
+    return {"summary": {"changes": len(rows)}, "rows": rows}
+
+
+def lane_drops(view: MapView) -> dict:
+    """Places where a street loses a lane while it goes on."""
+    rows = []
+    for edge in view.edges.values():
+        for after in view.ahead(edge):
+            if after["lanes"] < edge["lanes"]:
+                rows.append(
+                    {
+                        "street": edge.get("name") or "",
+                        "from_edge": edge["id"],
+                        "to_edge": after["id"],
+                        "lanes_before": edge["lanes"],
+                        "lanes_after": after["lanes"],
+                        **view.place(edge["to"]),
+                    }
+                )
+    rows.sort(key=lambda row: (row["lanes_after"] - row["lanes_before"], row["from_edge"], row["to_edge"]))
+    return {"summary": {"lane_drops": len(rows)}, "rows": rows}
+
+
+def junctions(view: MapView) -> dict:
+    """Junctions by how many streets meet there, with the control on each."""
+    rows = [
+        {
+            "node": node,
+            "arms": view.arms(node),
+            "streets": view.streets_at(node),
+            "controls": view.controls_at(node),
+            **view.place(node),
+        }
+        for node in view.nodes
+        if view.arms(node) >= 3
+    ]
+    rows.sort(key=lambda row: (-row["arms"], row["node"]))
+    controlled = sum(1 for row in rows if row["controls"])
+    return {"summary": {"junctions": len(rows), "with_a_control": controlled}, "rows": rows}
+
+
+def uncontrolled(view: MapView) -> dict:
+    """Junctions of two or more main streets where nobody has a signal, stop or yield."""
+    rows = []
+    for node in view.nodes:
+        arms = view.arms(node)
+        if arms < 3 or view.controls_at(node):
+            continue
+        main = {
+            e["name"]
+            for e in (*view.incoming[node], *view.outgoing[node])
+            if e["cls"] in ARTERIALS and e.get("name") and not e.get("ring")
+        }
+        if len(main) >= 2:
+            rows.append({"node": node, "arms": arms, "streets": sorted(main), **view.place(node)})
+    rows.sort(key=lambda row: (-row["arms"], row["node"]))
+    return {"summary": {"junctions": len(rows)}, "rows": rows}
+
+
+def sharp_turns(view: MapView) -> dict:
+    """Turns sharper than 130 degrees, which the router refuses wherever there is another way on."""
+    rows = []
+    for edge in view.edges.values():
+        for after in view.outgoing[edge["to"]]:
+            angle = view.router.turn_angle(edge["id"], after["id"])
+            if after["to"] == edge["from"] or abs(angle) <= SHARP_TURN:
+                continue
+            rows.append(
+                {
+                    "from_edge": edge["id"],
+                    "to_edge": after["id"],
+                    "from_street": edge.get("name") or "",
+                    "to_street": after.get("name") or "",
+                    "angle_deg": round(math.degrees(angle), 1),
+                    "refused": view.router.turn_penalty(edge["id"], after["id"]) >= 1e5,
+                    **view.place(edge["to"]),
+                }
+            )
+    rows.sort(key=lambda row: (-abs(row["angle_deg"]), row["from_edge"], row["to_edge"]))
+    return {"summary": {"turns": len(rows), "refused": sum(row["refused"] for row in rows)}, "rows": rows}
+
+
+def short_edges(view: MapView) -> dict:
+    """Edges under 10 m, where a lane join or a stop line has little room."""
+    rows = [
+        {
+            "edge": edge["id"],
+            "street": edge.get("name") or "",
+            "length_m": g.r2(edge["length"]),
+            "roundabout": edge.get("ring"),
+            **edge_middle(edge),
+        }
+        for edge in view.edges.values()
+        if edge["length"] < SHORT_EDGE_M
+    ]
+    rows.sort(key=lambda row: (row["length_m"], row["edge"]))
+    return {"summary": {"edges": len(rows), "of": len(view.edges)}, "rows": rows}
+
+
+def bends(view: MapView) -> dict:
+    """The tightest bends within a street (not turns at junctions), by radius."""
+    rows = []
+    seen = set()
+    for edge in view.edges.values():
+        both_ways = (frozenset((edge["from"], edge["to"])), round(edge["length"]))
+        if edge.get("ring") or both_ways in seen or edge["length"] <= BEND_WINDOW_M:
+            continue
+        cum = g.cumulative_s(edge["pts"])
+        tightest, where = math.inf, 0.0
+        for step in range(int(cum[-1] - BEND_WINDOW_M) + 1):
+            change = abs(g.turn_angle(g.heading_at(edge["pts"], step, cum), g.heading_at(edge["pts"], step + 12, cum)))
+            if change > 0 and BEND_WINDOW_M / change < tightest:
+                tightest, where = BEND_WINDOW_M / change, step + BEND_WINDOW_M / 2
+        if tightest > MAX_BEND_RADIUS_M:
+            continue
+        seen.add(both_ways)
+        x, y = g.point_at(edge["pts"], where, cum)
+        rows.append(
+            {
+                "edge": edge["id"],
+                "street": edge.get("name") or "",
+                "radius_m": g.r1(tightest),
+                "at_m": g.r1(where),
+                "limit_kmh": _kmh(edge),
+                "x": g.r1(x),
+                "y": g.r1(y),
+            }
+        )
+    rows.sort(key=lambda row: (row["radius_m"], row["edge"]))
+    return {"summary": {"bends": len(rows)}, "rows": rows}
+
+
+def roundabouts(view: MapView) -> dict:
+    """Each roundabout's size, entries, exits and yield lines, and any entry without one."""
+    yields = {record["edge"] for record in view.pack.get("yields", ())}
+    rows = []
+    for ring in view.pack.get("roundabouts", ()):
+        circle = set(ring["edges"])
+        nodes = {view.edges[eid][end] for eid in circle for end in ("from", "to")}
+        entries = [e["id"] for node in nodes for e in view.incoming[node] if e["id"] not in circle]
+        exits = [e["id"] for node in nodes for e in view.outgoing[node] if e["id"] not in circle]
+        rows.append(
+            {
+                "roundabout": ring["id"],
+                "outer_radius_m": ring["outer_r"],
+                "entries": len(entries),
+                "exits": len(exits),
+                "entries_without_yield": sorted(set(entries) - yields),
+                "streets": sorted({s for node in nodes for s in view.streets_at(node)}),
+                "x": ring["x"],
+                "y": ring["y"],
+            }
+        )
+    missing = sum(len(row["entries_without_yield"]) for row in rows)
+    return {"summary": {"roundabouts": len(rows), "entries_without_yield": missing}, "rows": rows}
+
+
+def crosswalks(view: MapView) -> dict:
+    """Marked mid-block crosswalks with their markings, island, street and speed limit."""
+    rows = []
+    for crossing in view.records("crossings", "crossings"):
+        edge = view.edges[crossing["edge"]]
+        rows.append(
+            {
+                "crosswalk": crossing["id"],
+                "street": edge.get("name") or "",
+                "edge": edge["id"],
+                "markings": crossing["markings"],
+                "island": bool(crossing["island"]),
+                "pedestrian_crossover": bool(crossing.get("pxo")),
+                "limit_kmh": _kmh(edge),
+                "lanes": edge["lanes"],
+                "x": crossing["x"],
+                "y": crossing["y"],
+            }
+        )
+    rows.sort(key=lambda row: (-row["limit_kmh"], -row["lanes"], row["crosswalk"]))
+    return {"summary": {"crosswalks": len(rows)}, "rows": rows}
+
+
+def transit(view: MapView) -> dict:
+    """Each bus and streetcar route with its length on the map, stops and their spacing."""
+    rows = []
+    for route in view.records("transit", "routes"):
+        metres = sum(run["length"] for run in route["runs"])
+        stops = sum(len(run["stops"]) for run in route["runs"])
+        rows.append(
+            {
+                "route": route["ref"],
+                "name": route["name"],
+                "mode": route["mode"],
+                "runs": len(route["runs"]),
+                "km": round(metres / 1000, 2),
+                "stops": stops,
+                "m_per_stop": round(metres / stops) if stops else None,
+            }
+        )
+    rows.sort(key=lambda row: (row["mode"], -row["km"], row["name"]))
+    places = len(view.records("transit", "stops"))
+    return {"summary": {"routes": len(rows), "stop_places": places}, "rows": rows}
+
+
+def skipped_restrictions(view: MapView) -> dict:
+    """Turn restrictions OpenStreetMap has that the importer left out, and why."""
+    rows = [
+        {"relation": record["id"], "reason": record["reason"], "value": record.get("value") or ""}
+        for record in view.records("restrictions", "skipped")
+    ]
+    kept = len(view.records("restrictions", "restrictions")) + len(view.records("restrictions", "red_turns"))
+    return {"summary": {"skipped": len(rows), "kept": kept}, "rows": rows}
+
+
+def coverage(view: MapView) -> dict:
+    """What each kind of mapped feature comes to per kilometre of directed road."""
+    km = sum(edge["length"] for edge in view.edges.values()) / 1000
+    counts = {
+        "signals": len(view.pack["intersections"]),
+        "stop_signs": len(view.pack["stops"]),
+        "crosswalks": len(view.records("crossings", "crossings")),
+        "speed_humps": len(view.records("calming", "devices")),
+        "driveways": len(view.records("driveways", "driveways")),
+        "turn_restrictions": len(view.records("restrictions", "restrictions")),
+        "red_turn_bans": len(view.records("restrictions", "red_turns")),
+        "level_crossings": len(view.records("rail", "crossings")),
+        "scrambles": len(view.records("scrambles", "scrambles")),
+        "contraflow_edges": len(view.records("contraflow", "edges")),
+        "bus_lanes": len(view.records("buslanes", "lanes")),
+        "bridge_spans": len(view.records("bridges", "spans")),
     }
+    rows = [{"feature": name, "count": n, "per_km": round(n / km, 2)} for name, n in counts.items()]
+    rows.sort(key=lambda row: (-row["count"], row["feature"]))
+    return {"summary": {"directed_km": round(km, 2)}, "rows": rows}
+
+
+def sizes(view: MapView) -> dict:
+    """The JSON bytes each part of the map takes, largest first."""
+
+    def weigh(value) -> int:
+        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+    parts = [("pack." + key, value) for key, value in view.pack.items()]
+    parts += [("layer." + key, value) for key, value in view.layers.items() if value is not None]
+    rows = [{"part": name, "bytes": weigh(value)} for name, value in parts]
+    rows.sort(key=lambda row: (-row["bytes"], row["part"]))
+    total = sum(row["bytes"] for row in rows)
+    for row in rows:
+        row["share"] = round(row["bytes"] / total, 3)
+    return {"summary": {"bytes": total}, "rows": rows}
+
+
+def _snap(view: MapView, at: tuple) -> dict:
+    x, y, *heading = at
+    snap = view.router.snap(x, y, heading[0] if heading else None)
+    if snap is None:
+        raise ValueError("no drivable lane within 60 m of that point")
+    return snap
+
+
+def near(view: MapView, at: tuple) -> dict:
+    """The lanes nearest a point, with their edge, station and heading."""
+    x, y, *_ = at
+    rows = []
+    for snap in view.router.snap_all(x, y, slack_m=60):
+        summary = view.router.snap_summary(snap)
+        rows.append(
+            {
+                "edge": summary["edge"],
+                "street": summary["street"],
+                "lane": summary["lane"],
+                "s": summary["s"],
+                "distance_m": summary["distance_m"],
+                "heading_deg": round(math.degrees(summary["heading"]), 1),
+                "x": g.r1(snap["point"][0]),
+                "y": g.r1(snap["point"][1]),
+            }
+        )
+    return {"summary": {"lanes": len(rows)}, "rows": rows}
+
+
+def reach(view: MapView, at: tuple, seconds: float) -> dict:
+    """The streets a car gets to the far end of within a time, at the speed limits and turn costs routes use."""
+    router = view.router
+    snap = _snap(view, at)
+    first = snap["edge"]
+    cost = {first: (view.edges[first]["length"] - snap["s"]) / max(view.edges[first]["limit"], 1.0)}
+    queue, done = [(cost[first], first)], set()
+    while queue:
+        so_far, edge = heapq.heappop(queue)
+        if edge in done:
+            continue
+        done.add(edge)
+        for after in router.successors(edge):
+            edge_s = view.edges[after]["length"] / max(view.edges[after]["limit"], 1.0)
+            total = so_far + router.turn_penalty(edge, after) + edge_s
+            if total < min(cost.get(after, math.inf), 1e5):
+                cost[after] = total
+                heapq.heappush(queue, (total, after))
+    inside = {edge: s for edge, s in cost.items() if s <= seconds}
+    rows = [
+        {
+            "edge": edge,
+            "street": view.edges[edge].get("name") or "",
+            "seconds": round(s, 1),
+            "x": g.r1(view.edges[edge]["pts"][-1][0]),
+            "y": g.r1(view.edges[edge]["pts"][-1][1]),
+        }
+        for edge, s in sorted(inside.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    summary = {
+        "from_edge": first,
+        "within_s": seconds,
+        "edges": len(inside),
+        "share": round(len(inside) / len(view.edges), 3),
+        "never_reached": len(view.edges) - len(cost),
+    }
+    return {"summary": summary, "rows": rows}
+
+
+def drives(view: MapView, at: tuple) -> dict:
+    """The drives the app suggests from a point, with how many destinations were tried to find them."""
+    snap = _snap(view, at)
+    start = {"x": at[0], "y": at[1], "heading": at[2] if len(at) > 2 else snap["heading"]}
+    tried = destinations(view.router, start)
+    reached = sum(bool(view.router.routes(start, {"x": x, "y": y}, k=1)) for x, y in tried.values())
+    rows = [
+        {
+            "drive": drive["title"],
+            "length_m": drive["length_m"],
+            "signals": drive["signals"],
+            "stops": drive["stops"],
+            "turns": drive["turns"],
+            "x": g.r1(drive["destination"][0]),
+            "y": g.r1(drive["destination"][1]),
+        }
+        for drive in suggested_drives(view.router, start)
+    ]
+    summary = {"from_edge": snap["edge"], "destinations_tried": len(tried), "reachable": reached}
+    return {"summary": summary, "rows": rows}

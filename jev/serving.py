@@ -157,16 +157,6 @@ class RequestStats:
                 self._route_samples[label] = bucket
             bucket.append(ms)
 
-    def reset(self) -> None:
-        """Clear accumulated request counts and latency windows."""
-        with self._lock:
-            self.total = 0
-            self.by_status.clear()
-            self.routes.clear()
-            self.slow = 0
-            self._samples.clear()
-            self._route_samples.clear()
-
     def percentiles(self, route: Optional[str] = None) -> dict:
         """p50, p95 and p99 latency in milliseconds over the recent window (overall or for one route)."""
         with self._lock:
@@ -232,39 +222,6 @@ def _percentile(sorted_values: list, q: float) -> float:
     high = min(len(sorted_values) - 1, low + 1)
     frac = pos - low
     return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * frac
-
-
-def compression_summary(reply: JsonReply) -> dict:
-    """Measure a cached JsonReply's identity and gzipped transfer sizes."""
-    raw_bytes = len(reply.data)
-    gz_bytes = len(reply.gzipped())
-    saved = raw_bytes - gz_bytes
-    ratio = round(gz_bytes / raw_bytes, 4) if raw_bytes else 1.0
-    return {
-        "raw_bytes": raw_bytes,
-        "gzip_bytes": gz_bytes,
-        "saved_bytes": saved,
-        "ratio": ratio,
-        "etag": reply.etag,
-    }
-
-
-def negotiate_reply(
-    accept_encoding: Iterable[str],
-    sec_fetch_dest: Iterable[str],
-    body_len: int,
-    status: int = 200,
-) -> dict:
-    """Decide whether an API JSON reply should be gzip-compressed and why, preserving browser-only gating."""
-    if status in (204, 304):
-        return {"compress": False, "vary": False, "reason": "empty_status"}
-    if body_len < MIN_GZIP_BYTES:
-        return {"compress": False, "vary": False, "reason": "below_threshold"}
-    if not accepts_gzip(accept_encoding):
-        return {"compress": False, "vary": True, "reason": "client_refused"}
-    if not from_browser(sec_fetch_dest):
-        return {"compress": False, "vary": True, "reason": "script_identity"}
-    return {"compress": True, "vary": True, "reason": "browser_gzip"}
 
 
 def describe(handler) -> str:

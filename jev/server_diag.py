@@ -6,16 +6,20 @@ Nothing here binds a socket, reads a secret value, or makes a live network call.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Iterable, Mapping
-from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import envfile, security, serving
 from .config import PRESET_BBOXES, Settings
 from .osm.pack import pack_path
 
-MAX_QUERY_FIELDS = 64
+PRELOAD_STATUS = {
+    "queued": "loads in the background after startup",
+    "skipped_startup": "is the startup map, so it is loaded already",
+    "duplicate": "is named twice; loaded once",
+    "invalid": "is not a map preset or W,S,E,N; skipped",
+    "capped": "is over the limit; skipped",
+}
 
 
 def route_table(routes: Mapping, pages: Mapping[str, str], revalidated: Iterable[str]) -> list[dict]:
@@ -81,13 +85,11 @@ def render_config_report(report: dict) -> str:
     lines = ["Effective settings:"]
     for name, info in sorted(report["settings"].items()):
         lines.append("  %-28s %-8s %s" % (name, f"[{info['source']}]", json.dumps(info["value"])))
-    env_audit = report["env_audit"]
-    lines.append(
-        "  .env: exists=%s private=%s vars=%d problems=%d"
-        % (env_audit["exists"], env_audit["private"], env_audit["var_count"], len(env_audit["problems"]))
-    )
-    for problem in report["problems"] + env_audit["problems"]:
-        lines.append("  problem: %s" % problem)
+    for entry in report["preload"]:
+        close = f" (did you mean {entry['suggestion']}?)" if entry.get("suggestion") else ""
+        lines.append(f"  preload {entry['raw']}: {PRELOAD_STATUS[entry['status']]}{close}")
+    for problem in report["problems"] + report["env_audit"]["problems"]:
+        lines.append(f"  problem: {problem}")
     return "\n".join(lines)
 
 
@@ -111,73 +113,27 @@ def audit_all_presets(maps_dir: Path) -> list[dict]:
     return results
 
 
-def diagnose_url(
-    raw_target: str,
-    routes: Mapping,
-    pages: Mapping[str, str],
-    static_root: Path,
-) -> dict:
-    """Offline URL validation and route resolution matching server.Handler._target and _dispatch."""
-    if not isinstance(raw_target, str) or not raw_target.startswith("/") or raw_target.startswith("//"):
-        return {"valid": False, "status": 400, "error": "Expected a local request path"}
-    if "#" in raw_target or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_target):
-        return {"valid": False, "status": 400, "error": "Invalid request URL"}
-    parsed = urlsplit(raw_target)
-    if re.search(r"%(?![a-fA-F0-9]{2})", parsed.path + "?" + parsed.query):
-        return {"valid": False, "status": 400, "error": "Invalid URL encoding"}
-    if re.search(r"%2f|%5c", parsed.path, re.IGNORECASE):
-        return {"valid": False, "status": 400, "error": "Invalid encoded path separator"}
-    try:
-        path = unquote(parsed.path, errors="strict")
-        query = parse_qs(parsed.query, errors="strict", max_num_fields=MAX_QUERY_FIELDS)
-    except ValueError:
-        return {"valid": False, "status": 400, "error": "Invalid request URL"}
-    if not path.isprintable() or "\\" in path or path.startswith("//"):
-        return {"valid": False, "status": 400, "error": "Invalid request path"}
-    norm = path.rstrip("/") or "/"
-    methods = [verb for verb, target in routes if target == norm]
-    if methods:
-        if "GET" in methods:
-            methods.append("HEAD")
-        methods.append("OPTIONS")
-        return {
-            "valid": True,
-            "kind": "api",
-            "path": norm,
-            "query_keys": sorted(query),
-            "methods": methods,
-            "status": 200,
-        }
-    if norm in pages:
-        return {
-            "valid": True,
-            "kind": "page",
-            "path": norm,
-            "page": pages[norm],
-            "query_keys": sorted(query),
-            "methods": ["GET", "HEAD", "OPTIONS"],
-            "status": 200,
-        }
-    if norm.startswith("/api/"):
-        known = {target for _, target in routes}
-        hint = serving.closest_endpoint(norm, known)
-        out = {"valid": True, "kind": "unknown_api", "path": norm, "status": 404}
-        if hint:
-            out["hint"] = f"Did you mean {hint}?"
-        return out
-    root = static_root.resolve()
-    candidate = (root / norm.lstrip("/")).resolve()
-    try:
-        inside = candidate.is_relative_to(root)
-    except AttributeError:
-        inside = str(candidate).startswith(str(root) + "/")
-    if inside and candidate.is_file():
-        return {
-            "valid": True,
-            "kind": "static",
-            "path": norm,
-            "file": str(candidate.relative_to(root)),
-            "bytes": candidate.stat().st_size,
-            "status": 200,
-        }
-    return {"valid": True, "kind": "not_found", "path": norm, "status": 404}
+def endpoint_health(endpoint) -> dict:
+    """One model endpoint's state in a word, with its error share and the latency of its recent answers."""
+    stats = endpoint.stats()
+    attempts = stats["calls"] + stats["errors"]
+    error_rate = round(stats["errors"] / attempts, 4) if attempts else 0.0
+    cap = getattr(endpoint.config, "max_parallel", None)
+    if endpoint.key_state == "missing":
+        state = "no key"
+    elif stats["cooldown_s"] > 0:
+        state = "cooling down"
+    elif cap is not None and stats["in_flight"] >= cap:
+        state = "busy"
+    elif error_rate >= 0.25 and attempts >= 4:
+        state = "failing"
+    else:
+        state = "ready"
+    by_status = stats["errors_by_status"]
+    return {
+        "id": endpoint.prefix + endpoint.config.name,
+        "state": state,
+        "error_rate": error_rate,
+        "commonest_error": max(by_status, key=by_status.get) if by_status else None,
+        "latency_ms": endpoint.latency_summary(),
+    }

@@ -906,32 +906,6 @@ class Endpoint:
             "max": maximum,
         }
 
-    def reset_stats(self) -> None:
-        """Clear call, token, spend, error and latency counters without changing cooldown or in-flight state."""
-        with self._lock:
-            self.calls = 0
-            self.errors = 0
-            self.input_tokens = 0
-            self.output_tokens = 0
-            self.spent_usd = 0.0
-            self.last_error = None
-            self.errors_by_status.clear()
-            self.latency_total_ms = 0.0
-            self.latency_max_ms = 0.0
-            self.latency_last_ms = None
-            self.latency_count = 0
-            self._latency_samples.clear()
-            self._last_call_at = None
-            self._last_error_at = None
-
-    def clear_cooldown(self) -> float:
-        """Clear an active Retry-After cooldown and return how many seconds remained."""
-        now = time.monotonic()
-        with self._lock:
-            remaining = round(max(0.0, self._blocked_until - now), 1) if self._blocked_until else 0.0
-            self._blocked_until = 0.0
-            return remaining
-
     def check_url(self) -> str:
         raise NotImplementedError
 

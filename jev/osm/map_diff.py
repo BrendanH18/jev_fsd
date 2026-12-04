@@ -338,23 +338,3 @@ def geographic_features(area, changes, before, after):
                 "properties": properties,
                 "geometry": {"type": geometry_type, "coordinates": convert(coordinates)},
             }
-
-
-def summarize_diff(report: dict, top: int = 8) -> str:
-    """Concise human-readable text summary of a compare_map report."""
-    area = report.get("area", "map")
-    counts = report.get("counts") or {}
-    total = sum(counts.values())
-    if total == 0:
-        return f"{area}: no changes (valid={report.get('valid')})"
-    parts = ", ".join(f"{kind}={counts[kind]}" for kind in CHANGE_TYPES if counts.get(kind))
-    lines = [f"{area}: {total} changes ({parts})"]
-    collections = report.get("collections") or {}
-    ranked = sorted(
-        ((name, sum(c.values()), c) for name, c in collections.items()),
-        key=lambda item: (-item[1], item[0]),
-    )
-    for name, subtotal, subcounts in ranked[: max(0, top)]:
-        detail = ", ".join(f"{k}={v}" for k, v in sorted(subcounts.items()))
-        lines.append(f"  {name}: {subtotal} ({detail})")
-    return "\n".join(lines)

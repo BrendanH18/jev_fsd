@@ -89,32 +89,3 @@ def suggested_drives(router, start: dict, tried: dict | None = None) -> list:
         picked.append({"id": ident, "title": title, "description": description, "difficulty": difficulty, **choice})
         routes = [r for r in routes if g.dist(r["destination"], choice["destination"]) > 100]
     return picked
-
-
-def evaluate_drive_candidates(router, start: dict) -> dict:
-    """Read-only diagnostic explaining how suggested_drives filters and ranks candidate destinations."""
-    candidates = destinations(router, start)
-    routed = 0
-    in_length_range = 0
-    lengths = []
-    for goal in candidates.values():
-        found = router.routes(start, {"x": goal[0], "y": goal[1]}, k=1)
-        if not found:
-            continue
-        routed += 1
-        poly = found[0]["polyline"]
-        if len(poly) < 2:
-            continue
-        length = g.cumulative_s(poly)[-1]
-        lengths.append(round(length, 1))
-        if 250 < length < 1900:
-            in_length_range += 1
-    picked = suggested_drives(router, start)
-    return {
-        "candidate_cells": len(candidates),
-        "routed": routed,
-        "in_length_range": in_length_range,
-        "picked_ids": [item["id"] for item in picked],
-        "min_routed_m": min(lengths) if lengths else None,
-        "max_routed_m": max(lengths) if lengths else None,
-    }

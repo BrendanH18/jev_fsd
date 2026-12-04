@@ -646,32 +646,6 @@ def parse_answer(content: str, expect: dict) -> Tuple[Optional[dict], Optional[s
     return answer, None
 
 
-def inspect_llm_answer(content: str, expect: dict) -> dict:
-    """Diagnostic breakdown of how an LLM reply parsed: JSON source, matched/extra keys, and error reason."""
-    raw = (content or "").strip()
-    source = "none"
-    obj = extract_json(content)
-    if obj is not None:
-        if raw.startswith("{") and raw.endswith("}"):
-            source = "direct_json"
-        elif "```" in raw:
-            source = "code_fence"
-        else:
-            source = "embedded_json"
-    answer, error = parse_answer(content, expect)
-    known_keys = {"motion", "headlights", "reason", *_CANDIDATE_KEYS, *_ROUTE_KEYS}
-    raw_keys = sorted(str(k).strip().lower() for k in obj) if isinstance(obj, dict) else []
-    extra_keys = [k for k in raw_keys if k not in known_keys]
-    return {
-        "ok": answer is not None,
-        "source": source,
-        "answer": answer,
-        "error": error,
-        "matched_fields": sorted(answer) if isinstance(answer, dict) else [],
-        "extra_keys": extra_keys,
-    }
-
-
 def _decision_schema(expect: dict) -> dict:
     properties: Dict[str, Any] = {}
     for field in ("motion", "candidate", "route", "headlights"):

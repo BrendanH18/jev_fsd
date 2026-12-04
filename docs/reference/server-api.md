@@ -4,6 +4,23 @@
 `GET /api` returns the same list with each endpoint's methods and a one-line description.
 `tests/test_k2_python_docs.py` fails when a route in `server.ROUTES` is missing from this page.
 
+## Command line
+
+```sh
+uv run server.py --open                # open the app in the default browser once it is running
+uv run server.py --free-port           # take the next free port when the usual one is busy
+uv run server.py --check               # report problems with the settings, .env and the startup map
+uv run server.py --check --all-maps    # also audit every bundled map's files
+uv run server.py --check --fix-env-perms   # also make .env readable by this account only
+uv run server.py --config              # each setting, where it comes from, and what happens to each preload entry
+uv run server.py --config --env        # the settings you changed as a .env file to share; keys are left out
+uv run server.py --routes              # every endpoint and page, and which need the session token
+```
+
+`--check`, `--config` and `--routes` never listen on a port, and take `--json`. When the port is
+busy, the message names the Jev FSD server already running there. The server logs when model calls
+have spent half, 80% and all of `JEV_FSD_BUDGET_USD`.
+
 ## Requests and replies
 
 - **Who may call.** Requests must be addressed to a loopback name on the server's port (the
@@ -12,8 +29,9 @@
   JSON body (`Content-Type: application/json`). See `jev/security.py` and
   [privacy and limitations](privacy-and-limitations.md).
 - **Errors.** Every error is a JSON object with `error` (a sentence for a person). A malformed
-  request is 400. A named run, recording or snapshot that does not exist, or a missing results
-  file, is 404. A mistyped API path is 404 with a `hint` naming the closest endpoint
+  request is 400, and says which coordinate, which side of the box or which line of the JSON is at
+  fault. A named run, recording or snapshot that does not exist, or a missing results
+  file, is 404; a near miss on a run's name suggests the run. A mistyped API path is 404 with a `hint` naming the closest endpoint
   (`"Did you mean /api/route?"`). A refused request is 403 with a `reason` (`host`,
   `sec-fetch-site`, `origin`, `token`, `content-type`). Model calls pass through provider statuses
   401, 402, 403, 422, 429 and 504; anything else from a provider is 502.
@@ -57,6 +75,9 @@
 - `requests`: requests answered (`total`), counts by HTTP status, how many were slow, and for each
   route its count, errors, mean and slowest milliseconds (unknown API paths are grouped as
   `other api`, static files as `static`; no query or body is kept);
+- `server_health`: the median, 95th and 99th percentile time of recent requests, the share answered
+  with an error, the five slowest routes, and each model endpoint's `state` (`ready`, `no key`,
+  `cooling down`, `busy` or `failing`) with its error share, commonest error status and recent latency;
 - `settings`: each setting's effective value and its source (`env`, `file` or `default`); a key is
   only `set` or `unset`; `settings_problems`: settings that were ignored, with the value used;
 - `env_file`: whether `.env` exists and is private to this account (`private: false` means other
@@ -102,7 +123,8 @@ start snapped, or null) and `destinations` (each lane the destination could be o
 - `routes`: for each route its `cost_s` (seconds at the speed limits plus turn penalties: 2 s a
   right, 4 s a left, 20 s a U-turn or a turn sharper than 130 degrees, marked `sharp`), `drive_s`,
   `turn_penalty_s` and `legs`, one per edge. Alternatives are costed without the detour surcharge
-  that made the search find them.
+  that made the search find them;
+- `avoid_unknown`: the edges in `avoid` that the map does not have, when there are any.
 
 The router keeps its last 64 finished searches per map and answers a repeated request from them;
 the cache's hits and misses are in `/api/diagnostics`. A cached answer is a copy of the same

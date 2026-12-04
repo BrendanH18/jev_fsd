@@ -316,6 +316,21 @@ def list_vars(path: Path) -> dict:
     }
 
 
+def line_problems(path: Path) -> List[str]:
+    """Lines of a .env file that are ignored: malformed ones and names set more than once."""
+    try:
+        listing = list_vars(path)
+    except (OSError, ValueError) as err:
+        return [f"Could not read {path.name} ({type(err).__name__})."]
+    problems = []
+    if listing["duplicates"]:
+        problems.append(f"{path.name} defines {', '.join(listing['duplicates'])} more than once; the last line wins.")
+    if listing["malformed_lines"]:
+        numbers = ", ".join(map(str, listing["malformed_lines"][:5]))
+        problems.append(f"{path.name} has malformed lines, which are ignored: {numbers}.")
+    return problems
+
+
 def fix_permissions(path: Path) -> bool:
     """Set owner-only (0600) permissions on an existing regular .env file. Returns True when mode changed."""
     info = path.lstat()
@@ -341,9 +356,6 @@ def audit_env_file(root: Path, name: str = ".env") -> dict:
             "gitignored": False,
             "tracked": False,
             "private": None,
-            "var_count": 0,
-            "duplicate_vars": [],
-            "malformed_lines": [],
             "problems": ["The key file name must be a single file name."],
         }
     is_symlink = path.is_symlink()
@@ -362,23 +374,8 @@ def audit_env_file(root: Path, name: str = ".env") -> dict:
         problems.append(f"{name} must be a regular file.")
     if private is False:
         problems.append(f"{name} is readable by other accounts on this machine; run chmod 600 {name}.")
-    var_count = 0
-    duplicates: List[str] = []
-    malformed: List[int] = []
     if regular:
-        try:
-            listing = list_vars(path)
-        except OSError as err:
-            problems.append(f"Could not read {name}: {err.strerror or err}.")
-        else:
-            var_count = len(listing["vars"])
-            duplicates = listing["duplicates"]
-            malformed = listing["malformed_lines"]
-            if duplicates:
-                problems.append(f"{name} defines {', '.join(duplicates)} more than once; the last line wins.")
-            if malformed:
-                nums = ", ".join(str(n) for n in malformed[:5])
-                problems.append(f"{name} has malformed line(s) at line {nums}.")
+        problems += line_problems(path)
     return {
         "name": name,
         "exists": exists,
@@ -387,8 +384,5 @@ def audit_env_file(root: Path, name: str = ".env") -> dict:
         "gitignored": gitignored,
         "tracked": tracked,
         "private": private,
-        "var_count": var_count,
-        "duplicate_vars": duplicates,
-        "malformed_lines": malformed,
         "problems": problems,
     }
