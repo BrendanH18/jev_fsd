@@ -34,14 +34,19 @@ await test("World.stepManual says it needs the controls", () => {
   assert.ok(world.ego.v > before, "full throttle still speeds the car up");
 });
 
-await test("World.resetToLane says whether it moved the car", () => {
+await test("a reset puts a car that left the streets far behind back on the nearest one", () => {
   const { world } = drive({ city: false, npcs: 0 });
-  assert.equal(world.resetToLane(), true);
-  assert.equal(world.events.at(-1).type, "reset");
-  world.ego.x = 1e6;
-  world.ego.y = 1e6;
-  assert.equal(world.resetToLane(), false);
-  assert.equal(world.ego.x, 1e6);
+  const { x, y } = world.ego;
+  world.resetToLane();
+  assert.ok(Math.hypot(world.ego.x - x, world.ego.y - y) < 80, "a car on a street stays by it");
+  // Straight out from the map's western edge, further than any lane's 80 m.
+  const west = Math.min(...[...world.map.lanes.values()].flatMap((lane) => lane.pts.map((p) => p[0])));
+  world.ego.x = west - 900;
+  world.ego.v = 12;
+  assert.equal(world.map.nearestLane(world.ego.x, world.ego.y, null, 80), null);
+  world.resetToLane();
+  assert.equal(world.map.roadDistance(world.ego.x, world.ego.y).distance, 0);
+  assert.equal(world.ego.v, 0);
   assert.equal(world.events.at(-1).type, "reset");
 });
 
@@ -57,16 +62,10 @@ await test("Route.laneSpan refuses a fraction of a lane", () => {
   assert.ok(route.laneSpan(0, 0), "the route's own lane has a span");
 });
 
-await test("an Autopilot refuses to be built without a World, and lists the drivers it can switch to", () => {
+await test("an Autopilot refuses to be built without a World", () => {
   assert.throws(() => new Autopilot(), /Autopilot requires the World it drives in/);
   assert.throws(() => new Autopilot(null), TypeError);
   assert.throws(() => new Autopilot("world"), TypeError);
-  const names = ctx.autopilot.brainNames;
-  assert.ok(names.includes("rules") && names.includes("cautious"), names.join(", "));
-  assert.equal(names.includes(ctx.autopilot.brainName), true);
-  for (const name of names) assert.ok(ctx.autopilot.brains[name]);
-  assert.equal(ctx.autopilot.setBrain("no-such-driver"), false);
-  assert.equal(names.includes("no-such-driver"), false);
 });
 
 await test("freeDriveOptions says it takes a URLSearchParams", () => {

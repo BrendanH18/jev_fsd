@@ -7,6 +7,9 @@ import assert from "./safe_assert.mjs";
 const { drive, map, started } = await import("./k2_sim_brain_fixture.mjs");
 const m = await import("../static/js/map/map-report.js");
 const r = await import("../static/js/map/route-report.js");
+const { signalTimetable } = await import("../static/js/sim/signal-timetable.js");
+const { explainSight } = await import("../static/js/sim/sight-report.js");
+const { approachPhase } = await import("../static/js/sim/signals.js");
 const { Route } = await import("../static/js/map/route.js");
 const { browserRoute } = await import("../static/js/demo/routing.js");
 
@@ -255,6 +258,31 @@ test("routeSpeedPlan and freeFlowTime bound how fast the route can be driven", (
   assert.throws(() => r.routeSpeedPlan(route, { step: NaN }), /step must be metres above 0/);
 });
 
+test("timeLost says on which stretch of the route a drive lost its time", () => {
+  // Driven at the speed plan, but for 20 s stood still 250 m along.
+  const rows = [];
+  let t = 0,
+    s = 0,
+    stood = 0;
+  while (s < Math.min(390, route.length - 1)) {
+    const [x, y] = route.pointAt(s);
+    rows.push({ t, x, y });
+    t += 0.1;
+    if (s >= 250 && stood < 20) stood += 0.1;
+    else s += 0.1 * r.routeSpeedPlan(route, { step: 5 })[Math.floor(s / 5)].speed_mps;
+  }
+  const lost = r.timeLost(route, rows);
+  assert.equal(lost[0].from_m, 200);
+  assert.ok(Math.abs(lost[0].lost_s - 20) < 1.5, `lost ${lost[0].lost_s} s`);
+  assert.ok(Math.abs(lost[0].stood_s - 20) < 0.5);
+  for (const row of lost.slice(1)) assert.ok(Math.abs(row.lost_s) < 1.5, `${row.from_m} m: ${row.lost_s} s`);
+  assert.equal(r.timeLost(route, rows, { top: 1 }).length, 1);
+  const away = rows.map((row) => ({ ...row, x: row.x + 5000 }));
+  assert.equal(r.timeLost(route, away).length, 0);
+  assert.throws(() => r.timeLost(route, rows, { stretch: 0 }), /stretch must be metres above 0/);
+  assert.throws(() => r.timeLost(route, null), TypeError);
+});
+
 test("routeDirections reads as directions from start to arrival", () => {
   const lines = r.routeDirections(route);
   assert.equal(lines.length, route.turns.length + 2);
@@ -332,6 +360,56 @@ test("routeGeoJSON gives the line, the controls and the turns", () => {
   }
   assert.equal(JSON.parse(JSON.stringify(g)).features.length, g.features.length);
   assert.throws(() => r.routeGeoJSON(route, { everyM: 0 }), /everyM must be metres above 0/);
+});
+
+test("signalTimetable lists what each light of a junction shows and every change after it", () => {
+  const [id, junction] = [...map.intersections].find(([, i]) => i.approaches?.length > 1 && i.plan?.cycle);
+  const rows = signalTimetable(map, id, { from: 5, seconds: 2 * junction.plan.cycle });
+  const edges = junction.approaches.map((a) => a.edge);
+  for (const edge of edges) {
+    const own = rows.filter((row) => row.approach === edge);
+    assert.equal(own[0].in_s, 0);
+    assert.equal(own[0].t, 5);
+    assert.ok(["green", "yellow", "red"].every((shows) => own.some((row) => row.shows === shows)), `${edge}`);
+    for (let i = 1; i < own.length; i++) assert.notEqual(own[i].shows, own[i - 1].shows);
+    // Each change is there in the simulation's own phases, and not a tenth of a second sooner.
+    for (const row of own.slice(1)) {
+      assert.equal(approachPhase(junction, edge, row.t), row.shows);
+      assert.notEqual(approachPhase(junction, edge, row.t - 0.1), row.shows);
+    }
+  }
+  assert.ok(rows.some((row) => row.approach.startsWith("walk") && row.shows === "walk"));
+  assert.ok(rows.every((row, i) => !i || rows[i - 1].t <= row.t));
+  assert.throws(() => signalTimetable(map, "nowhere"), /no signalled junction nowhere/);
+  assert.throws(() => signalTimetable(map, id, { seconds: 0 }), RangeError);
+});
+
+test("explainSight says why a point or a road user cannot be seen", () => {
+  const w = drive({ city: false, npcs: 0 }).world;
+  const at = (metres, angle = 0) => ({
+    x: w.ego.x + Math.cos(w.ego.psi + angle) * metres,
+    y: w.ego.y + Math.sin(w.ego.psi + angle) * metres,
+  });
+  assert.equal(explainSight(w, at(12)).reason, "clear");
+  const far = explainSight(w, at(300));
+  assert.equal(far.reason, "range");
+  assert.equal(far.limited_by, "distance");
+  assert.equal(far.range_m, 80);
+  w.visibility.setNight(1);
+  assert.equal(explainSight(w, at(60, Math.PI)).limited_by, "darkness");
+  w.visibility.glare = () => 15;
+  assert.equal(explainSight(w, at(20)).limited_by, "sun glare");
+  w.visibility.glare = null;
+  w.visibility.setNight(0);
+  // Some direction within sight has a building in it.
+  const behind = [...Array(72).keys()].map((k) => explainSight(w, at(60, (k * Math.PI) / 36)));
+  const building = behind.find((row) => row.reason === "building");
+  assert.ok(building && building.building.height_m >= 1.5, "a building hides something at 60 m");
+  assert.match(building.text, /^Not seen, 60 m away: a building [\d.]+ m high is in the way\.$/);
+  const car = { kind: "car", obb: () => ({ center: [at(12).x, at(12).y], halfLength: 2, halfWidth: 1 }) };
+  w.sees = () => false;
+  assert.equal(explainSight(w, car).reason, "hidden");
+  assert.throws(() => explainSight(w, {}), /takes an object of the World, or a point/);
 });
 
 test("reading every report leaves the route's tracking hint and the map as they were", () => {
