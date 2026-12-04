@@ -30,7 +30,15 @@ export const CHASE = Object.freeze({
   reverseIn: 1.6, //   looking down past the car at the road it is backing into
   reverseRate: 2.5, // 1/s
   aimRise: 0.6, // the aim rises by this share of the vehicle's height over a car's
+  minScale: 0.6, // the closest and furthest the camera may be asked to sit, as a share of its
+  maxScale: 1.8, //   usual distance and height (chaseScale)
 });
+
+// A chase distance preference brought inside its limits; anything that is not a number is 1.
+export function chaseScale(scale) {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.max(CHASE.minScale, Math.min(CHASE.maxScale, scale));
+}
 
 export class ChaseCamera {
   constructor() {
@@ -46,8 +54,9 @@ export class ChaseCamera {
     this.last = null;
   }
 
-  // `height`: the vehicle's height; `motion`: false when camera motion is reduced.
-  pose(ego, dt = 0, height = 1.45, motion = true) {
+  // `height`: the vehicle's height; `motion`: false when camera motion is reduced; `scale`: how far
+  // back and how high the camera sits, as a share of its usual place (1 leaves every number as it was).
+  pose(ego, dt = 0, height = 1.45, motion = true, scale = 1) {
     const psi = finite(ego.psi);
     const x = finite(ego.x),
       y = finite(ego.y);
@@ -82,13 +91,19 @@ export class ChaseCamera {
     const speed = motion ? this.speed : 0;
     const surge = motion ? this.surge : 0,
       reverse = this.reverse;
-    const back =
+    const k = chaseScale(scale);
+    let back =
       CHASE.back +
       Math.max(0, length - 4.5) +
       Math.min(CHASE.maxPullBack, speed * CHASE.pullBack) -
       surge -
       reverse * CHASE.reverseIn;
-    const up = CHASE.up + tall + Math.min(CHASE.maxRise, speed * CHASE.rise) + reverse * CHASE.reverseRise;
+    let up = CHASE.up + tall + Math.min(CHASE.maxRise, speed * CHASE.rise) + reverse * CHASE.reverseRise;
+    if (k !== 1) {
+      back *= k;
+      // (the height scales from the aim's, so a close camera still looks over the car, not into it)
+      up = 1.1 + tall + (up - 1.1 - tall) * k;
+    }
     // (a taller vehicle's camera aims higher, at its own roof line rather than a car's)
     const aimZ = 1.1 + tall * CHASE.aimRise - reverse * 0.6;
     const aimAhead = CHASE.ahead * (1 - 0.75 * reverse);

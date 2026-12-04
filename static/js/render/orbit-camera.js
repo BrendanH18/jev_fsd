@@ -19,6 +19,21 @@ export function framingScale(fov) {
   return Math.tan((BASE_FOV * Math.PI) / 360) / Math.tan((fov * Math.PI) / 360);
 }
 
+const MIN_ELEVATION = 0.12,
+  MAX_ELEVATION = 1.36;
+
+// Named places to look at the car from: [azimuth, elevation] in radians, the azimuth measured
+// counter-clockwise from the car's nose (so pi is straight behind and pi / 2 the car's left side).
+export const ORBIT_VIEWS = Object.freeze({
+  rear: Object.freeze([Math.PI, 0.34]),
+  front: Object.freeze([0, 0.3]),
+  left: Object.freeze([Math.PI / 2, 0.25]),
+  right: Object.freeze([-Math.PI / 2, 0.25]),
+  "front-quarter": Object.freeze([0.6, 0.3]),
+  "rear-quarter": Object.freeze([Math.PI - 0.6, 0.3]),
+  above: Object.freeze([Math.PI, MAX_ELEVATION]),
+});
+
 export class OrbitCamera {
   constructor() {
     this.reset();
@@ -47,8 +62,53 @@ export class OrbitCamera {
       this.turned -= dx * 0.007;
       this.flung = false;
     }
-    if (Number.isFinite(dy)) this.elevation = clamp(this.elevation - dy * 0.005, 0.12, 1.36);
+    if (Number.isFinite(dy)) this.elevation = clamp(this.elevation - dy * 0.005, MIN_ELEVATION, MAX_ELEVATION);
     this.idle = 0;
+  }
+
+  // Turn by angles in radians (a keyboard's arrow keys, a gamepad stick), within the same limits as
+  // a drag. It never coasts on: a key press turns the view by its step and stops.
+  nudge(azimuth = 0, elevation = 0) {
+    if (Number.isFinite(azimuth)) this.azimuth = wrap(this.azimuth + azimuth);
+    if (Number.isFinite(elevation)) this.elevation = clamp(this.elevation + elevation, MIN_ELEVATION, MAX_ELEVATION);
+    this.spin = 0;
+    this.turned = 0;
+    this.flung = false;
+    this.idle = 0;
+  }
+
+  // Look at the car from a named place (ORBIT_VIEWS), keeping the zoom. False for an unknown name.
+  lookFrom(name) {
+    if (!Object.hasOwn(ORBIT_VIEWS, name)) return false;
+    const [azimuth, elevation] = ORBIT_VIEWS[name];
+    this.azimuth = wrap(azimuth);
+    this.elevation = clamp(elevation, MIN_ELEVATION, MAX_ELEVATION);
+    this.spin = 0;
+    this.turned = 0;
+    this.flung = false;
+    this.idle = 0;
+    return true;
+  }
+
+  // The framing as plain data, to keep with a photo or put back later (restore).
+  state() {
+    return { azimuth: this.azimuth, elevation: this.elevation, distance: this.distance };
+  }
+
+  // Put a saved framing back. Values out of range are brought inside it, and anything that is not
+  // a finite number leaves that part of the framing as it is. Returns the framing now in use.
+  restore(state, spec) {
+    if (state && typeof state === "object") {
+      if (Number.isFinite(state.azimuth)) this.azimuth = wrap(state.azimuth);
+      if (Number.isFinite(state.elevation)) this.elevation = clamp(state.elevation, MIN_ELEVATION, MAX_ELEVATION);
+      if (Number.isFinite(state.distance)) this.setDistance(state.distance, spec);
+      this.shown = null; // (no glide from the old zoom)
+      this.spin = 0;
+      this.turned = 0;
+      this.flung = false;
+      this.idle = 0;
+    }
+    return this.state();
   }
 
   zoom(delta, spec) {
