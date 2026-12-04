@@ -8,6 +8,7 @@
 // Arena reports work too (one row per challenge, without route tags). Scores are computed when the
 // table is printed, as on the page (bench/scores.js); the report is only read.
 import { COLUMNS, CSV_EXTRA, CSV_FIXED, csvTable, fmt, ROUTE_TAGS } from "../static/js/bench/columns.js";
+import { paceParts, scoreLoss, weakestPartText } from "../static/js/bench/score-display.js";
 import { driveScores } from "../static/js/bench/scores.js";
 import { routeChanges, routeMatches } from "../static/js/bench/view-options.js";
 import { csvText } from "../static/js/ui/export.js";
@@ -15,11 +16,15 @@ import { commaList, isMain, parseOptions, readJson, wholeNumber } from "./cli_to
 import { markdownCell } from "./run_summary.mjs";
 
 export const FORMATS = ["markdown", "csv", "tsv", "json"];
+export const SCORE_PART_COLUMNS = Object.freeze(["weakest_part", "score_loss", "stopped_share", "moving_kmh"]);
 const FORMAT_OF = Object.fromEntries([
   ...COLUMNS.map(([key, , format]) => [key, format]),
   ["progress", "pct"],
   ["pace", 1],
   ["score_delta", 1],
+  ["score_loss", 1],
+  ["stopped_share", "pct"],
+  ["moving_kmh", 1],
 ]);
 
 // The table of `report` as { headers, rows }, limited to `columns` (any of the CSV export's headers),
@@ -28,7 +33,15 @@ const FORMAT_OF = Object.fromEntries([
 // change, as the page's comparison column does; `top` keeps the first rows after sorting.
 export function runTable(
   report,
-  { columns = null, sort = null, failures = false, query = "", compare = null, top = null } = {},
+  {
+    columns = null,
+    sort = null,
+    failures = false,
+    query = "",
+    compare = null,
+    top = null,
+    withScoreParts = false,
+  } = {},
 ) {
   if (!report || !Array.isArray(report.results)) throw new Error("Not a saved benchmark or arena report.");
   if (compare && !Array.isArray(compare.results)) throw new Error("The compared report has no results.");
@@ -38,6 +51,19 @@ export function runTable(
       routeMatches(query, { id: result.id ?? result.challenge, tags: result.tags || {} }, result),
   );
   const table = csvTable(results);
+  const wantsScoreParts =
+    withScoreParts ||
+    Boolean(columns?.some((name) => SCORE_PART_COLUMNS.includes(name))) ||
+    Boolean(sort && SCORE_PART_COLUMNS.includes(sort.split(":")[0]));
+  if (wantsScoreParts) {
+    table.headers.push(...SCORE_PART_COLUMNS);
+    table.rows.forEach((row, i) => {
+      const result = results[i];
+      const loss = scoreLoss(result);
+      const pace = paceParts(result);
+      row.push(weakestPartText(result) || null, loss.lost, pace.stopped_share, pace.moving_kmh);
+    });
+  }
   if (compare) {
     const keyOf = (result) => result.id ?? result.challenge;
     const changes = routeChanges(
@@ -103,6 +129,7 @@ const USAGE = [
   `  --columns <a,b>            columns to print (default: all of ${[...CSV_FIXED, ...ROUTE_TAGS, ...CSV_EXTRA].join(", ")} and the page's)`,
   "  --sort <column[:desc]>     sort by one column (default: suite order)",
   "  --failures                 only the failed routes or drives",
+  "  --with-score-parts         add weakest_part, score_loss, stopped_share and moving_kmh columns",
   "  --compare <report>         add each route's verdict in another saved report and the score change",
   "  --top <N>                  only the first N rows (after --sort)",
   '  --find <query>             a /bench search: words, -word, or comparisons such as "score<50 signals>=2"',
@@ -122,7 +149,7 @@ function main(argv) {
   }
   let parsed;
   try {
-    parsed = parseOptions(options, valued, ["failures"]);
+    parsed = parseOptions(options, valued, ["failures", "with-score-parts"]);
   } catch (error) {
     console.error(error.message);
     return 2;
@@ -149,6 +176,7 @@ function main(argv) {
       query: args.find ?? "",
       compare: args.compare ? readJson(args.compare) : null,
       top: args.top === undefined ? null : wholeNumber("top", args.top, 0, { min: 1 }),
+      withScoreParts: Boolean(args["with-score-parts"]),
     });
     process.stdout.write(formatTable(table, format));
     return 0;

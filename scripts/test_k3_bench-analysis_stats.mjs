@@ -1,4 +1,7 @@
 // Checks for static/js/bench/stats.js, bench/scores.js (unroundedScores), and bench/score-display.js.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   PART_LABELS,
   paceParts,
@@ -33,7 +36,17 @@ import {
   verdictDiscordance,
   wilsonInterval,
 } from "../static/js/bench/stats.js";
+import { describeReport } from "./run_groups.mjs";
 import assert from "./safe_assert.mjs";
+import {
+  main as scoreReportMain,
+  planSampleSize,
+  planSizeText,
+  SCORE_REPORT_FORMAT,
+  scoreReport,
+  scoreReportMarkdown,
+  scoreReportText,
+} from "./score_report.mjs";
 
 // 1. quantile
 assert.equal(quantile([], 0.5), null);
@@ -260,5 +273,95 @@ assert.equal(delta.largest, "pace");
 assert.ok(Math.abs(delta.progress + delta.pace + delta.comfort + delta.margin - delta.score) <= 0.2);
 assert.ok(scoreDeltaText(roughDrive, cleanDrive).startsWith(`+${delta.score.toFixed(1)}: `));
 assert.equal(scoreDeltaText(cleanDrive, cleanDrive), "unchanged");
+
+// 53-60. score_report.mjs: distribution, habits, top_losses, --compare, --only, --plan-size, held-out aggregate-only
+const plan = planSampleSize(0.9, 0.7);
+assert.equal(plan.difference_points, 20);
+assert.equal(plan.drives_per_driver, nNeeded);
+assert.equal(plan.city_12_repeats, Math.ceil(nNeeded / 12));
+assert.equal(plan.arena_62_repeats, Math.ceil(nNeeded / 62));
+assert.ok(planSizeText(plan).includes("12-route city suites per driver"));
+assert.ok(planSizeText(planSampleSize(0.8, 0.8)).includes("no sample size"));
+
+const baseBench = {
+  suite_version: "v2",
+  config: {
+    brain: "rules",
+    map: "kitsilano",
+    count: 2,
+    seed: 1,
+    npcs: 40,
+    mode: "lockstep",
+    weather: "dry",
+    features: "city",
+    pack: 3,
+    engine: "node v22.23.5",
+  },
+  summary: { pass_rate: 1 },
+  results: [
+    { id: "s1-1", pass: true, failures: [], ...cleanDrive },
+    { id: "s1-2", pass: true, failures: [], ...roughDrive },
+  ],
+};
+const afterBench = {
+  ...baseBench,
+  results: [
+    { id: "s1-1", pass: true, failures: [], ...roughDrive },
+    { id: "s1-2", pass: true, failures: [], ...cleanDrive },
+  ],
+};
+const repBefore = describeReport(baseBench, "before.json");
+const repAfter = describeReport(afterBench, "after.json");
+const sr = scoreReport(repAfter, { top: 2, compare: repBefore });
+assert.equal(sr.format, SCORE_REPORT_FORMAT);
+assert.equal(sr.top_losses.length, 2);
+assert.equal(sr.top_losses[0].id, "s1-1");
+assert.equal(sr.comparison.matched, 2);
+assert.equal(sr.comparison.top_gains[0].id, "s1-2");
+assert.equal(sr.comparison.top_drops[0].id, "s1-1");
+assert.ok(scoreReportText(sr).includes("habits (lowest first):"));
+assert.ok(scoreReportText(sr).includes("gain s1-2:"));
+assert.ok(scoreReportMarkdown(sr).includes("## Score attribution: rules (after.json)"));
+
+const srOnly = scoreReport(repAfter, { only: ["s1-1"] });
+assert.equal(srOnly.drives, 1);
+assert.throws(() => scoreReport(repAfter, { only: ["s1-99"] }), /Unknown drive ID/);
+
+// Held-out aggregate-only enforcement
+const heldBench = describeReport(
+  {
+    ...baseBench,
+    config: { ...baseBench.config, heldout: true, seed: 101, seeds: [101, 102, 103] },
+    results: [{ id: "s101-1", pass: true, failures: [], ...roughDrive }],
+  },
+  "heldout.json",
+);
+const srHeld = scoreReport(heldBench);
+assert.equal(srHeld.heldout, true);
+assert.deepEqual(srHeld.top_losses, []);
+assert.ok(!scoreReportText(srHeld).includes("s101-1"));
+assert.ok(!scoreReportMarkdown(srHeld).includes("s101-1"));
+assert.throws(() => scoreReport(heldBench, { only: ["s101-1"] }), /aggregate only/);
+
+const srDir = mkdtempSync(join(tmpdir(), "jev-k3-score-report-"));
+try {
+  const fBefore = join(srDir, "before.json");
+  const fAfter = join(srDir, "after.json");
+  const fOut = join(srDir, "sr.json");
+  const fSum = join(srDir, "sr.md");
+  writeFileSync(fBefore, JSON.stringify(baseBench));
+  writeFileSync(fAfter, JSON.stringify(afterBench));
+  const outBuf = [];
+  assert.equal(scoreReportMain(["--plan-size", "0.9,0.7"], { out: (t) => outBuf.push(t) }), 0);
+  assert.ok(outBuf.join("").includes("drives needed per driver"));
+  assert.equal(
+    scoreReportMain(["--compare", fBefore, "--json", fOut, "--summary", fSum, fAfter], { out: () => {} }),
+    0,
+  );
+  assert.equal(JSON.parse(readFileSync(fOut, "utf8")).format, SCORE_REPORT_FORMAT);
+  assert.ok(readFileSync(fSum, "utf8").includes("## Score attribution:"));
+} finally {
+  rmSync(srDir, { recursive: true, force: true });
+}
 
 console.log("test_k3_bench-analysis_stats: ok");

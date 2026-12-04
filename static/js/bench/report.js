@@ -3,6 +3,7 @@
 // Markdown export. Display only: nothing here enters a saved report.
 import { FEATURE_METRICS } from "../sim/features/index.js";
 import { decidedByText, decidedByTotals } from "./metrics.js";
+import { partMeans, scoreDistribution } from "./score-display.js";
 import { driverScores, driveScores } from "./scores.js";
 
 // The rows a summary lists before pointing at the job log for the rest.
@@ -62,6 +63,18 @@ export function scoresLine(results) {
   if (!s.drives || s.score === null) return null;
   const pct = s.progress === null ? "–" : `${Math.round(s.progress * 100)}%`;
   return `Scores: progress ${pct} · pace ${s.pace} · comfort ${s.comfort} · margin ${s.margin} · lost ${s.time_lost_s_per_km ?? "–"} s/km`;
+}
+
+// One-line score distribution sparkbar and quartiles, or null when no drive is scored.
+export function scoreDistributionLine(results) {
+  const dist = scoreDistribution(results);
+  return dist.quartiles ? `Score spread: ${dist.text}` : null;
+}
+
+// The lowest-scoring comfort or margin habit across a run, or null when unmeasured.
+export function weakestHabitLine(results) {
+  const [weakest] = partMeans(results);
+  return weakest ? `Costliest habit: ${weakest.label} (${Math.round(weakest.mean * 100)}%)` : null;
 }
 
 // "Driven: 4.21 km · 1 collision (1 at fault) · 0.48 violations per km", from the drives' own fields.
@@ -273,12 +286,14 @@ export function savedRunHeading(report) {
 
 // The Markdown summary of a saved report, as its runner would have written it.
 // `notes` are added after the heading's own (the page adds its comparison with another run).
-export function savedRunMarkdown(report, { notes = [] } = {}) {
+export function savedRunMarkdown(report, { notes = [], scoreBreakdown = false } = {}) {
   const heading = savedRunHeading(report);
   if (!heading) throw new Error("Not a saved benchmark or arena report.");
+  const finished = report.results.filter((result) => !result.stopped);
+  const extra = scoreBreakdown ? [scoreDistributionLine(finished), weakestHabitLine(finished)].filter(Boolean) : [];
   return runSummaryMarkdown({
     ...heading,
-    notes: [...heading.notes, ...notes],
+    notes: [...heading.notes, ...extra, ...notes],
     results: report.results,
     stopped:
       typeof report.stopped === "string" ? report.stopped : report.config?.stopped ? "stopped from the page" : null,
