@@ -88,11 +88,12 @@ export function limitChange(previousMps, nextMps) {
 }
 
 // The extra words under the guidance distance: the whole route left and the time to go.
-export function remainingLine(nav, { speed, limit } = {}) {
+// `format` words the distance (ui/units.js); without one it reads in metres and kilometres.
+export function remainingLine(nav, { speed, limit, format = formatDistance } = {}) {
   if (!nav || nav.arrived || !Number.isFinite(nav.remaining_m)) return "";
   const eta = formatEta(etaSeconds(nav.remaining_m, speed, limit));
   const turning = nav.next_turn && nav.next_turn !== "none";
-  return [turning ? `${formatDistance(nav.remaining_m)} total` : "", eta].filter(Boolean).join(" · ");
+  return [turning ? `${format(nav.remaining_m)} total` : "", eta].filter(Boolean).join(" · ");
 }
 
 const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -118,11 +119,13 @@ export const THEN_WITHIN_M = 120;
 // "Then turn right 80 m later" when the turn after the next one follows it within `withinM` metres, else
 // "". `turns` are the route's turns ({ dir, at_m }) and `nextAt` the next turn's place along the route.
 // The gap reads to 10 m; a turn straight after the next one (under 15 m) says "straight after".
-export function thenLine(turns, nextAt, withinM = THEN_WITHIN_M) {
+// `format` words the gap in another unit (ui/units.js).
+export function thenLine(turns, nextAt, withinM = THEN_WITHIN_M, format = null) {
   if (!Array.isArray(turns) || !Number.isFinite(nextAt)) return "";
   const after = turns.find((turn) => Number.isFinite(turn?.at_m) && turn.at_m > nextAt + 1);
   if (!after || after.at_m - nextAt > withinM || !Object.hasOwn(THEN_WORDS, after.dir)) return "";
   const gap = after.at_m - nextAt;
-  const when = gap < 15 ? "straight after" : `${Math.round(gap / 10) * 10} m later`;
+  const rounded = Math.round(gap / 10) * 10;
+  const when = gap < 15 ? "straight after" : `${format ? format(rounded) : `${rounded} m`} later`;
   return `Then ${THEN_WORDS[after.dir]} ${when}`;
 }

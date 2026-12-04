@@ -140,7 +140,7 @@ await test("tab keys wrap with arrows and jump with Home and End", () => {
   assert.equal(tabAfter(tabs, "a", "Enter"), null);
   assert.equal(tabAfter(tabs, "z", "ArrowRight"), null);
   assert.deepEqual([...SETTINGS_TABS], ["world", "garage", "controls", "agents", "features"]);
-  assert.deepEqual([...INSIGHTS_TABS], ["pilot", "incidents", "coach", "eyes", "log"]);
+  assert.deepEqual([...INSIGHTS_TABS], ["pilot", "incidents", "coach", "eyes", "log", "trip"]);
 });
 
 await test("the drawer summary counts incidents and shows a qualified score", () => {

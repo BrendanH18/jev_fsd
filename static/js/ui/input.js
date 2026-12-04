@@ -27,6 +27,15 @@ const SHORTCUTS = Object.freeze({
   3: "brain3",
   o: "photo",
   k: "status",
+  // (ui/hud-extras.js supplies these: the last notice again, Settings, the distance and time left,
+  // cruise control and focus mode)
+  b: "lastNotice",
+  g: "settings",
+  u: "tripStatus",
+  z: "cruise",
+  "[": "cruiseSlower",
+  "]": "cruiseFaster",
+  f: "focusMode",
   "?": "help",
   "/": "help",
   escape: "escape",
@@ -67,6 +76,7 @@ export class Input {
     this.latched = false;
     this.lastDevice = null;
     this.onDevice = null;
+    this.assist = null;
     this.now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
     this.lastPollAt = null;
     // (switching autopilot lets go of a held accelerator, or the next frame would take over again)
@@ -332,24 +342,47 @@ export class Input {
     });
     if (changed && this.samples) this.analog = this.combine(this.samples);
   }
-  get throttle() {
+  // What the keys and sources ask for, before any manual assist (ui/manual-assists.js) shapes it.
+  get rawThrottle() {
     return Math.max(Number(this.held("throttle")), this.analog.throttle);
   }
-  get brake() {
+  get rawBrake() {
     return Math.max(Number(this.held("brake")), this.analog.brake);
   }
-  get left() {
+  get rawLeft() {
     const keys = this.steerRamp ? Math.max(0, -this.keySteer) : Number(this.held("left"));
     return Math.max(keys, -this.analog.steer);
   }
-  get right() {
+  get rawRight() {
     const keys = this.steerRamp ? Math.max(0, this.keySteer) : Number(this.held("right"));
     return Math.max(keys, this.analog.steer);
+  }
+  // Opt-in manual assists: `{ pedals({ throttle, brake, hardBrake }), steer(amount) }`, or null. With
+  // none set, the controls below are exactly what was asked for.
+  setAssist(assist) {
+    this.assist = assist && typeof assist.pedals === "function" && typeof assist.steer === "function" ? assist : null;
+    return this.assist !== null;
+  }
+  shapedPedals() {
+    return this.assist.pedals({ throttle: this.rawThrottle, brake: this.rawBrake, hardBrake: !!this.hardBrake });
+  }
+  get throttle() {
+    return this.assist ? this.shapedPedals().throttle : this.rawThrottle;
+  }
+  get brake() {
+    return this.assist ? this.shapedPedals().brake : this.rawBrake;
+  }
+  get left() {
+    return this.assist ? this.assist.steer(this.rawLeft) : this.rawLeft;
+  }
+  get right() {
+    return this.assist ? this.assist.steer(this.rawRight) : this.rawRight;
   }
   get hardBrake() {
     return this.held("hardBrake") || this.analog.hardBrake;
   }
   get anyDriving() {
-    return !!(this.throttle || this.brake || this.left || this.right || this.hardBrake);
+    // (what the driver asks for: cruise control holding a speed is not the driver taking over)
+    return !!(this.rawThrottle || this.rawBrake || this.rawLeft || this.rawRight || this.hardBrake);
   }
 }

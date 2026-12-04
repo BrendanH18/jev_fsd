@@ -15,7 +15,7 @@ export const HUD_DEFAULTS = Object.freeze({
 });
 
 export const SETTINGS_TABS = Object.freeze(["world", "garage", "controls", "agents", "features"]);
-export const INSIGHTS_TABS = Object.freeze(["pilot", "incidents", "coach", "eyes", "log"]);
+export const INSIGHTS_TABS = Object.freeze(["pilot", "incidents", "coach", "eyes", "log", "trip"]);
 
 // A store with get, set and subscribe. set() merges a patch (or the result of patch(state)), notifies
 // subscribers only when a value changed, and freezes every state so a subscriber cannot edit it.
