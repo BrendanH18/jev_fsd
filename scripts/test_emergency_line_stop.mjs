@@ -235,9 +235,11 @@ console.log(
 // s1-7, 3 December 2026): to pull over, which is driving, not to hold still for the light, and near its stop not
 // that it has pulled over until it has moved to the side.
 {
-  const told = (front, lateral) => {
+  const told = (front, lateral, queued = false) => {
     const { world } = setup({ control: "signal", front, lateral });
     oncoming(world);
+    if (queued)
+      world.npcs.push(Object.assign(new Vehicle(world.ego.x + CAR.length + 2.8, world.ego.y, 0, 0), { id: "q" }));
     while (world.t < 200 && buildSnapshot(world).intersection?.signal !== "red") world.t++;
     world.evYield = null;
     const snap = buildSnapshot(world);
@@ -258,6 +260,10 @@ console.log(
   assert.ok(over.text.includes("The car has pulled over: hold still"), over.text);
   assert.ok(!over.drive.includes("Pulling over for an emergency vehicle"));
   assert.ok(over.stop.includes(HELD), over.stop);
+  // and one queued behind a stopped car has no room to
+  const queued = told(LINE - 12, 0, true);
+  assert.ok(queued.snap.emergency.bumper_to_stop_m >= 1 && queued.snap.following, "it is queued short of its stop");
+  assert.ok(!queued.drive.includes("Pulling over for an emergency vehicle"));
 }
 console.log("✓ a model standing at a red light is told to pull over, and to hold still only once it has");
 

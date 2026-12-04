@@ -9,6 +9,7 @@ import { hooks } from "./index.js";
 import { EmergencyTraffic } from "../emergency-traffic.js";
 import { auditEmergency } from "../emergency-audit.js";
 import { EV_STOP_DECEL, emergencyAhead, emergencyYield } from "../emergency-yield.js";
+import { FOLLOWING_STANDSTILL_M } from "../following.js";
 import { EMERGENCY_NAMES, FOLLOW_M, isEmergency, isEmergencyVehicle, nearestCall } from "../emergency.js";
 
 // (stopping before where a registered feature's move in the lane takes the car, a narrowed stretch between
@@ -18,20 +19,16 @@ const PULL_OVER_DETOUR = hooks("pullOverDetour");
 
 const EV_FROM = { behind: "behind", ahead: "ahead, the other way", left: "the left", right: "the right" };
 
-// The car has yet to move to the side for an emergency vehicle, and has room to: short of where it stops,
-// and not as far right as it pulls over to. Standing at a red light when the siren comes, say, near the
-// stop it is given: near it is not yet pulled over.
+// The car has yet to move to the side for an emergency vehicle, and has room to: short of where it stops
+// and of a vehicle it is queued behind, and not as far right as it pulls over to. Standing at a red light
+// when the siren comes, say: near the stop it is given, it has not pulled over yet.
 const PULL_ROOM_M = 1; // (`target` below has the car stand from here on)
 const PULLED_OVER_M = 0.2;
 const stillToPullOver = (snap) => {
   const e = snap.emergency;
-  return (
-    !!e &&
-    !e.lead &&
-    !e.clearing &&
-    e.bumper_to_stop_m >= PULL_ROOM_M &&
-    e.offset_m - (snap.lane?.lateral ?? 0) > PULLED_OVER_M
-  );
+  if (!e || e.lead || e.clearing) return false;
+  const room = Math.min(e.bumper_to_stop_m, (snap.following?.gap_m ?? Infinity) - FOLLOWING_STANDSTILL_M);
+  return room >= PULL_ROOM_M && e.offset_m - (snap.routeProj.lateral - snap.lane.center) > PULLED_OVER_M;
 };
 
 // An emergency vehicle with its lights and siren on calling on the car to give way.
