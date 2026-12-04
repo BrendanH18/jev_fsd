@@ -29,8 +29,11 @@ export function loadingStep(text) {
 }
 
 // What the driver can try for a startup error: { text, href?, label? }, or null when nothing applies.
-export function startupHint(error, location = globalThis.location) {
+export function startupHint(error, location = globalThis.location, online = globalThis.navigator?.onLine) {
   const message = [error?.message, ...causesOf(error)].join(" ").toLowerCase();
+  // (a device that says it is offline: the public demo and a remote server both need the network)
+  if (online === false && !/3d graphics|webgl|gpu|unknown challenge/.test(message))
+    return { text: "This device is offline. Reconnect to the network, then retry." };
   if (/3d graphics|webgl|gpu/.test(message)) {
     const url = new URL(location?.href ?? "http://localhost/");
     url.searchParams.set("quality", "low");
@@ -72,19 +75,31 @@ export function startupReport(
 }
 
 // The slow-start note, naming the step still running: "Still loading streets (step 2 of 6). …".
-export function slowNote(n) {
+// `elapsedS` adds how long startup has run so far ("after 30 s").
+export function slowNote(n, elapsedS = null) {
   const start = LOADING_STEPS[n - 1];
   const doing = start
     ? ` ${start.charAt(0).toLowerCase()}${start.slice(1)} (step ${n} of ${LOADING_STEPS.length})`
     : "";
-  return `Still${doing ? doing : " working"}. Large maps and software graphics can take a minute to start.`;
+  const after = Number.isFinite(elapsedS) && elapsedS >= 1 ? ` after ${Math.round(elapsedS)} s` : "";
+  return `Still${doing ? doing : " working"}${after}. Large maps and software graphics can take a minute to start.`;
 }
 
 // Follows the loading message: a step meter and "Step n of 6", then a note once startup runs slow.
 // Returns a function that stops following (start.js calls it on success or failure).
-export function followLoading({ text, meter, step, slow, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function followLoading({
+  text,
+  meter,
+  step,
+  slow,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  now = () => globalThis.performance?.now() ?? Date.now(),
+}) {
   if (!text) return () => {};
   let current = 0;
+  const started = now();
+  const elapsed = () => (now() - started) / 1000;
   const sync = () => {
     const n = loadingStep(text.textContent);
     if (!n) return;
@@ -92,7 +107,7 @@ export function followLoading({ text, meter, step, slow, setTimer = setTimeout, 
     if (meter) meter.style.setProperty("--loading", String(n / LOADING_STEPS.length));
     if (step) step.textContent = `Step ${n} of ${LOADING_STEPS.length}`;
     // (the slow note names the step still running, and follows it to the next)
-    if (slow && !slow.hidden) slow.textContent = slowNote(n);
+    if (slow && !slow.hidden) slow.textContent = slowNote(n, elapsed());
   };
   sync();
   const Observer = globalThis.MutationObserver;
@@ -100,7 +115,8 @@ export function followLoading({ text, meter, step, slow, setTimer = setTimeout, 
   observer?.observe(text, { childList: true, characterData: true, subtree: true });
   const timer = setTimer(() => {
     if (!slow) return;
-    slow.textContent = slowNote(current);
+    // (how long startup has run so far, so "still working" has a figure to judge by)
+    slow.textContent = slowNote(current, elapsed());
     slow.hidden = false;
   }, SLOW_START_MS);
   return () => {

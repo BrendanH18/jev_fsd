@@ -1,6 +1,7 @@
 // The "What Jev sees" drawer: live state, questions, answers with probability bars, and meta.
 
 import { $, h, pct, ms, usd, num, copyText, api } from "../common.js";
+import { downloadJson } from "./export.js";
 import { decidedBy, decidedByText } from "../bench/metrics.js";
 import { describe } from "./hud.js";
 import { displaySource, orderedProbabilities } from "./readouts.js";
@@ -60,6 +61,7 @@ export class Panel {
     this.pinButton = $("#pin-decision");
     this.pinButton?.addEventListener("click", () => this.togglePin());
     $("#copy-json")?.addEventListener("click", () => this.copyJson());
+    $("#download-json")?.addEventListener("click", () => this.downloadJson());
     $("#copy-curl").addEventListener("click", () => this.copyCurl());
     $("#save-snapshot").addEventListener("click", () => this.openInline("snapshot"));
     $("#edit-style").addEventListener("click", () => this.openInline("style"));
@@ -354,6 +356,36 @@ export class Panel {
     return [kv];
   }
 
+  // The data the displayed tab shows, for Copy JSON and Download: undefined when the tab has none.
+  tabPayload() {
+    const d = this.displayed;
+    const tab = this.displayedTab;
+    if (!d) return undefined;
+    return tab === "state"
+      ? d.state
+      : tab === "questions"
+        ? llmRequest(d) || d.questions
+        : tab === "answers"
+          ? { motion: d.motion, chosenId: d.chosenId, answers: d.answers }
+          : { meta: d.meta, flags: d.flags, totals: this.displayedTotals };
+  }
+
+  // Saves the displayed tab as a JSON file named for the tab ("jev-decision-state.json").
+  downloadJson() {
+    if (!this.displayed) {
+      this.hud.badge("No decision to download yet", "", 1200);
+      return false;
+    }
+    const payload = this.tabPayload();
+    if (payload === undefined) {
+      this.hud.badge("This decision has no data in the selected tab", "", 1200);
+      return false;
+    }
+    downloadJson(`jev-decision-${this.displayedTab}.json`, payload);
+    this.hud.badge(`Saved ${this.displayedTab} JSON`, "", 1200);
+    return true;
+  }
+
   async copyJson() {
     const d = this.displayed;
     if (!d) {
@@ -361,14 +393,7 @@ export class Panel {
       return;
     }
     const tab = this.displayedTab;
-    const payload =
-      tab === "state"
-        ? d.state
-        : tab === "questions"
-          ? llmRequest(d) || d.questions
-          : tab === "answers"
-            ? { motion: d.motion, chosenId: d.chosenId, answers: d.answers }
-            : { meta: d.meta, flags: d.flags, totals: this.displayedTotals };
+    const payload = this.tabPayload();
     if (payload === undefined) {
       this.hud.badge("This decision has no data in the selected tab", "", 1200);
       return;

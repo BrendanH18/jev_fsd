@@ -172,6 +172,11 @@ export const PAD_ACTION_LABELS = Object.freeze({
   recenter: "Recentre camera",
   photo: "Photo mode",
   help: "Controls help",
+  // (ui/hud-extras.js supplies these)
+  cruise: "Cruise control",
+  focusMode: "Focus mode",
+  lastNotice: "Last notice again",
+  tripStatus: "Read out distance and time left",
 });
 // A stored button table, checked: only remappable buttons, only known actions, each action on at
 // most one button ("none" leaves a button free). Anything else falls back to the defaults.

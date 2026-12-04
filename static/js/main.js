@@ -36,6 +36,7 @@ import { FOLLOW_SPANS_M, Minimap } from "./render/minimap.js";
 import { Overlays } from "./render/overlays.js";
 import { Hud } from "./ui/hud.js";
 import { HUD_DEFAULTS, bindLayout, createStore, watchReplayDeck } from "./ui/hud-layout.js";
+import { HudExtras } from "./ui/hud-extras.js";
 import { Insights } from "./ui/insights.js";
 import { Input } from "./ui/input.js";
 import { GamepadInput, connectMessage } from "./ui/gamepad.js";
@@ -1049,6 +1050,21 @@ export async function boot() {
     } else hud.badge(`${what} DISCONNECTED`, "", 1500);
   }
   assists.connect({ badge: (text) => hud.badge(text, "", 3500), lost: deviceLost });
+  // (the Trip tab, saved places, units, settings search and backup, voice guidance and manual aids)
+  const extras = new HudExtras({
+    hud,
+    insights,
+    input,
+    audio,
+    minimap,
+    map,
+    mapKey: mapQuery || "default",
+    worldName: () => $("#settings-subtitle")?.textContent.trim() || $("#current-city")?.textContent.trim() || "",
+    setDestination: (pt) => setDestination(pt),
+    togglePause,
+    announcer: assists.announcer,
+    captions: assists.captions,
+  });
   let touch = null;
   const coarsePointer = window.matchMedia?.("(pointer: coarse)");
   const touchSetting = $("#touch-setting");
@@ -1593,6 +1609,7 @@ export async function boot() {
     driveReport,
     explorer,
     minimap,
+    extras,
     insights,
     layout,
     get egoMesh() {
@@ -1948,6 +1965,23 @@ export async function boot() {
       },
       now,
     );
+    extras.frame({
+      ego: world.ego,
+      road: world._road,
+      nav,
+      route: world.route,
+      destination: world.destination,
+      autopilot: autopilot.enabled,
+      paused: world.paused || photo.active,
+      reviewing: !!lab.reviewing,
+      dt,
+      clockHour: clock.hour,
+      violations: world.violations,
+      totals: autopilot.totals,
+      controls: autopilot.enabled
+        ? null
+        : { steer: input.right - input.left, throttle: input.throttle, brake: input.brake },
+    });
     panel.render(now);
     driveReport.update(drive, now);
     // (the collapsed drawer offers Finish whenever the coach card would)

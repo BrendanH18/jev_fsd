@@ -12,6 +12,7 @@ import { h } from "../common.js";
 import { TIME_PRESETS, formatClock } from "../sim/world-clock.js";
 import { preference } from "./preferences.js";
 import { t } from "./strings.js";
+import { clockPreference, formatClockIn } from "./units.js";
 
 export const LOOK_RANGES = {
   exposure: { min: -2, max: 2, step: 0.1, label: "Exposure", unit: " EV" },
@@ -88,9 +89,75 @@ export const TIME_JUMPS = Object.freeze([
 // Keys photo mode takes while the view (not a control) has focus.
 export const PHOTO_KEYS = Object.freeze([" ", "h", "g", "[", "]", ",", ".", "r"]);
 export const GALLERY_SIZE = 6;
-// The caption stamped on a photo: the place and the local time.
-export const stampText = (place, hour) =>
-  [String(place || "").trim(), Number.isFinite(hour) ? formatClock(hour) : ""].filter(Boolean).join(" · ");
+// The caption stamped on a photo: the driver's own words (when given), the place and the local time
+// in the chosen clock ("24" or "12", ui/units.js).
+export const CAPTION_MAX = 60;
+export const stampText = (place, hour, caption = "", clockStyle = "24") =>
+  [
+    String(caption || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, CAPTION_MAX),
+    String(place || "").trim(),
+    Number.isFinite(hour) ? (clockStyle === "12" ? formatClockIn(hour, "12") : formatClock(hour)) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+// The file types a photo can be saved as. PNG is exact; JPEG and WebP are much smaller.
+export const PHOTO_FORMATS = Object.freeze({
+  png: { label: "PNG (exact)", type: "image/png", quality: undefined },
+  jpeg: { label: "JPEG (smaller)", type: "image/jpeg", quality: 0.92 },
+  webp: { label: "WebP (smallest)", type: "image/webp", quality: 0.9 },
+});
+export const photoFormat = (name) => PHOTO_FORMATS[name] ?? PHOTO_FORMATS.png;
+
+// A border round the saved photo, as a share of its shorter side, and its colour.
+export const PHOTO_FRAMES = Object.freeze({
+  none: { label: "No border", share: 0, colour: "" },
+  white: { label: "White border", share: 0.035, colour: "#ffffff" },
+  black: { label: "Black border", share: 0.035, colour: "#000000" },
+});
+export function frameWidth(width, height, frame) {
+  const share = PHOTO_FRAMES[frame]?.share ?? 0;
+  return share ? Math.max(2, Math.round(Math.min(width, height) * share)) : 0;
+}
+
+// The corners a stamp can sit in.
+export const STAMP_CORNERS = Object.freeze({
+  "bottom-left": "Bottom left",
+  "bottom-right": "Bottom right",
+  "top-left": "Top left",
+  "top-right": "Top right",
+});
+// Where the stamp's text is anchored in a `width` × `height` photo: { x, y, align, baseline }.
+export function stampAnchor(width, height, size, corner = "bottom-left", inset = 0) {
+  const [vertical, horizontal] = (Object.hasOwn(STAMP_CORNERS, corner) ? corner : "bottom-left").split("-");
+  const pad = inset + size;
+  return {
+    x: horizontal === "right" ? width - pad : pad,
+    y: vertical === "top" ? inset + size * 0.8 : height - inset - size * 0.8,
+    align: horizontal,
+    baseline: vertical,
+  };
+}
+
+// The size a photo will be saved at: the screen's canvas times the save scale, cropped to the guide,
+// plus a border. `megapixels` is rounded to a tenth.
+export function outputSize(width, height, { scale = 1, guide = "none", crop = false, frame = "none" } = {}) {
+  const k = saveScale(scale, width, height);
+  const area = cropRect(width * k, height * k, crop ? guide : "none");
+  const border = frameWidth(area.width, area.height, frame);
+  const w = area.width + border * 2,
+    hgt = area.height + border * 2;
+  return { width: w, height: hgt, megapixels: Math.round((w * hgt) / 1e5) / 10 };
+}
+
+// "1.2 MB" or "840 KB" for a saved file.
+export function fileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
+}
 
 // The photo field of view: 0 keeps the camera's own, otherwise degrees.
 export const FOV_RANGE = Object.freeze({ min: 20, max: 100, step: 1 });
@@ -108,7 +175,8 @@ export function clampLook(key, value) {
 }
 
 // "jev-kitsilano-vancouver-2026-10-07-1930.png": a readable, sortable, filesystem-safe name.
-export function photoFilename(place, date = new Date()) {
+export function photoFilename(place, date = new Date(), extension = "png") {
+  const ext = /^[a-z0-9]{2,5}$/.test(extension) ? extension : "png";
   const slug =
     String(place || "drive")
       .normalize("NFKD")
@@ -118,10 +186,10 @@ export function photoFilename(place, date = new Date()) {
       .replace(/^-+|-+$/g, "")
       .slice(0, 48)
       .replace(/-+$/, "") || "drive";
-  if (!Number.isFinite(date.getTime())) return `jev-${slug}.png`;
+  if (!Number.isFinite(date.getTime())) return `jev-${slug}.${ext}`;
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-  return `jev-${slug}-${stamp}.png`;
+  return `jev-${slug}-${stamp}.${ext}`;
 }
 
 const canShareFiles = () =>
@@ -279,6 +347,35 @@ export class PhotoMode {
     this.scaleSelect.value = String(SAVE_SCALES.includes(options.scale) ? options.scale : 1);
     this.cropCheck = h("input", { type: "checkbox", checked: !!options.crop, onchange: () => this.saveOptions() });
     this.stampCheck = h("input", { type: "checkbox", checked: !!options.stamp, onchange: () => this.saveOptions() });
+    const choice = (label, table, value) => {
+      const select = h(
+        "select",
+        { "aria-label": label, onchange: () => this.saveOptions() },
+        Object.entries(table).map(([name, item]) => h("option", { value: name }, item.label ?? item)),
+      );
+      select.value = Object.hasOwn(table, value) ? value : Object.keys(table)[0];
+      return select;
+    };
+    this.formatSelect = choice("File type", PHOTO_FORMATS, options.format);
+    this.frameSelect = choice("Border", PHOTO_FRAMES, options.frame);
+    this.cornerSelect = choice("Stamp corner", STAMP_CORNERS, options.corner);
+    this.captionInput = h("input", {
+      type: "text",
+      class: "photo-caption",
+      maxlength: String(CAPTION_MAX),
+      placeholder: "Caption for the stamp",
+      "aria-label": "Caption for the stamp",
+      value: typeof options.caption === "string" ? options.caption.slice(0, CAPTION_MAX) : "",
+      "data-local-keys": "",
+      oninput: () => this.saveOptions(),
+    });
+    this.sizeNote = h("p", { class: "photo-status photo-size" });
+    this.clearGallery = h(
+      "button",
+      { type: "button", class: "chip-button", hidden: true, onclick: () => this.emptyGallery() },
+      "Clear photos",
+    );
+    this.clockStyle = clockPreference().read();
     this.carCheck = h("input", {
       type: "checkbox",
       checked: true,
@@ -356,7 +453,12 @@ export class PhotoMode {
         h("label", { class: "check" }, this.cropCheck, " Crop to guide"),
         h("label", { class: "check" }, this.stampCheck, " Stamp place and time"),
         h("label", { class: "check" }, this.carCheck, " Show the car"),
+        this.formatSelect,
+        this.frameSelect,
+        this.cornerSelect,
+        this.captionInput,
       ),
+      this.sizeNote,
       (this.hint = h("p", { class: "photo-status" })),
       h(
         "p",
@@ -365,6 +467,7 @@ export class PhotoMode {
       ),
       this.status,
       this.galleryEl,
+      this.clearGallery,
       h(
         "div",
         { class: "photo-actions" },
@@ -435,6 +538,8 @@ export class PhotoMode {
     this.previousHour = this.getHour();
     this.previousWeather = this.getWeather?.();
     this.onEnter?.();
+    // (the stamp's time reads in the clock chosen in Settings, which may have changed since)
+    this.clockStyle = clockPreference().read();
     document.body.classList.add("photo-mode");
     this.panel.hidden = false;
     this.collapse(false);
@@ -512,7 +617,42 @@ export class PhotoMode {
       scale: Number(this.scaleSelect.value),
       crop: this.cropCheck.checked,
       stamp: this.stampCheck.checked,
+      format: this.formatSelect.value,
+      frame: this.frameSelect.value,
+      corner: this.cornerSelect.value,
+      caption: this.captionInput.value.slice(0, CAPTION_MAX),
     });
+    this.showSize();
+  }
+
+  // "Saves 3840 × 2160 px · 8.3 MP" under the saving options, for the choices as they stand.
+  showSize() {
+    const canvas = this.view?.renderer?.domElement;
+    if (!canvas || !this.sizeNote) return null;
+    const size = outputSize(canvas.width, canvas.height, {
+      scale: Number(this.scaleSelect.value),
+      guide: this.guide.value,
+      crop: this.cropCheck.checked,
+      frame: this.frameSelect.value,
+    });
+    this.sizeNote.textContent = `Saves ${size.width} × ${size.height} px · ${size.megapixels} MP`;
+    return size;
+  }
+
+  // Lets go of every photo in the session strip.
+  emptyGallery() {
+    for (const item of this.gallery.splice(0)) URL.revokeObjectURL(item.url);
+    this.renderGallery();
+    this.status.textContent = "Photos cleared";
+  }
+
+  // Lets go of one photo in the strip.
+  removePhoto(url) {
+    const index = this.gallery.findIndex((item) => item.url === url);
+    if (index < 0) return false;
+    URL.revokeObjectURL(this.gallery.splice(index, 1)[0].url);
+    this.renderGallery();
+    return true;
   }
 
   // The next or previous look preset after the current one (from Natural when the grade is custom).
@@ -565,6 +705,7 @@ export class PhotoMode {
     this.guidePreference.write(guide);
     this.grid.className = `photo-grid photo-guide-${guide}`;
     this.grid.hidden = !this.active || guide === "none";
+    this.showSize();
     return guide;
   }
 
@@ -681,28 +822,38 @@ export class PhotoMode {
     const scale = saveScale(Number(this.scaleSelect.value), canvas.width, canvas.height);
     const crop = this.cropCheck.checked && Object.hasOwn(CROPS, this.guide.value);
     const stamp = this.stampCheck.checked;
+    const frame = this.frameSelect.value;
     if (scale !== 1) {
       renderer.setPixelRatio(ratio * scale);
       this.view.resize?.();
     }
     try {
       this.view.render(0, true);
-      if (!crop && !stamp) return { source: canvas, width: canvas.width, height: canvas.height, scaled: scale !== 1 };
+      const border = frameWidth(canvas.width, canvas.height, frame);
+      if (!crop && !stamp && !border)
+        return { source: canvas, width: canvas.width, height: canvas.height, scaled: scale !== 1 };
       const area = cropRect(canvas.width, canvas.height, crop ? this.guide.value : "none");
+      const edge = frameWidth(area.width, area.height, frame);
       const out = document.createElement("canvas");
-      out.width = area.width;
-      out.height = area.height;
+      out.width = area.width + edge * 2;
+      out.height = area.height + edge * 2;
       const g = out.getContext("2d");
-      g.drawImage(canvas, area.x, area.y, area.width, area.height, 0, 0, area.width, area.height);
+      if (edge) {
+        g.fillStyle = PHOTO_FRAMES[frame].colour;
+        g.fillRect(0, 0, out.width, out.height);
+      }
+      g.drawImage(canvas, area.x, area.y, area.width, area.height, edge, edge, area.width, area.height);
       if (stamp) {
-        const text = stampText(this.place, Number(this.timeInput.value));
+        const text = stampText(this.place, Number(this.timeInput.value), this.captionInput.value, this.clockStyle);
         const size = Math.max(12, Math.round(area.height * 0.028));
+        const at = stampAnchor(out.width, out.height, size, this.cornerSelect.value, edge);
         g.font = `600 ${size}px system-ui, sans-serif`;
-        g.textBaseline = "bottom";
+        g.textBaseline = at.baseline;
+        g.textAlign = at.align;
         g.shadowColor = "rgba(0, 0, 0, 0.75)";
         g.shadowBlur = size * 0.4;
         g.fillStyle = "rgba(255, 255, 255, 0.92)";
-        g.fillText(text, size, area.height - size * 0.8);
+        g.fillText(text, at.x, at.y);
       }
       return { source: out, width: out.width, height: out.height, scaled: scale !== 1 };
     } finally {
@@ -747,23 +898,37 @@ export class PhotoMode {
     }
     this.gallery.unshift({ url, name });
     for (const old of this.gallery.splice(GALLERY_SIZE)) URL.revokeObjectURL(old.url);
-    this.galleryEl.hidden = false;
+    this.renderGallery();
+    return url;
+  }
+
+  // The strip of thumbnails: each saves its photo again, and its × lets the photo go.
+  renderGallery() {
+    this.galleryEl.hidden = !this.gallery.length;
+    this.clearGallery.hidden = !this.gallery.length;
     this.galleryEl.replaceChildren(
       ...this.gallery.map((item, i) =>
         h(
-          "a",
-          {
-            role: "listitem",
-            class: "photo-thumb",
-            href: item.url,
-            download: item.name,
-            title: `Save ${item.name} again`,
-          },
-          h("img", { src: item.url, alt: `Photo ${this.gallery.length - i}: ${item.name}` }),
+          "span",
+          { role: "listitem", class: "photo-thumb-item" },
+          h(
+            "a",
+            { class: "photo-thumb", href: item.url, download: item.name, title: `Save ${item.name} again` },
+            h("img", { src: item.url, alt: `Photo ${this.gallery.length - i}: ${item.name}` }),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "photo-thumb-remove",
+              "aria-label": `Remove photo ${this.gallery.length - i}`,
+              onclick: () => this.removePhoto(item.url),
+            },
+            "×",
+          ),
         ),
       ),
     );
-    return url;
   }
 
   captureNow() {
@@ -777,26 +942,33 @@ export class PhotoMode {
     };
     try {
       const { source, width, height } = this.compose();
+      const format = photoFormat(this.formatSelect.value);
       this.onShutter?.();
-      source.toBlob((blob) => {
-        if (!blob?.size) return failed();
-        this.captureButton.disabled = false;
-        if (session !== this.session) return;
-        let link;
-        try {
-          const name = photoFilename(this.place);
-          const url = this.addToGallery(blob, name);
-          if (!url) return failed();
-          link = h("a", { href: url, download: name });
-          document.body.append(link);
-          link.click();
-          this.status.textContent = `Saved ${width} × ${height} photo as ${link.download}`;
-        } catch {
-          failed();
-        } finally {
-          link?.remove();
-        }
-      }, "image/png");
+      source.toBlob(
+        (blob) => {
+          if (!blob?.size) return failed();
+          this.captureButton.disabled = false;
+          if (session !== this.session) return;
+          let link;
+          try {
+            // (a browser that cannot write the chosen type hands back a PNG: name the file for what it is)
+            const made = Object.entries(PHOTO_FORMATS).find(([, f]) => f.type === blob.type)?.[0] ?? "png";
+            const name = photoFilename(this.place, new Date(), made === "jpeg" ? "jpg" : made);
+            const url = this.addToGallery(blob, name);
+            if (!url) return failed();
+            link = h("a", { href: url, download: name });
+            document.body.append(link);
+            link.click();
+            this.status.textContent = `Saved ${width} × ${height} photo (${fileSize(blob.size)}) as ${link.download}`;
+          } catch {
+            failed();
+          } finally {
+            link?.remove();
+          }
+        },
+        format.type,
+        format.quality,
+      );
     } catch {
       failed();
     }
