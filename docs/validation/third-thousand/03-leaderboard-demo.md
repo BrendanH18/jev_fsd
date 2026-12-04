@@ -20,7 +20,7 @@ The leaderboard says more about the results it already shows and the public demo
 16. The compared pair is kept in the address as `<section>-compare=first~second`, so a copied link opens the same comparison (`pairParam`, `readPair`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs` and `scripts/k3_leaderboard_demo_browser.py`.
 17. The open-track table notes the drives whose verdict differs from the same driver's guarded run (`trackChanges`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs`.
 18. A panel under the city grid gives routes passed by weather (`cityInsights` in `static/js/ui/results-widgets.js`, `groupBreakdown`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs` and `scripts/k3_leaderboard_demo_browser.py`.
-19. The same panel gives routes passed by map (`cityBreakdowns`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs`.
+19. The same panel gives routes passed by map, and `cityBreakdowns` returns both tables as plain data. Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs`.
 20. Run dates are `<time>` elements whose title says how long ago the run was (`daysSince`, `relativeDayText`, `timeEl`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs` and `scripts/k3_leaderboard_demo_browser.py`.
 21. The status line under the heading adds the number of drivers and the newest run date to the run count (`statusText`). Validated by: `scripts/test_k3_leaderboard-demo_stats.mjs` and `scripts/k3_leaderboard_demo_browser.py`.
 22. The page checks the results file for rows that name a driver or a map the file does not describe (`resultWarnings` in `static/js/lab/results-audit.js`). Validated by: `scripts/test_k3_leaderboard-demo_audit.mjs`.
@@ -112,7 +112,7 @@ Measured on Boat (`default`, 4 vCPUs), one at a time.
 | `scripts/test_k3_leaderboard-demo_stats.mjs` | 0.04 |
 | `scripts/test_k3_leaderboard-demo_audit.mjs` | 0.05 |
 | `scripts/test_k3_leaderboard-demo_text.mjs` | 0.02 |
-| `scripts/test_k3_leaderboard-demo_demo.mjs` | 0.61 |
+| `scripts/test_k3_leaderboard-demo_demo.mjs` | 0.6 |
 
 ## Shared files touched
 

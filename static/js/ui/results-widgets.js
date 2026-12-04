@@ -36,7 +36,8 @@ export function timeEl(date, now = Date.now()) {
 // A button that copies `text()` and reports in a status beside it; when the clipboard is refused the
 // text appears in a field, selected, to copy by hand.
 export function copyButton(label, text, done = "Copied.") {
-  const status = h("span", { class: "results-action-status", role: "status" });
+  // (a live region without the status role: each section keeps one status, its row count)
+  const status = h("span", { class: "results-action-status", "aria-live": "polite" });
   const fallback = h("textarea", {
     class: "results-copy-fallback",
     readonly: true,

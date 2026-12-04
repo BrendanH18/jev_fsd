@@ -408,17 +408,6 @@ function summaryTable(data, { drivers, pilots }, version) {
               h(
                 "th",
                 { scope: "row" },
-                ranks.has(d.id)
-                  ? h(
-                      "span",
-                      {
-                        class: "results-rank",
-                        title: `Rank by pass rate on the challenges, then on the open track${ranks.get(d.id).tied ? " (tied)" : ""}`,
-                      },
-                      rankText(ranks.get(d.id)),
-                      " ",
-                    )
-                  : null,
                 h(
                   "button",
                   {
@@ -429,6 +418,18 @@ function summaryTable(data, { drivers, pilots }, version) {
                   },
                   marked(driverDisplayName(data, d.id), state.query),
                 ),
+                // (after the name, so the row header still starts with the driver)
+                ranks.has(d.id)
+                  ? h(
+                      "span",
+                      {
+                        class: "results-rank",
+                        title: `Rank by pass rate on the challenges, then on the open track${ranks.get(d.id).tied ? " (tied)" : ""}`,
+                      },
+                      " ",
+                      rankText(ranks.get(d.id)),
+                    )
+                  : null,
                 h("small", {}, d.about),
               ),
               h(
