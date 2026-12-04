@@ -17,6 +17,12 @@ import { fstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, matchesGlob } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { HELDOUT_SEEDS } from "../static/js/bench/heldout.js";
+import {
+  meanScoreDelta,
+  meanScoreDeltaText,
+  scoreDeltaParts,
+  scoreDeltaText,
+} from "../static/js/bench/score-display.js";
 import { canonicalJson, comparableResult } from "../static/js/brain/recording.js";
 import {
   checkFiles,
@@ -138,7 +144,7 @@ const knownVerdict = (row) => (typeof row.pass === "boolean" && !row.stopped ? r
 export function compareReports(
   before,
   after,
-  { ignore = [], fields = null, only = null, match = null, exclude = null, limit = 12 } = {},
+  { ignore = [], fields = null, only = null, match = null, exclude = null, limit = 12, scoreDeltas = false } = {},
 ) {
   const kind = reportKind(before);
   const other = reportKind(after);
@@ -199,10 +205,13 @@ export function compareReports(
         limit,
       },
     );
+    const scoreDelta =
+      scoreDeltas && differences.length ? { ...scoreDeltaParts(old, result), text: scoreDeltaText(old, result) } : null;
     return {
       id,
       status: differences.length ? "changed" : "same",
       ...(beforeVerdict !== afterVerdict ? { verdict: { before: beforeVerdict, after: afterVerdict } } : {}),
+      ...(scoreDelta ? { score_delta: scoreDelta } : {}),
       ...(differences.length ? { differences } : {}),
     };
   });
@@ -212,6 +221,13 @@ export function compareReports(
   const flips = drives.filter((drive) => drive.verdict);
   const labels = { before: before.suite_version ?? null, after: after.suite_version ?? null };
   const stopped = { before: stopReason(before), after: stopReason(after) };
+  const scoreChange = scoreDeltas
+    ? meanScoreDelta(
+        [...driven]
+          .filter(([id, result]) => saved.has(id) && !result.stopped && !saved.get(id).stopped)
+          .map(([id, result]) => [saved.get(id), result]),
+      )
+    : null;
   return {
     format: COMPARISON_FORMAT,
     kind,
@@ -246,6 +262,7 @@ export function compareReports(
     newly_passing: heldout
       ? []
       : flips.filter(({ verdict }) => verdict.before === false && verdict.after === true).map(({ id }) => id),
+    ...(scoreChange ? { score_change: scoreChange } : {}),
     identical: !conditions.length && !drive_conditions.length && !summary.length && count("same") === drives.length,
     drives: heldout ? [] : drives,
   };
@@ -299,6 +316,7 @@ export function comparisonText(c, { name, summaryOnly = false } = {}) {
   );
   for (const [side, marker] of Object.entries(c.stopped ?? {}))
     if (marker) lines.push(`  ${stoppedText(side, marker)}`);
+  if (c.score_change) lines.push(`  ${meanScoreDeltaText(c.score_change)}`);
   if (summaryOnly) return `${lines.join("\n")}\n`;
   for (const condition of c.drive_conditions)
     lines.push(`  conditions for ${condition.id}: ${condition.values.map(changeText).join(", ")}`);
@@ -309,6 +327,7 @@ export function comparisonText(c, { name, summaryOnly = false } = {}) {
   for (const drive of c.drives.filter((d) => d.status !== "same" || d.verdict)) {
     lines.push(`  ${drive.status} ${drive.id}`);
     if (drive.verdict) lines.push(`    ${changeText({ field: "verdict", ...drive.verdict })}`);
+    if (drive.score_delta) lines.push(`    score: ${drive.score_delta.text}`);
     for (const line of drive.differences ?? []) lines.push(`    ${line}`);
   }
   return `${lines.join("\n")}\n`;
@@ -358,9 +377,11 @@ export function comparisonMarkdown(rows, { unpaired = [], summaryOnly = false } 
       );
     if (c.newly_failing.length) lines.push(`- Newly failing: ${c.newly_failing.map(markdownCell).join(", ")}`);
     if (c.newly_passing.length) lines.push(`- Newly passing: ${c.newly_passing.map(markdownCell).join(", ")}`);
+    if (c.score_change) lines.push(`- Score change: ${meanScoreDeltaText(c.score_change)}`);
     for (const drive of c.drives.filter((d) => d.status !== "same" || d.verdict)) {
       const detail = [
         ...(drive.verdict ? [changeText({ field: "verdict", ...drive.verdict })] : []),
+        ...(drive.score_delta ? [`score ${drive.score_delta.text}`] : []),
         ...(drive.differences ?? []),
       ];
       lines.push(
@@ -385,14 +406,16 @@ const USAGE = [
   "  --json <path>           also write JSON (gzip for .gz); use - for JSON on stdout",
   "  --summary <path>        append the Markdown table to this file (for example GITHUB_STEP_SUMMARY)",
   "  --summary-only         omit per-drive details from text and Markdown",
+  "  --score-deltas          add the mean score change with its interval and what moved each changed drive's score",
+  "  --fail-on-score-drop <N>  exit 1 when any drive's score fell by more than N points",
   "  --check                 exit 1 when any pair differs",
   "  --check-regressions     exit 1 only for a pass becoming a fail; exit 2 for incomplete verdict coverage",
   "  --any-conditions        compare runs made under other conditions instead of refusing",
   "  --help, -h              show this help",
 ].join("\n");
 
-const VALUED = ["ignore", "fields", "only", "match", "exclude", "limit", "json", "summary"];
-const SWITCHES = ["markdown", "summary-only", "check", "check-regressions", "any-conditions"];
+const VALUED = ["ignore", "fields", "only", "match", "exclude", "limit", "json", "summary", "fail-on-score-drop"];
+const SWITCHES = ["markdown", "summary-only", "score-deltas", "check", "check-regressions", "any-conditions"];
 
 // Options anywhere among the paths; an option's value is never a path.
 export function splitArguments(argv) {
@@ -452,6 +475,15 @@ function comparisonStatus(rows, unpaired, args, selectors) {
     }
     return comparisons.some((c) => c.newly_failing.length) ? 1 : 0;
   }
+  if (args["fail-on-score-drop"] !== undefined) {
+    const limit = Number(args["fail-on-score-drop"]);
+    const dropped = rows.filter((row) => row.comparison.score_change?.max_drop > limit);
+    for (const row of dropped)
+      console.error(
+        `${row.name}: a drive's score fell by ${row.comparison.score_change.max_drop} points (at most ${limit}).`,
+      );
+    if (dropped.length) return 1;
+  }
   return args.check && (unpaired.length || comparisons.some((c) => !c.identical)) ? 1 : 0;
 }
 
@@ -468,6 +500,11 @@ function compareCommand(argv) {
   if (args.only && args.match) throw new Error("Choose either --only or --match.");
   if (args.check && args["check-regressions"]) throw new Error("Choose either --check or --check-regressions.");
   if (args.markdown && args.json === "-") throw new Error("Choose either --markdown or --json - for stdout.");
+  if (args["fail-on-score-drop"] !== undefined) {
+    if (!/^\d+(?:\.\d+)?$/.test(args["fail-on-score-drop"]))
+      throw new Error("--fail-on-score-drop needs a number of points.");
+    if (args["check-regressions"]) throw new Error("Choose either --check-regressions or --fail-on-score-drop.");
+  }
   const selectors = {
     ignore: commaList("ignore", args.ignore) ?? [],
     fields: commaList("fields", args.fields),
@@ -475,6 +512,7 @@ function compareCommand(argv) {
     match: commaList("match", args.match),
     exclude: commaList("exclude", args.exclude),
     limit: wholeNumber("limit", args.limit, 12, { min: 1 }),
+    scoreDeltas: Boolean(args["score-deltas"] || args["fail-on-score-drop"]),
   };
   const dirs = paths.map((path) => path !== "-" && statSync(path, { throwIfNoEntry: false })?.isDirectory());
   if (Boolean(dirs[0]) !== Boolean(dirs[1]))

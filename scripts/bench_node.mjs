@@ -26,7 +26,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { routeCoverage, routeRanges, selectBenchRoutes, SELECTION_OPTIONS } from "./bench_selection.mjs";
+import {
+  ROUTE_ORDERS,
+  routeCoverage,
+  routeRanges,
+  failureStop,
+  routeSelectionSummary,
+  SELECTION_OPTIONS,
+  selectBenchRoutes,
+} from "./bench_selection.mjs";
 import { WEATHER } from "../static/js/sim/weather.js";
 import { progressText } from "../static/js/bench/progress.js";
 import { rerunSelection } from "./rerun_selection.mjs";
@@ -53,8 +61,11 @@ const OPTIONS = [
   "features",
   "port",
   "only",
+  "match",
+  "order",
   "json",
   "check",
+  "min-score",
   "park",
   "hour",
   "without",
@@ -77,6 +88,8 @@ const OPTIONS = [
   "only-failed",
   "list-format",
   "jobs",
+  "max-failures",
+  "max-minutes",
   ...SELECTION_OPTIONS,
 ];
 
@@ -97,9 +110,13 @@ const USAGE = [
   "  --heldout <0|1>           run the map's held-out routes",
   "  --diagnostics <0|1>       include incident diagnostics",
   "  --only <id,id>            run only selected scenarios",
+  "  --match <glob,glob>       select scenario IDs matching any glob pattern",
+  "  --order <suite|longest|shortest>  route order before --limit (default: suite)",
   "  --port <port>             local server port (default: PORT or 8331)",
   "  --json <path[.gz]>        write full JSON report, compressed with a .gz suffix",
   "  --check <0|1|replay|baseline>  exit 1 on failure, replay drift, or a difference from --baseline",
+  "  --min-score <N>           exit 1 if the run's mean display score is below N (0 to 100)",
+  "  --score-breakdown         print score distribution, costliest habits and per-route weakest parts",
   "  --baseline <path|newest>  compare each route with a saved run under the same conditions",
   "  --record <path[.gz]>      record model answers",
   "  --replay <path[.gz]>      replay from a model recording",
@@ -110,6 +127,8 @@ const USAGE = [
   "  --skip <id,id>            exclude selected scenario IDs",
   "  --only-failed <path>      rerun only the routes a saved run under the same conditions failed",
   "  --fail-fast               stop after the first failed route (the report is marked stopped)",
+  "  --max-failures <N>        stop after N failed routes (the report is marked stopped)",
+  "  --max-minutes <N>         start no new route after N minutes of driving (the report is marked stopped)",
   "  --jobs <N>                drive up to N routes at once, each in its own process (default: 1)",
   "  --start-at <id>           start from this scenario, inclusive",
   "  --limit <N>              drive at most N selected scenarios",
@@ -124,7 +143,7 @@ const USAGE = [
   "  --require-count           fail if suite generation returns fewer routes than requested",
   "  --progress-finish         emit route verdicts and suite planning progress to stderr",
   "  --list                   print the selected route IDs and tags without driving",
-  "  --list-format <json|markdown>  print --list as JSON (default) or a Markdown table of routes and tags",
+  "  --list-format <json|markdown|csv>  print --list as JSON (default), Markdown table or CSV",
   "  --quiet                  emit only the final JSON to stdout",
   "  --progress               report route starts to stderr",
   "  --help, -h                show this help",
@@ -159,6 +178,7 @@ try {
     "require-count",
     "progress-finish",
     "fail-fast",
+    "score-breakdown",
   ]);
 } catch (error) {
   fail(error.message);
@@ -179,12 +199,22 @@ const outputFiles = () => ({
   checkpoint: args.checkpoint,
   summary: args.summary,
 });
-let only, skip, limit, ranges, jobs;
+let only, match, order, skip, limit, ranges, jobs, minScore, maxFailures, maxMinutes;
 try {
   checkMode(args.check, ["0", "1", "replay", "baseline"]);
   only = commaList("only", args.only);
+  match = commaList("match", args.match);
+  order = args.order ?? "suite";
+  if (!ROUTE_ORDERS.includes(order)) fail(`Unknown --order "${order}": use ${ROUTE_ORDERS.join(", ")}.`);
+  if (only && match) fail("Choose either --only or --match.");
   skip = commaList("skip", args.skip);
   ranges = routeRanges(args);
+  minScore = null;
+  if (args["min-score"] !== undefined) {
+    if (!/^\d+(?:\.\d+)?$/.test(args["min-score"]) || Number(args["min-score"]) > 100)
+      fail("--min-score needs a number from 0 to 100.");
+    minScore = Number(args["min-score"]);
+  }
   if (args["start-at"] !== undefined) {
     args["start-at"] = args["start-at"].trim();
     if (!args["start-at"]) fail("--start-at needs a scenario ID.");
@@ -200,6 +230,14 @@ try {
     fail("--reserve needs a positive decimal dollar amount.");
   limit = integer("limit", Number.MAX_SAFE_INTEGER, 1);
   jobs = integer("jobs", 1, 1);
+  // (--fail-fast is a limit of one failure)
+  maxFailures = args["fail-fast"] ? 1 : integer("max-failures", Number.MAX_SAFE_INTEGER, 1);
+  if (
+    args["max-minutes"] !== undefined &&
+    !(/^\d+(?:\.\d+)?$/.test(args["max-minutes"]) && Number(args["max-minutes"]) > 0)
+  )
+    fail("--max-minutes needs a number of minutes above 0.");
+  maxMinutes = Number(args["max-minutes"] ?? Number.MAX_SAFE_INTEGER);
   for (const name of ["count", "seed", "npcs", "cover"])
     if (args[name] !== undefined) integer(name, 0, name === "count" ? 1 : 0);
   for (const name of ["park", "diagnostics", "heldout"])
@@ -239,18 +277,33 @@ if (
   fail("--list only plans the suite. Drop drive and output options.");
 
 if (args.record && args.replay) fail("Use --record or --replay, not both.");
-if (args["list-format"] !== undefined && (!args.list || !["json", "markdown"].includes(args["list-format"])))
-  fail("--list-format needs --list and json or markdown.");
-if (args["only-failed"] && (only || args.replay || args.trace || args["trace-from"]))
-  fail("--only-failed selects the routes itself: drop --only, --replay and --trace.");
+if (args["list-format"] !== undefined && (!args.list || !["json", "markdown", "csv"].includes(args["list-format"])))
+  fail("--list-format needs --list and json or markdown or csv.");
+if (args.list && (args["min-score"] !== undefined || args["score-breakdown"]))
+  fail("--list only plans the suite. Drop --min-score and --score-breakdown.");
+if (args["only-failed"] && (only || match || args.replay || args.trace || args["trace-from"]))
+  fail("--only-failed selects the routes itself: drop --only, --match, --replay and --trace.");
 // (held-out routes are never rerun to debug them: docs/rules-baseline.md)
 if (args["only-failed"] && args.heldout === "1") fail("--only-failed cannot rerun held-out routes.");
 if (args["fail-fast"] && (args.trace || args.list))
   fail("--fail-fast needs a suite to drive: drop --trace and --list.");
+if (args["fail-fast"] && args["max-failures"]) fail("Choose either --fail-fast or --max-failures.");
+if ((args["max-failures"] || args["max-minutes"]) && (args.trace || args.list))
+  fail("--max-failures and --max-minutes need a suite to drive: drop --trace and --list.");
 if (args["trace-from"] && !args.trace) fail("--trace-from needs --trace.");
 // (--jobs drives each route in a fresh bench_node process with --only; a recording, trace, checkpoint,
 // budget reserve or --fail-fast follows one drive after another, so those keep to one process)
-const serialOnly = ["record", "replay", "trace", "checkpoint", "reserve", "prompt-audit", "fail-fast"];
+const serialOnly = [
+  "record",
+  "replay",
+  "trace",
+  "checkpoint",
+  "reserve",
+  "prompt-audit",
+  "fail-fast",
+  "max-failures",
+  "max-minutes",
+];
 const serialGiven = serialOnly.filter((name) => args[name] !== undefined).map((name) => `--${name}`);
 if (jobs > 1 && !args.list && serialGiven.length)
   fail(`--jobs drives routes in separate processes: drop it or ${serialGiven.join(", ")}.`);
@@ -509,10 +562,10 @@ if (args["require-count"] && suite.length !== config.count)
   fail(`Expected ${config.count} scenarios on "${preset}"; generated ${suite.length}.`);
 if (args["progress-finish"] && !replaying && !args["trace-from"] && suite.length < config.count)
   console.error(`Generated ${suite.length} of ${config.count} requested scenarios on "${preset}".`);
-const partial = Boolean(only || skip || args["start-at"] || args.limit || ranges.length);
+const partial = Boolean(only || match || order !== "suite" || skip || args["start-at"] || args.limit || ranges.length);
 let selected;
 try {
-  selected = selectBenchRoutes(suite, { only, skip, limit, startAt: args["start-at"], ranges });
+  selected = selectBenchRoutes(suite, { only, match, order, skip, limit, startAt: args["start-at"], ranges });
 } catch (error) {
   fail(error.message);
 }
@@ -520,15 +573,33 @@ if (args.list && args["list-format"] === "markdown") {
   const { markdownTable } = await import("../static/js/bench/report.js");
   const headers = ["Route", "Length m", "Signals", "Stops", "Lefts", "Rights"];
   const rows = selected.map(({ id, tags }) => [id, tags.length_m, tags.signals, tags.stops, tags.lefts, tags.rights]);
+  const totals = routeSelectionSummary(selected);
+  const footer = `\n${totals.routes} routes · ${totals.total_km} km total (mean ${totals.mean_length_m ?? "—"} m) · ${totals.signals} signals · ${totals.stops} stops · ${totals.lefts} lefts · ${totals.rights} rights\n`;
   await new Promise((resolve) =>
-    process.stdout.write(markdownTable(headers, rows, { numeric: headers.slice(1) }), resolve),
+    process.stdout.write(`${markdownTable(headers, rows, { numeric: headers.slice(1) })}${footer}`, resolve),
   );
+  process.exit(0);
+}
+if (args.list && args["list-format"] === "csv") {
+  const lines = [
+    "id,length_m,signals,stops,lefts,rights",
+    ...selected.map(
+      ({ id, tags }) => `${id},${tags.length_m},${tags.signals},${tags.stops},${tags.lefts},${tags.rights}`,
+    ),
+  ];
+  await new Promise((resolve) => process.stdout.write(`${lines.join("\n")}\n`, resolve));
   process.exit(0);
 }
 if (args.list) {
   await new Promise((resolve) =>
     process.stdout.write(
-      `${JSON.stringify({ config, scenarios: selected.map(({ id, tags }) => ({ id, tags })), ...(args.coverage ? { coverage: routeCoverage(suite, selected, []) } : {}) })}\n`,
+      `${JSON.stringify({
+        config,
+        scenarios: selected.map(({ id, tags }) => ({ id, tags })),
+        ...(args.coverage
+          ? { coverage: routeCoverage(suite, selected, []), route_summary: routeSelectionSummary(selected) }
+          : {}),
+      })}\n`,
       resolve,
     ),
   );
@@ -538,7 +609,8 @@ if (args.trace && selected.length !== 1) fail("--trace needs exactly one scenari
 const suiteMetadata = {
   kind: "bench",
   config,
-  ids: selected.map((sc) => sc.id),
+  // (in suite order, whatever order --order drives them in)
+  ids: suite.filter((sc) => selected.includes(sc)).map((sc) => sc.id),
   generated_ids: suite.map((sc) => sc.id),
   route_sha: manifestModule.benchRouteFingerprint(suite),
   ...(partial ? { only: true } : {}),
@@ -686,6 +758,11 @@ for (const [index, sc] of (parallel ? [] : selected).entries()) {
       break;
     }
   }
+  if (Date.now() - drivingSince >= maxMinutes * 60_000) {
+    budgetStop = `stopped before ${sc.id}: ${maxMinutes} minutes of driving were up (--max-minutes)`;
+    console.error(budgetStop);
+    break;
+  }
   if (args.progress)
     console.error(
       `[${index + 1}/${selected.length}] Starting ${sc.id} · ${progressText(index, selected.length, Date.now() - drivingSince)}`,
@@ -754,13 +831,22 @@ for (const [index, sc] of (parallel ? [] : selected).entries()) {
   if (args["progress-finish"])
     console.error(`[${index + 1}/${selected.length}] Finished ${r.id} (${r.pass ? "pass" : "fail"} in ${r.time_s}s)`);
   say(routeLine(r));
-  // (--fail-fast: the report keeps the drives so far and says why it stopped, as a budget stop does)
-  if (args["fail-fast"] && !r.pass && index < selected.length - 1) {
-    budgetStop = `stopped after ${r.id} failed (--fail-fast)`;
+  // (the report keeps the drives so far and says why it stopped, as a budget stop does)
+  const failed = failureStop(results, selected.length, { maxFailures, failFast: Boolean(args["fail-fast"]) });
+  if (failed) {
+    budgetStop = failed;
     console.error(budgetStop);
     break;
   }
 }
+// (--order sets the order of driving; the report keeps the suite's)
+const place = new Map(suite.map((sc, index) => [sc.id, index]));
+results.sort((a, b) => place.get(a.id) - place.get(b.id));
+const drivenS = results.reduce((total, r) => total + r.time_s, 0);
+const wallS = (Date.now() - drivingSince) / 1000;
+say(
+  `drove ${(drivenS / 60).toFixed(1)} simulated minutes in ${(wallS / 60).toFixed(1)} (${(drivenS / wallS).toFixed(1)} times real time)`,
+);
 const summary = aggregate(results);
 const coverage = args.coverage ? { coverage: routeCoverage(suite, selected, results) } : {};
 const replayProvenance = replaying?.header.manifest;
@@ -783,7 +869,26 @@ const replayManifest =
 const suite_version = replaying ? replaySuiteVersion(replaying.header, replayManifest !== null) : completedVersion();
 for (const result of results) result.suite_version = suite_version;
 // (computed for display only: bench/scores.js)
-say(`${heldout ? "held-out " : ""}scores ${JSON.stringify(driverScores(results))}`);
+const finalScores = driverScores(results);
+say(`${heldout ? "held-out " : ""}scores ${JSON.stringify(finalScores)}`);
+if (args["score-breakdown"]) {
+  const { partMeans, scoreDistribution, scoreLossText, weakestPartText } = await import(
+    "../static/js/bench/score-display.js"
+  );
+  const dist = scoreDistribution(results);
+  const habits = partMeans(results);
+  say(`score distribution: ${dist.text}`);
+  if (habits.length) say(`driving habits: ${habits.map((h) => `${h.label} ${Math.round(h.mean * 100)}%`).join(", ")}`);
+  if (!heldout) {
+    for (const r of results) {
+      const weak = weakestPartText(r);
+      say(`  ${r.id}: ${scoreLossText(r)}${weak ? ` (weakest ${weak})` : ""}`);
+    }
+  }
+}
+const failedMinScore = minScore !== null && (finalScores.score === null || finalScores.score < minScore);
+if (failedMinScore)
+  console.error(`mean display score ${finalScores.score ?? "unmeasured"} is below --min-score ${minScore}`);
 if (heldout)
   say(
     `held-out suite (seeds ${config.seeds.join(", ")}): ${results.filter((r) => r.pass).length}/${results.length} passed; report apart from the tuned suites and never debug against it (docs/rules-baseline.md)`,
@@ -883,5 +988,7 @@ if (args.summary) {
   }
 }
 process.stdout.write(`${JSON.stringify({ suite_version, config, summary, ...coverage })}\n`, () =>
-  process.exit(failed.length || failedReplay || failedBaseline || budgetStop || process.exitCode ? 1 : 0),
+  process.exit(
+    failed.length || failedReplay || failedBaseline || failedMinScore || budgetStop || process.exitCode ? 1 : 0,
+  ),
 );

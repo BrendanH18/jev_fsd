@@ -1,4 +1,5 @@
 import { scoredResult } from "./columns.js";
+import { paceParts, scoreLoss, weakestPart } from "./score-display.js";
 import { driveScores } from "./scores.js";
 import { compatibleSuiteVersions, suiteVersion } from "./suite-version.js";
 
@@ -120,12 +121,23 @@ export function routeMatches(query, scenario, result) {
       : result?.parked === false
         ? "parking:failed"
         : "";
-  const text = [scenario.id, verdict, parking, ...(result?.failures || []), result?.simulation_error || ""]
+  const weak = result ? weakestPart(result) : null;
+  const weakestTag = weak ? `weakest:${weak.part}` : "";
+  const text = [scenario.id, verdict, parking, weakestTag, ...(result?.failures || []), result?.simulation_error || ""]
     .join(" ")
     .toLowerCase();
   let values = null;
   const fieldValue = (name) => {
-    values ??= { ...(scenario.tags || {}), ...(result ? scoredResult(result) : {}) };
+    if (!values) {
+      const loss = result ? scoreLoss(result) : null;
+      const pace = result ? paceParts(result) : null;
+      values = {
+        ...(scenario.tags || {}),
+        ...(result ? scoredResult(result) : {}),
+        ...(loss ? { score_loss: loss.lost } : {}),
+        ...(pace ? { stopped_share: pace.stopped_share, moving_kmh: pace.moving_kmh } : {}),
+      };
+    }
     const value = values[ALIASES[name] ?? name];
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   };
@@ -237,13 +249,50 @@ export function runConditionsText(run) {
     .join(" · ");
 }
 
-export function benchmarkDownloadName(config, extension) {
+// The run form's fields for a saved run's conditions, to drive it again: select and input values by
+// element ID, with `true` and `false` for the checkboxes.
+export function settingsFromConfig(config) {
+  return {
+    brain: config.brain,
+    count: config.count,
+    npcs: config.npcs,
+    seed: config.seed,
+    weather: config.weather || "dry",
+    features: config.features || "bare",
+    track: config.track || "guarded",
+    mode: config.mode || "lockstep",
+    park: Boolean(config.park),
+    hour: config.hour ?? "",
+    without: (config.without || []).join(","),
+    cover: config.cover ?? "",
+    heldout: Boolean(config.heldout),
+  };
+}
+
+// The runs of a saved-run list (newest first) made under the shown run's conditions, from the list's
+// configs alone. The full comparison checks the routes once a run loads.
+export function matchingRuns(state, runs) {
+  if (!state?.config) return [];
+  return runs.filter(
+    (run) =>
+      run.config &&
+      !comparisonIssue(
+        { ...state, complete: true },
+        { config: run.config, suite_version: run.suite_version, results: state.results, stopped: run.stopped },
+      ),
+  );
+}
+
+// `stopped`: the run holds only the routes it drove before it stopped, so the name counts them and a
+// partial file is not mistaken for the whole suite.
+export function benchmarkDownloadName(config, extension, { stopped = false, driven = null } = {}) {
   const slug = [
     config.map,
     config.brain,
     config.features || "bare",
     config.weather || "dry",
     config.heldout ? "heldout" : `s${config.seed}`,
+    stopped && driven !== null ? `first-${driven}` : null,
     config.track === "open" ? "open" : null,
     config.park ? "park" : null,
     config.hour !== undefined ? `hour-${config.hour}` : null,

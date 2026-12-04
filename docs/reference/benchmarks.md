@@ -147,6 +147,9 @@ or `--summary-only` to keep the terminal and job summaries compact.
 when the gate should fail only for a recorded pass becoming a recorded fail, even if a new pass
 elsewhere offsets the loss. That gate requires complete paired verdicts from tuned runs and
 returns 2 for coverage gaps, including early stops. Held-out comparisons show aggregate results.
+`--score-deltas` adds the mean score change with its 95% interval and what moved each changed drive's
+score, and `--fail-on-score-drop N` exits 1 when any drive lost more than N points, even one that
+still passes.
 
 Use `-` for either input to read a plain or gzipped report from stdin. `--json FILE` saves the
 comparison (`jev-run-comparison/1`), compressing a `.gz` destination. `--json -` sends JSON to
@@ -304,6 +307,11 @@ the matched evidence showed no regression. A report saved with a stop marker (a 
 before its whole selection, such as a budget stop) counts as incomplete coverage even when both
 reports stopped at the same route; the coverage's `stopped` field gives each stop reason.
 
+`--breakdown` runs the score loss reports on the selected drives (`--list-breakdown` lists them): the
+points lost to progress, pace, comfort and margin, the weakest measures, the pass rate with its 95%
+interval and, with `--compare`, what moved each matched drive's score. `--output FILE` writes any
+result to a file (`.gz` compresses it), never over a saved report.
+
 ### Hard city slice
 
 [Hard city v1](../../data/suites/hard-city-v1.json) selects five tuned Kitsilano seed-1
@@ -414,6 +422,124 @@ suite, track, drivers, repeat counts and declared model settings.
 The [Arena evidence report](../validation/next-thousand/repeats.md) uses that same validation
 and adds matched driving metrics by authored panel, with separate coverage for each measure.
 
+## Analyse saved runs
+
+These tools read reports saved by `bench_node.mjs --json` or `arena_node.mjs --json` (`.json`,
+`.json.gz`, or a directory of them). They drive nothing, so they cost nothing. Each takes `--json`
+to save its result, `--summary FILE` to append Markdown to a job summary, and `--help`. Reports made
+under other conditions are refused unless `--any-conditions` is given. A held-out run is always
+reported in aggregate: no tool names one of its routes.
+
+| Question | Tool |
+|---|---|
+| How much does one driver vary between runs? | `bench_repeat.mjs`, `run_spread.mjs` |
+| Is one driver better than another? | `driver_margin.mjs` |
+| Which drives tell the drivers apart? | `route_difficulty.mjs` |
+| Where did the score go? | `score_report.mjs` |
+| Did a driver get better or worse over time? | `run_trend.mjs` |
+| Does it do as well on held-out routes? | `heldout_report.mjs` |
+| Is this run good enough? | `run_gate.mjs` |
+
+All of them are run with `node --experimental-default-type=module scripts/<tool>`. They share
+`scripts/run_groups.mjs`, which loads and groups the reports. The score figures come from
+`static/js/bench/score-display.js` and the statistics from `static/js/bench/stats.js`.
+
+### Repeats of one driver
+
+```sh
+node --experimental-default-type=module scripts/bench_repeat.mjs --repeats 3 --dir repeats -- --features city
+node --experimental-default-type=module scripts/run_spread.mjs --markdown --min-repeats 3 repeats/
+```
+
+`bench_repeat.mjs` runs `bench_node.mjs` once per repeat, with the options after `--`, and saves
+`repeat-1.json`, `repeat-2.json` and so on. `--resume` skips repeats that are already complete, so an
+interrupted paid study does not pay twice. Held-out routes are repeated only with `--resume`.
+`--until-varied` stops as soon as a drive's verdict has changed between repeats, and `--max-cost USD`
+starts no repeat that would take the total past that amount. `--dry-run` prints the commands.
+
+`run_spread.mjs` reports the repeats: the range of passes and scores, the pooled pass rate with its
+95% interval, and the drives that always passed, always failed or varied. Audited violations,
+emergency brakes, fallbacks and flagged choices keep their own ranges. It also lists the widest score
+ranges, how many repeats each failure reason occurred in, and repeats that played out identically
+(a copied file, if the driver is a model). `--drive ID` prints what each repeat did on one drive.
+`--by-driver` reports every driver in a directory. `--check` fails when a verdict varied,
+`--max-score-range N` when the mean scores range over more than N points, and `--min-repeats N`
+when fewer repeats than declared were given.
+
+### Margins between drivers
+
+```sh
+node --experimental-default-type=module scripts/driver_margin.mjs --all-pairs --markdown runs/
+node --experimental-default-type=module scripts/route_difficulty.mjs --slice 5 runs/
+```
+
+`driver_margin.mjs` calls two drivers separated only when their repeats' pass counts do not overlap.
+It also gives the paired score difference with its 95% interval, the drives each passed and the other
+failed (with a sign test), the failure reasons and measures behind the gap, an effect size and
+whether the drivers find the same drives hard. When the drivers are not separated it says how many
+drives would be needed to tell their pass rates apart. Paid drivers get their cost for each passed
+drive. `--per-drive` adds both results on every
+drive. `--check-margin N` and `--check-score-margin N` fail when a pair is closer than that.
+
+`route_difficulty.mjs` ranks the drives by how far apart the drivers' results on them are, lists the
+hardest and, for benchmark routes, says how the score goes with route length, signals, stop signs and
+turns. `--slice N` prints the N most telling drives as an `--only` option for the next run.
+
+### Scores of one run
+
+```sh
+node --experimental-default-type=module scripts/score_report.mjs --compare before.json after.json
+node --experimental-default-type=module scripts/score_report.mjs --plan-size 0.9,0.7 --cost-from jev.json
+```
+
+`score_report.mjs` shows how the scores are distributed, the mean points lost to progress, pace,
+comfort and margin, the weakest measures, the drives that lost most and why, unusual scores, the time
+spent standing still, the drives that passed but came close to a collision, and the passes and score
+for each kind of route. `--compare BASELINE` says what moved each drive's score.
+`--only` limits it to some drives. `--plan-size P1,P2` estimates how many drives per driver it takes
+to tell two pass rates apart, and `--cost-from REPORT` prices that plan from a saved run.
+
+### Runs over time
+
+```sh
+node --experimental-default-type=module scripts/run_trend.mjs --driver rules --weather fog data/runs/
+```
+
+`run_trend.mjs` groups dated reports by driver and conditions and prints each group's passes and
+scores from run to run. `--drive ID` says since which run a drive has had its present verdict, with
+that run's commit when the report recorded it, and each group lists the drives whose verdict changed
+most often. `--check` fails when the newest run passed fewer drives
+than the one before. [`bench_history.mjs`](../validation/evidence-workflows/benchmark-history.md) instead matches a whole report
+by its route and map fingerprints. Both it and `bench_baseline.mjs` print Markdown with `--markdown`,
+and `bench_baseline.mjs --list` lists the committed baselines.
+
+### Held-out gap
+
+```sh
+node --experimental-default-type=module scripts/heldout_report.mjs tuned.json heldout.json
+```
+
+`heldout_report.mjs` sets a driver's tuned run beside its complete held-out run, in aggregate: both
+pass rates with their intervals, whether the gap could be chance (Fisher's exact test), the score
+gap, and how the routes and driving measures differ. It suggests a tuned seed no saved run has used
+yet, for reproducing a failure there ([policy](../rules-baseline.md)). `--max-gap POINTS` and
+`--max-score-drop POINTS` fail on a wider gap.
+
+### Gates
+
+```sh
+node --experimental-default-type=module scripts/run_gate.mjs --write-gate gate.json repeats/
+node --experimental-default-type=module scripts/run_gate.mjs --gate gate.json --require-pass s1-4 new.json
+```
+
+`run_gate.mjs` holds reports to thresholds such as `--min-passed`, `--min-score`, `--max-violations`
+and `--max-cost` (`--help` lists all of them), given on the command line or in a `--gate` file. A
+measure the report did not record fails, and so does a run that stopped early unless `--allow-stopped`
+is given. `--require-pass` names drives that must pass. `--write-gate FILE` writes thresholds that
+all the given reports meet, and `--no-worse-than REPORT` takes them straight from a saved report.
+`--driver`, `--map`, `--weather`, `--features`, `--track` and `--suite`
+choose reports from a directory.
+
 ## Inspect published Arena evidence
 
 The [offline driving evidence catalogs](../validation/next-five-thousand/README.md) show the
@@ -483,16 +609,21 @@ and pass it on the tree after.
 report failed, after checking that the report was made under the same conditions so its IDs name
 the same routes. It never reruns held-out routes. `--fail-fast` stops a run after its first failed
 route or drive; the report keeps what was driven and is marked stopped, as a budget stop is.
+`bench_node.mjs` also takes `--max-failures N` and `--max-minutes N`, which stop the same way.
+`--match 's1-[1-4]'` selects routes by pattern and `--order longest` or `shortest` sets the order
+they are driven in. `--min-score N` fails the run when its mean score is below N, and
+`--score-breakdown` prints how the scores are distributed and each route's weakest part.
 `bench_node.mjs --jobs N` drives up to N routes at once, each in its own `bench_node.mjs` process
 with `--only`, longest route first, and puts the results back in suite order before the summary,
 `--baseline`, `--json` and `--check`. Every drive starts from a fresh world, so the report is the one
 a run of one route at a time gives, timings aside. It drives offline drivers only, and refuses
-`--record`, `--replay`, `--trace`, `--checkpoint`, `--reserve`, `--prompt-audit` and `--fail-fast`,
-which follow one drive after another. `soak.mjs --jobs N` runs up to N configurations at once and
+`--record`, `--replay`, `--trace`, `--checkpoint`, `--reserve`, `--prompt-audit`, `--fail-fast`,
+`--max-failures` and `--max-minutes`, which follow one drive after another. `soak.mjs --jobs N` runs up to N configurations at once and
 prints each one's output whole when it ends; it refuses `--fail-fast`. CI's benchmark legs and the
 hard city slice use `--jobs 4`, one per vCPU of the runner.
 `--list-format markdown` with `--list` prints the planned routes and their tags, or the selected drives
-and their conditions, as a Markdown table instead of JSON.
+and their conditions, as a Markdown table instead of JSON. `bench_node.mjs` also takes
+`--list-format csv`, and its Markdown list gives the selection's totals.
 
 With `--quiet`, the final JSON summary is the only standard-output line.
 `--progress` sends each drive start to standard error, with the drives finished, the time elapsed
@@ -519,11 +650,14 @@ node --experimental-default-type=module scripts/run_table.mjs --columns id,pass,
 
 `run_summary.mjs` prints the same Markdown for one or more saved benchmark or arena reports, or the
 reports in a directory (an overview table first when there are several; `--output FILE` appends
-instead). `run_table.mjs`
+instead; `--score-breakdown` adds the score spread and the weakest measure). `run_table.mjs`
 prints a report's per-route table with the benchmark page's columns (`static/js/bench/columns.js`)
 as Markdown, `--format csv`, `--format tsv` or `--format json` (one object per row); `--columns`, `--sort column[:desc]`, `--failures`,
 `--find` (the page's search) and `--top N` choose the rows and columns, and `--compare OTHER.json`
-adds each route's verdict in another saved report and its score change. The summary also counts the
+adds each route's verdict in another saved report and its score change. `--with-score-parts` adds each
+route's weakest part, points lost, stopped share and moving speed, `--view scores` (or `safety`,
+`comfort`, `decisions`) picks one of the page's column sets, and `--stats` prints each column's range,
+mean and median instead of the rows. The summary also counts the
 open track's flagged choices by check, a parking run's outcomes and, for an arena run over several
 maps, the passes on each map.
 
@@ -545,7 +679,21 @@ run's name and time, and
 the CSV carries the route tags, progress and pace (and, when comparing, the compared verdict and
 score change) beside the table's columns. A score cell's tooltip explains the score's parts, a
 card's change shows the compared run's own value on hover, and the comparison note says how many
-routes are newly failing or newly passing.
+routes are newly failing or newly passing, with the mean score change and its 95% interval.
+
+Above the table, one square per route shows its verdict and leads to its row. Below the cards are the
+score spread, the weakest measures and **Results by kind of route**, and a line gives the driver's
+earlier saved runs under the same conditions. Searches also take `weakest:pace`, `score_loss>30`,
+`stopped_share>0.3` and `moving_kmh<25`. **Columns** shows one group of columns, and **Clear filters**
+resets the search. **Open a report file** reads a saved report from this device without uploading
+it. **Copy summary** and **Copy table** put the run on the clipboard, **Copy run command** copies the
+`bench_node.mjs` command for the whole suite, **Use these settings** fills the form with the shown
+run's conditions, and **Swap with compared** exchanges the two runs. The address names both runs, so a
+link opens them. With a paid driver the form says what the run would cost, from its newest saved run.
+During a run the tab's title shows the progress, and closing the tab asks first; a run that ends in a
+background tab leaves its result in the title. Press `n` or `p` for the next or previous failed route,
+choose a kind of route to find its routes, hover over a column's header for what it measures, and drop
+a saved report anywhere on the page to open it.
 
 ## Select and rerun soak configurations
 

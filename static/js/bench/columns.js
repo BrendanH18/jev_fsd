@@ -37,6 +37,49 @@ export const COLUMNS = [
   ["cost_usd", "cost", "usd", null],
 ];
 
+// What a column measures, where its header does not say: the header's tooltip.
+export const COLUMN_HELP = {
+  score: "Progress times the mean of pace, comfort and margin, 0 to 100",
+  comfort: "Smoothness from jerk, hard brakes and sideways acceleration, 0 to 100",
+  margin: "Room kept, from time to collision, headway and emergency brakes, 0 to 100",
+  time_lost_s_per_km: "Seconds lost per kilometre against an uninterrupted 50 km/h",
+  collisions: "Collisions, whoever was at fault",
+  at_fault: "Collisions the driven car caused",
+  red_lights: "Red lights run",
+  stop_signs: "Stop signs rolled through",
+  failed_to_yield: "Times the car did not give way when it had to",
+  off_road_s: "Seconds with the car off the road surface",
+  min_gap_m: "Smallest gap to the vehicle ahead",
+  min_ttc_s: "Shortest time to a collision at the speeds of the moment",
+  max_decel: "Hardest braking, in m/s²",
+  rms_jerk: "How abruptly the acceleration changed over the drive, in m/s³",
+  lane_rms_m: "Typical distance from the middle of the lane",
+  safety_brakes: "Times the emergency brake took over",
+  model_share: "Share of decisions the model made",
+  local_share: "Share of decisions with a single option, answered without the model",
+  fallbacks: "Decisions Rules made because the model's answer was late, missing or invalid",
+  flagged_choices: "Choices that broke a road-rule check (open track)",
+  latency_p50_ms: "Median time the model took to answer",
+};
+
+// Named sets of columns for a narrower table (the page's column menu, run_table.mjs --view).
+export const COLUMN_VIEWS = {
+  scores: ["score", "comfort", "margin", "time_lost_s_per_km", "time_s", "avg_kmh"],
+  safety: [
+    "collisions",
+    "at_fault",
+    "red_lights",
+    "stop_signs",
+    "failed_to_yield",
+    "off_road_s",
+    "min_gap_m",
+    "min_ttc_s",
+    "safety_brakes",
+  ],
+  comfort: ["comfort", "max_decel", "hard_brakes", "rms_jerk", "max_lat_accel", "lane_rms_m"],
+  decisions: ["decisions", "model_share", "local_share", "fallbacks", "flagged_choices", "latency_p50_ms", "cost_usd"],
+};
+
 export const CARDS = [
   ["pass_rate", "pass rate", "pct", "high"],
   ["score", "mean score", 1, "high"],
