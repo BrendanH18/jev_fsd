@@ -335,6 +335,17 @@ models, and **Connect or manage models…** adds or removes them. Removing an en
 provider key in `.env` (other endpoints may use it) but deletes an **Other** endpoint's own key.
 Options the dialog does not show, such as `extra_body`, survive saving the same model again.
 
+Also in the dialog:
+
+- **Browse models** searches and sorts the provider's list, by price too, and can show free models only.
+- **Name and driver ID** gives a model its own menu name, or a second driver ID to save it twice with
+  different settings. **Copy ID** copies the ID that `--brain` takes.
+- The price line estimates the cost of 1,000 decisions. It assumes 3,500 input tokens for a decision
+  model, and 6,500 input and 150 output tokens for an LLM.
+- **Check models** asks each saved model's server whether it answers, at no cost, and shows the calls,
+  errors, time and spend since the server started.
+- **Edit** changes a saved model. **Remove** takes a second press.
+
 ### Set up models from a terminal
 
 `scripts/models.py` does the same setup without the app. None of its commands asks a model for a

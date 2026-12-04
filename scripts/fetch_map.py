@@ -306,7 +306,8 @@ def main(argv: list[str]) -> int:
             if saved["files"]:
                 print(
                     "raw downloads   %d files, %.1f MB, read by the next rebuild"
-                    % (saved["files"], saved["bytes"] / 1e6)
+                    % (saved["files"], saved["bytes"] / 1e6),
+                    file=sys.stderr,
                 )
         return 0
     bbox = parse_bbox(args.area) if args.area is not None else None

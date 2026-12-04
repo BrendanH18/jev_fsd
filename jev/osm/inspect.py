@@ -412,6 +412,56 @@ def transit(view: MapView) -> dict:
     return {"summary": {"routes": len(rows), "stop_places": places}, "rows": rows}
 
 
+def banned_turns(view: MapView) -> dict:
+    """The turns signs forbid, with the streets, the rule and the hours it holds."""
+    days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+    def span(rule):
+        held = ", ".join(days[day] for day in sorted(rule["days"]))
+        start, end = (f"{minute // 60}:{minute % 60:02}" for minute in (rule["start"], rule["end"]))
+        return f"{held} {start} to {end}"
+
+    def hours(record):
+        if record.get("condition"):
+            return span(record["condition"])
+        lifted = "; ".join(span(rule) for rule in record.get("suppressed_conditions", []))
+        return f"always, except {lifted}" if lifted else "always"
+
+    rows = []
+    for record in view.records("restrictions", "restrictions"):
+        edge = view.edges[record["from"]]
+        onto = {view.edges[target].get("name") or "" for target in record["to"]}
+        rows.append(
+            {
+                "from_edge": edge["id"],
+                "street": edge.get("name") or "",
+                "rule": record["kind"].replace("_", " "),
+                "onto": sorted(onto),
+                "hours": hours(record),
+                **view.place(edge["to"]),
+            }
+        )
+    rows.sort(key=lambda row: (row["street"], row["from_edge"], row["rule"]))
+    return {"summary": {"rules": len(rows), "at_some_hours": sum(r["hours"] != "always" for r in rows)}, "rows": rows}
+
+
+def dead_ends(view: MapView) -> dict:
+    """Edges a car can only leave by turning round, where a drive can get stuck."""
+    rows = [
+        {
+            "edge": edge["id"],
+            "street": edge.get("name") or "",
+            "length_m": g.r1(edge["length"]),
+            "way_out": "turn round" if view.outgoing[edge["to"]] else "none",
+            **view.place(edge["to"]),
+        }
+        for edge in view.edges.values()
+        if all(after["to"] == edge["from"] for after in view.outgoing[edge["to"]])
+    ]
+    rows.sort(key=lambda row: (row["way_out"], row["street"], row["edge"]))
+    return {"summary": {"dead_ends": len(rows), "no_way_out": sum(r["way_out"] == "none" for r in rows)}, "rows": rows}
+
+
 def skipped_restrictions(view: MapView) -> dict:
     """Turn restrictions OpenStreetMap has that the importer left out, and why."""
     rows = [

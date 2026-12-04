@@ -131,7 +131,6 @@ class RequestStats:
         self.routes: dict = {}
         self.slow = 0
         self._samples: deque = deque(maxlen=self.SAMPLE_WINDOW)
-        self._route_samples: dict = {}
 
     def record(self, method: str, path: str, status: int, ms: float, *, known: bool, slow: bool = False) -> None:
         if known:
@@ -151,19 +150,13 @@ class RequestStats:
             item["max_ms"] = max(item["max_ms"], ms)
             self.slow += slow
             self._samples.append(ms)
-            bucket = self._route_samples.get(label)
-            if bucket is None:
-                bucket = deque(maxlen=self.SAMPLE_WINDOW)
-                self._route_samples[label] = bucket
-            bucket.append(ms)
 
-    def percentiles(self, route: Optional[str] = None) -> dict:
-        """p50, p95 and p99 latency in milliseconds over the recent window (overall or for one route)."""
+    def percentiles(self) -> dict:
+        """p50, p95 and p99 latency in milliseconds over the recent window."""
         with self._lock:
-            values = list(self._route_samples.get(route, ())) if route is not None else list(self._samples)
+            values = sorted(self._samples)
         if not values:
             return {"count": 0, "p50_ms": None, "p95_ms": None, "p99_ms": None}
-        values.sort()
         return {
             "count": len(values),
             "p50_ms": round(_percentile(values, 0.50), 1),
@@ -171,14 +164,9 @@ class RequestStats:
             "p99_ms": round(_percentile(values, 0.99), 1),
         }
 
-    def error_rate(self, route: Optional[str] = None) -> float:
+    def error_rate(self) -> float:
         """Fraction of 4xx/5xx responses (0.0 when no requests have been recorded)."""
         with self._lock:
-            if route is not None:
-                item = self.routes.get(route)
-                if not item or not item["count"]:
-                    return 0.0
-                return round(item["errors"] / item["count"], 4)
             if not self.total:
                 return 0.0
             errors = sum(count for code, count in self.by_status.items() if int(code) >= 400)

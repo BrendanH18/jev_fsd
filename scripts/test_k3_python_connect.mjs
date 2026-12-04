@@ -1,223 +1,98 @@
-// Third-thousand batch (06, python): Connect a model helpers, validation, catalog search, spend estimation and error handling.
+// Third-thousand batch (06, python): the text, checks and search behind the Connect a model dialog.
 import assert from "./safe_assert.mjs";
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
-  buildSavePayload,
-  classifySetupError,
-  deriveEndpointName,
-  estimateDriveSpend,
-  filterModels,
-  findDuplicateEndpoint,
-  formatEndpointHealth,
-  formatPriceBadge,
-  isLocalHostUrl,
-  keyUsageSummary,
-  maskSecretForLog,
-  providerCapabilities,
-  sortModels,
-  summarizeConfiguredDrivers,
-  validateApiKeyFormat,
-  validateConnectForm,
-  validateModelId,
-  validatePriceInput,
-  validateServerUrl,
+  activityText,
+  cleanKey,
+  cleanUrl,
+  closestModel,
+  costText,
+  driverIdFor,
+  formProblem,
+  keyProblem,
+  keyWarning,
+  priceText,
+  readinessText,
+  savedEndpoint,
+  searchModels,
+  urlProblem,
 } from "../static/js/ui/connect-helpers.js";
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+for (const pasted of [
+  "sk-or-abc",
+  " sk-or-abc\n",
+  "OPENROUTER_API_KEY=sk-or-abc",
+  "export OPENROUTER_API_KEY='sk-or-abc'",
+  "Authorization: Bearer sk-or-abc",
+  '"sk-or-abc"',
+])
+  assert.equal(cleanKey(pasted), "sk-or-abc", pasted);
+// (a key may hold "=" itself)
+assert.equal(cleanKey("abc123=="), "abc123==");
+assert.equal(cleanKey("AbC=def"), "AbC=def");
+assert.equal(keyProblem("sk-or-abc=="), "");
+for (const bad of ["two words", "ключ", 'a"b', "a#b"]) assert.ok(keyProblem(bad), bad);
+assert.equal(keyWarning("sk-ant-x", "openrouter"), "This looks like an Anthropic key.");
+assert.equal(keyWarning("sk-ant-x", "anthropic"), "");
+assert.equal(keyWarning("sk-ant-x", "custom"), "");
 
-// 76 & 77: URL validation and local host detection
-assert.equal(isLocalHostUrl("http://localhost:11434/v1"), true);
-assert.equal(isLocalHostUrl("http://127.0.0.1:8080"), true);
-assert.equal(isLocalHostUrl("http://[::1]:8080"), true);
-assert.equal(isLocalHostUrl("http://192.168.1.50:1234/v1"), true);
-assert.equal(isLocalHostUrl("http://dev.localhost:9000"), true);
-assert.equal(isLocalHostUrl("https://api.openai.com/v1"), false);
-assert.equal(isLocalHostUrl("not-a-url"), false);
+assert.equal(cleanUrl("https://a.example/v1/chat/completions/"), "https://a.example/v1");
+assert.equal(cleanUrl("http://localhost:8080/v1/systemone"), "http://localhost:8080");
+assert.equal(cleanUrl("https://a.example/v1"), "https://a.example/v1");
+for (const good of ["https://a.example/v1", "http://localhost:8080", "http://192.168.1.5:1234/v1", "http://[::1]:80"])
+  assert.equal(urlProblem(good, true), "", good);
+for (const [bad, why] of [
+  ["", "valid server URL"],
+  ["ftp://a.example", "valid server URL"],
+  ["https://me:secret@a.example", "name and password"],
+  ["https://a.example/v1?key=1", "? or #"],
+  ["http://a.example/v1", "https:// for a.example"],
+  ["http://10.evil.example", "https://"],
+])
+  assert.ok(urlProblem(bad, true).includes(why), bad);
+assert.equal(urlProblem("http://a.example/v1", false), "");
 
-assert.equal(validateServerUrl("https://api.example.com/v1/", { needsKey: true }).url, "https://api.example.com/v1");
-assert.equal(validateServerUrl("http://localhost:8080", { needsKey: true }).ok, true);
-assert.equal(validateServerUrl("http://api.example.com/v1", { needsKey: true }).ok, false);
-assert.equal(validateServerUrl("https://user:pass@api.example.com/v1").ok, false);
-assert.equal(validateServerUrl("https://api.example.com/v1?foo=1").ok, false);
-assert.equal(validateServerUrl("ftp://api.example.com").ok, false);
-assert.equal(validateServerUrl("").ok, false);
+const form = { model: "m", url: "", key: "", driver: "", custom: false };
+assert.equal(formProblem(form), null);
+for (const [change, field] of [
+  [{ model: " " }, "model"],
+  [{ custom: true }, "url"],
+  [{ key: "a b" }, "key"],
+  [{ driver: "Has Space" }, "driver"],
+])
+  assert.equal(formProblem({ ...form, ...change })?.field, field);
+assert.equal(driverIdFor("lab/GPT 4.1 (mini)"), "gpt-4-1-mini");
 
-// 78: API key format and provider prefix hints
-assert.equal(validateApiKeyFormat("sk-ant-validkey123", "anthropic").ok, true);
-assert.equal(validateApiKeyFormat("sk-ant-validkey123", "anthropic").warning, null);
-assert.ok(validateApiKeyFormat("wrong-prefix-123", "anthropic").warning?.includes("sk-ant-"));
-assert.equal(validateApiKeyFormat("key with space", "openai").ok, false);
-assert.equal(validateApiKeyFormat('key"quote', "openai").ok, false);
-assert.equal(validateApiKeyFormat("a".repeat(600), "openai").ok, false);
+assert.equal(priceText({ price_per_mtok_input: 0, price_per_mtok_output: 0 }), "free");
+assert.equal(priceText({ price_per_mtok_input: 1, price_per_mtok_output: 2 }), "$1 per M input / $2 per M output");
+assert.equal(priceText({ price_per_mtok_input: 1, price_per_mtok_output: 2 }, "decision"), "$1 per M input");
+// Jev at $0.042 a million tokens: about $0.00014 a decision, as docs/model-results.md measured.
+assert.equal(costText("decision", 0.042, null), "about $0.15 for 1,000 decisions");
+assert.equal(costText("llm", 1, 10), "about $8 for 1,000 decisions");
+assert.equal(costText("llm", null, 10), "");
 
-// 79 & 80: price and model ID validation
-assert.equal(validatePriceInput("").value, undefined);
-assert.equal(validatePriceInput("0.42").value, 0.42);
-assert.equal(validatePriceInput("-1").ok, false);
-assert.equal(validatePriceInput("2000000").ok, false);
-assert.equal(validateModelId("  gpt-6-luna  ").model, "gpt-6-luna");
-assert.equal(validateModelId("").ok, false);
-assert.equal(validateModelId("a".repeat(201)).ok, false);
-
-// 81: whole-form validation
-const badForm = validateConnectForm({
-  kind: "llm",
-  provider: { id: "custom" },
-  model: "my-model",
-  baseUrl: "http://remote.example.com/v1",
-  apiKey: "sk-123456",
-  priceIn: "0.5",
-  priceOut: "1.5",
-});
-assert.equal(badForm.ok, false);
-assert.equal(badForm.field, "url");
-
-const goodForm = validateConnectForm({
-  kind: "llm",
-  provider: { id: "anthropic" },
-  model: "claude-haiku-5-5",
-  apiKey: "badprefix-123",
-  priceIn: "0.1",
-  priceOut: "0.5",
-});
-assert.equal(goodForm.ok, true);
-assert.equal(goodForm.warnings.length, 1);
-
-// 82: endpoint name slug derivation
-assert.equal(deriveEndpointName("openai/gpt-6-luna"), "gpt-6-luna");
-assert.equal(deriveEndpointName("accounts/fireworks/models/rune"), "rune");
-assert.equal(deriveEndpointName("---"), "");
-
-// 83 & 84: catalog filtering and sorting
-const catalog = [
-  { id: "alpha/cheap", name: "Cheap Alpha", price_per_mtok_input: 0.05, price_per_mtok_output: 0.1 },
-  { id: "beta/free", name: "Free Beta", price_per_mtok_input: 0, price_per_mtok_output: 0 },
-  { id: "gamma/unpriced", name: "Gamma Local" },
-  { id: "delta/pro", name: "Delta Pro", price_per_mtok_input: 5.0, price_per_mtok_output: 15.0 },
+const models = [
+  { id: "lab/big", name: "Big", price_per_mtok_input: 5 },
+  { id: "lab/small", price_per_mtok_input: 0.5 },
+  { id: "lab/unknown" },
+  { id: "lab/free", price_per_mtok_input: 0 },
 ];
-assert.equal(filterModels(catalog, "", { freeOnly: true }).length, 1);
-assert.equal(filterModels(catalog, "", { pricedOnly: true }).length, 3);
-assert.equal(filterModels(catalog, "", { maxInputPrice: 0.1 }).length, 2);
-assert.equal(filterModels(catalog, "delta pro")[0].id, "delta/pro");
-assert.equal(sortModels(catalog, "price_asc")[0].id, "beta/free");
-assert.equal(sortModels(catalog, "price_asc").at(-1).id, "gamma/unpriced");
-assert.equal(sortModels(catalog, "price_desc")[0].id, "delta/pro");
-assert.equal(sortModels(catalog, "name")[0].id, "alpha/cheap");
+const ids = (options) => searchModels(models, options).map((m) => m.id.slice(4));
+assert.deepEqual(ids({ query: "LAB big" }), ["big"]);
+assert.deepEqual(ids({ sort: "price" }), ["free", "small", "big", "unknown"]);
+assert.deepEqual(ids({ maxPrice: 1 }), ["free", "small"]);
+assert.deepEqual(ids({ free: true }), ["free"]);
+assert.equal(closestModel(models, "lab/smal"), "lab/small");
+assert.equal(closestModel(models, "unknwon"), "lab/unknown");
+assert.equal(closestModel(models, "something-else"), null);
 
-// 85 & 86: spend estimate and price badge formatting
-const estLlm = estimateDriveSpend({ kind: "llm", priceIn: 0.1, priceOut: 0.5, decisions: 120 });
-assert.equal(estLlm.priced, true);
-assert.ok(estLlm.totalUsd > 0 && estLlm.label.includes("120 decisions"));
-const estDec = estimateDriveSpend({ kind: "decision", priceIn: 0.042, decisions: 120 });
-assert.equal(estDec.priced, true);
-assert.equal(estimateDriveSpend({ kind: "decision" }).priced, false);
-assert.equal(formatPriceBadge({ price_per_mtok_input: 0, price_per_mtok_output: 0 }, "llm"), "free");
+const saved = { model: "lab/big", endpoint: "https://a.example/v1" };
+assert.equal(savedEndpoint([saved], " lab/big ", "https://a.example/v1/")?.model, "lab/big");
+assert.equal(savedEndpoint([saved], "lab/big", "https://b.example/v1"), undefined);
+assert.equal(activityText({}), "no calls yet");
 assert.equal(
-  formatPriceBadge({ price_per_mtok_input: 0.042, price_per_mtok_output: 5 }, "decision"),
-  "$0.042 per M input",
+  activityText({ calls: 1, errors: 2, latency_ms: { mean: 81.6 }, spent_usd: 0.01, cooldown_s: 3.2 }),
+  "1 call · 2 errors · 82 ms average · $0.0100 spent · resting for 4 s",
 );
+assert.equal(readinessText([{}, { available: false }, {}]), "2 ready · 1 needs a key");
 
-// 87: endpoint health line formatting
-assert.equal(formatEndpointHealth({ key: "missing" }), "missing API key");
-assert.equal(formatEndpointHealth({ key: "set", calls: 0, errors: 0 }), "ready");
-const healthLine = formatEndpointHealth({
-  key: "set",
-  calls: 4,
-  errors: 1,
-  cooldown_s: 12,
-  latency_ms: { mean: 145.6 },
-  spent_usd: 0.0025,
-});
-assert.ok(healthLine.includes("cooldown 12s") && healthLine.includes("4 calls") && healthLine.includes("146 ms avg"));
-
-// 88 & 89: provider capabilities and key usage summary
-const localCap = providerCapabilities({ id: "ollama", local: true, needs_key: false }, "llm");
-assert.equal(localCap.mode, "local");
-assert.equal(localCap.canAutoList, true);
-const orCap = providerCapabilities({ id: "openrouter", local: false, needs_key: true, key_set: false }, "decision");
-assert.equal(orCap.listsWithoutKey, true);
-assert.equal(orCap.canAutoList, true);
-
-const keySum = keyUsageSummary(
-  [
-    { id: "openrouter", key_set: true, from_shell: true, in_file: false, used_by: ["decision", "llm"] },
-    { id: "anthropic", key_set: false, from_shell: false, in_file: false, used_by: ["llm"] },
-  ],
-  [{ available: false }],
-);
-assert.equal(keySum.configured, 1);
-assert.equal(keySum.fromShell, 1);
-assert.equal(keySum.shared, 1);
-assert.equal(keySum.missingForAgents, 1);
-
-// 90 & 91: duplicate detection and save payload builder
-const agents = [
-  {
-    id: "llm:haiku",
-    available: true,
-    llm: { model: "claude-haiku-5-5", endpoint: "https://api.anthropic.com/v1", calls: 3, spent_usd: 0.01 },
-  },
-  {
-    id: "llm:broken",
-    available: false,
-    llm: { model: "gpt-6", endpoint: "https://api.openai.com/v1", key: "missing", calls: 0, spent_usd: 0 },
-  },
-];
-assert.equal(
-  findDuplicateEndpoint(agents, { provider: { base_url: "https://api.anthropic.com/v1" }, model: "claude-haiku-5-5" })
-    ?.id,
-  "llm:haiku",
-);
-assert.equal(
-  findDuplicateEndpoint(agents, { provider: { base_url: "https://api.anthropic.com/v1" }, model: "other" }),
-  null,
-);
-
-const payload = buildSavePayload({
-  kind: "decision",
-  provider: { id: "typesafe" },
-  model: " jev-preview ",
-  priceIn: "0.042",
-  priceOut: "99",
-  labelFn: (m) => `Jev ${m}`,
-});
-assert.equal(payload.model, "jev-preview");
-assert.equal(payload.price_per_mtok_input, 0.042);
-assert.equal(payload.price_per_mtok_output, undefined);
-
-// 92, 93 & 94: error classification, secret scrubbing and driver summary
-assert.equal(classifySetupError(new Error("HTTP 401 rejected the key")).category, "auth");
-assert.equal(classifySetupError(new Error("HTTP 429 rate limit")).category, "rate_limit");
-assert.equal(classifySetupError(new Error("did not send within 8 s")).category, "timeout");
-assert.equal(classifySetupError(new Error("stale session token")).category, "session");
-assert.equal(
-  classifySetupError(new Error("connection refused"), { local: true, label: "Ollama" }).category,
-  "unreachable",
-);
-assert.equal(maskSecretForLog("error echoing sk-secret-999 back", "sk-secret-999"), "error echoing *** back");
-
-const driverSum = summarizeConfiguredDrivers(agents);
-assert.equal(driverSum.total, 2);
-assert.equal(driverSum.ready, 1);
-assert.equal(driverSum.missingKey, 1);
-assert.equal(driverSum.calls, 3);
-
-// 95: ModelSetup wires connect-helpers.js cleanly
-const setupSrc = readFileSync(path.join(REPO, "static/js/ui/model-setup.js"), "utf8");
-for (const symbol of [
-  "validateConnectForm",
-  "validateServerUrl",
-  "estimateDriveSpend",
-  "formatPriceBadge",
-  "formatEndpointHealth",
-  "buildSavePayload",
-  "classifySetupError",
-  "maskSecretForLog",
-  "keyUsageSummary",
-]) {
-  assert.ok(setupSrc.includes(symbol), `model-setup.js should use ${symbol}`);
-}
-
-console.log("test_k3_python_connect: PASS (20 checks)");
+console.log("test_k3_python_connect: PASS");

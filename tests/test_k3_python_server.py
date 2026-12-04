@@ -88,6 +88,20 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((copied.npcs, copied.bbox, copied.preload), (first.npcs, first.bbox, first.preload))
         self.assertIsNone(copied.api_key)
 
+    def test_config_says_when_the_key_file_is_exposed(self):
+        with tempfile.TemporaryDirectory() as root:
+            env = Path(root) / ".env"
+            env.write_text("TYPESAFE_API_KEY=ts-top-secret\n")
+            env.chmod(0o644)
+            exposed = run_main("--config", env_file=env)[1]
+            env.chmod(0o600)
+            (Path(root) / ".gitignore").write_text(".env\n")
+            private = run_main("--config", env_file=env)[1]
+        self.assertIn(".env is readable by other accounts", exposed)
+        self.assertIn(".env is not listed in .gitignore", exposed)
+        self.assertNotIn("problem: .env", private)
+        self.assertNotIn("ts-top-secret", exposed)
+
     def test_check_reports_env_lines_that_are_ignored_and_can_fix_permissions(self):
         with tempfile.TemporaryDirectory() as root:
             env = Path(root) / ".env"

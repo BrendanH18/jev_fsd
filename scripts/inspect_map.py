@@ -38,7 +38,9 @@ MAP_REPORTS = {
     "roundabouts": reports.roundabouts,
     "crosswalks": reports.crosswalks,
     "transit": reports.transit,
+    "banned-turns": reports.banned_turns,
     "skipped-restrictions": reports.skipped_restrictions,
+    "dead-ends": reports.dead_ends,
     "coverage": reports.coverage,
     "sizes": reports.sizes,
 }

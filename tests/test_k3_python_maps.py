@@ -100,6 +100,16 @@ class MapReportTests(unittest.TestCase):
         self.assertEqual(len(skipped), len(self.view.layers["restrictions"]["skipped"]))
         self.assertTrue(all(row["reason"] for row in skipped))
 
+    def test_banned_turns_and_dead_ends(self):
+        banned = rows("banned-turns")
+        self.assertEqual(len(banned), len(self.view.layers["restrictions"]["restrictions"]))
+        self.assertTrue(all(row["rule"].startswith(("no ", "only ")) for row in banned))
+        self.assertTrue(any(row["hours"] == "always" for row in banned))
+        ends = {row["edge"] for row in rows("dead-ends")}
+        for edge in self.edges.values():
+            onward = [e for e in self.view.outgoing[edge["to"]] if e["to"] != edge["from"]]
+            self.assertEqual(edge["id"] in ends, not onward)
+
     def test_coverage_and_sizes(self):
         stop_signs = next(row for row in rows("coverage") if row["feature"] == "stop_signs")
         self.assertEqual(stop_signs["count"], len(self.pack["stops"]))
@@ -166,9 +176,9 @@ class BuildPlanTests(unittest.TestCase):
             box = (-123.2, 49.2, -123.1, 49.3)
             pack_path(Path(root), box).write_text(json.dumps({"bbox": box}))
             fetch.cache_path(Path(root), box).write_text("<osm/>")
-            out = run(fetch_map, "--list", "--maps-dir", root)[1]
+            _, out, notes = run(fetch_map, "--list", "--maps-dir", root)
         self.assertIn("custom          -123.2,49.2,-123.1,49.3", out)
-        self.assertIn("raw downloads   1 files", out)
+        self.assertIn("raw downloads   1 files", notes)
 
     def test_a_refused_box_says_why(self):
         self.assertIn("west (-123.1) must be less than east (-123.2)", run(fetch_map, "-123.1,49.2,-123.2,49.3")[2])
