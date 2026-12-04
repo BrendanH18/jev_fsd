@@ -1,7 +1,8 @@
 // Backing up the display and input preferences (ui/preferences.js): every remembered choice as one
 // JSON file, read back on another browser or after clearing site data, and a reset to first-run
-// defaults. Only the app's own `jev-fsd-ui-` keys and the graphics preset (an older key, stored as plain
-// text) are touched: saved drives, model set-ups and any other site data are left alone. Pure code, checked under Node
+// defaults. Only the app's own `jev-fsd-ui-` keys, the graphics preset and the controller settings (older
+// keys, stored as plain text) are touched: saved places, the odometer, saved drives, model set-ups and any
+// other site data are left alone. Pure code, checked under Node
 // (scripts/test_k3_hud-input-a11y_notices.mjs); ui/hud-extras.js binds the buttons.
 
 export const PREFERENCE_PREFIX = "jev-fsd-ui-";
@@ -9,15 +10,29 @@ export const BACKUP_KIND = "jev-fsd-preferences";
 export const BACKUP_VERSION = 1;
 export const BACKUP_MAX_BYTES = 256 * 1024;
 const KEY_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
-// Preferences kept under a key from before the `ui-` prefix, as bare text (preferences.js `legacy`).
-const LEGACY_KEYS = Object.freeze({ quality: "jev-fsd-quality" });
+// Settings kept as bare text under a key without the `ui-` prefix: the graphics preset, gamepads and wheels.
+const LEGACY_KEYS = Object.freeze({
+  quality: "jev-fsd-quality",
+  "gamepad-dead-zone": "jev-gamepad-dead-zone",
+  "gamepad-steer-response": "jev-gamepad-steer-response",
+  "gamepad-pedals": "jev-gamepad-pedals",
+  "gamepad-rumble": "jev-gamepad-rumble",
+  "gamepad-look-speed": "jev-gamepad-look-speed",
+  "gamepad-look-invert": "jev-gamepad-look-invert",
+  "wheel-pedals": "jev-wheel-pedals",
+  "wheel-steering": "jev-wheel-steering",
+});
+// Records that share the prefix but are not settings.
+const RECORDS = Object.freeze(["places", "odometer-m"]);
+const isSetting = (name) => KEY_PATTERN.test(name) && !RECORDS.includes(name);
 
 const keysOf = (storage) => {
   const keys = [];
   for (let i = 0; i < (storage?.length ?? 0); i++) {
     const key = storage.key(i);
-    if (typeof key === "string" && (key.startsWith(PREFERENCE_PREFIX) || Object.values(LEGACY_KEYS).includes(key)))
-      keys.push(key);
+    if (typeof key !== "string") continue;
+    const own = key.startsWith(PREFERENCE_PREFIX) && !RECORDS.includes(key.slice(PREFERENCE_PREFIX.length));
+    if (own || Object.values(LEGACY_KEYS).includes(key)) keys.push(key);
   }
   return keys.sort();
 };
@@ -67,7 +82,7 @@ export function parseBackup(text) {
   const preferences = {};
   let skipped = 0;
   for (const [name, value] of Object.entries(data.preferences)) {
-    if (!KEY_PATTERN.test(name) || value === undefined || typeof value === "function") skipped++;
+    if (!isSetting(name) || value === undefined || typeof value === "function") skipped++;
     else preferences[name] = value;
   }
   return { preferences, skipped, error: "" };
@@ -77,7 +92,7 @@ export function parseBackup(text) {
 export function restorePreferences(preferences, storage = globalThis.localStorage) {
   let stored = 0;
   for (const [name, value] of Object.entries(preferences ?? {})) {
-    if (!KEY_PATTERN.test(name)) continue;
+    if (!isSetting(name)) continue;
     const legacy = Object.hasOwn(LEGACY_KEYS, name) ? LEGACY_KEYS[name] : null;
     if (legacy && typeof value !== "string") continue;
     try {

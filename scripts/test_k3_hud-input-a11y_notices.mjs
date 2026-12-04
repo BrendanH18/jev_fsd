@@ -173,8 +173,8 @@ const STORED = {
 
 test("a settings backup holds every readable choice of the app and nothing else", () => {
   const values = collectPreferences(memory(STORED));
-  assert.deepEqual(values, { "hud-theme": "light", "odometer-m": 12345, "speed-units": "mph" });
-  assert.equal(backupNote(values), "3 saved choices on this device");
+  assert.deepEqual(values, { "hud-theme": "light", "speed-units": "mph" });
+  assert.equal(backupNote(values), "2 saved choices on this device");
   assert.equal(backupNote({ a: 1 }), "1 saved choice on this device");
   assert.equal(backupNote({}), "No saved choices yet");
   const file = JSON.parse(backupText(values, new Date("2026-12-03T15:30:00Z")));
@@ -198,13 +198,31 @@ test("the graphics preset, kept as bare text under an older key, is backed up, r
   assert.equal(storage.getItem("jev-fsd-decision"), "jev");
 });
 
+test("gamepad and wheel settings are backed up, restored and reset", () => {
+  const stored = { "jev-gamepad-dead-zone": "0.2", "jev-wheel-steering": '{"range":900}' };
+  const storage = memory(stored);
+  const values = collectPreferences(storage);
+  assert.deepEqual(values, { "gamepad-dead-zone": "0.2", "wheel-steering": '{"range":900}' });
+  const fresh = memory({});
+  assert.equal(restorePreferences(parseBackup(backupText(values)).preferences, fresh), 2);
+  for (const [key, value] of Object.entries(stored)) assert.equal(fresh.getItem(key), value);
+  assert.equal(clearPreferences(storage), 2);
+  assert.equal(storage.map.size, 0);
+});
+
+test("a backup never replaces saved places or the odometer", () => {
+  const read = parseBackup(backupText({ places: {}, "odometer-m": 5, "speed-units": "mph" }));
+  assert.deepEqual(read.preferences, { "speed-units": "mph" });
+  assert.equal(read.skipped, 2);
+});
+
 test("a backup file restores on another browser, and a wrong file is refused with a reason", () => {
   const values = collectPreferences(memory(STORED));
   const read = parseBackup(backupText(values));
   assert.equal(read.error, "");
   assert.equal(read.skipped, 0);
   const fresh = memory({ "other-site-key": '"kept"' });
-  assert.equal(restorePreferences(read.preferences, fresh), 3);
+  assert.equal(restorePreferences(read.preferences, fresh), 2);
   assert.deepEqual(collectPreferences(fresh), values);
   assert.equal(fresh.getItem("other-site-key"), '"kept"');
 
@@ -244,8 +262,9 @@ test("a backup file restores on another browser, and a wrong file is refused wit
 
 test("Reset all settings forgets the app's choices and leaves other site data", () => {
   const storage = memory(STORED);
-  assert.equal(clearPreferences(storage), 4);
-  assert.equal(storage.map.size, 1);
+  assert.equal(clearPreferences(storage), 3);
+  assert.equal(storage.map.size, 2);
+  assert.equal(storage.getItem(`${PREFERENCE_PREFIX}odometer-m`), "12345");
   assert.equal(storage.getItem("other-site-key"), '"kept"');
   assert.equal(clearPreferences(storage), 0);
   assert.equal(clearPreferences(null), 0);

@@ -479,17 +479,13 @@ async function runChecks(check) {
   const armed = $("prefs-reset").textContent;
   const kept = storage.map.size;
   $("prefs-reset").click();
+  const left = [...storage.map.keys()].sort().join(" ");
   check(
     "Reset all settings asks twice, then forgets every choice",
-    armed === "Select again to reset" && kept > 0 && storage.map.size === 0,
-    `${armed} ${kept} ${storage.map.size}`,
+    armed === "Select again to reset" && kept > 2 && !storage.getItem("jev-fsd-ui-speed-units"),
+    `${armed} ${kept}`,
   );
-  extras.leave();
-  check(
-    "leaving the page after a reset does not write the old odometer back",
-    storage.map.size === 0 && extras.odometer.total === 0,
-    [...storage.map.keys()].join(" "),
-  );
+  check("a reset keeps the saved places", left.split(" ").includes("jev-fsd-ui-places"), left);
   hud.toggleSettings(false);
   const help = $("keys-help");
   change($("keys-filter"), "cruise");
@@ -566,6 +562,7 @@ async function runChecks(check) {
   // Driving aids
   const audio = extras.audio;
   change($("turn-chime"), true);
+  extras.chime({ next_turn: "right", turn_in_m: 110, remaining_m: 2010 }, 10, false);
   frame({ nav: { next_turn: "right", turn_in_m: 100, remaining_m: 2000 } });
   frame({ nav: { next_turn: "right", turn_in_m: 90, remaining_m: 1990 } });
   check(

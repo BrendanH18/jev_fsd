@@ -934,7 +934,7 @@ export class DriveLab {
                   class: "text-button practice-reset-undo",
                   onclick: async () => {
                     try {
-                      const restored = await importPracticeBackup(before, undefined, () => true);
+                      const restored = await importPracticeBackup(before, undefined, () => false);
                       if (!restored) throw new Error("Progress changed since the reset.");
                       this.practice = practice = { records: restored.practice, available: restored.available };
                       roadTests = { records: restored.roadTests, available: restored.available };

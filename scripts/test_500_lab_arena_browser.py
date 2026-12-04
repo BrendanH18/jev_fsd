@@ -958,6 +958,14 @@ def check_k3_app(page, url):
     library.locator(".practice-reset-undo").click()
     expect(library.locator(".practice-backup-status")).to_have_text("Reset undone. Your progress is back.")
     assert set(page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)) == {"flagger", "door-zone"}
+    # Undo never replaces progress recorded since the reset.
+    library.get_by_role("button", name="Reset progress").click()
+    library.locator("button.confirming").click()
+    expect(library.locator(".practice-backup-status")).to_contain_text("progress cleared")
+    page.evaluate("([key, saved]) => localStorage.setItem(key, JSON.stringify(saved))", [key, {"door-zone": record}])
+    library.locator(".practice-reset-undo").click()
+    expect(library.locator(".practice-backup-status")).to_contain_text("Progress changed since the reset.")
+    assert set(page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)) == {"door-zone"}
     # Saved progress that cannot be read is said to be.
     expect(library.locator(".practice-unreadable")).to_be_hidden()
     page.evaluate("key => { localStorage.setItem(key, '{broken'); window.__jev.lab.challenges(); }", key)

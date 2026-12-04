@@ -310,12 +310,7 @@ export class HudExtras {
     this.initTools();
     this.initGarage();
     this.bindKeys();
-    globalThis.addEventListener?.("pagehide", () => this.leave());
-  }
-
-  // The page is going: keep the odometer, unless its saved total was just reset or imported.
-  leave() {
-    return this.settingsReplaced ? false : this.odometer.flush();
+    globalThis.addEventListener?.("pagehide", () => this.odometer.flush());
   }
 
   // A remembered checkbox: applies now and on every change.
@@ -829,8 +824,6 @@ export class HudExtras {
   }
 
   reload() {
-    this.settingsReplaced = true;
-    this.odometer = new Odometer({ storage: this.storage });
     if (this.storage) return; // (a detached HUD under test keeps its page)
     setTimeout(() => globalThis.location?.reload(), 900);
   }
@@ -1196,8 +1189,8 @@ export class HudExtras {
       this.chimed = false;
     }
     if (!turning || this.chimed || nav.turn_in_m > Math.max(120, Math.abs(speed) * 6)) return false;
-    this.chimed = true;
     if (!this.turnChime || !driving) return false;
+    this.chimed = true;
     if (this.audio?.enabled) this.audio.turnChime?.();
     this.captions?.show?.("turn-chime", "Turn chime", 1200);
     return true;
