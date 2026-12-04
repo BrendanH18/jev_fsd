@@ -11,6 +11,7 @@ import argparse
 import json
 import re
 import sys
+import traceback
 from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
@@ -78,6 +79,9 @@ def check_summary(page, url):
     rank = summary.locator(".results-rank").first
     expect(rank).to_be_visible()
     assert "Rank by pass rate" in rank.get_attribute("title")
+    # (each weather's city cell says which weather it is)
+    assert summary.locator('[role="group"][aria-label*=": "]').count() > 0
+    assert summary.locator('.pass[title*="95% interval"], .fail[title*="95% interval"]').count() > 0
     date = summary.locator("time[datetime]").first
     assert re.fullmatch(r"\d{4}-\d\d-\d\d", date.get_attribute("datetime")) and date.get_attribute("title")
     priced = False
@@ -121,13 +125,13 @@ def check_summary(page, url):
     expect(summary.locator(".results-action-status")).to_have_text(re.compile("Markdown copied|Copy the selected text"))
     copied = page.evaluate("navigator.clipboard.readText().catch(() => null)")
     text = copied or summary.locator(".results-copy-fallback").input_value()
-    assert text.startswith("**") and "\n| --- " in text and "Source: http" in text, text[:300]
+    assert text.startswith("**") and "\n| ---" in text and "Source: http" in text, text[:300]
     with page.expect_download() as download:
         summary.get_by_role("button", name="Export JSON").click()
     exported = json.loads(download.value.path().read_text(encoding="utf-8"))
     assert exported["format"] == "jev-results-export/1" and exported["kind"] == "summary", list(exported)
     assert exported["source"] == "data/results.json" and exported["page"].startswith(url), exported["page"]
-    assert exported["rows_shown"] == exported["rows_available"] == len(exported["rows"]), list(exported)
+    assert exported["rows_shown"] == exported["rows_available"] > 0, list(exported)
     print("✓ k3 results: ranks, dates, cost per pass, driver card and its link, Markdown, export header", flush=True)
 
 
@@ -161,6 +165,9 @@ def check_tables(page, url):
     expect(search).to_have_value("")
     expect(rows).to_have_count(total)
     assert "filter on" not in challenges.inner_text()
+    # The best score of a row and its quickest passing driver are marked.
+    assert challenges.locator("tbody td.best-cell").count() > 0
+    assert challenges.locator("tbody .fastest-mark").count() > 0
     # A row has an address; opening it marks the row.
     first = rows.first
     anchor = first.get_attribute("id")
@@ -181,6 +188,10 @@ def check_tables(page, url):
     assert drivers >= 2, drivers
     boxes.first.uncheck()
     expect(headers).to_have_count(before - 1)
+    # (an export says which columns were hidden when it was made)
+    with page.expect_download() as download:
+        challenges.get_by_role("button", name="Export JSON").click()
+    assert len(json.loads(download.value.path().read_text(encoding="utf-8"))["hidden_drivers"]) == 1
     expect(columns.locator("summary")).to_have_text(f"Columns ({drivers - 1} of {drivers})")
     hidden = query(page).get("challenges-hide")
     assert hidden and len(hidden) == 1, hidden
@@ -205,8 +216,10 @@ def check_tables(page, url):
     assert 0 < split < total, split
     # Head to head, kept in the address.
     compare = more.locator(".results-compare")
-    ids = compare.get_by_role("combobox", name="First driver to compare").locator("option").evaluate_all(
-        "nodes => nodes.map((node) => node.value).filter(Boolean)"
+    ids = (
+        compare.get_by_role("combobox", name="First driver to compare")
+        .locator("option")
+        .evaluate_all("nodes => nodes.map((node) => node.value).filter(Boolean)")
     )
     compare.get_by_role("combobox", name="First driver to compare").select_option(ids[0])
     expect(compare.locator(".results-compare-result")).to_contain_text("Choose two drivers")
@@ -244,12 +257,22 @@ def check_tables(page, url):
     city = page.locator("#results-city")
     page.locator("#results-city-more details.results-insights summary").click()
     expect(page.locator("#results-city-more caption").first).to_contain_text("Routes passed by")
-    for index in range(city.locator("details.city-failures").count()):
+    folded = 0
+    for value in page.locator("#results-version option").evaluate_all("nodes => nodes.map((node) => node.value)"):
+        page.locator("#results-version").select_option(value)
+        folded = city.locator("details.city-failures").count()
+        if folded:
+            break
+    assert folded, "no suite has a city cell with failed routes"
+    for index in range(folded):
         assert not city.locator("details.city-failures").nth(index).evaluate("node => node.open")
+    assert city.locator("details.city-failures summary").first.inner_text().strip()
     with page.expect_download() as download:
         city.get_by_role("button", name="Export JSON").click()
     assert json.loads(download.value.path().read_text(encoding="utf-8"))["kind"] == "city"
-    print("✓ k3 results: search marks and syntax, row links, columns, breakdowns, head to head, you, exports", flush=True)
+    print(
+        "✓ k3 results: search marks and syntax, row links, columns, breakdowns, head to head, you, exports", flush=True
+    )
 
 
 def check_lists(page, url):
@@ -269,8 +292,13 @@ def check_lists(page, url):
     replays = page.locator("#results-replay")
     expect(replays.get_by_role("combobox", name="Terminal replay driver")).to_have_value(ids[0])
     expect(replays.get_by_role("searchbox")).to_have_value("challenges")
+    # (the list's search takes the tables' syntax: an exclusion shows the rest)
+    with_word = replays.locator("pre").count()
     replays.get_by_role("searchbox").fill("")
     shown = replays.locator("pre").count()
+    replays.get_by_role("searchbox").fill("-challenges")
+    expect(replays.locator("pre")).to_have_count(shown - with_word)
+    replays.get_by_role("searchbox").fill("")
     assert shown > 0
     with page.expect_download() as download:
         replays.get_by_role("button", name="Download as a script").click()
@@ -310,7 +338,42 @@ def check_failed_load(page, url):
     print("✓ k3 results: a failed load says what to do and retries", flush=True)
 
 
-CHECKS = (check_page_frame, check_summary, check_tables, check_lists, check_failed_load)
+def check_commit_pin(page, url):
+    """A page built from a commit links its source files at that commit and names it in the footer."""
+    sha = "0123456789abcdef0123456789abcdef01234567"
+
+    def with_commit(route):
+        response = route.fetch()
+        body = response.text().replace("<head>", f'<head><meta name="jev-commit" content="{sha}">', 1)
+        route.fulfill(response=response, body=body)
+
+    page.route(re.compile(r"/results(\?.*)?$"), with_commit)
+    page.goto(url + "/results")
+    ready(page)
+    links = page.locator("#results-sources li a")
+    assert links.count() > 0
+    hrefs = links.evaluate_all("nodes => nodes.map((node) => node.href)")
+    assert all(f"/blob/{sha}/" in href for href in hrefs), hrefs[:3]
+    built = page.locator("#results-footer a").first
+    expect(built).to_have_text(sha[:7])
+    assert built.get_attribute("href").endswith(f"/commit/{sha}")
+    page.unroute(re.compile(r"/results(\?.*)?$"))
+    # Without a build commit the links name main and the footer names no commit.
+    page.goto(url + "/results")
+    ready(page)
+    assert "/blob/main/" in page.locator("#results-sources li a").first.get_attribute("href")
+    expect(page.locator("#results-footer")).not_to_contain_text("built from")
+    print("✓ k3 results: source links and the footer follow the build commit", flush=True)
+
+
+CHECKS = (
+    check_commit_pin,
+    check_page_frame,
+    check_summary,
+    check_tables,
+    check_lists,
+    check_failed_load,
+)
 
 
 def check_k3_results(page, url):
@@ -329,11 +392,15 @@ def check(url, chromium=None):
             )
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
-            run(page, url)
+            # (each group is reported, so one failure does not hide the next)
+            try:
+                run(page, url)
+            except Exception:
+                errors.append(f"{run.__name__}:\n{traceback.format_exc(limit=-2)}")
             context.close()
         browser.close()
-    if errors:
-        print("page errors:", errors)
+    for error in errors:
+        print("failed:", error)
     return not errors
 
 

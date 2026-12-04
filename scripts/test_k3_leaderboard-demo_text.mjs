@@ -1,18 +1,17 @@
 // Third-thousand batch, leaderboard and demo: the leaderboard's text exports
 // (static/js/lab/results-text.js) and the additions to its filters (static/js/lab/results-filters.js):
 // the search syntax, marking what a search found, the filters in effect, hidden columns and row links.
-import assert, { same } from "./safe_assert.mjs";
+import assert from "./safe_assert.mjs";
 
 const text = await import("../static/js/lab/results-text.js");
 const filters = await import("../static/js/lab/results-filters.js");
 
-// Entries 24 and 25: Markdown tables.
+// Markdown tables.
 assert.equal(
-  text.markdownTable(["Drive", "Rules"], [
-    ["Right on red", "✓ 12.0 s"],
-    ["A | B\nsecond line", "✗ red light"],
-    ["Short row"],
-  ]),
+  text.markdownTable(
+    ["Drive", "Rules"],
+    [["Right on red", "✓ 12.0 s"], ["A | B\nsecond line", "✗ red light"], ["Short row"]],
+  ),
   [
     "| Drive | Rules |",
     "| --- | --- |",
@@ -23,13 +22,16 @@ assert.equal(
 );
 assert.equal(text.markdownTable(["#", "Name"], [[1, "x"]], ["r"]), "| # | Name |\n| ---: | --- |\n| 1 | x |");
 assert.equal(
-  text.markdownExport("Suite v2: summary", ["A"], [["1"]], { url: "https://example.test/results?x=1", note: "Two rows hidden." }),
+  text.markdownExport("Suite v2: summary", ["A"], [["1"]], {
+    url: "https://example.test/results?x=1",
+    note: "Two rows hidden.",
+  }),
   "**Suite v2: summary**\n\n| A |\n| --- |\n| 1 |\n\nTwo rows hidden.\n\nSource: https://example.test/results?x=1\n",
 );
 assert.equal(text.markdownExport("T", ["A"], []), "**T**\n\n| A |\n| --- |\n");
 assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
 
-// Entry 27: what every exported JSON file says about itself.
+// What every exported JSON file says about itself.
 {
   const envelope = text.exportEnvelope("city", {
     version: "v2",
@@ -38,7 +40,7 @@ assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
     shown: 3,
     of: 15,
   });
-  same(envelope, {
+  assert.deepEqual(envelope, {
     format: "jev-results-export/1",
     kind: "city",
     version: "v2",
@@ -48,7 +50,7 @@ assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
     rows_shown: 3,
     rows_available: 15,
   });
-  same(Object.keys(text.exportEnvelope("summary", { version: "legacy", now: new Date(0) })), [
+  assert.deepEqual(Object.keys(text.exportEnvelope("summary", { version: "legacy", now: new Date(0) })), [
     "format",
     "kind",
     "version",
@@ -57,7 +59,7 @@ assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
   ]);
 }
 
-// Entry 60: the replay commands as a script.
+// The replay commands as a script.
 {
   const script = text.replayScript(
     [
@@ -70,11 +72,16 @@ assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
         engine: "node v22.23.4",
         command: "node scripts/arena_node.mjs --replay data/recordings/a.json.gz --check replay",
       },
-      { driver: "rules", label: "City\nsuite", track: "guarded", command: "node scripts/bench_node.mjs --replay b.json" },
+      {
+        driver: "rules",
+        label: "City\nsuite",
+        track: "guarded",
+        command: "node scripts/bench_node.mjs --replay b.json",
+      },
     ],
     { title: "Published replays" },
   );
-  same(script.split("\n"), [
+  assert.deepEqual(script.split("\n"), [
     "#!/usr/bin/env bash",
     "# Published replays: 2 recordings, replayed from the saved answers with no model call.",
     "# Start the server first (uv run server.py) and run this from the repository root.",
@@ -91,23 +98,26 @@ assert.equal(text.markdownTable(["a\\b"], []), "| a\\\\b |\n| --- |");
     "",
   ]);
   assert.match(text.replayScript([]), /0 recordings/);
-  assert.match(text.replayScript([{ driver: "a", label: "b", track: "guarded", command: "true" }]), /Replayed 1 recording\./);
+  assert.match(
+    text.replayScript([{ driver: "a", label: "b", track: "guarded", command: "true" }]),
+    /Replayed 1 recording\./,
+  );
 }
 
-// Entry 61: the port a replay command names.
+// The port a replay command names.
 assert.equal(text.replayPort("9001", false), 9001);
 assert.equal(text.replayPort("", false), 8322);
 assert.equal(text.replayPort("9001", true), 8322);
 assert.equal(text.replayPort("70000", false), 8322);
 assert.equal(text.replayPort("80a", false), 8322);
 
-// Entries 29 and 30: the search syntax.
-same(filters.parseQuery('Rain -snow "right on red" -"road test" - Montréal'), {
+// The search syntax.
+assert.deepEqual(filters.parseQuery('Rain -snow "right on red" -"road test" - Montréal'), {
   include: ["rain", "right on red", "-", "montreal"],
   exclude: ["snow", "road test"],
 });
-same(filters.parseQuery("  "), { include: [], exclude: [] });
-same(filters.parseQuery('"unclosed phrase'), { include: ["unclosed phrase"], exclude: [] });
+assert.deepEqual(filters.parseQuery("  "), { include: [], exclude: [] });
+assert.deepEqual(filters.parseQuery('"unclosed phrase'), { include: ["unclosed phrase"], exclude: [] });
 {
   const fields = ["Right on red", "right-on-red", "Montréal", "collision"];
   assert.equal(filters.queryMatches("montreal red", fields), true);
@@ -136,31 +146,35 @@ same(filters.parseQuery('"unclosed phrase'), { include: ["unclosed phrase"], exc
       .filterResultRows(
         rows,
         { ...filters.RESULTS_FILTERS, query },
-        { drivers: ["x"], describe: (row) => [row.id, row.cells[0].pass ? "pass" : "collision"], failed: (cell) => !cell.pass },
+        {
+          drivers: ["x"],
+          describe: (row) => [row.id, row.cells[0].pass ? "pass" : "collision"],
+          failed: (cell) => !cell.pass,
+        },
       )
       .map((row) => row.id);
-  same(run("a"), ["a", "ab"]);
-  same(run("a -ab"), ["a"]);
-  same(run("-collision"), ["a", "ab"]);
-  same(run('"collision"'), ["b"]);
+  assert.deepEqual(run("a"), ["a", "ab"]);
+  assert.deepEqual(run("a -ab"), ["a"]);
+  assert.deepEqual(run("-collision"), ["a", "ab"]);
+  assert.deepEqual(run('"collision"'), ["b"]);
 }
 
-// Entry 33: marking what a search found.
-same(filters.highlightParts("Right on red", "red"), [
+// Marking what a search found.
+assert.deepEqual(filters.highlightParts("Right on red", "red"), [
   { text: "Right on ", match: false },
   { text: "red", match: true },
 ]);
-same(filters.highlightParts("Montréal turn", "montreal"), [
+assert.deepEqual(filters.highlightParts("Montréal turn", "montreal"), [
   { text: "Montréal", match: true },
   { text: " turn", match: false },
 ]);
-same(filters.highlightParts("Red, red", "RED -blue"), [
+assert.deepEqual(filters.highlightParts("Red, red", "RED -blue"), [
   { text: "Red", match: true },
   { text: ", ", match: false },
   { text: "red", match: true },
 ]);
-same(filters.highlightParts("Plain", ""), [{ text: "Plain", match: false }]);
-same(filters.highlightParts("", "x"), [{ text: "", match: false }]);
+assert.deepEqual(filters.highlightParts("Plain", ""), [{ text: "Plain", match: false }]);
+assert.deepEqual(filters.highlightParts("", "x"), [{ text: "", match: false }]);
 assert.equal(
   filters
     .highlightParts("The unprotected left", "the left pro")
@@ -169,7 +183,7 @@ assert.equal(
   "The unprotected left",
 );
 
-// Entry 31: the filters in effect.
+// The filters in effect.
 {
   const facets = {
     map: {
@@ -196,7 +210,7 @@ assert.equal(
   };
   const state = { ...filters.RESULTS_FILTERS, query: " flagger ", map: "ottawa", issues: "fail", metric: "duration" };
   const active = filters.activeFilters(state, facets);
-  same(active, [
+  assert.deepEqual(active, [
     { key: "query", label: 'Search "flagger"' },
     { key: "map", label: "Ottawa" },
     { key: "issues", label: "Any failure" },
@@ -205,17 +219,17 @@ assert.equal(
   assert.equal(filters.activeFiltersText(filters.activeFilters(filters.RESULTS_FILTERS, facets)), "");
   assert.equal(filters.activeFiltersText([{ key: "map", label: "Ottawa" }]), "1 filter on: Ottawa");
   // (a value its control does not offer is not reported)
-  same(filters.activeFilters({ ...filters.RESULTS_FILTERS, map: "atlantis" }, facets), []);
+  assert.deepEqual(filters.activeFilters({ ...filters.RESULTS_FILTERS, map: "atlantis" }, facets), []);
 }
 
-// Entry 35: hidden driver columns in the address.
+// Hidden driver columns in the address.
 {
   const drivers = ["rules", "jev", "llm:haiku"];
   const read = (query) => [...filters.readHidden(new URLSearchParams(query), "challenges", drivers)];
-  same(read("challenges-hide=jev,ghost"), ["jev"]);
-  same(read("challenges-hide=llm%3Ahaiku,rules"), ["llm:haiku", "rules"]);
-  same(read("challenges-hide=rules,jev,llm%3Ahaiku"), []);
-  same(read("open-hide=jev"), []);
+  assert.deepEqual(read("challenges-hide=jev,ghost"), ["jev"]);
+  assert.deepEqual(read("challenges-hide=llm%3Ahaiku,rules"), ["llm:haiku", "rules"]);
+  assert.deepEqual(read("challenges-hide=rules,jev,llm%3Ahaiku"), []);
+  assert.deepEqual(read("open-hide=jev"), []);
   const params = new URLSearchParams("keep=1");
   filters.writeHidden(params, "challenges", new Set(["llm:haiku", "rules"]), drivers);
   assert.equal(params.get("challenges-hide"), "rules,llm:haiku");
@@ -226,11 +240,11 @@ assert.equal(
   assert.equal(params.has("challenges-hide"), false);
 }
 
-// Entry 34: row links.
+// Row links.
 assert.equal(filters.rowAnchor("challenges", "door-zone"), "challenges-row-door-zone");
 assert.equal(filters.rowAnchor("open", "a b/c"), "open-row-a-b-c");
-same(filters.readRowAnchor("#challenges-row-door-zone"), { section: "challenges", id: "door-zone" });
-same(filters.readRowAnchor("open-row-flagger"), { section: "open", id: "flagger" });
+assert.deepEqual(filters.readRowAnchor("#challenges-row-door-zone"), { section: "challenges", id: "door-zone" });
+assert.deepEqual(filters.readRowAnchor("open-row-flagger"), { section: "open", id: "flagger" });
 for (const hash of ["#city-row-kitsilano", "#challenges-heading", "#challenges-row-", "", null, "#challenges-row-a b"])
   assert.equal(filters.readRowAnchor(hash), null, String(hash));
 

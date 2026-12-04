@@ -151,7 +151,7 @@
 .results-compact .results-matrix th, .results-compact .results-matrix td { padding: 5px 10px; }
 .results-jumps a[aria-current="true"] { background: var(--lab-tint-strong); border-color: var(--lab-line-strong); color: var(--text); }
 .driver-card { width: min(92vw, 860px); max-height: 88vh; overflow: auto; padding: 22px; color: var(--text); }
-.driver-card::backdrop { background: rgba(0, 0, 0, 0.6); }
+.driver-card::backdrop { background: var(--backdrop); }
 .driver-card h2 { margin: 0 0 6px; font-size: 20px; }
 .driver-card h3 { margin: 18px 0 6px; font-size: 14px; }
 .driver-card .results-note, .driver-card .source-uses { color: var(--lab-text); font-size: 12px; line-height: 1.7; }
@@ -163,14 +163,14 @@
 @media (max-width: 600px) { .results-legend dl { grid-template-columns: 1fr; gap: 2px; } .results-legend dd { margin-bottom: 8px; } }
 @media print {
   .results header nav, .results .skip-link, .results-jumps, .results-toolbar, .results-page-tools, .results-legend, .results-compare, .results-insights:not([open]), .published-replay, .results-replay, .recorded-decisions, .results .row-permalink, .results-hardest, .results-copy-btn { display: none !important; }
-  body.results { background: #fff; color: #000; }
+  body.results { background: white; color: black; }
   .results main { max-width: none; padding: 0; }
   .results .panel, .results .table-wrap { background: none; border: 0; box-shadow: none; overflow: visible !important; max-height: none; }
   .results table { font-size: 9pt; }
-  .results th, .results td, .results small, .results .results-note, .results #results-status, .results .muted, .results code { color: #000 !important; }
-  .results .pass { color: #0a5a2a !important; }
-  .results .fail { color: #8a1010 !important; }
+  .results th, .results td, .results small, .results .results-note, .results #results-status, .results .muted, .results code { color: black !important; }
+  .results .pass { color: darkgreen !important; }
+  .results .fail { color: darkred !important; }
   .results tr { break-inside: avoid; }
   .results section { break-inside: auto; margin-bottom: 18pt; }
-  .results a { color: #000; text-decoration: none; }
+  .results a { color: black; text-decoration: none; }
 }

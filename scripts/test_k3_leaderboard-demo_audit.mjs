@@ -1,7 +1,7 @@
 // Third-thousand batch, leaderboard and demo: the results file's consistency checks and inventories
 // (static/js/lab/results-audit.js), the driver card (static/js/lab/results-driver.js) and the changes
 // to lab/results.js (row errors that name the row, commit-pinned links, the replay port).
-import assert, { same } from "./safe_assert.mjs";
+import assert from "./safe_assert.mjs";
 import { readFileSync } from "node:fs";
 
 const audit = await import("../static/js/lab/results-audit.js");
@@ -16,7 +16,10 @@ const now = Date.parse("2026-12-03T12:00:00Z");
 const base = () => ({
   format: results.RESULTS_FORMAT,
   maps: { kits: "Kitsilano" },
-  drivers: { rules: { label: "Rules", kind: "rules", about: "code" }, jev: { label: "Jev", kind: "jev", model: "jev-1" } },
+  drivers: {
+    rules: { label: "Rules", kind: "rules", about: "code" },
+    jev: { label: "Jev", kind: "jev", model: "jev-1" },
+  },
   rows: [
     {
       driver: "jev",
@@ -84,69 +87,69 @@ const base = () => ({
 });
 const clean = results.checkResults(base());
 
-// Entries 49 to 51: the consistency checks. A clean file has no warning; each fault is found by its code.
-same(audit.resultWarnings(clean, now), []);
+// The consistency checks. A clean file has no warning; each fault is found by its code.
+assert.deepEqual(audit.resultWarnings(clean, now), []);
 const codes = (change) => {
   const data = base();
   change(data);
   return audit.resultWarnings(results.checkResults(data), now).map((warning) => warning.code);
 };
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[2].driver = "ghost";
   }),
   ["unknown_driver"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[1].map = "atlantis";
     data.rows[0].drives[0].map = "mars";
   }),
   ["unknown_map", "unknown_map"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[0].passed = 2;
   }),
   ["pass_count"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[0].total = 3;
   }),
   ["drive_count"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[0].failed = [{ id: "zz", failures: ["x"] }];
   }),
   ["failed_unlisted", "failure_unexplained"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[0].failed.push({ id: "a", failures: ["x"] });
   }),
   ["failed_passed"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[1].failed.push({ id: "r8", failures: ["x"] });
   }),
   ["failed_count"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[1].date = "2027-06-01";
   }),
   ["future_date"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[0].model_share = 0.5;
   }),
   ["decision_shares"],
 );
-same(
+assert.deepEqual(
   codes((data) => {
     data.rows[1].recording = "data/recordings/tape.mp4";
   }),
@@ -163,16 +166,16 @@ same(
 {
   const warnings = audit.resultWarnings(committed);
   const hidden = warnings.filter((warning) => ["unknown_driver", "pass_count", "drive_count"].includes(warning.code));
-  same(
+  assert.deepEqual(
     hidden.map((warning) => warning.message),
     [],
   );
 }
 
-// Entry 54: what the file holds.
+// What the file holds.
 {
   const digest = audit.resultsDigest(clean);
-  same(digest, {
+  assert.deepEqual(digest, {
     rows: 3,
     drivers: 2,
     maps: 1,
@@ -183,10 +186,7 @@ same(
     oldest: "2026-11-21",
     newest: "2026-11-25",
   });
-  assert.equal(
-    audit.digestText(digest),
-    "3 runs · 26 drives · 2 drivers · 1 map · 6 source files · 1 recording",
-  );
+  assert.equal(audit.digestText(digest), "3 runs · 26 drives · 2 drivers · 1 map · 6 source files · 1 recording");
   const real = audit.resultsDigest(committed);
   assert.equal(real.rows, committed.rows.length);
   assert.equal(
@@ -195,14 +195,17 @@ same(
   );
 }
 
-// Entry 63: runs per suite version, for the suite picker.
-same([...audit.suiteRunCounts(clean)], [
-  ["v2", 2],
-  ["legacy", 1],
-]);
+// Runs per suite version, for the suite picker.
+assert.deepEqual(
+  [...audit.suiteRunCounts(clean)],
+  [
+    ["v2", 2],
+    ["legacy", 1],
+  ],
+);
 
-// Entries 55 and 56: source kinds and how many runs cite each file.
-same(
+// Source kinds and how many runs cite each file.
+assert.deepEqual(
   audit.sourceUsage(clean).map((entry) => `${entry.kind}:${entry.runs}:${entry.path}`),
   [
     "recording:1:data/recordings/jev.json.gz",
@@ -213,28 +216,31 @@ same(
     "other:1:docs/notes.md",
   ],
 );
-same(Object.keys(audit.SOURCE_KINDS).sort(), ["other", "recording", "result", "run", "submission"]);
+assert.deepEqual(Object.keys(audit.SOURCE_KINDS).sort(), ["other", "recording", "result", "run", "submission"]);
 {
   const usage = audit.sourceUsage(committed);
   assert.equal(usage.length, new Set(committed.rows.flatMap((row) => row.sources)).size);
   assert.ok(usage.every((entry) => entry.runs >= 1 && entry.kind in audit.SOURCE_KINDS));
 }
 
-// Entry 65: advice for a failed load.
+// Advice for a failed load.
 assert.match(audit.loadErrorAdvice(new Error("anything"), false), /offline/);
 assert.match(audit.loadErrorAdvice(new Error("Not a results file (jev-results/1).")), /build_results\.py/);
 assert.match(audit.loadErrorAdvice(Object.assign(new Error("gone"), { status: 404 })), /missing from this site/);
-assert.match(audit.loadErrorAdvice(new Error("Could not load bundled demo data results.json (HTTP 503).")), /Retry in a moment/);
+assert.match(
+  audit.loadErrorAdvice(new Error("Could not load bundled demo data results.json (HTTP 503).")),
+  /Retry in a moment/,
+);
 assert.match(audit.loadErrorAdvice(new TypeError("Failed to fetch")), /connection/);
 assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
 
-// Entries 43 to 47: the driver card.
+// The driver card.
 {
   assert.equal(driver.driverCard(clean, "nobody"), null);
   assert.equal(driver.driverCard(clean, "toString"), null);
   const card = driver.driverCard(clean, "jev");
   assert.equal(card.info.label, "Jev");
-  same(
+  assert.deepEqual(
     card.runs.map((run) => [run.suite_name, run.suite_version, run.track, run.map, run.weather, run.passed, run.total]),
     [
       ["Challenges and road tests", "v2", "guarded", null, null, 1, 2],
@@ -242,7 +248,7 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
     ],
   );
   assert.equal(card.runs[0].source, "data/results/2026-11-21/jev.json");
-  same(card.totals, {
+  assert.deepEqual(card.totals, {
     runs: 2,
     drives: 14,
     passed: 11,
@@ -255,14 +261,20 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
     first: "2026-11-21",
     last: "2026-11-25",
   });
-  same(card.decisions, { total: 100, model: 90, local: 8, fallback: 2, runs: 1 });
+  assert.deepEqual(card.decisions, { total: 100, model: 90, local: 8, fallback: 2, runs: 1 });
   assert.equal(
     driver.decisionsText(card.decisions),
     "90 by the model (90%) · 8 answered locally (8%) · 2 fell back to Rules (2%)",
   );
   assert.equal(driver.decisionsText(null), null);
-  same(
-    card.failures.map((failure) => [failure.id, failure.suite, failure.map, failure.weather, failure.reasons.join("+")]),
+  assert.deepEqual(
+    card.failures.map((failure) => [
+      failure.id,
+      failure.suite,
+      failure.map,
+      failure.weather,
+      failure.reasons.join("+"),
+    ]),
     [
       ["b", "challenges", null, null, "red light"],
       ["r3", "city", "kits", "rain", "stuck"],
@@ -273,7 +285,7 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
   assert.equal(rules.decisions, null);
   assert.equal(rules.totals.hard_brakes_per_km, null);
   assert.equal(rules.failures.length, 0);
-  // Entry 46: the card a link names.
+  // The card a link names.
   assert.equal(driver.readDriverParam(new URLSearchParams("driver=jev"), clean), "jev");
   assert.equal(driver.readDriverParam(new URLSearchParams("driver=ghost"), clean), null);
   assert.equal(driver.readDriverParam(new URLSearchParams(""), clean), null);
@@ -295,7 +307,7 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
   }
 }
 
-// Entry 53: a row error names the row's driver and suite.
+// A row error names the row's driver and suite.
 {
   const data = base();
   data.rows[1].passed = 99;
@@ -305,7 +317,7 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
   assert.throws(() => results.checkResults(nameless), /Results row 1 has invalid driver\./);
 }
 
-// Entry 104: links to source files can be pinned to the commit a demo was built from.
+// Links to source files can be pinned to the commit a demo was built from.
 {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   assert.equal(results.repositoryRef(sha), sha);
@@ -323,7 +335,7 @@ assert.match(audit.loadErrorAdvice(new Error("?")), /reload the page/);
   assert.ok(["a.json", "b.json"].map(results.repositoryArtifactUrl).every((url) => url.includes("/blob/main/")));
 }
 
-// Entry 61: the replay commands name the port they are given.
+// The replay commands name the port they are given.
 {
   const defaults = results.recordings(committed);
   assert.ok(defaults.length > 0 && defaults.every((row) => row.command.includes(" --port 8322 ")));

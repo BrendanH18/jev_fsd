@@ -179,7 +179,8 @@ function reportDownload(progress) {
 
 // The limits on one bundled download: how long it may take, and how a failed one is tried again.
 // Tests shorten them with setDemoDownloadLimits; the returned function restores the previous ones.
-const downloadLimits = { timeoutMs: 60_000, retries: 1, retryDelayMs: 400 };
+// No retry by default: the app and the arena have their own Retry controls. The leaderboard allows one.
+const downloadLimits = { timeoutMs: 60_000, retries: 0, retryDelayMs: 400 };
 export function setDemoDownloadLimits(limits = {}) {
   const previous = { ...downloadLimits };
   for (const key of Object.keys(downloadLimits)) {
@@ -429,7 +430,12 @@ function cachedPack(item) {
 }
 // What the demo holds in memory and how downloads are limited, for a console or a test.
 export function demoCacheState() {
-  return { packs: [...packCache.keys()], pack_limit: PACK_CACHE_LIMIT, results: Boolean(resultsPromise), ...downloadLimits };
+  return {
+    packs: [...packCache.keys()],
+    pack_limit: PACK_CACHE_LIMIT,
+    results: Boolean(resultsPromise),
+    ...downloadLimits,
+  };
 }
 
 function loadPack(item) {

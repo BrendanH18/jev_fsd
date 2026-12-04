@@ -2,7 +2,7 @@
 // (static/js/demo/api.js: retries, the download time limit, progress, the leaderboard and pack caches,
 // clearer errors) and its browser router (static/js/demo/routing.js: the heap frontier finds the
 // routes the frontier scan found, and the summary counts one turn as one).
-import assert, { same } from "./safe_assert.mjs";
+import assert from "./safe_assert.mjs";
 import { readFileSync } from "node:fs";
 import { browserRoute, routeFromLanes } from "../static/js/demo/routing.js";
 import { MapData, projectPoint } from "../static/js/map/mapdata.js";
@@ -34,16 +34,17 @@ const count = async (run) => {
 };
 
 // The limits can be read, changed and restored; bad values are refused.
-same(
+assert.deepEqual(
   ((state) => [state.timeoutMs, state.retries, state.retryDelayMs, state.pack_limit, state.results])(demoCacheState()),
-  [60_000, 1, 400, 3, false],
+  [60_000, 0, 400, 3, false],
 );
 assert.throws(() => setDemoDownloadLimits({ retries: -1 }), /retries must be a number of 0 or more/);
 assert.throws(() => setDemoDownloadLimits({ timeoutMs: "soon" }), RangeError);
-const restore = setDemoDownloadLimits({ retryDelayMs: 1, timeoutMs: 2000 });
+const restore = setDemoDownloadLimits({ retryDelayMs: 1, timeoutMs: 2000, retries: 1 });
 assert.equal(demoCacheState().retryDelayMs, 1);
 
-// Entry 81: a download that fails with no answer, or with a server error, is tried once more.
+// With a retry allowed (the leaderboard page allows one), a download that fails with no answer, or with
+// a server error, is tried once more.
 {
   let calls = 0;
   respond = () => (calls++ ? answer({ format: "nope" }) : Promise.reject(new TypeError("connection reset")));
@@ -77,7 +78,7 @@ assert.equal(demoCacheState().retryDelayMs, 1);
   slow();
 }
 
-// Entry 82: a download that never finishes is stopped and reported as slow.
+// A download that never finishes is stopped and reported as slow.
 {
   const quick = setDemoDownloadLimits({ timeoutMs: 40, retries: 0 });
   respond = (_url, options) =>
@@ -89,7 +90,7 @@ assert.equal(demoCacheState().retryDelayMs, 1);
   assert.equal(demoCacheState().timeoutMs, 2000);
 }
 
-// Entry 84: a damaged leaderboard says which row is wrong.
+// A damaged leaderboard says which row is wrong.
 for (const [rows, reason] of [
   [[{ driver: "a", suite: "city" }, null], /invalid leaderboard row 2\./],
   [[{ driver: "a", suite: "city" }, { suite: "city" }], /leaderboard row 2 has no driver or suite/],
@@ -100,9 +101,14 @@ for (const [rows, reason] of [
 }
 assert.equal(demoCacheState().results, false);
 
-// Entries 86 and 89: progress while the leaderboard downloads, then one download for every caller.
+// Progress while the leaderboard downloads, then one download for every caller.
 {
-  const body = JSON.stringify({ format: "jev-results/1", maps: {}, drivers: { a: {} }, rows: [{ driver: "a", suite: "city" }] });
+  const body = JSON.stringify({
+    format: "jev-results/1",
+    maps: {},
+    drivers: { a: {} },
+    rows: [{ driver: "a", suite: "city" }],
+  });
   const bytes = new TextEncoder().encode(body);
   const half = bytes.length >> 1;
   respond = () =>
@@ -125,7 +131,7 @@ assert.equal(demoCacheState().results, false);
     throw new Error("a listener that fails");
   });
   const first = await demoApi("/api/results");
-  same(seen, [
+  assert.deepEqual(seen, [
     { name: "results.json", loaded: half, total: bytes.length, done: false },
     { name: "results.json", loaded: bytes.length, total: bytes.length, done: false },
     { name: "results.json", loaded: bytes.length, total: bytes.length, done: true },
@@ -142,36 +148,37 @@ assert.equal(demoCacheState().results, false);
   assert.equal(seen.length, 3);
 }
 
-// Entry 80: the packs kept in memory are the three used most recently.
+// The packs kept in memory are the three used most recently.
 {
+  const kept = () => demoCacheState().packs;
   respond = (url) => {
     const name = url.pathname.split("/").at(-1);
     return answer(name === "catalog.json" ? catalog : packFor(name.replace(".json", "")));
   };
   for (const id of ["kitsilano", "calgary", "ottawa", "toronto"]) await demoApi(`/api/status?map=${id}`);
-  same(demoCacheState().packs, ["calgary", "ottawa", "toronto"]);
+  assert.deepEqual(kept(), ["calgary", "ottawa", "toronto"]);
   assert.equal(await count(() => demoApi("/api/status?map=calgary")), 0);
-  same(demoCacheState().packs, ["ottawa", "toronto", "calgary"]);
+  assert.deepEqual(kept(), ["ottawa", "toronto", "calgary"]);
   assert.equal(await count(() => demoApi("/api/status?map=kitsilano")), 1);
-  same(demoCacheState().packs, ["toronto", "calgary", "kitsilano"]);
+  assert.deepEqual(kept(), ["toronto", "calgary", "kitsilano"]);
   assert.equal(requests.filter((name) => name === "catalog.json").length, 1);
 }
 
-// Entry 79: an action the demo does not have names what was asked for.
+// An action the demo does not have names what was asked for.
 await assert.rejects(demoApi("/api/llm/check", {}), (error) => {
   assert.equal(error.code, "demo_unsupported");
   assert.equal(error.endpoint, "/api/llm/check");
-  assert.match(error.message, /^This action needs the local app \(\/api\/llm\/check is not part of the public demo\)\./);
+  assert.match(
+    error.message,
+    /^This action needs the local app \(\/api\/llm\/check is not part of the public demo\)\./,
+  );
   assert.match(error.message, /free Rules driver/);
   return true;
 });
 restore();
-same(
-  ((state) => [state.timeoutMs, state.retries, state.retryDelayMs])(demoCacheState()),
-  [60_000, 1, 400],
-);
+assert.deepEqual(((state) => [state.timeoutMs, state.retries, state.retryDelayMs])(demoCacheState()), [60_000, 0, 400]);
 
-// Entry 90: the heap frontier finds exactly the routes the frontier scan found. `scanRoute` is the
+// The heap frontier finds exactly the routes the frontier scan found. `scanRoute` is the
 // router as it was: the nearest pending edge found by scanning the pending set in insertion order.
 const SHARP_TURN = (130 * Math.PI) / 180;
 function scanRoute(map, from, to, { restrictions = false, hour = 15.5, weekday = 0, avoid = null } = {}) {
@@ -266,7 +273,7 @@ function scanRoute(map, from, to, { restrictions = false, hour = 15.5, weekday =
     if (!actual) continue;
     routed++;
     turnCounts.add(actual.turns.length);
-    // Entry 91: one turn is "1 turn".
+    // One turn is "1 turn".
     assert.match(
       actual.summary,
       actual.turns.length === 1 ? /^\d+ m · 1 turn$/ : new RegExp(`^\\d+ m · ${actual.turns.length} turns$`),

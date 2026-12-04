@@ -14,6 +14,7 @@ import sys
 from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
+from k3_leaderboard_demo_browser import check_k3_results
 from practice_goals_browser import check_practice_goals
 
 TIMEOUT_MS = 180_000
@@ -890,6 +891,7 @@ def check(url, chromium=None):
             ("arena", check_arena_recovery),
             ("app", check_k2_app),
             ("results", check_k2_results),
+            ("results", check_k3_results),
         ):
             # (the app's content security policy forbids the eval Playwright's helpers use)
             context = browser.new_context(

@@ -95,7 +95,7 @@ export function parseQuery(query) {
   const exclude = [];
   for (const match of fold(query).matchAll(/(-?)"([^"]*)"?|(\S+)/g)) {
     const word = match[3];
-    const negated = match[1] === "-" || (word !== undefined && word.startsWith("-") && word.length > 1);
+    const negated = match[1] === "-" || (word?.startsWith("-") && word.length > 1);
     const term = (match[2] ?? word.slice(negated ? 1 : 0)).replace(/\s+/g, " ").trim();
     if (term) (negated ? exclude : include).push(term);
   }

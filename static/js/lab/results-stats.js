@@ -4,7 +4,7 @@
 // (scripts/test_k3_leaderboard-demo_stats.mjs). Nothing here is written back into a result.
 
 const finite = Number.isFinite;
-const rate = (f) => (f && f.total ? f.passed / f.total : null);
+const rate = (f) => (f?.total ? f.passed / f.total : null);
 
 // The Wilson score interval for a pass fraction, as fractions of 1; null without a drive.
 export function passInterval(passed, total, z = 1.96) {
@@ -181,7 +181,15 @@ export function uniqueOutcomes(rows, drivers) {
 // Two drivers on the drives both ran: verdict counts, the drives they split on, and the mean
 // difference (first minus second) of `score(cell)` and of time over the drives where both have one.
 export function headToHead(rows, first, second, score = () => null) {
-  const result = { shared: 0, both: 0, neither: 0, onlyFirst: [], onlySecond: [], score_delta: null, time_delta_s: null };
+  const result = {
+    shared: 0,
+    both: 0,
+    neither: 0,
+    onlyFirst: [],
+    onlySecond: [],
+    score_delta: null,
+    time_delta_s: null,
+  };
   const scores = [];
   const times = [];
   for (const row of rows) {

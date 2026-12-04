@@ -17,7 +17,8 @@ export function resultWarnings(data, now = Date.now()) {
       warn("unknown_driver", index, `${name} names a driver the file does not describe, so no table shows it.`);
     const rowMaps = [row.map, ...(row.drives ?? []).map((drive) => drive.map)].filter((map) => typeof map === "string");
     const missing = [...new Set(rowMaps.filter((map) => !Object.hasOwn(maps, map)))];
-    if (missing.length) warn("unknown_map", index, `${name} uses a map missing from the catalog: ${missing.join(", ")}.`);
+    if (missing.length)
+      warn("unknown_map", index, `${name} uses a map missing from the catalog: ${missing.join(", ")}.`);
     if (Array.isArray(row.drives)) {
       const passed = row.drives.filter((drive) => drive.pass).length;
       if (row.drives.length !== row.total)
@@ -31,7 +32,9 @@ export function resultWarnings(data, now = Date.now()) {
           warn("failed_passed", index, `${name} explains a failure of "${failure.id}", which it lists as a pass.`);
       }
       const explained = new Set((row.failed ?? []).map((failure) => failure.id));
-      const unexplained = row.drives.filter((drive) => !drive.pass && !explained.has(drive.id)).map((drive) => drive.id);
+      const unexplained = row.drives
+        .filter((drive) => !drive.pass && !explained.has(drive.id))
+        .map((drive) => drive.id);
       if (unexplained.length)
         warn("failure_unexplained", index, `${name} gives no reason for failing: ${unexplained.join(", ")}.`);
     } else if (Array.isArray(row.failed) && row.failed.length > row.total - row.passed) {

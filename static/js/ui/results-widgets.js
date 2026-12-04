@@ -20,13 +20,7 @@ import {
   smallMoneyText,
   uniqueOutcomes,
 } from "../lab/results-stats.js";
-import {
-  SOURCE_KINDS,
-  digestText,
-  resultWarnings,
-  resultsDigest,
-  sourceUsage,
-} from "../lab/results-audit.js";
+import { SOURCE_KINDS, digestText, resultWarnings, resultsDigest, sourceUsage } from "../lab/results-audit.js";
 import { decisionsText, driverCard } from "../lab/results-driver.js";
 import { nextToTry, youVersus, youVersusText } from "../lab/results-you.js";
 import { queryMatches } from "../lab/results-filters.js";
@@ -43,7 +37,13 @@ export function timeEl(date, now = Date.now()) {
 // text appears in a field, selected, to copy by hand.
 export function copyButton(label, text, done = "Copied.") {
   const status = h("span", { class: "results-action-status", role: "status" });
-  const fallback = h("textarea", { class: "results-copy-fallback", readonly: true, hidden: true, rows: 4, "aria-label": label });
+  const fallback = h("textarea", {
+    class: "results-copy-fallback",
+    readonly: true,
+    hidden: true,
+    rows: 4,
+    "aria-label": label,
+  });
   const button = h(
     "button",
     {
@@ -112,9 +112,17 @@ export function matrixInsights({ title, name, rowTitle, mapName, kindOf, onSearc
           "p",
           { class: "results-note results-consensus" },
           `Of ${agreement.compared} drives at least two drivers ran: `,
-          textButton(`all passed ${agreement.all}`, () => onOutcome("pass"), "Show the drives every measured driver passed"),
+          textButton(
+            `all passed ${agreement.all}`,
+            () => onOutcome("pass"),
+            "Show the drives every measured driver passed",
+          ),
           " · ",
-          textButton(`verdicts split on ${agreement.split}`, () => onOutcome("split"), "Show the drives with split verdicts"),
+          textButton(
+            `verdicts split on ${agreement.split}`,
+            () => onOutcome("split"),
+            "Show the drives with split verdicts",
+          ),
           ` · none passed ${agreement.none}.`,
         ),
       );
@@ -131,7 +139,11 @@ export function matrixInsights({ title, name, rowTitle, mapName, kindOf, onSearc
           "Most frequent failure reasons: ",
           ...listed(
             reasons.map((entry) =>
-              textButton(`${entry.reason} (${entry.count})`, () => onSearch(`"${entry.reason}"`), "Show the drives with this reason"),
+              textButton(
+                `${entry.reason} (${entry.count})`,
+                () => onSearch(`"${entry.reason}"`),
+                "Show the drives with this reason",
+              ),
             ),
           ),
           ".",
@@ -192,7 +204,12 @@ export function matrixInsights({ title, name, rowTitle, mapName, kindOf, onSearc
 // The city grid by weather and by map.
 export function cityInsights({ name, mapName }) {
   const body = h("div", { class: "results-insights-body" });
-  const node = h("details", { class: "panel results-insights" }, h("summary", {}, "Breakdowns of the city rows shown"), body);
+  const node = h(
+    "details",
+    { class: "panel results-insights" },
+    h("summary", {}, "Breakdowns of the city rows shown"),
+    body,
+  );
   const cellText = (cell) => (cell.total ? `${cell.passed}/${cell.total}` : "–");
   function update(rows, drivers) {
     const names = drivers.map(name);
@@ -247,7 +264,12 @@ export function comparePanel({ section, drivers, name, score, rowTitle, onSearch
     const outcome = headToHead(rows, a, b, score);
     const [an, bn] = [name(first.value), name(second.value)];
     result.textContent = headToHeadText(outcome, an, bn);
-    const drive = (id) => h("li", {}, textButton(rowTitle(id), () => onSearch(id), "Show this drive in the table"));
+    const drive = (id) =>
+      h(
+        "li",
+        {},
+        textButton(rowTitle(id), () => onSearch(id), "Show this drive in the table"),
+      );
     for (const [who, ids] of [
       [an, outcome.onlyFirst],
       [bn, outcome.onlySecond],
@@ -297,7 +319,9 @@ export function youPanel({ rowTitle, driveUrl, onBeat }) {
       node.replaceChildren(
         text,
         versus.beat.length ? " " : null,
-        versus.beat.length ? textButton("Show them", onBeat, "Show the drives you completed that a model failed") : null,
+        versus.beat.length
+          ? textButton("Show them", onBeat, "Show the drives you completed that a model failed")
+          : null,
         next ? " Try next: " : null,
         next ? h("a", { href: driveUrl(next.id) }, rowTitle(next.id)) : null,
         next ? ` (${next.failed} of ${next.measured} published drivers failed it).` : null,
@@ -365,7 +389,12 @@ export function compactToggle(target = document.body) {
   });
   box.checked = stored;
   target.classList.toggle("results-compact", stored);
-  return h("label", { class: "results-compact-toggle", title: "Show verdicts only, without each cell's details" }, box, " Compact rows");
+  return h(
+    "label",
+    { class: "results-compact-toggle", title: "Show verdicts only, without each cell's details" },
+    box,
+    " Compact rows",
+  );
 }
 
 // One driver's whole published record in a dialog. `open(id)` shows it and puts `?driver=<id>` in the
@@ -398,7 +427,11 @@ export function driverDialog(data, { name, mapName, source, suiteLabel }) {
     const decisions = decisionsText(card.decisions);
     content.replaceChildren(
       h("h2", { id: "driver-card-title" }, name(id)),
-      h("p", { class: "results-note" }, [card.info.about, card.info.model ? `Model ${card.info.model}` : null].filter(Boolean).join(" · ")),
+      h(
+        "p",
+        { class: "results-note" },
+        [card.info.about, card.info.model ? `Model ${card.info.model}` : null].filter(Boolean).join(" · "),
+      ),
       h(
         "dl",
         { class: "decision-counts driver-card-totals" },
@@ -407,21 +440,50 @@ export function driverDialog(data, { name, mapName, source, suiteLabel }) {
         fact("Simulated driving", durationText(totals.driving_s)),
         fact("Distance", totals.km ? `${totals.km.toFixed(1)} km` : "n/a"),
         fact("Billed cost", smallMoneyText(totals.cost_usd)),
-        fact("Hard brakes", totals.hard_brakes_per_km === null ? totals.hard_brakes : `${totals.hard_brakes} (${totals.hard_brakes_per_km.toFixed(2)} per km)`),
+        fact(
+          "Hard brakes",
+          totals.hard_brakes_per_km === null
+            ? totals.hard_brakes
+            : `${totals.hard_brakes} (${totals.hard_brakes_per_km.toFixed(2)} per km)`,
+        ),
         fact("Emergency brakes", totals.safety_brakes),
-        fact("Runs dated", totals.first === totals.last ? (totals.first ?? "n/a") : `${totals.first} to ${totals.last}`),
+        fact(
+          "Runs dated",
+          totals.first === totals.last ? (totals.first ?? "n/a") : `${totals.first} to ${totals.last}`,
+        ),
       ),
-      decisions ? h("p", { class: "results-note driver-card-decisions" }, `Decisions over ${card.decisions.runs} runs: ${decisions}.`) : null,
+      decisions
+        ? h(
+            "p",
+            { class: "results-note driver-card-decisions" },
+            `Decisions over ${card.decisions.runs} runs: ${decisions}.`,
+          )
+        : null,
       h(
         "table",
         { class: "results-mini driver-card-runs" },
         h("caption", {}, "Every published run"),
-        h("thead", {}, h("tr", {}, ...["Suite", "Version", "Where", "Passed", "Date", "Cost", "Source"].map((label) => h("th", { scope: "col" }, label)))),
+        h(
+          "thead",
+          {},
+          h(
+            "tr",
+            {},
+            ...["Suite", "Version", "Where", "Passed", "Date", "Cost", "Source"].map((label) =>
+              h("th", { scope: "col" }, label),
+            ),
+          ),
+        ),
         ...card.runs.map((run) =>
           h(
             "tr",
             {},
-            h("th", { scope: "row" }, run.suite_name, run.track === "open" && run.suite !== "open" ? " (open track)" : ""),
+            h(
+              "th",
+              { scope: "row" },
+              run.suite_name,
+              run.track === "open" && run.suite !== "open" ? " (open track)" : "",
+            ),
             h("td", {}, suiteLabel(run.suite_version)),
             h("td", {}, run.map ? `${mapName(run.map)}${run.weather ? `, ${run.weather}` : ""}` : "authored"),
             h("td", { class: run.passed === run.total ? "pass" : "fail" }, `${run.passed}/${run.total}`),
@@ -450,7 +512,11 @@ export function driverDialog(data, { name, mapName, source, suiteLabel }) {
             ),
           )
         : h("p", { class: "results-note" }, "No failed drive in any published run."),
-      h("p", { class: "results-card-actions" }, ...copyButton("Copy link to this card", () => location.href, "Link copied.")),
+      h(
+        "p",
+        { class: "results-card-actions" },
+        ...copyButton("Copy link to this card", () => location.href, "Link copied."),
+      ),
     );
     setParam(id);
     if (!dialog.open) dialog.showModal();
@@ -484,10 +550,17 @@ export function sourcesPanel(data, source) {
     usage.filter((entry) => (!kind.value || entry.kind === kind.value) && queryMatches(search.value, [entry.path]));
   function render() {
     const rows = shown();
-    count.textContent = rows.length ? `Showing ${rows.length} of ${usage.length} source files` : "No source files match.";
+    count.textContent = rows.length
+      ? `Showing ${rows.length} of ${usage.length} source files`
+      : "No source files match.";
     items.replaceChildren(
       ...rows.map((entry) =>
-        h("li", {}, source(entry.path), h("small", { class: "source-uses" }, ` · ${entry.runs} run${entry.runs === 1 ? "" : "s"}`)),
+        h(
+          "li",
+          {},
+          source(entry.path),
+          h("small", { class: "source-uses" }, ` · ${entry.runs} run${entry.runs === 1 ? "" : "s"}`),
+        ),
       ),
     );
   }
@@ -508,10 +581,18 @@ export function sourcesPanel(data, source) {
       ? h(
           "details",
           { class: "results-data-checks", open: true },
-          h("summary", {}, `Data checks: ${warnings.length} inconsistenc${warnings.length === 1 ? "y" : "ies"} in ${data.rows.length} runs`),
+          h(
+            "summary",
+            {},
+            `Data checks: ${warnings.length} inconsistenc${warnings.length === 1 ? "y" : "ies"} in ${data.rows.length} runs`,
+          ),
           h("ul", { class: "results-note" }, ...warnings.map((warning) => h("li", {}, warning.message))),
         )
-      : h("p", { class: "results-note results-data-checks" }, `Data checks: ${data.rows.length} runs checked against their drive lists, no inconsistency found.`),
+      : h(
+          "p",
+          { class: "results-note results-data-checks" },
+          `Data checks: ${data.rows.length} runs checked against their drive lists, no inconsistency found.`,
+        ),
     h("div", { class: "results-toolbar" }, search, kind, count, copy, copyStatus),
     copyFallback,
     items,
@@ -528,9 +609,18 @@ export function resultsFooter({ version, commit, commitUrl }) {
     "p",
     { class: "results-note" },
     version ? `OpenStreetDrive ${version}` : "OpenStreetDrive",
-    commit ? [" · built from ", h("a", { href: commitUrl, target: "_blank", rel: "noopener" }, h("code", {}, commit.slice(0, 7)))] : null,
+    commit
+      ? [
+          " · built from ",
+          h("a", { href: commitUrl, target: "_blank", rel: "noopener" }, h("code", {}, commit.slice(0, 7))),
+        ]
+      : null,
     " · Map data © ",
-    h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap contributors"),
+    h(
+      "a",
+      { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" },
+      "OpenStreetMap contributors",
+    ),
     " (ODbL) · Code under the MIT licence.",
   );
 }

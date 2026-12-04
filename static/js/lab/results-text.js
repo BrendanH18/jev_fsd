@@ -13,7 +13,9 @@ const cell = (value) =>
 export function markdownTable(headers, rows, align = []) {
   const line = (values) => `| ${values.map(cell).join(" | ")} |`;
   const rule = headers.map((_, i) => (align[i] === "r" ? "---:" : "---"));
-  return [line(headers), `| ${rule.join(" | ")} |`, ...rows.map((row) => line(headers.map((_, i) => row[i])))].join("\n");
+  return [line(headers), `| ${rule.join(" | ")} |`, ...rows.map((row) => line(headers.map((_, i) => row[i])))].join(
+    "\n",
+  );
 }
 
 // A table with the caption and the address of the view it was copied from.

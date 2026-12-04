@@ -450,7 +450,9 @@ function summaryTable(data, { drivers, pilots }, version) {
               h(
                 "td",
                 best(i === bestOpen),
-                d.open ? verdict(d.open, fractionPercentText(d.open), passIntervalText(d.open)) : verdict(null, "not run"),
+                d.open
+                  ? verdict(d.open, fractionPercentText(d.open), passIntervalText(d.open))
+                  : verdict(null, "not run"),
                 d.open?.failed?.length ? failedDriveLinks(d.open.failed, "open") : null,
                 d.open
                   ? h("small", {}, `${d.open.flagged_choices ?? "Unmeasured"} flagged choices · `, timeEl(d.open.date))
@@ -499,7 +501,8 @@ function summaryTable(data, { drivers, pilots }, version) {
                 { title: (d.challenges || d.open)?.cost_basis },
                 moneyText(columns.cost(d)),
                 d.costTrack ? h("small", {}, "open track") : null,
-                ((each) => (each === null ? null : h("small", { class: "cost-per-pass" }, `${smallMoneyText(each)} per pass`)))(
+                ((each) =>
+                  each === null ? null : h("small", { class: "cost-per-pass" }, `${smallMoneyText(each)} per pass`))(
                   costPerPass(d.challenges ?? d.open),
                 ),
               ),
@@ -747,7 +750,8 @@ function challengeTable(
   const section = open ? "open" : "challenges";
   // (driver columns hidden with the Columns control, kept in the address)
   const hidden = readHidden(new URL(location.href).searchParams, section, matrix.drivers);
-  const shownIndexes = () => matrix.drivers.map((_, index) => index).filter((index) => !hidden.has(matrix.drivers[index]));
+  const shownIndexes = () =>
+    matrix.drivers.map((_, index) => index).filter((index) => !hidden.has(matrix.drivers[index]));
   const isModel = (index) => {
     const driver = Object.hasOwn(data.drivers, matrix.drivers[index]) ? data.drivers[matrix.drivers[index]] : null;
     return Boolean(driver?.kind) && driver.kind !== "rules" && driver.kind !== "agent";
@@ -1037,7 +1041,11 @@ function challengeTable(
                     ? [
                         h("span", { class: cell.pass ? "pass" : "fail" }, cell.pass ? "✓ pass" : "✗ fail"),
                         idx === fastest
-                          ? h("span", { class: "fastest-mark", title: "Quickest of the drivers that passed" }, " fastest")
+                          ? h(
+                              "span",
+                              { class: "fastest-mark", title: "Quickest of the drivers that passed" },
+                              " fastest",
+                            )
                           : null,
                         h(
                           "small",
@@ -1738,14 +1746,16 @@ async function main() {
   // (the demo downloads the results file: say how far it has got on a slow connection)
   const stopProgress = demo
     ? await import("../demo/api.js")
-        .then(({ onDemoDownload }) =>
-          onDemoDownload(({ name, loaded, total, done }) => {
+        .then(({ onDemoDownload, setDemoDownloadLimits }) => {
+          // (this page loads once and has nothing else to show: try a failed download once more)
+          setDemoDownloadLimits({ retries: 1 });
+          return onDemoDownload(({ name, loaded, total, done }) => {
             if (name !== "results.json" || done || page.getAttribute("aria-busy") !== "true") return;
             status.textContent = total
               ? `Loading the results… ${Math.round((100 * loaded) / total)}%`
               : `Loading the results… ${Math.round(loaded / 1024)} kB`;
-          }),
-        )
+          });
+        })
         .catch(() => null)
     : null;
   try {
@@ -1762,7 +1772,9 @@ async function main() {
         h(
           "option",
           { value: v },
-          runCounts.has(v) ? `${suiteLabel(v)} (${runCounts.get(v)} run${runCounts.get(v) === 1 ? "" : "s"})` : suiteLabel(v),
+          runCounts.has(v)
+            ? `${suiteLabel(v)} (${runCounts.get(v)} run${runCounts.get(v) === 1 ? "" : "s"})`
+            : suiteLabel(v),
         ),
       ),
     );
@@ -1821,9 +1833,7 @@ async function main() {
             guarded,
           }),
         );
-        $("#results-city").replaceChildren(
-          cityTable(cityGrid(data, version), data, version, $("#results-city-more")),
-        );
+        $("#results-city").replaceChildren(cityTable(cityGrid(data, version), data, version, $("#results-city-more")));
       }
       status.textContent = statusText(suiteLabel(version), rows);
       // (the tab and a bookmark say which suite they show)
@@ -1844,9 +1854,7 @@ async function main() {
     window.onhashchange = () => showTargetRow();
     renderVersion();
     // (on the local app the replay commands name the port this page is served on)
-    $("#results-replay").replaceChildren(
-      replayList(recordings(data, { port: replayPort(location.port, demo) }), data),
-    );
+    $("#results-replay").replaceChildren(replayList(recordings(data, { port: replayPort(location.port, demo) }), data));
     $("#results-sources").replaceChildren(sourcesPanel(data, source));
     if (!pageReady) {
       pageReady = true;

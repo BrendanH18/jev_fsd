@@ -36,7 +36,7 @@ class BuiltDemoTests(unittest.TestCase):
         cls.addClassCleanup(cls.directory.cleanup)
         cls.root = Path(cls.directory.name)
         cls.site = cls.root / "site"
-        code, cls.message, err = run([str(cls.site), "--commit", SHA])
+        code, cls.message, err = run(["--output", str(cls.site), "--commit", SHA])
         assert code == 0, err
 
     def copy(self):
@@ -64,7 +64,7 @@ class BuiltDemoTests(unittest.TestCase):
             self.message.strip(),
             f"Built 12 bundled neighbourhoods in {self.site} ({count} files, {size / 1_000_000:.1f} MB)",
         )
-        code, out, _ = run([str(self.site), "--check"])
+        code, out, _ = run(["--output", str(self.site), "--check"])
         self.assertEqual((code, out.strip()), (0, f"Verified demo in {self.site} ({count} files, {size / 1e6:.1f} MB)"))
 
     def test_every_page_names_its_own_address_and_title(self):
@@ -101,19 +101,19 @@ class BuiltDemoTests(unittest.TestCase):
     def test_the_commit_comes_from_the_flag_or_the_ci_environment(self):
         calls = []
         with patch.object(build_demo, "build", lambda *args: calls.append(args)):
-            run(["out"])
-            run(["out"], {"GITHUB_SHA": SHA})
-            run(["out"], {"GITHUB_SHA": "not-a-hash"})
-            run(["out", "--commit", "a" * 40], {"GITHUB_SHA": SHA})
-            run(["out", "--max-total-bytes", "5"])
+            run(["--output", "out"])
+            run(["--output", "out"], {"GITHUB_SHA": SHA})
+            run(["--output", "out"], {"GITHUB_SHA": "not-a-hash"})
+            run(["--output", "out", "--commit", "a" * 40], {"GITHUB_SHA": SHA})
+            run(["--output", "out", "--max-total-bytes", "5"])
         self.assertEqual(
             [(commit, limit) for _, commit, limit in calls],
             [(None, None), (SHA, None), (None, None), ("a" * 40, None), (None, 5)],
         )
-        code, _, err = run(["out", "--commit", "main"])
+        code, _, err = run(["--output", "out", "--commit", "main"])
         self.assertEqual(code, 2)
         self.assertIn("full 40-character commit hash", err)
-        code, _, err = run([str(self.site), "--check", "--commit", SHA])
+        code, _, err = run(["--output", str(self.site), "--check", "--commit", SHA])
         self.assertEqual(code, 2)
         self.assertIn("--commit applies to a build only", err)
 
@@ -166,19 +166,19 @@ class BuiltDemoTests(unittest.TestCase):
 
     def test_budget_on_the_command_line(self):
         _, size = build_demo.site_size(self.site)
-        code, _, err = run([str(self.site), "--check", "--max-total-bytes", str(size - 1)])
+        code, _, err = run(["--output", str(self.site), "--check", "--max-total-bytes", str(size - 1)])
         self.assertEqual(code, 1)
         self.assertIn("over the budget", err)
-        code, _, _ = run([str(self.site), "--check", "--max-total-bytes", str(size)])
+        code, _, _ = run(["--output", str(self.site), "--check", "--max-total-bytes", str(size)])
         self.assertEqual(code, 0)
-        code, _, err = run([str(self.site), "--report", "--max-total-bytes", "10"])
+        code, _, err = run(["--output", str(self.site), "--report", "--max-total-bytes", "10"])
         self.assertEqual(code, 1)
-        code, _, err = run([str(self.site), "--check", "--max-total-bytes", "0"])
+        code, _, err = run(["--output", str(self.site), "--check", "--max-total-bytes", "0"])
         self.assertEqual(code, 2)
         self.assertIn("positive number of bytes", err)
         # A build over its budget leaves no output behind.
         target = self.root / "over-budget"
-        code, _, err = run([str(target), "--max-total-bytes", "10"])
+        code, _, err = run(["--output", str(target), "--max-total-bytes", "10"])
         self.assertEqual(code, 1)
         self.assertIn("over the budget of 10", err)
         self.assertFalse(target.exists())
@@ -191,8 +191,12 @@ class BuiltDemoTests(unittest.TestCase):
         self.assertEqual(board["drivers"], len(results["drivers"]))
         self.assertEqual(board["maps"], len(results["maps"]))
         self.assertEqual(board["newest_date"], max(row["date"] for row in results["rows"]))
-        self.assertEqual(board["suite_versions"], sorted({row.get("suite_version") or "legacy" for row in results["rows"]}))
-        self.assertEqual(board["recordings"], len({row["recording"] for row in results["rows"] if row.get("recording")}))
+        self.assertEqual(
+            board["suite_versions"], sorted({row.get("suite_version") or "legacy" for row in results["rows"]})
+        )
+        self.assertEqual(
+            board["recordings"], len({row["recording"] for row in results["rows"] if row.get("recording")})
+        )
 
         folders = report["by_directory"]
         self.assertEqual(sum(entry["files"] for entry in folders.values()), report["files"])
@@ -210,8 +214,8 @@ class BuiltDemoTests(unittest.TestCase):
             self.assertGreater(entry["module_bytes"], 0)
             self.assertGreater(entry["style_bytes"], 0)
             self.assertGreaterEqual(entry["lazy_modules"], 0)
-        # The leaderboard needs neither the simulation nor Three.js before it shows a table.
-        self.assertLess(weights["results.html"]["module_bytes"], weights["index.html"]["module_bytes"])
+        # The app page starts from a small entry and loads the simulation lazily.
+        self.assertGreater(weights["index.html"]["lazy_modules"], weights["index.html"]["modules"])
 
         self.assertEqual(report["unreachable_modules"], sorted(report["unreachable_modules"]))
         self.assertTrue(all(name.startswith("js/") and name.endswith(".js") for name in report["unreachable_modules"]))

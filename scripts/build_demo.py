@@ -107,9 +107,7 @@ def robots() -> str:
 
 def not_found_page() -> str:
     """The page for an address the demo does not have. It is served from any depth, so its links are absolute."""
-    links = "".join(
-        f'<li><a href="{page_url(page)}">{PAGE_TITLES[page].split(" · ")[0]}</a></li>' for page in PAGES
-    )
+    links = "".join(f'<li><a href="{page_url(page)}">{PAGE_TITLES[page].split(" · ")[0]}</a></li>' for page in PAGES)
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -135,7 +133,7 @@ def build_commit(value: str | None) -> str | None:
     return value
 
 
-ALIASES ={"three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/"}
+ALIASES = {"three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/"}
 # The project uses static import/export declarations and literal lazy imports.
 STATIC_IMPORT = re.compile(r"""^(?:import\s*|(?:import|export)\s+[^;]*?\sfrom\s*)['"]([^'"\n]+)['"]""", re.MULTILINE)
 LAZY_IMPORT = re.compile(r"""\bimport\(\s*['"]([^'"\n]+)['"]\s*\)""")

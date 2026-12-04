@@ -39,10 +39,13 @@ class ManifestSizeTests(unittest.TestCase):
         self.assertFalse(result["match"])
         self.assertEqual(result["bytes_delta"], result["after_bytes"] - result["before_bytes"])
         self.assertEqual(result["bytes_delta"], 290)
-        self.assertEqual({entry["path"]: entry["bytes_delta"] for entry in result["changed"]}, {
-            "css/app.css": 0,
-            "js/app.js": 600,
-        })
+        self.assertEqual(
+            {entry["path"]: entry["bytes_delta"] for entry in result["changed"]},
+            {
+                "css/app.css": 0,
+                "js/app.js": 600,
+            },
+        )
         # Largest movement first; a file whose bytes changed but whose size did not is left out.
         self.assertEqual(
             result["largest_changes"],
