@@ -1,0 +1,10 @@
+# Trees a reviewer does not read line by line. GitHub folds a path marked linguist-generated or
+# linguist-vendored in a pull request's diff and leaves it out of the language statistics.
+# `node scripts/check_repo.mjs --rule generated-attributes` checks that each line still matches a file.
+static/vendor/** linguist-vendored
+data/maps/** linguist-generated
+data/results.json linguist-generated
+data/recordings/** linguist-generated
+data/runs/** linguist-generated
+package-lock.json linguist-generated
+uv.lock linguist-generated

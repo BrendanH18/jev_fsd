@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { costs, measuredTimes, testFiles } from "./ci_shard.mjs";
+import { costs, measuredTimes, plan, testFiles } from "./ci_shard.mjs";
 import { checkFiles, isMain, readJson, wholeNumber, writeArtifact } from "./cli_tools.mjs";
 
 const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
@@ -25,6 +25,9 @@ const USAGE = `Usage: node scripts/node_checks.mjs [options] [FILE...]
   --affected LIST  run the checks a comma-separated list of changed files can affect (scripts/import_graph.mjs);
                    - reads the list from standard input, one file a line (git diff --name-only main)
   --since REF      run the checks the files changed since the merge base with REF can affect
+  --shard I        run the checks CI's shard I runs (with --shards N; scripts/ci_shard.mjs plans them)
+  --shards N       the number of CI shards --shard counts in (demo.yml uses 6)
+  --max-seconds S  fail when a passing check takes longer than S seconds (new checks: 30)
   --repeat N       run the selection N times and name the checks whose verdict changed (flaky)
   --include-skipped  also rerun queued checks skipped in that report
   --slowest N      show this many slowest checks (default: 8; 0 hides the section)
@@ -54,6 +57,9 @@ const values = new Set([
   "selection",
   "affected",
   "since",
+  "shard",
+  "shards",
+  "max-seconds",
   "repeat",
   "slowest",
   "summary",
@@ -109,7 +115,14 @@ function parseArgs(argv) {
   opts.order ??= "measured";
   if (!["measured", "name", "input"].includes(opts.order)) throw new Error("--order must be measured, name or input.");
   if (opts["include-skipped"] && !opts.rerun) throw new Error("--include-skipped requires --rerun.");
-  const picks = ["rerun", "selection", "affected", "since"].filter((name) => opts[name]);
+  if ((opts.shard === undefined) !== (opts.shards === undefined)) throw new Error("--shard and --shards go together.");
+  if (opts.shards !== undefined) {
+    opts.shards = wholeNumber("shards", opts.shards, undefined, { min: 1, max: 10_000 });
+    opts.shard = wholeNumber("shard", opts.shard, undefined, { min: 0, max: opts.shards - 1 });
+  }
+  if (opts["max-seconds"] !== undefined) opts.maxSeconds = wholeNumber("max-seconds", opts["max-seconds"], undefined, { min: 1 });
+  if (opts.maxSeconds !== undefined && opts.repeat > 1) throw new Error("--max-seconds cannot be combined with --repeat.");
+  const picks = ["rerun", "selection", "affected", "since", "shard"].filter((name) => opts[name] !== undefined);
   if (picks.length > 1) throw new Error(`--${picks[0]} and --${picks[1]} each choose the checks; use one.`);
   if (picks.length && opts.files.length) throw new Error(`--${picks[0]} cannot be combined with explicit check files.`);
   if (opts.list && (opts.json || opts.summary)) throw new Error("--list cannot be combined with --json or --summary.");
@@ -475,7 +488,26 @@ function appendSummary(file, { results, failed, skipped, wall }, timeout, { slow
       "",
       `Not in the timing table, so planned at the median: ${unlisted.sort(byLabel).map(seconds).join(", ")}.`,
     );
+  const drifted = slowerThanTable(results, times);
+  if (drifted.length)
+    lines.push(
+      "",
+      `Over twice their time in the timing table, so worth measuring again: ${drifted
+        .map((d) => `${markdown(d.label)} (${d.seconds.toFixed(1)} s, table ${d.table.toFixed(1)} s)`)
+        .join(", ")}.`,
+    );
   appendFileSync(file, `${lines.join("\n")}\n\n`);
+}
+
+// Passing checks that took more than twice their time in the timing table and at least 5 s more:
+// the entries of scripts/ci_test_times.json that no longer describe their check.
+export function slowerThanTable(results, times) {
+  if (!times) return [];
+  return results
+    .filter((r) => r.ok && Object.hasOwn(times, path.basename(r.file)))
+    .map((r) => ({ label: r.label, seconds: r.seconds, table: times[path.basename(r.file)] }))
+    .filter((d) => d.seconds > 2 * d.table && d.seconds - d.table >= 5)
+    .sort((a, b) => b.seconds - b.table - (a.seconds - a.table) || (a.label < b.label ? -1 : 1));
 }
 
 async function main() {
@@ -503,6 +535,12 @@ async function main() {
     opts.files = affected.map((a) => path.relative(process.cwd(), path.join(REPO, a.file)) || a.file);
     // Why each check was picked, beside the list (stderr, so stdout stays a list of files).
     if (opts.list) for (const a of affected) console.error(`node-checks: ${a.file}: ${a.reason}`);
+  }
+  if (opts.shard !== undefined) {
+    // The same plan CI's job works out (scripts/ci_shard.mjs), so a shard is reproduced file for file.
+    const shard = plan(testFiles(), measuredTimes(opts.times), opts.shards)[opts.shard];
+    if (!shard.files.length) throw new Error(`Shard ${opts.shard} of ${opts.shards} has no Node checks.`);
+    opts.files = shard.files.map((f) => path.relative(process.cwd(), path.join(SCRIPTS, f)) || f);
   }
   const selected = queueChecks(opts);
   if (opts.list) {
@@ -535,7 +573,20 @@ async function main() {
   try {
     if (opts.repeat > 1) return await repeatChecks(opts, log, selected);
     const run = await runChecks(opts, log, selected);
+    // Passing checks over the --max-seconds budget fail the run: a slow check is split, not tolerated.
+    const slow =
+      opts.maxSeconds === undefined ? [] : run.results.filter((r) => r.ok && r.seconds > opts.maxSeconds).sort(byLabel);
+    if (slow.length) {
+      log(`node-checks: over the ${opts.maxSeconds} s budget:`);
+      for (const r of slow) log(`  ${r.seconds.toFixed(1).padStart(6)} s  ${r.label}`);
+    }
     if (opts.github) {
+      for (const r of slow) {
+        const file = workflowEscape(path.relative(process.cwd(), r.file), true);
+        console.log(
+          `::error file=${file}::${workflowEscape(`${r.label} took ${r.seconds.toFixed(1)} s, over the ${opts.maxSeconds} s budget`)}`,
+        );
+      }
       for (const r of run.failed) {
         const file = workflowEscape(path.relative(process.cwd(), r.file), true);
         console.log(`::error file=${file}::${workflowEscape(`${r.label}: ${verdict(r, opts.timeout)}`)}`);
@@ -551,11 +602,11 @@ async function main() {
       appendSummary(opts.summary, run, opts.timeout, { slowest: opts.slowest, times });
     }
     if (opts.json) {
-      const json = `${JSON.stringify(report(run, opts))}\n`;
+      const json = `${JSON.stringify({ ...report(run, opts), ...(opts.maxSeconds === undefined ? {} : { max_seconds: opts.maxSeconds, over_budget: slow.map((r) => r.label) }) })}\n`;
       if (opts.json === "-") process.stdout.write(json);
       else writeArtifact(opts.json, json, { gzip: opts.json.endsWith(".gz") });
     }
-    return opts.signal.reason ?? (run.failed.length ? 1 : 0);
+    return opts.signal.reason ?? (run.failed.length || slow.length ? 1 : 0);
   } finally {
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);

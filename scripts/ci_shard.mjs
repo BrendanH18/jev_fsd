@@ -12,9 +12,12 @@ import { fileURLToPath } from "node:url";
 import { isMain, parseOptions, readJson, wholeNumber } from "./cli_tools.mjs";
 
 const USAGE = `Usage: node scripts/ci_shard.mjs --shards N (--shard I | --plan | --file NAME | --audit | --matrix | --timings)
+       node scripts/ci_shard.mjs --suggest S
+  --suggest S         print the fewest shards whose slowest shard is estimated at S seconds or less
   --json              emit structured JSON for the requested view
   --times FILE        plan with another timing table
-  --from-run FILE     overlay timings from passing checks in a Node report
+  --from-run LIST     overlay timings from passing checks in Node reports (comma-separated; the six
+                      shards' checks.json of one CI run give a whole new table with --timings)
   --timings           print the current timing table as reusable JSON
   --require-measured  fail if any discovered test is outside the timing table
   --directory DIR     discover checks in another directory
@@ -111,10 +114,27 @@ export function plan(files, times, count, { fallback, dispatchOrder = false } = 
   return shards;
 }
 
+// The fewest shards for which the plan's slowest shard is estimated at `budget` seconds or less:
+// { shards, slowest_seconds, total_seconds, longest }, shards null when one check alone is over it.
+export function suggestShards(files, times, budget, fallback) {
+  const cost = costs(files, times, fallback);
+  const total = files.reduce((sum, f) => sum + cost(f), 0);
+  const longest = files.reduce((best, f) => (cost(f) > best.seconds ? { file: f, seconds: cost(f) } : best), {
+    file: null,
+    seconds: 0,
+  });
+  if (longest.seconds > budget) return { shards: null, slowest_seconds: null, total_seconds: total, longest };
+  for (let count = Math.max(1, Math.ceil(total / budget)); count <= Math.max(1, files.length); count++) {
+    const slowest = Math.max(0, ...plan(files, times, count, { fallback }).map((s) => s.seconds));
+    if (slowest <= budget) return { shards: count, slowest_seconds: slowest, total_seconds: total, longest };
+  }
+  return { shards: Math.max(1, files.length), slowest_seconds: longest.seconds, total_seconds: total, longest };
+}
+
 function main(argv) {
   const { help, args } = parseOptions(
     argv,
-    ["shards", "shard", "times", "file", "directory", "fallback", "max-seconds", "from-run"],
+    ["shards", "shard", "times", "file", "directory", "fallback", "max-seconds", "from-run", "suggest"],
     [
       "plan",
       "json",
@@ -131,14 +151,31 @@ function main(argv) {
     console.log(USAGE);
     return;
   }
-  const count = wholeNumber("shards", args.shards, undefined, { min: 1, max: 10_000 });
   const views = ["plan", "shard", "file", "audit", "matrix", "timings"];
-  if (views.filter((name) => args[name] !== undefined).length !== 1)
+  if (args.suggest !== undefined) {
+    if (args.shards !== undefined || views.some((name) => args[name] !== undefined))
+      throw new Error("--suggest works out the shard count itself; give it without --shards or a view.");
+  } else if (views.filter((name) => args[name] !== undefined).length !== 1)
     throw new Error("Choose one of --plan, --shard, --file, --audit, --matrix and --timings.");
   const files = testFiles(args.directory);
   const times = measuredTimes(args.times);
   const discovered = new Set(files);
-  if (args["from-run"]) overlayRun(times, args["from-run"], discovered);
+  // (several reports, as the shards of one CI run upload them; a check may pass in only one)
+  for (const report of args["from-run"] ? args["from-run"].split(",").filter(Boolean) : [])
+    overlayRun(times, report, discovered);
+  if (args.suggest !== undefined) {
+    const budget = wholeNumber("suggest", args.suggest, undefined, { min: 1 });
+    const suggestion = suggestShards(files, times, budget, args.fallback === undefined ? undefined : wholeNumber("fallback", args.fallback));
+    if (args.json) console.log(JSON.stringify(suggestion));
+    else if (suggestion.shards === null)
+      console.log(`No shard count fits ${budget} s: ${suggestion.longest.file} alone takes ${suggestion.longest.seconds} s.`);
+    else
+      console.log(
+        `${suggestion.shards} shard${suggestion.shards === 1 ? "" : "s"}: the slowest is estimated at ${Math.round(suggestion.slowest_seconds)} s (${Math.round(suggestion.total_seconds)} s of checks in ${files.length} files)`,
+      );
+    return;
+  }
+  const count = wholeNumber("shards", args.shards, undefined, { min: 1, max: 10_000 });
   const missing = files.filter((file) => !measured(times, file));
   const stale = Object.keys(times)
     .filter((file) => !discovered.has(file))
