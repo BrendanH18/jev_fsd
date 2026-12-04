@@ -1264,6 +1264,7 @@ async function checkConnectDialog(check) {
       "Edit fills the form with the saved model",
       setup.model.value === "lab/k3one" && setup.driver.value === "k3one" && setup.priceIn.value === "2",
     );
+    await flush();
     type(setup.model, "lab/small");
     check(
       "Another model chosen while editing gets its own price and name",
