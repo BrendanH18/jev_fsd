@@ -199,6 +199,20 @@ try {
     }));
   const [ghostA, ghostB] = [ghost("ghost-a.json"), ghost("ghost-b.json")];
   assert.equal(drop("60", "--only", firstId, ghostA, ghostB).status, 2);
+  // The gate compares the unrounded drop: 0.24 passes a 0.23 limit only if it is not rounded to 0.2, and 0.26 passes 0.27.
+  const exact = (name, jerk) => {
+    const base = { ...clean, time_s: 10, rms_jerk: jerk, max_lat_accel: 0.5, min_ttc_s: 9, min_headway_s: 9 };
+    const file = join(dropDir, name);
+    writeFileSync(file, JSON.stringify({ ...report, config: { ...report.config, count: 1 }, results: [base] }));
+    return file;
+  };
+  const [exactBefore, small, large] = [exact("e0.json", 1), exact("e1.json", 1.09), exact("e2.json", 1.0975)];
+  assert.equal(drop("0.23", exactBefore, small).status, 1); // drop 0.24, shown as 0.2
+  assert.equal(drop("0.25", exactBefore, small).status, 0);
+  assert.match(drop("0.23", exactBefore, small).stderr, /fell by 0\.24 points/);
+  assert.equal(drop("0.27", exactBefore, large).status, 0); // drop 0.26, shown as 0.3
+  assert.equal(drop("0.25", exactBefore, large).status, 1);
+  assert.match(tool(COMPARE_RUNS, "--score-deltas", exactBefore, small).stdout, /-0\.2/);
   // (no score change is given for a held-out run, nor the parts of its scores in a table)
   assert.ok(!tool(COMPARE_RUNS, "--score-deltas", held, held).stdout.includes("mean score"));
   for (const argv of [["--with-score-parts"], ["--columns", "id,score_loss"], ["--sort", "weakest_part"]])

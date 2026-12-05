@@ -255,6 +255,11 @@ export function meanScoreDelta(pairs, { seed = 1 } = {}) {
     parts,
     largest: largest ?? null,
     max_drop: Math.max(0, ...deltas.map((delta) => -delta.score)),
+    // The same drop before rounding to the displayed tenth, for gates that compare against a limit.
+    exact_max_drop: Math.max(
+      0,
+      ...pairs.map(([before, after]) => unroundedScores(before).score - unroundedScores(after).score),
+    ),
   };
 }
 
