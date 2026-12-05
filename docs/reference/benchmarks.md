@@ -150,7 +150,8 @@ returns 2 for coverage gaps, including early stops. Held-out comparisons show ag
 `--score-deltas` adds the mean score change with its 95% interval, what moved each changed drive's
 score and whether the changed verdicts could be chance. `--fail-on-score-drop N` exits 1 when any
 drive lost more than N points, even one that still passes, and 2 unless it could compare every drive
-of two complete tuned runs.
+of two complete tuned runs, so `--only`, `--match` and `--exclude` that leave out a drive also
+return 2.
 
 Use `-` for either input to read a plain or gzipped report from stdin. `--json FILE` saves the
 comparison (`jev-run-comparison/1`), compressing a `.gz` destination. `--json -` sends JSON to

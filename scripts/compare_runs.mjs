@@ -171,6 +171,9 @@ export function compareReports(
     return Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && keep(id) && !rows.has(id)).length : 0;
   };
   const missing_declared = missingDeclared(before, saved) + missingDeclared(after, driven);
+  const filtered_out = selected
+    ? new Set([...originalBefore.keys(), ...originalAfter.keys()].filter((id) => !keep(id))).size
+    : 0;
   const a = runConditions(before, kind);
   const b = runConditions(after, kind);
   const conditions = [...new Set([...Object.keys(a), ...Object.keys(b)])]
@@ -250,6 +253,7 @@ export function compareReports(
     },
     verdict_pairs: matchedVerdicts,
     ...(missing_declared ? { missing_declared } : {}),
+    ...(filtered_out ? { filtered_out } : {}),
     ...(stopped.before || stopped.after
       ? { stopped: heldout ? { before: Boolean(stopped.before), after: Boolean(stopped.after) } : stopped }
       : {}),
@@ -484,7 +488,9 @@ function comparisonStatus(rows, unpaired, args, selectors) {
     const limit = Number(args["fail-on-score-drop"]);
     if (
       unpaired.length ||
-      comparisons.some((c) => c.heldout || c.stopped || c.missing_declared || c.score_change?.drives !== shown(c))
+      comparisons.some(
+        (c) => c.heldout || c.stopped || c.missing_declared || c.filtered_out || c.score_change?.drives !== shown(c),
+      )
     )
       throw new Error("--fail-on-score-drop requires every drive of two complete, tuned runs.");
     const dropped = rows.filter((row) => row.comparison.score_change?.max_drop > limit);
