@@ -2,8 +2,8 @@
 // Kitsilano rain seed 1 (s1-9, city) deadlocked on West 5th Avenue: a car stopped for a child bringing a
 // ball back across the street with its bumper 0.26 m short of the child's line; the child would not walk
 // into the bumper's margin, and the car waited for the child. Now, after ROUND_S, the child goes round the
-// bumper, never touching the car. A car standing across the line itself is still waited for
-// (scripts/test_pedestrian_stopped_car.mjs).
+// bumper, never touching the car. A car standing across the line itself is waited for
+// longer (scripts/test_pedestrian_stopped_car.mjs, scripts/test_pedestrian_standoff.mjs).
 // node --experimental-default-type=module scripts/test_pedestrian_round.mjs
 import assert from "node:assert/strict";
 globalThis.document = { querySelector: () => null };

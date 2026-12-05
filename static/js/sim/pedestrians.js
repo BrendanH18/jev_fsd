@@ -32,6 +32,9 @@ export const PED = { kind: "pedestrian", length: 0.5, width: 0.6, rearOverhang: 
 // Part-way across, held up this long by a vehicle standing just short of their way (one stopped for them,
 // its bumper at their line, say), someone walks round its nearer end, ROUND_CLEAR_M clear of it.
 const ROUND_S = 3;
+// One standing right across their way is usually about to move on, so they wait for it longer. One that
+// stopped there for them never does: it waits for them to clear the crosswalk while they wait for it.
+const ROUND_ACROSS_S = 10;
 const ROUND_CLEAR_M = 0.55;
 const ROUND_GRAZE_M = 0.1; // (a way passing no further into its body than this only grazes it)
 
@@ -528,27 +531,26 @@ export class Crowd {
         const react = this.threat(ped, dx / (d || 1), dy / (d || 1));
         if (react === "wait") {
           ped.v = 0;
-          // (held up by a vehicle standing just short of their way, its bumper at the line, not across it
-          // (that one they wait for): after a while, round it)
+          // (held up by a vehicle standing just short of their way, its bumper at the line: after a while,
+          // round it; by one standing across it: after a longer wait, in case it moves on, round it too)
           const o = this.standing,
             box = o?.obb(),
-            body =
-              o &&
-              !segmentHitsBox([ped.x, ped.y], wp.p, {
+            across =
+              !!o &&
+              segmentHitsBox([ped.x, ped.y], wp.p, {
                 ...box,
                 halfLength: box.halfLength - ROUND_GRAZE_M,
                 halfWidth: box.halfWidth - ROUND_GRAZE_M,
-              })
-                ? o
-                : null;
-          ped.roundWait = body ? (ped.roundWait || 0) + dt : 0;
-          if (body && ped.roundWait > ROUND_S && !wp.round) {
-            ped.roundWait = 0;
-            this.walkRound(ped, body, dx / (d || 1), dy / (d || 1));
+              });
+          ped.roundWait = o && !across ? (ped.roundWait || 0) + dt : 0;
+          ped.acrossWait = across ? (ped.acrossWait || 0) + dt : 0;
+          if ((ped.roundWait > ROUND_S || ped.acrossWait > ROUND_ACROSS_S) && !wp.round) {
+            ped.roundWait = ped.acrossWait = 0;
+            this.walkRound(ped, o, dx / (d || 1), dy / (d || 1));
           }
           continue;
         }
-        ped.roundWait = 0;
+        ped.roundWait = ped.acrossWait = 0;
         if (react === "hurry") v = Math.max(v, 2.4);
       }
       if (d <= v * dt) {
