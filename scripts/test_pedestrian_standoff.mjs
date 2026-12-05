@@ -43,6 +43,7 @@ function standoff(npc) {
   let touched = false,
     heldUp = null,
     wentAt = null,
+    roundAt = null,
     acrossAt = null;
   for (let k = 0; k < LIMIT_S * 60 && acrossAt === null; k++) {
     const t = k / 60,
@@ -56,9 +57,10 @@ function standoff(npc) {
     crowd.world.t += 1 / 60;
     touched ||= obbOverlap(ped.obb(), car.obb());
     if (heldUp === null && t > 1 && ped.v === 0) heldUp = t;
+    if (heldUp !== null && roundAt === null && ped.v > 0) roundAt = t;
     if (ped.gone || ped.y >= 13.7) acrossAt = t;
   }
-  return { touched, heldUp, wentAt, acrossAt };
+  return { touched, heldUp, roundAt, wentAt, acrossAt };
 }
 
 for (const npc of [false, true]) {
@@ -67,7 +69,10 @@ for (const npc of [false, true]) {
   assert.ok(r.heldUp !== null, `${who}: they come up against it and wait`);
   assert.ok(r.acrossAt !== null, `${who}: they get across within ${LIMIT_S} s`);
   assert.ok(r.wentAt !== null, `${who}: the car gets going again`);
-  assert.ok(r.wentAt - r.heldUp > 8, `${who}: they wait a while first (${(r.wentAt - r.heldUp).toFixed(1)} s)`);
+  assert.ok(r.roundAt !== null, `${who}: they set off round it`);
+  // (the wait itself, before they start walking round, not the detour after it)
+  assert.ok(r.roundAt - r.heldUp > 9.5, `${who}: they wait about 10 s first (${(r.roundAt - r.heldUp).toFixed(1)} s)`);
+  assert.ok(r.wentAt >= r.roundAt, `${who}: the car goes only once they are on their way round`);
   assert.equal(r.touched, false, `${who}: never touches it`);
 }
 console.log("Someone held up by a car that stopped across their way for them walks round it");
