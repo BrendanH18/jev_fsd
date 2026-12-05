@@ -209,6 +209,7 @@ try {
   const [exactBefore, small, large] = [exact("e0.json", 1), exact("e1.json", 1.09), exact("e2.json", 1.0975)];
   assert.equal(drop("0.23", exactBefore, small).status, 1); // drop 0.24, shown as 0.2
   assert.equal(drop("0.25", exactBefore, small).status, 0);
+  assert.match(drop("0.23", exactBefore, small).stderr, /fell by 0\.24 points/);
   assert.equal(drop("0.27", exactBefore, large).status, 0); // drop 0.26, shown as 0.3
   assert.equal(drop("0.25", exactBefore, large).status, 1);
   assert.match(tool(COMPARE_RUNS, "--score-deltas", exactBefore, small).stdout, /-0\.2/);

@@ -498,10 +498,10 @@ function comparisonStatus(rows, unpaired, args, selectors) {
       )
     )
       throw new Error("--fail-on-score-drop requires every drive of two complete, tuned runs.");
-    const dropped = rows.filter((row) => row.comparison.score_change?.exact_max_drop > limit);
+    const dropped = rows.filter((row) => row.comparison.score_change?.exact_max_drop > limit + 1e-9);
     for (const row of dropped)
       console.error(
-        `${row.name}: a drive's score fell by ${row.comparison.score_change.max_drop} points (at most ${limit}).`,
+        `${row.name}: a drive's score fell by ${Number(row.comparison.score_change.exact_max_drop.toFixed(3))} points (at most ${limit}).`,
       );
     if (dropped.length) return 1;
   }
