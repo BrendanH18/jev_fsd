@@ -192,6 +192,13 @@ try {
   assert.equal(drop("60", "--only", firstId, rainBefore, rainAfter).status, 2);
   assert.match(drop("60", "--only", firstId, rainBefore, rainAfter).stderr, /requires every drive of two complete/);
   assert.equal(drop("5", "--exclude", firstId, rainBefore, rainAfter).status, 2);
+  // A drive the manifest declares but neither run holds counts too, when the filter excludes it.
+  const ghost = (name) =>
+    part(name, (run) => ({
+      manifest: { ...run.manifest, suite: { ...run.manifest?.suite, ids: [...run.results.map((r) => r.id), "ghost"] } },
+    }));
+  const [ghostA, ghostB] = [ghost("ghost-a.json"), ghost("ghost-b.json")];
+  assert.equal(drop("60", "--only", firstId, ghostA, ghostB).status, 2);
   // (no score change is given for a held-out run, nor the parts of its scores in a table)
   assert.ok(!tool(COMPARE_RUNS, "--score-deltas", held, held).stdout.includes("mean score"));
   for (const argv of [["--with-score-parts"], ["--columns", "id,score_loss"], ["--sort", "weakest_part"]])

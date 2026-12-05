@@ -165,15 +165,20 @@ export function compareReports(
     !exclude?.includes(id);
   const saved = selected ? new Map([...originalBefore].filter(([id]) => keep(id))) : originalBefore;
   const driven = selected ? new Map([...originalAfter].filter(([id]) => keep(id))) : originalAfter;
-  const missingDeclared = (report, rows) => {
+  const declaredIds = (report) => {
     const suite = report.manifest?.suite;
     const ids = kind === "arena" && record(suite?.drives) ? Object.keys(suite.drives) : suite?.ids;
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && keep(id) && !rows.has(id)).length : 0;
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
   };
+  const missingDeclared = (report, rows) => declaredIds(report).filter((id) => keep(id) && !rows.has(id)).length;
   const missing_declared = missingDeclared(before, saved) + missingDeclared(after, driven);
-  const filtered_out = selected
-    ? new Set([...originalBefore.keys(), ...originalAfter.keys()].filter((id) => !keep(id))).size
-    : 0;
+  const everyId = new Set([
+    ...originalBefore.keys(),
+    ...originalAfter.keys(),
+    ...declaredIds(before),
+    ...declaredIds(after),
+  ]);
+  const filtered_out = selected ? [...everyId].filter((id) => !keep(id)).length : 0;
   const a = runConditions(before, kind);
   const b = runConditions(after, kind);
   const conditions = [...new Set([...Object.keys(a), ...Object.keys(b)])]
