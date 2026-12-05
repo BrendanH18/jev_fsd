@@ -308,6 +308,7 @@
     "test_parking_shuffle.mjs": 0.14,
     "test_pedestrian_crossing_entry.mjs": 0.1,
     "test_pedestrian_round.mjs": 0.13,
+    "test_pedestrian_standoff.mjs": 0.13,
     "test_pedestrian_stopped_car.mjs": 0.1,
     "test_plow_main_streets.mjs": 0.3,
     "test_pothole_margin.mjs": 0.1,

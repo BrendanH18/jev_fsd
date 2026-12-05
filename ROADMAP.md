@@ -342,6 +342,11 @@ issues and matched regressions across the saved dry city and feature-pair config
     pedestrian stands in the crosswalk in front of the waiting car for minutes (`s1-1`); a fire truck stops
     nose to nose with the car (`s1-5`); and no pull-over is offered while the car waits for a child in the
     road with an ambulance coming (`s1-3`).
+    *Fixed 4 December:* `s1-1` was a stand-off. The car stopped with its body across the walk line,
+    and the pedestrian waited for it to move while the car waited for them to clear. Someone held up by a
+    vehicle standing across their way now walks round it after 10 s (`ROUND_ACROSS_S`, `sim/pedestrians.js`;
+    [regression](scripts/test_pedestrian_standoff.mjs)). Haiku's tape now gets past it and the drive
+    arrives. Rules' bare and city runs are unchanged.
   - Unprotected lefts in fog: 28 m of sight is too short to judge 11 m/s oncoming traffic
     (`docs/validation/night-2026-11-12.md`); the fog-night `s1-6` failure is gone for now only because
     traffic changed.
