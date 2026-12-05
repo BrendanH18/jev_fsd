@@ -165,12 +165,20 @@ export function compareReports(
     !exclude?.includes(id);
   const saved = selected ? new Map([...originalBefore].filter(([id]) => keep(id))) : originalBefore;
   const driven = selected ? new Map([...originalAfter].filter(([id]) => keep(id))) : originalAfter;
-  const missingDeclared = (report, rows) => {
+  const declaredIds = (report) => {
     const suite = report.manifest?.suite;
     const ids = kind === "arena" && record(suite?.drives) ? Object.keys(suite.drives) : suite?.ids;
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && keep(id) && !rows.has(id)).length : 0;
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
   };
+  const missingDeclared = (report, rows) => declaredIds(report).filter((id) => keep(id) && !rows.has(id)).length;
   const missing_declared = missingDeclared(before, saved) + missingDeclared(after, driven);
+  const everyId = new Set([
+    ...originalBefore.keys(),
+    ...originalAfter.keys(),
+    ...declaredIds(before),
+    ...declaredIds(after),
+  ]);
+  const filtered_out = selected ? [...everyId].filter((id) => !keep(id)).length : 0;
   const a = runConditions(before, kind);
   const b = runConditions(after, kind);
   const conditions = [...new Set([...Object.keys(a), ...Object.keys(b)])]
@@ -250,6 +258,7 @@ export function compareReports(
     },
     verdict_pairs: matchedVerdicts,
     ...(missing_declared ? { missing_declared } : {}),
+    ...(filtered_out ? { filtered_out } : {}),
     ...(stopped.before || stopped.after
       ? { stopped: heldout ? { before: Boolean(stopped.before), after: Boolean(stopped.after) } : stopped }
       : {}),
@@ -484,7 +493,9 @@ function comparisonStatus(rows, unpaired, args, selectors) {
     const limit = Number(args["fail-on-score-drop"]);
     if (
       unpaired.length ||
-      comparisons.some((c) => c.heldout || c.stopped || c.missing_declared || c.score_change?.drives !== shown(c))
+      comparisons.some(
+        (c) => c.heldout || c.stopped || c.missing_declared || c.filtered_out || c.score_change?.drives !== shown(c),
+      )
     )
       throw new Error("--fail-on-score-drop requires every drive of two complete, tuned runs.");
     const dropped = rows.filter((row) => row.comparison.score_change?.max_drop > limit);
